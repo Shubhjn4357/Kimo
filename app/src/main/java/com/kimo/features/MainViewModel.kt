@@ -26,9 +26,12 @@ import com.kimo.core.database.ThemeMode
 import com.kimo.core.export.DeviceCodecProfile
 import com.kimo.core.export.ExportRenderProfile
 import com.kimo.core.export.ExportState
+import com.kimo.core.media.AutoClipPipelineEngine
 import com.kimo.core.media.GrantedStorageFolder
 import com.kimo.core.media.MediaImportEngine
 import com.kimo.core.media.StagedMediaItem
+import com.kimo.core.media.UploadActionMode
+import com.kimo.core.media.UploadProcessingState
 import com.kimo.core.model.AspectRatioPreset
 import com.kimo.core.model.AudioEnhancementSpec
 import com.kimo.core.model.BrandKitSpec
@@ -61,15 +64,19 @@ import com.kimo.core.translation.TranslationUiState
 import com.kimo.design.components.StudioNotificationType
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 sealed interface ProjectLoadState {
@@ -123,6 +130,10 @@ class MainViewModel(
 
     private val _isImportingMedia = MutableStateFlow(false)
     val isImportingMedia: StateFlow<Boolean> = _isImportingMedia.asStateFlow()
+
+    private val _uploadProcessingState = MutableStateFlow<UploadProcessingState>(UploadProcessingState.Idle)
+    val uploadProcessingState: StateFlow<UploadProcessingState> = _uploadProcessingState.asStateFlow()
+    private var activeUploadJob: Job? = null
 
     private val _thumbnailsByAssetId = MutableStateFlow<Map<String, List<String>>>(emptyMap())
     val thumbnailsByAssetId: StateFlow<Map<String, List<String>>> = _thumbnailsByAssetId.asStateFlow()
@@ -376,6 +387,134 @@ class MainViewModel(
         _stagedMedia.value = emptyList()
     }
 
+    fun cancelUploadProcessing() {
+        activeUploadJob?.cancel()
+        activeUploadJob = null
+        _isImportingMedia.value = false
+        _uploadProcessingState.value = UploadProcessingState.Cancelled()
+    }
+
+    fun resetUploadProcessingState() {
+        if (_uploadProcessingState.value !is UploadProcessingState.Processing) {
+            _uploadProcessingState.value = UploadProcessingState.Idle
+        }
+    }
+
+    private fun launchProgressTicker(
+        scope: kotlinx.coroutines.CoroutineScope,
+        startedAtMs: Long,
+        readStage: () -> Triple<UploadActionMode, String, String>,
+        readProgress: () -> Float
+    ): Job = scope.launch {
+        while (isActive) {
+            val elapsed = System.currentTimeMillis() - startedAtMs
+            val progress = readProgress().coerceIn(0f, 1f)
+            val (mode, stage, detail) = readStage()
+            _uploadProcessingState.value = UploadProcessingState.Processing(
+                mode = mode,
+                stageLabel = stage,
+                detailLabel = detail,
+                progress = progress,
+                elapsedMs = elapsed,
+                estimatedRemainingMs = AutoClipPipelineEngine.computeEtaMs(elapsed, progress)
+            )
+            delay(100L)
+        }
+    }
+
+    private suspend fun runAutoClipEnhancementPass(
+        project: EditorProject,
+        importedAssets: List<MediaAsset>,
+        noiseCleanPreset: NoiseCleanPreset,
+        onStageUpdate: (stage: String, detail: String, progress: Float) -> Unit
+    ): EditorProject {
+        val assetIds = importedAssets.map { it.id }.toSet()
+        var enriched = project
+
+        // 1) Local smart saliency & highlight framing analysis on lead visual clip
+        val leadVisual = importedAssets.firstOrNull { it.mediaType != MediaType.AUDIO }
+        if (leadVisual != null) {
+            onStageUpdate(
+                "Analyzing scenes & framing…",
+                "Inspecting ${leadVisual.displayName} locally",
+                0.38f
+            )
+            val mirageInstalled = modelStates.value.any {
+                it.id == "mirage_v1" && it.installStatus == ModelInstallStatus.INSTALLED.name
+            }
+            val analysis = runCatching {
+                container.hybridMediaAnalyzer.analyze(
+                    asset = leadVisual,
+                    mode = AiAnalysisMode.LOCAL_OFFLINE,
+                    promptNotes = enriched.notes,
+                    mirageInstalled = mirageInstalled,
+                    forceRefresh = false
+                )
+            }.getOrNull()
+            if (analysis != null) {
+                val focusClip = enriched.tracks.firstOrNull {
+                    it.type == TrackType.VIDEO || it.type == TrackType.OVERLAY || it.type == TrackType.IMAGE
+                }?.let { tr -> tr.clips.firstOrNull { it.assetId == leadVisual.id }?.let { tr.id to it.id } }
+                if (focusClip != null) {
+                    val (tId, cId) = focusClip
+                    val boxCenterX = (analysis.subjectBox.left + analysis.subjectBox.right) * 0.5f
+                    val boxCenterY = (analysis.subjectBox.top + analysis.subjectBox.bottom) * 0.5f
+                    enriched = TimelineEngine.updateClipTransform(
+                        project = enriched,
+                        trackId = tId,
+                        clipId = cId,
+                        transform = TransformSpec(
+                            scaleX = 1.08f,
+                            scaleY = 1.08f,
+                            translateX = ((0.5f - boxCenterX) * 0.25f).coerceIn(-0.22f, 0.22f),
+                            translateY = ((0.5f - boxCenterY) * 0.25f).coerceIn(-0.22f, 0.22f)
+                        )
+                    )
+                }
+            }
+        }
+
+        // 2) Auto-apply editable motion keyframes, color grade effects, Auto Noise Clean & caption preset
+        onStageUpdate(
+            "Adding motion, effects & noise clean…",
+            "Enhancing ${importedAssets.size} editable timeline clip(s)",
+            0.58f
+        )
+        enriched = AutoClipPipelineEngine.applyAutoClipEnhancements(
+            project = enriched,
+            targetAssetIds = assetIds,
+            noiseCleanPreset = noiseCleanPreset
+        )
+
+        // 3) Auto-generate offline editable subtitles onto the SUBTITLE track
+        onStageUpdate(
+            "Generating offline subtitles…",
+            "Aligning speech windows & caption cues",
+            0.78f
+        )
+        val asrAsset = importedAssets.firstOrNull { it.mediaType == MediaType.VIDEO || it.mediaType == MediaType.AUDIO }
+            ?: importedAssets.firstOrNull()
+        val shrutiInstalled = modelStates.value.any {
+            it.id == "shruti_asr_v1" && it.installStatus == ModelInstallStatus.INSTALLED.name
+        }
+        val subtitleResult = runCatching {
+            container.hybridAsrEngine.generateSubtitles(
+                asset = asrAsset,
+                mode = AsrEngineMode.LOCAL_OFFLINE,
+                language = _asrLanguage.value,
+                scriptNotes = enriched.notes,
+                totalDurationUs = enriched.durationUs.coerceAtLeast(3_000_000L),
+                shrutiModelInstalled = shrutiInstalled,
+                forceRefresh = false
+            )
+        }.getOrNull()
+        if (subtitleResult != null && subtitleResult.cues.isNotEmpty()) {
+            enriched = SubtitleFormatter.syncSubtitlesToProject(enriched, subtitleResult.cues)
+        }
+
+        return enriched
+    }
+
     fun createProjectFromStagedMedia(
         name: String,
         notes: String,
@@ -387,36 +526,113 @@ class MainViewModel(
         onCreated: (String) -> Unit
     ) {
         val items = _stagedMedia.value
-        viewModelScope.launch {
+        if (items.isEmpty()) return
+        activeUploadJob?.cancel()
+        activeUploadJob = viewModelScope.launch {
             _isImportingMedia.value = true
-            val currentSettings = settings.value
-            val created = container.projectRepository.createProject(
-                name = name,
-                notes = notes,
-                creationMode = creationMode,
-                aspectRatio = aspectRatio,
-                resolution = resolution,
-                noiseCleanEnabled = if (autoEditMode) true else currentSettings.defaultNoiseCleanEnabled,
-                noiseCleanPreset = currentSettings.defaultNoiseCleanPreset,
-                presetId = presetId
+            val mode = if (autoEditMode) UploadActionMode.CLIP_VIDEO_AUTO else UploadActionMode.DIRECT_IMPORT
+            val startedAtMs = System.currentTimeMillis()
+            var stageLabel = "Preparing selected media…"
+            var detailLabel = "${items.size} file(s) queued"
+            var currentProgress = 0.05f
+
+            val ticker = launchProgressTicker(
+                scope = this,
+                startedAtMs = startedAtMs,
+                readStage = { Triple(mode, stageLabel, detailLabel) },
+                readProgress = { currentProgress }
             )
-            val assets = items.map { container.mediaImportEngine.materializeAsset(it) }
-            val updated = MediaImportEngine.applyImportedAssetsToProject(
-                project = created,
-                newAssets = assets,
-                autoEditMode = autoEditMode,
-                noiseCleanPreset = currentSettings.defaultNoiseCleanPreset
-            )
-            container.projectRepository.saveProject(
-                project = updated,
-                noiseCleanEnabled = if (autoEditMode) true else currentSettings.defaultNoiseCleanEnabled,
-                noiseCleanPreset = currentSettings.defaultNoiseCleanPreset
-            )
-            resetEditorSession(updated)
-            _stagedMedia.value = emptyList()
-            _isImportingMedia.value = false
-            refreshAssetsAndThumbnails(updated)
-            onCreated(updated.id)
+            var createdProjectId: String? = null
+            try {
+                val currentSettings = settings.value
+                val created = container.projectRepository.createProject(
+                    name = name,
+                    notes = notes,
+                    creationMode = creationMode,
+                    aspectRatio = aspectRatio,
+                    resolution = resolution,
+                    noiseCleanEnabled = if (autoEditMode) true else currentSettings.defaultNoiseCleanEnabled,
+                    noiseCleanPreset = currentSettings.defaultNoiseCleanPreset,
+                    presetId = presetId
+                )
+                createdProjectId = created.id
+
+                val assets = mutableListOf<MediaAsset>()
+                items.forEachIndexed { idx, item ->
+                    ensureActive()
+                    stageLabel = "Importing media (${idx + 1}/${items.size})…"
+                    detailLabel = item.displayName
+                    currentProgress = 0.08f + ((idx + 1).toFloat() / items.size.toFloat()) * (if (autoEditMode) 0.22f else 0.52f)
+                    assets.add(container.mediaImportEngine.materializeAsset(item))
+                }
+
+                ensureActive()
+                stageLabel = "Building multi-track timeline…"
+                detailLabel = "Placing ${assets.size} clip(s)"
+                currentProgress = if (autoEditMode) 0.34f else 0.72f
+                var updated = MediaImportEngine.applyImportedAssetsToProject(
+                    project = created,
+                    newAssets = assets,
+                    autoEditMode = autoEditMode,
+                    noiseCleanPreset = currentSettings.defaultNoiseCleanPreset
+                )
+
+                if (autoEditMode) {
+                    ensureActive()
+                    updated = runAutoClipEnhancementPass(
+                        project = updated,
+                        importedAssets = assets,
+                        noiseCleanPreset = currentSettings.defaultNoiseCleanPreset,
+                        onStageUpdate = { st, dt, p ->
+                            stageLabel = st
+                            detailLabel = dt
+                            currentProgress = p
+                        }
+                    )
+                }
+
+                ensureActive()
+                stageLabel = "Saving editable timeline…"
+                detailLabel = "Opening Kimo Studio"
+                currentProgress = 0.94f
+                container.projectRepository.saveProject(
+                    project = updated,
+                    noiseCleanEnabled = if (autoEditMode) true else currentSettings.defaultNoiseCleanEnabled,
+                    noiseCleanPreset = currentSettings.defaultNoiseCleanPreset
+                )
+                resetEditorSession(updated)
+                _stagedMedia.value = emptyList()
+                currentProgress = 1.0f
+                ticker.cancel()
+                _isImportingMedia.value = false
+                _uploadProcessingState.value = UploadProcessingState.Idle
+                refreshAssetsAndThumbnails(updated)
+                if (autoEditMode) {
+                    showStudioNotification(
+                        message = "Clip Video complete: effects, noise clean & ${updated.subtitles.size} subtitle cue(s) ready to edit.",
+                        type = StudioNotificationType.SUCCESS
+                    )
+                }
+                onCreated(updated.id)
+            } catch (_: CancellationException) {
+                ticker.cancel()
+                createdProjectId?.let { id ->
+                    runCatching { container.projectRepository.deleteProject(id) }
+                }
+                _isImportingMedia.value = false
+                _uploadProcessingState.value = UploadProcessingState.Cancelled()
+            } catch (err: Exception) {
+                ticker.cancel()
+                createdProjectId?.let { id ->
+                    runCatching { container.projectRepository.deleteProject(id) }
+                }
+                _isImportingMedia.value = false
+                _uploadProcessingState.value = UploadProcessingState.Error(
+                    err.localizedMessage ?: "Failed to process selected media."
+                )
+            } finally {
+                activeUploadJob = null
+            }
         }
     }
 
@@ -433,42 +649,106 @@ class MainViewModel(
             onDone()
             return
         }
-        viewModelScope.launch {
+        activeUploadJob?.cancel()
+        activeUploadJob = viewModelScope.launch {
             _isImportingMedia.value = true
-            val currentSettings = settings.value
-            val assets = items.map { container.mediaImportEngine.materializeAsset(it) }
-            val updated = MediaImportEngine.applyImportedAssetsToProject(
-                project = current,
-                newAssets = assets,
-                autoEditMode = autoEditMode,
-                noiseCleanPreset = currentSettings.defaultNoiseCleanPreset,
-                targetTrackId = targetTrackId,
-                stackAsNewLayer = stackAsNewLayer,
-                insertAtUs = insertAtUs
+            val mode = if (autoEditMode) UploadActionMode.CLIP_VIDEO_AUTO else UploadActionMode.DIRECT_IMPORT
+            val startedAtMs = System.currentTimeMillis()
+            var stageLabel = "Preparing selected media…"
+            var detailLabel = "${items.size} file(s) queued"
+            var currentProgress = 0.05f
+
+            val ticker = launchProgressTicker(
+                scope = this,
+                startedAtMs = startedAtMs,
+                readStage = { Triple(mode, stageLabel, detailLabel) },
+                readProgress = { currentProgress }
             )
-            commandStack.pushBeforeEdit(current)
-            syncUndoRedoFlags()
-            _activeProjectState.value = ProjectLoadState.Ready(updated)
-            // Auto-select the newly imported clip so its asset-specific tools appear immediately
-            val newAssetIds = assets.map { it.id }.toSet()
-            val addedTrack = updated.tracks.firstOrNull { t -> t.clips.any { it.assetId in newAssetIds } }
-            val addedClip = addedTrack?.clips?.lastOrNull { it.assetId in newAssetIds }
-            if (addedTrack != null && addedClip != null) {
-                _selectedTrackId.value = addedTrack.id
-                _selectedClipId.value = addedClip.id
-            } else {
-                autoSelectFirstClipIfNeeded(updated)
+            try {
+                val currentSettings = settings.value
+                val assets = mutableListOf<MediaAsset>()
+                items.forEachIndexed { idx, item ->
+                    ensureActive()
+                    stageLabel = "Importing media (${idx + 1}/${items.size})…"
+                    detailLabel = item.displayName
+                    currentProgress = 0.08f + ((idx + 1).toFloat() / items.size.toFloat()) * (if (autoEditMode) 0.22f else 0.55f)
+                    assets.add(container.mediaImportEngine.materializeAsset(item))
+                }
+
+                ensureActive()
+                stageLabel = if (stackAsNewLayer) "Stacking new timeline layer…" else "Adding clips inline…"
+                detailLabel = "${assets.size} asset(s)"
+                currentProgress = if (autoEditMode) 0.34f else 0.74f
+                var updated = MediaImportEngine.applyImportedAssetsToProject(
+                    project = current,
+                    newAssets = assets,
+                    autoEditMode = autoEditMode,
+                    noiseCleanPreset = currentSettings.defaultNoiseCleanPreset,
+                    targetTrackId = targetTrackId,
+                    stackAsNewLayer = stackAsNewLayer,
+                    insertAtUs = insertAtUs
+                )
+
+                if (autoEditMode) {
+                    ensureActive()
+                    updated = runAutoClipEnhancementPass(
+                        project = updated,
+                        importedAssets = assets,
+                        noiseCleanPreset = currentSettings.defaultNoiseCleanPreset,
+                        onStageUpdate = { st, dt, p ->
+                            stageLabel = st
+                            detailLabel = dt
+                            currentProgress = p
+                        }
+                    )
+                }
+
+                ensureActive()
+                stageLabel = "Updating timeline…"
+                detailLabel = "Finalizing editable tracks"
+                currentProgress = 0.94f
+                commandStack.pushBeforeEdit(current)
+                syncUndoRedoFlags()
+                _activeProjectState.value = ProjectLoadState.Ready(updated)
+                val newAssetIds = assets.map { it.id }.toSet()
+                val addedTrack = updated.tracks.firstOrNull { t -> t.clips.any { it.assetId in newAssetIds } }
+                val addedClip = addedTrack?.clips?.lastOrNull { it.assetId in newAssetIds }
+                if (addedTrack != null && addedClip != null) {
+                    _selectedTrackId.value = addedTrack.id
+                    _selectedClipId.value = addedClip.id
+                } else {
+                    autoSelectFirstClipIfNeeded(updated)
+                }
+                container.projectRepository.saveProject(updated)
+                _stagedMedia.value = emptyList()
+                currentProgress = 1.0f
+                ticker.cancel()
+                _isImportingMedia.value = false
+                _uploadProcessingState.value = UploadProcessingState.Idle
+                refreshAssetsAndThumbnails(updated)
+                val modeLabel = when {
+                    autoEditMode -> "auto-clipped with effects & subtitles"
+                    stackAsNewLayer -> "stacked on a new layer"
+                    else -> "added inline"
+                }
+                showStudioNotification(
+                    message = "${assets.size} file(s) $modeLabel.",
+                    type = StudioNotificationType.SUCCESS
+                )
+                onDone()
+            } catch (_: CancellationException) {
+                ticker.cancel()
+                _isImportingMedia.value = false
+                _uploadProcessingState.value = UploadProcessingState.Cancelled()
+            } catch (err: Exception) {
+                ticker.cancel()
+                _isImportingMedia.value = false
+                _uploadProcessingState.value = UploadProcessingState.Error(
+                    err.localizedMessage ?: "Failed to import selected media."
+                )
+            } finally {
+                activeUploadJob = null
             }
-            container.projectRepository.saveProject(updated)
-            _stagedMedia.value = emptyList()
-            _isImportingMedia.value = false
-            refreshAssetsAndThumbnails(updated)
-            val modeLabel = if (stackAsNewLayer) "stacked on a new layer" else "added inline"
-            showStudioNotification(
-                message = "${assets.size} file(s) $modeLabel.",
-                type = StudioNotificationType.SUCCESS
-            )
-            onDone()
         }
     }
 

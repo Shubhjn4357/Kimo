@@ -1,8 +1,8 @@
 # Kimo Editor — Implementation Status
 
 **Last Updated**: 2026-11-28  
-**Active Milestone**: M10 (Production Rendering, Export Parity & CI Release) -> **Completed**  
-**Next Milestone**: M11 (Production QA & Final Docs)
+**Active Milestone**: M11 (Production QA, Clean Upload Drawer, CI Fix & Final Docs) -> **Completed**  
+**Status**: All Milestones (`M0`–`M11`) Completed & Verified
 
 ---
 
@@ -21,7 +21,17 @@
 | **M8: Subtitle Studio** | **Completed** | `compile_applet` succeeded; `gradle :app:testDebugUnitTest --tests com.kimo.M8SubtitleStudioUnitTest --tests com.kimo.M7OfflineTranslationUnitTest --tests com.kimo.M6ShrutiAsrSubtitleUnitTest --tests com.kimo.M5AiAndModelManagerUnitTest --tests com.kimo.TimelineKeyframeEngineUnitTest` passed (`BUILD SUCCESSFUL`) | Versioned `SubtitleStyleSpec` & `SubtitleAnimationStyle` (`Static`, `Pop`, `Karaoke`, `Slide`), `SubtitleStyleEngine` with 6 creator presets (`Studio Pill`, `Karaoke Pop`, `Neon Cinema`, `Devanagari`, `Editorial`, `Brand Kit`), Media3 `SubtitleBurnInOverlay` (`BitmapOverlay` + `OverlayEffect`) compositing styled/karaoke/bilingual captions + `TEXT` overlays + Brand Kit logo into exported MP4s, upgraded `StudioAutoSubtitlesDrawer` (`Captions` / `Translate` / `Style` tabs + `.SRT` & `.VTT` SAF export), live styled `StudioLiveCanvas` overlay, and burn-in toggle in `StudioExportDrawer` |
 | **M9: Auto Noise Clean, Audio & Voiceover** | **Completed** | `compile_applet` succeeded; `gradle :app:testDebugUnitTest --tests com.kimo.M9AudioDspAndTimelineViewModelUnitTest --tests ...` (22 tests across M4–M9) passed (`BUILD SUCCESSFUL`); Play Policy/secret grep `CLEAN` | Pure-Kotlin 5-stage `SpeechNoiseCleanDsp` (95 Hz HPF, symmetric-envelope adaptive VAD noise gate, 2.8 kHz presence EQ, soft-knee compressor + tanh limiter, LUFS normalization), Media3 `KimoSpeechAudioProcessor` wired into preview & export via `StudioCompositionFactory` with auto background ducking and live A/B bypass, `OfflineTtsVoiceoverEngine` (offline `TextToSpeech.synthesizeToFile` + cadence WAV fallback), `MultiTrackTimelineViewModel` (`MultiTrackTimelineUiState`, `TrackLayerUiState`, `ClipMetadataUi`), and 2-tab `StudioAudioVoiceoverDrawer` |
 | **M10: Production Rendering & Export** | **Completed** | `compile_applet` succeeded with `arm64-v8a` ABI filter; `gradle :app:testDebugUnitTest` (`M10ExportPipelineUnitTest` + M4–M9 + UX suites) passed (`BUILD SUCCESSFUL`); Play Policy/secret hygiene grep `CLEAN` | `DeviceCodecProber` (`MediaCodecList` H.264/HEVC/4K/60fps probing + safe auto-fallback + bitrate/size estimator), `ExportOutputVerifier` (`MediaExtractor` + `MediaMetadataRetriever` post-render stream validator), Media3 `DefaultEncoderFactory` bitrate/fallback + audio DSP parity + ETA in `BasicMediaExporter`, upgraded `StudioExportDrawer` (codec/resolution/FPS/quality/DSP/burn-in controls + `.SRT`/`.VTT` SAF sidecar export + Verified Report), `arm64-v8a` target ABI, and `.github/workflows/build.yaml` GitHub Releases CI workflow |
-| **M11: Production QA & Final Docs** | Pending | — | — |
+| **M11: Production QA & Final Docs** | **Completed** | `compile_applet` succeeded; full pure-JVM test suite (`M4`–`M11` + UX) passed (`BUILD SUCCESSFUL`); Play Policy/secret hygiene grep `CLEAN` | Clean dashed-border upload drawer (`BulkMediaUploadSheet`), single-row horizontal swipeable staged carousel with two-tap hidden trash removal, **Import** vs **Clip Video** cancellable multi-stage auto-edit pipeline (`AutoClipPipelineEngine`) with 100ms timelapse & ETA, fixed GitHub Actions SDK 36.1 `sdkmanager` setup in `.github/workflows/build.yaml`, `README.md`, `THIRD_PARTY_NOTICES.md`, and `docs/FINAL_QA_REPORT.md` |
+
+---
+
+## M11 Deliverables Checklist
+- [x] Clean, dynamic `BulkMediaUploadSheet` featuring a single centered upload icon inside a dashed-border dropzone card launching Android Photo Picker (plus SAF audio/files link)
+- [x] Single-row horizontal swipeable staged media carousel (`LazyRow`) where the delete trash button stays hidden until the 1st tap on an item and removes the item on the 2nd tap
+- [x] Dual action modes (**Import** direct placement vs **Clip Video** full non-destructive auto-edit pipeline adding local scene framing, cycling motion keyframes, visual color polish, Auto Noise Clean, and offline editable subtitles on the `SUBTITLE` track)
+- [x] Live processing progress card with stage label, percentage bar, 100ms elapsed timelapse (`MM:SS.t`), dynamic ETA countdown, and working **Cancel** button that safely aborts and preserves selected files
+- [x] Fixed `.github/workflows/build.yaml` to invoke pre-installed `sdkmanager` directly for `platform-tools`, `platforms;android-36.1`, and `build-tools;36.0.0` (eliminating the `android-actions/setup-android@v3` legacy `tools` package failure)
+- [x] Production documentation completed: `README.md`, `THIRD_PARTY_NOTICES.md`, `docs/FINAL_QA_REPORT.md`, and `M11UploadAndQaUnitTest`
 
 ---
 

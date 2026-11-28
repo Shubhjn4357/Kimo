@@ -140,6 +140,7 @@ fun KimoApp(viewModel: MainViewModel) {
     val folderMediaItems by viewModel.folderMediaItems.collectAsStateWithLifecycle()
     val isScanningFolder by viewModel.isScanningFolder.collectAsStateWithLifecycle()
     val isImportingMedia by viewModel.isImportingMedia.collectAsStateWithLifecycle()
+    val uploadProcessingState by viewModel.uploadProcessingState.collectAsStateWithLifecycle()
     val thumbnailsByAssetId by viewModel.thumbnailsByAssetId.collectAsStateWithLifecycle()
     val missingAssetIds by viewModel.missingAssetIds.collectAsStateWithLifecycle()
     val selectedTrackId by viewModel.selectedTrackId.collectAsStateWithLifecycle()
@@ -550,23 +551,17 @@ fun KimoApp(viewModel: MainViewModel) {
         if (showBulkUploadSheet) {
             BulkMediaUploadSheet(
                 stagedItems = stagedMedia,
-                grantedFolders = grantedFolders,
-                activeFolderTreeUri = activeFolderTreeUri,
-                folderItems = folderMediaItems,
-                isScanningFolder = isScanningFolder,
-                isImportingMedia = isImportingMedia,
+                processingState = uploadProcessingState,
                 hapticsEnabled = settings.hapticsEnabled,
-                onDismiss = { showBulkUploadSheet = false },
-                onPickMultipleMediaUris = viewModel::stagePickerUris,
-                onGrantFolderTreeUri = viewModel::onFolderPermissionGranted,
-                onSelectGrantedFolder = viewModel::selectGrantedFolder,
-                onStageFolderItems = viewModel::stageFolderSelection,
-                onRemoveStagedItem = viewModel::removeStagedItem,
-                onMoveStagedItem = viewModel::moveStagedItem,
-                onReorderStagedItem = viewModel::reorderStagedItem,
-                onClearStaged = viewModel::clearStagedMedia,
-                onConfirmUpload = { autoEditMode ->
+                onDismiss = {
+                    viewModel.resetUploadProcessingState()
                     showBulkUploadSheet = false
+                },
+                onPickMultipleMediaUris = viewModel::stagePickerUris,
+                onRemoveStagedItem = viewModel::removeStagedItem,
+                onClearStaged = viewModel::clearStagedMedia,
+                onCancelProcessing = viewModel::cancelUploadProcessing,
+                onConfirmUpload = { autoEditMode ->
                     when (val target = uploadTargetContext) {
                         UploadTargetContext.HomeNewProject -> {
                             viewModel.createProjectFromStagedMedia(
@@ -577,6 +572,7 @@ fun KimoApp(viewModel: MainViewModel) {
                                 resolution = pendingHomeDraft.resolution,
                                 autoEditMode = autoEditMode
                             ) { createdId ->
+                                showBulkUploadSheet = false
                                 navController.navigate(StudioRoute(createdId))
                             }
                         }
@@ -590,6 +586,7 @@ fun KimoApp(viewModel: MainViewModel) {
                                 autoEditMode = autoEditMode,
                                 presetId = target.preset.id
                             ) { createdId ->
+                                showBulkUploadSheet = false
                                 navController.navigate(StudioRoute(createdId))
                             }
                         }
@@ -598,7 +595,9 @@ fun KimoApp(viewModel: MainViewModel) {
                                 autoEditMode = autoEditMode,
                                 targetTrackId = target.trackId,
                                 stackAsNewLayer = false
-                            )
+                            ) {
+                                showBulkUploadSheet = false
+                            }
                         }
                         is UploadTargetContext.StudioStackLayer -> {
                             viewModel.importStagedIntoActiveProject(
@@ -606,7 +605,9 @@ fun KimoApp(viewModel: MainViewModel) {
                                 targetTrackId = null,
                                 stackAsNewLayer = true,
                                 insertAtUs = target.insertAtUs
-                            )
+                            ) {
+                                showBulkUploadSheet = false
+                            }
                         }
                     }
                 }

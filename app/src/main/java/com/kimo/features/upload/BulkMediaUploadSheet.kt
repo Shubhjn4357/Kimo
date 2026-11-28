@@ -4,150 +4,134 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowDownward
-import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.CreateNewFolder
-import androidx.compose.material.icons.filled.DragIndicator
-import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.InsertDriveFile
-import androidx.compose.material.icons.filled.PhotoLibrary
-import androidx.compose.material.icons.filled.RadioButtonUnchecked
-import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Videocam
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.kimo.R
-import com.kimo.core.media.GrantedStorageFolder
+import com.kimo.core.media.AutoClipPipelineEngine
 import com.kimo.core.media.StagedMediaItem
+import com.kimo.core.media.UploadActionMode
+import com.kimo.core.media.UploadProcessingState
 import com.kimo.core.model.MediaType
 import com.kimo.design.components.StudioBorderlessButton
 import com.kimo.design.components.StudioPrimaryPillButton
 import com.kimo.design.components.StudioSecondaryButton
-import com.kimo.design.components.StudioSelectableChip
 import com.kimo.design.components.StudioSurfaceCard
 import com.kimo.design.tokens.KimoHaptics
 import com.kimo.design.tokens.KimoPalette
 import com.kimo.design.tokens.KimoSpacing
-import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BulkMediaUploadSheet(
     stagedItems: List<StagedMediaItem>,
-    grantedFolders: List<GrantedStorageFolder>,
-    activeFolderTreeUri: String?,
-    folderItems: List<StagedMediaItem>,
-    isScanningFolder: Boolean,
-    isImportingMedia: Boolean,
+    processingState: UploadProcessingState,
     hapticsEnabled: Boolean,
     onDismiss: () -> Unit,
     onPickMultipleMediaUris: (List<Uri>) -> Unit,
-    onGrantFolderTreeUri: (Uri) -> Unit,
-    onSelectGrantedFolder: (String) -> Unit,
-    onStageFolderItems: (List<StagedMediaItem>) -> Unit,
     onRemoveStagedItem: (String) -> Unit,
-    onMoveStagedItem: (String, Int) -> Unit,
-    onReorderStagedItem: (Int, Int) -> Unit,
     onClearStaged: () -> Unit,
-    onConfirmUpload: (autoEditMode: Boolean) -> Unit
+    onConfirmUpload: (autoEditMode: Boolean) -> Unit,
+    onCancelProcessing: () -> Unit
 ) {
     val view = LocalView.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val isProcessing = processingState is UploadProcessingState.Processing
 
-    var folderFilter by rememberSaveable { mutableStateOf<MediaType?>(null) }
-    var selectedFolderUris by remember { mutableStateOf<Set<String>>(emptySet()) }
+    // Two-tap removal state: 1st tap on an item reveals its hidden trash button; 2nd tap on trash deletes it.
+    var armedDeleteUri by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(stagedItems) {
+        if (armedDeleteUri != null && stagedItems.none { it.uriString == armedDeleteUri }) {
+            armedDeleteUri = null
+        }
+    }
 
-    val galleryBulkLauncher = rememberLauncherForActivityResult(
+    val mediaPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 50)
     ) { uris ->
         if (uris.isNotEmpty()) {
+            armedDeleteUri = null
             onPickMultipleMediaUris(uris)
         }
     }
 
-    val multiFileSafLauncher = rememberLauncherForActivityResult(
+    val audioAndFilesLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
     ) { uris ->
         if (uris.isNotEmpty()) {
+            armedDeleteUri = null
             onPickMultipleMediaUris(uris)
         }
     }
 
-    val folderPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocumentTree()
-    ) { treeUri ->
-        if (treeUri != null) {
-            selectedFolderUris = emptySet()
-            onGrantFolderTreeUri(treeUri)
-        }
-    }
-
-    val filteredFolderItems = remember(folderItems, folderFilter) {
-        if (folderFilter == null) folderItems else folderItems.filter { it.mediaType == folderFilter }
-    }
-
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            if (!isProcessing) onDismiss()
+        },
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surface
     ) {
@@ -156,8 +140,9 @@ fun BulkMediaUploadSheet(
                 .fillMaxWidth()
                 .navigationBarsPadding()
                 .padding(horizontal = KimoSpacing.md)
-                .heightIn(max = 680.dp)
+                .padding(bottom = KimoSpacing.md)
         ) {
+            // Minimal, clean sheet header
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -165,596 +150,510 @@ fun BulkMediaUploadSheet(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = stringResource(R.string.upload_sheet_title),
-                        style = MaterialTheme.typography.headlineMedium,
+                        text = "Upload Media",
+                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = stringResource(R.string.upload_sheet_subtitle),
-                        style = MaterialTheme.typography.bodyMedium,
+                        text = if (stagedItems.isEmpty()) {
+                            "Pick one or multiple videos, photos, or audio clips"
+                        } else {
+                            "${stagedItems.size} file${if (stagedItems.size == 1) "" else "s"} ready • Import directly or auto-clip"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 IconButton(
-                    onClick = onDismiss,
+                    onClick = {
+                        if (isProcessing) onCancelProcessing() else onDismiss()
+                    },
                     modifier = Modifier.testTag("upload_sheet_close")
                 ) {
                     Icon(
                         imageVector = Icons.Default.Close,
-                        contentDescription = stringResource(R.string.action_cancel)
+                        contentDescription = stringResource(R.string.action_cancel),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(KimoSpacing.sm))
+            Spacer(modifier = Modifier.height(KimoSpacing.md))
 
-            // 3 Play-Compliant Bulk Pickers (Zero-permission Photo Picker + SAF Multi-File + On-Demand Storage Folder)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(KimoSpacing.xs)
-            ) {
-                UploadSourceButton(
-                    icon = Icons.Default.PhotoLibrary,
-                    label = stringResource(R.string.upload_gallery_bulk),
-                    sublabel = "Photo & Video",
-                    onClick = {
+            if (isProcessing && processingState is UploadProcessingState.Processing) {
+                UploadProcessingProgressCard(
+                    state = processingState,
+                    hapticsEnabled = hapticsEnabled,
+                    onCancel = onCancelProcessing
+                )
+            } else {
+                // Single centered dashed-border dropzone card
+                DashedUploadDropCard(
+                    hasSelectedItems = stagedItems.isNotEmpty(),
+                    onOpenMediaPicker = {
                         KimoHaptics.performSnapTick(view, hapticsEnabled)
-                        galleryBulkLauncher.launch(
+                        armedDeleteUri = null
+                        mediaPickerLauncher.launch(
                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
                         )
                     },
-                    modifier = Modifier.weight(1f),
-                    testTag = "upload_source_gallery"
-                )
-                UploadSourceButton(
-                    icon = Icons.Default.InsertDriveFile,
-                    label = stringResource(R.string.upload_files_multi),
-                    sublabel = "Multi-Select",
-                    onClick = {
+                    onOpenFilesPicker = {
                         KimoHaptics.performSnapTick(view, hapticsEnabled)
-                        multiFileSafLauncher.launch(arrayOf("video/*", "image/*", "audio/*"))
-                    },
-                    modifier = Modifier.weight(1f),
-                    testTag = "upload_source_files"
+                        armedDeleteUri = null
+                        audioAndFilesLauncher.launch(arrayOf("video/*", "image/*", "audio/*"))
+                    }
                 )
-                UploadSourceButton(
-                    icon = Icons.Default.CreateNewFolder,
-                    label = stringResource(R.string.upload_folder_ondemand),
-                    sublabel = "On-Demand",
-                    onClick = {
-                        KimoHaptics.performSnapTick(view, hapticsEnabled)
-                        folderPermissionLauncher.launch(null)
-                    },
-                    modifier = Modifier.weight(1f),
-                    testTag = "upload_source_folder"
-                )
-            }
 
-            Spacer(modifier = Modifier.height(KimoSpacing.sm))
+                // Feedback banner if user cancelled or hit an error
+                if (processingState is UploadProcessingState.Cancelled) {
+                    Spacer(modifier = Modifier.height(KimoSpacing.sm))
+                    Text(
+                        text = processingState.message,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = KimoPalette.WarningAmber,
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                    )
+                } else if (processingState is UploadProcessingState.Error) {
+                    Spacer(modifier = Modifier.height(KimoSpacing.sm))
+                    Text(
+                        text = processingState.message,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = KimoPalette.ErrorCoral,
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                    )
+                }
 
-            LazyColumn(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(KimoSpacing.sm),
-                contentPadding = PaddingValues(bottom = KimoSpacing.sm)
-            ) {
-                // Custom In-App Bulk Storage Folder Browser (On-Demand SAF Permission)
-                item {
-                    StudioSurfaceCard(modifier = Modifier.fillMaxWidth()) {
+                // Dynamic single-row horizontal swipeable selected media strip
+                AnimatedVisibility(visible = stagedItems.isNotEmpty()) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Spacer(modifier = Modifier.height(KimoSpacing.md))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(KimoSpacing.xs)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.FolderOpen,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text(
-                                    text = "On-Demand Storage Browser",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                            StudioBorderlessButton(
-                                text = if (grantedFolders.isEmpty()) "Grant Folder" else "+ Folder",
-                                onClick = { folderPermissionLauncher.launch(null) },
-                                hapticsEnabled = hapticsEnabled,
-                                testTag = "upload_grant_folder_button"
-                            )
-                        }
-
-                        if (grantedFolders.isEmpty()) {
                             Text(
-                                text = "Grant access to a folder on demand to bulk-browse and multi-select raw videos, photos, and audio clips locally without broad storage permissions.",
-                                style = MaterialTheme.typography.bodyMedium,
+                                text = "Selected (${stagedItems.size}) • Tap item to remove",
+                                style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                        } else {
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(KimoSpacing.xs)) {
-                                items(grantedFolders, key = { it.treeUri }) { folder ->
-                                    StudioSelectableChip(
-                                        label = folder.displayName,
-                                        selected = folder.treeUri == activeFolderTreeUri,
-                                        onClick = {
-                                            selectedFolderUris = emptySet()
-                                            onSelectGrantedFolder(folder.treeUri)
-                                        },
-                                        hapticsEnabled = hapticsEnabled,
-                                        testTag = "granted_folder_${folder.displayName}"
-                                    )
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(KimoSpacing.xs))
-
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(KimoSpacing.xs)
-                            ) {
-                                StudioSelectableChip(
-                                    label = "All (${folderItems.size})",
-                                    selected = folderFilter == null,
-                                    onClick = { folderFilter = null },
-                                    hapticsEnabled = hapticsEnabled,
-                                    testTag = "folder_filter_all"
-                                )
-                                StudioSelectableChip(
-                                    label = "Videos",
-                                    selected = folderFilter == MediaType.VIDEO,
-                                    onClick = { folderFilter = MediaType.VIDEO },
-                                    hapticsEnabled = hapticsEnabled,
-                                    testTag = "folder_filter_video"
-                                )
-                                StudioSelectableChip(
-                                    label = "Images",
-                                    selected = folderFilter == MediaType.IMAGE,
-                                    onClick = { folderFilter = MediaType.IMAGE },
-                                    hapticsEnabled = hapticsEnabled,
-                                    testTag = "folder_filter_image"
-                                )
-                                StudioSelectableChip(
-                                    label = "Audio",
-                                    selected = folderFilter == MediaType.AUDIO,
-                                    onClick = { folderFilter = MediaType.AUDIO },
-                                    hapticsEnabled = hapticsEnabled,
-                                    testTag = "folder_filter_audio"
-                                )
-                            }
-
-                            Spacer(modifier = Modifier.height(KimoSpacing.xs))
-
-                            if (isScanningFolder) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = KimoSpacing.sm),
-                                    horizontalArrangement = Arrangement.Center,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                                    Spacer(modifier = Modifier.width(KimoSpacing.xs))
-                                    Text("Scanning folder media…", style = MaterialTheme.typography.bodyMedium)
-                                }
-                            } else if (filteredFolderItems.isEmpty()) {
-                                Text(
-                                    text = "No matching video, image, or audio files found in this folder.",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            } else {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    StudioBorderlessButton(
-                                        text = if (selectedFolderUris.size == filteredFolderItems.size) {
-                                            "Clear Selection"
-                                        } else {
-                                            "Select All (${filteredFolderItems.size})"
-                                        },
-                                        onClick = {
-                                            selectedFolderUris = if (selectedFolderUris.size == filteredFolderItems.size) {
-                                                emptySet()
-                                            } else {
-                                                filteredFolderItems.map { it.uriString }.toSet()
-                                            }
-                                        },
-                                        hapticsEnabled = hapticsEnabled,
-                                        testTag = "folder_select_all_button"
-                                    )
-
-                                    if (selectedFolderUris.isNotEmpty()) {
-                                        StudioSecondaryButton(
-                                            text = "Stage ${selectedFolderUris.size}",
-                                            onClick = {
-                                                val chosen = filteredFolderItems.filter { it.uriString in selectedFolderUris }
-                                                onStageFolderItems(chosen)
-                                                selectedFolderUris = emptySet()
-                                            },
-                                            hapticsEnabled = hapticsEnabled,
-                                            testTag = "folder_stage_selected_button"
-                                        )
-                                    }
-                                }
-
-                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    filteredFolderItems.take(40).forEach { item ->
-                                        val isChecked = item.uriString in selectedFolderUris
-                                        FolderBrowserItemRow(
-                                            item = item,
-                                            checked = isChecked,
-                                            onToggle = {
-                                                selectedFolderUris = if (isChecked) {
-                                                    selectedFolderUris - item.uriString
-                                                } else {
-                                                    selectedFolderUris + item.uriString
-                                                }
-                                            }
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Staged Queue Header & Items
-                item {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        val videoCount = stagedItems.count { it.mediaType == MediaType.VIDEO }
-                        val imageCount = stagedItems.count { it.mediaType == MediaType.IMAGE }
-                        val audioCount = stagedItems.count { it.mediaType == MediaType.AUDIO }
-                        Text(
-                            text = if (stagedItems.isEmpty()) {
-                                "Staged Upload Queue (0)"
-                            } else {
-                                "Staged (${stagedItems.size}): ${videoCount}V • ${imageCount}I • ${audioCount}A"
-                            },
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        if (stagedItems.isNotEmpty()) {
                             StudioBorderlessButton(
                                 text = "Clear",
                                 tint = KimoPalette.ErrorCoral,
-                                onClick = onClearStaged,
+                                onClick = {
+                                    armedDeleteUri = null
+                                    onClearStaged()
+                                },
                                 hapticsEnabled = hapticsEnabled,
-                                testTag = "upload_clear_staged"
+                                testTag = "upload_clear_all"
                             )
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        LazyRow(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("upload_staged_carousel"),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            contentPadding = PaddingValues(end = 8.dp)
+                        ) {
+                            itemsIndexed(
+                                items = stagedItems,
+                                key = { _, item -> item.uriString }
+                            ) { index, item ->
+                                val isArmed = armedDeleteUri == item.uriString
+                                StagedCarouselItemCard(
+                                    item = item,
+                                    index = index,
+                                    showTrashOverlay = isArmed,
+                                    onTapCard = {
+                                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                        armedDeleteUri = if (isArmed) null else item.uriString
+                                    },
+                                    onConfirmDelete = {
+                                        KimoHaptics.performPrimaryAction(view, hapticsEnabled)
+                                        armedDeleteUri = null
+                                        onRemoveStagedItem(item.uriString)
+                                    }
+                                )
+                            }
                         }
                     }
                 }
 
-                if (stagedItems.isEmpty()) {
-                    item {
-                        StudioSurfaceCard(modifier = Modifier.fillMaxWidth()) {
-                            Text(
-                                text = "Select multiple photos, video clips, or audio tracks above. Long-press and drag to reorder, then choose Auto Edit or Manual Edit.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                } else {
-                    itemsIndexed(stagedItems, key = { _, item -> item.id }) { index, item ->
-                        StagedQueueRow(
-                            item = item,
-                            index = index,
-                            totalCount = stagedItems.size,
-                            hapticsEnabled = hapticsEnabled,
-                            onMoveUp = { onMoveStagedItem(item.id, -1) },
-                            onMoveDown = { onMoveStagedItem(item.id, 1) },
-                            onDragReorder = { toIdx -> onReorderStagedItem(index, toIdx) },
-                            onRemove = { onRemoveStagedItem(item.id) }
-                        )
-                    }
-                }
-            }
+                Spacer(modifier = Modifier.height(KimoSpacing.lg))
 
-            if (isImportingMedia) {
+                // 2 Clear Action Modes: Direct Import vs Clip Video Auto-Pipeline
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = KimoSpacing.xs),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(KimoSpacing.sm)
                 ) {
-                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                    Spacer(modifier = Modifier.width(KimoSpacing.xs))
-                    Text("Inspecting selected media…", style = MaterialTheme.typography.bodyMedium)
-                }
-            }
-
-            // Dual Bottom Action: Manual Edit vs Auto Edit
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = KimoSpacing.sm),
-                horizontalArrangement = Arrangement.spacedBy(KimoSpacing.sm)
-            ) {
-                StudioSecondaryButton(
-                    text = stringResource(R.string.upload_action_manual_edit),
-                    leadingIcon = Icons.Default.Tune,
-                    onClick = {
-                        if (stagedItems.isNotEmpty() && !isImportingMedia) {
-                            KimoHaptics.performPrimaryAction(view, hapticsEnabled)
+                    StudioSecondaryButton(
+                        text = "Import",
+                        leadingIcon = Icons.Default.FileDownload,
+                        enabled = stagedItems.isNotEmpty(),
+                        onClick = {
+                            armedDeleteUri = null
                             onConfirmUpload(false)
-                        }
-                    },
-                    modifier = Modifier.weight(1f),
-                    testTag = "upload_confirm_manual_edit"
-                )
-                StudioPrimaryPillButton(
-                    text = stringResource(R.string.upload_action_auto_edit),
-                    leadingIcon = Icons.Default.AutoAwesome,
-                    enabled = stagedItems.isNotEmpty() && !isImportingMedia,
-                    onClick = {
-                        KimoHaptics.performPrimaryAction(view, hapticsEnabled)
-                        onConfirmUpload(true)
-                    },
-                    modifier = Modifier.weight(1.2f),
-                    testTag = "upload_confirm_auto_edit"
-                )
-            }
-        }
-    }
-}
+                        },
+                        hapticsEnabled = hapticsEnabled,
+                        modifier = Modifier.weight(1f),
+                        testTag = "upload_confirm_import"
+                    )
+                    StudioPrimaryPillButton(
+                        text = "Clip Video",
+                        leadingIcon = Icons.Default.AutoAwesome,
+                        enabled = stagedItems.isNotEmpty(),
+                        onClick = {
+                            armedDeleteUri = null
+                            onConfirmUpload(true)
+                        },
+                        hapticsEnabled = hapticsEnabled,
+                        modifier = Modifier.weight(1f),
+                        testTag = "upload_confirm_clip_video"
+                    )
+                }
 
-@Composable
-private fun UploadSourceButton(
-    icon: ImageVector,
-    label: String,
-    sublabel: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    testTag: String
-) {
-    Surface(
-        onClick = onClick,
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
-        modifier = modifier.testTag(testTag)
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = KimoSpacing.xs, vertical = KimoSpacing.sm),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(22.dp)
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = sublabel,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1
-            )
-        }
-    }
-}
-
-@Composable
-private fun FolderBrowserItemRow(
-    item: StagedMediaItem,
-    checked: Boolean,
-    onToggle: () -> Unit
-) {
-    Surface(
-        shape = MaterialTheme.shapes.small,
-        color = if (checked) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
-        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-        border = BorderStroke(
-            1.dp,
-            if (checked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
-        ),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(MaterialTheme.shapes.small)
-            .clickable(onClick = onToggle)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = KimoSpacing.xs, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            MediaThumbnailBadge(item = item)
-            Spacer(modifier = Modifier.width(KimoSpacing.xs))
-            Column(modifier = Modifier.weight(1f)) {
+                Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = item.displayName,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "${item.mediaType.name} • ${formatFileSize(item.sizeBytes)}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Icon(
-                imageVector = if (checked) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
-                contentDescription = if (checked) "Selected" else "Not selected",
-                tint = if (checked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    }
-}
-
-@Composable
-private fun StagedQueueRow(
-    item: StagedMediaItem,
-    index: Int,
-    totalCount: Int,
-    hapticsEnabled: Boolean,
-    onMoveUp: () -> Unit,
-    onMoveDown: () -> Unit,
-    onDragReorder: (Int) -> Unit,
-    onRemove: () -> Unit
-) {
-    val view = LocalView.current
-    val rowHeightPx = with(LocalDensity.current) { 64.dp.toPx() }
-    var dragOffsetY by remember(item.id, index) { mutableFloatStateOf(0f) }
-
-    Surface(
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)),
-        modifier = Modifier
-            .fillMaxWidth()
-            .offset { IntOffset(0, dragOffsetY.roundToInt()) }
-            .pointerInput(item.id, index, totalCount) {
-                detectDragGesturesAfterLongPress(
-                    onDragStart = {
-                        KimoHaptics.performDragStart(view, hapticsEnabled)
-                        dragOffsetY = 0f
-                    },
-                    onDragEnd = {
-                        val shift = (dragOffsetY / rowHeightPx).roundToInt()
-                        val target = (index + shift).coerceIn(0, (totalCount - 1).coerceAtLeast(0))
-                        dragOffsetY = 0f
-                        if (target != index) {
-                            KimoHaptics.performSnapTick(view, hapticsEnabled)
-                            onDragReorder(target)
-                        }
-                    },
-                    onDragCancel = { dragOffsetY = 0f },
-                    onDrag = { change, dragAmount ->
-                        change.consume()
-                        dragOffsetY += dragAmount.y
-                    }
-                )
-            }
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = KimoSpacing.xs, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = Icons.Default.DragIndicator,
-                contentDescription = "Drag to reorder",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(18.dp)
-            )
-            Spacer(modifier = Modifier.width(4.dp))
-            MediaThumbnailBadge(item = item)
-            Spacer(modifier = Modifier.width(KimoSpacing.xs))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = item.displayName,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                val durText = item.durationUs?.let { formatDurationUs(it) } ?: if (item.mediaType == MediaType.IMAGE) "Photo" else "Media"
-                Text(
-                    text = "${item.mediaType.name} • $durText",
+                    text = "Import adds raw clips directly • Clip Video auto-edits effects, noise clean & subtitles into an editable timeline",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    softWrap = false
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp)
                 )
-            }
-            IconButton(onClick = onMoveUp) {
-                Icon(Icons.Default.ArrowUpward, contentDescription = "Move earlier", modifier = Modifier.size(18.dp))
-            }
-            IconButton(onClick = onMoveDown) {
-                Icon(Icons.Default.ArrowDownward, contentDescription = "Move later", modifier = Modifier.size(18.dp))
-            }
-            IconButton(onClick = onRemove) {
-                Icon(Icons.Default.Close, contentDescription = "Remove", tint = KimoPalette.ErrorCoral, modifier = Modifier.size(18.dp))
             }
         }
     }
 }
 
 @Composable
-private fun MediaThumbnailBadge(item: StagedMediaItem) {
+private fun DashedUploadDropCard(
+    hasSelectedItems: Boolean,
+    onOpenMediaPicker: () -> Unit,
+    onOpenFilesPicker: () -> Unit
+) {
+    val borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+    val fillColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+    val cardHeight = if (hasSelectedItems) 142.dp else 188.dp
+
     Box(
         modifier = Modifier
-            .size(44.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(MaterialTheme.colorScheme.surface),
+            .fillMaxWidth()
+            .height(cardHeight)
+            .clip(RoundedCornerShape(22.dp))
+            .background(fillColor)
+            .drawBehind {
+                val strokeWidth = 2.dp.toPx()
+                val dash = PathEffect.dashPathEffect(floatArrayOf(18f, 12f), 0f)
+                drawRoundRect(
+                    color = borderColor,
+                    cornerRadius = CornerRadius(22.dp.toPx(), 22.dp.toPx()),
+                    style = Stroke(width = strokeWidth, pathEffect = dash)
+                )
+            }
+            .clickable(onClick = onOpenMediaPicker)
+            .testTag("upload_dropzone_card"),
         contentAlignment = Alignment.Center
     ) {
-        if (item.mediaType == MediaType.IMAGE) {
-            AsyncImage(
-                model = Uri.parse(item.uriString),
-                contentDescription = item.displayName,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.matchParentSize()
-            )
-        } else {
-            val icon = if (item.mediaType == MediaType.VIDEO) Icons.Default.Videocam else Icons.Default.AudioFile
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(20.dp)
-            )
-        }
-        Surface(
-            shape = CircleShape,
-            color = KimoPalette.StudioVoid.copy(alpha = 0.78f),
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(2.dp)
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+            modifier = Modifier.padding(horizontal = KimoSpacing.md)
         ) {
-            val badgeIcon = when (item.mediaType) {
-                MediaType.VIDEO -> Icons.Default.Videocam
-                MediaType.IMAGE -> Icons.Default.Image
-                MediaType.AUDIO -> Icons.Default.AudioFile
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                modifier = Modifier.size(56.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Default.CloudUpload,
+                        contentDescription = "Upload media",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
             }
-            Icon(
-                imageVector = badgeIcon,
-                contentDescription = null,
-                tint = KimoPalette.IceCyan,
-                modifier = Modifier
-                    .padding(2.dp)
-                    .size(10.dp)
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Text(
+                text = if (hasSelectedItems) "Tap to Add More Media" else "Tap to Upload Media",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface
             )
+
+            Spacer(modifier = Modifier.height(2.dp))
+
+            Text(
+                text = "Select single or multiple videos & photos",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .clickable(onClick = onOpenFilesPicker)
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                    .testTag("upload_audio_files_link")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.InsertDriveFile,
+                    contentDescription = null,
+                    tint = KimoPalette.IceCyan,
+                    modifier = Modifier.size(14.dp)
+                )
+                Text(
+                    text = "Browse audio & files",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                    color = KimoPalette.IceCyan
+                )
+            }
         }
     }
 }
 
-private fun formatFileSize(bytes: Long): String {
-    if (bytes <= 0L) return "File"
-    val mb = bytes / (1024.0 * 1024.0)
-    return if (mb >= 1.0) String.format("%.1f MB", mb) else "${(bytes / 1024L).coerceAtLeast(1L)} KB"
+@Composable
+private fun StagedCarouselItemCard(
+    item: StagedMediaItem,
+    index: Int,
+    showTrashOverlay: Boolean,
+    onTapCard: () -> Unit,
+    onConfirmDelete: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(
+            width = if (showTrashOverlay) 1.5.dp else 1.dp,
+            color = if (showTrashOverlay) KimoPalette.ErrorCoral else MaterialTheme.colorScheme.outlineVariant
+        ),
+        modifier = Modifier
+            .width(104.dp)
+            .height(114.dp)
+            .clickable(onClick = onTapCard)
+            .testTag("staged_carousel_item_$index")
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            // Media preview thumbnail or audio icon
+            if (item.mediaType == MediaType.AUDIO) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(KimoPalette.StudioSurfaceElevated),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.AudioFile,
+                        contentDescription = item.displayName,
+                        tint = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(32.dp)
+                    )
+                }
+            } else {
+                AsyncImage(
+                    model = Uri.parse(item.uriString),
+                    contentDescription = item.displayName,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            // Subtle bottom gradient scrim with filename & media type icon
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .background(Color.Black.copy(alpha = 0.68f))
+                    .padding(horizontal = 6.dp, vertical = 5.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = when (item.mediaType) {
+                            MediaType.VIDEO -> Icons.Default.Videocam
+                            MediaType.IMAGE -> Icons.Default.Image
+                            MediaType.AUDIO -> Icons.Default.AudioFile
+                        },
+                        contentDescription = null,
+                        tint = KimoPalette.IceCyan,
+                        modifier = Modifier.size(12.dp)
+                    )
+                    Text(
+                        text = item.displayName,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            // Duration pill in top-left when available
+            item.durationUs?.takeIf { it > 0L }?.let { durUs ->
+                val sec = (durUs / 1_000_000L).coerceAtLeast(1L)
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = Color.Black.copy(alpha = 0.65f),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(5.dp)
+                ) {
+                    Text(
+                        text = String.format("%d:%02d", sec / 60L, sec % 60L),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                    )
+                }
+            }
+
+            // Hidden by default; revealed on 1st tap; 2nd tap on trash button deletes the item
+            AnimatedVisibility(
+                visible = showTrashOverlay,
+                enter = fadeIn() + scaleIn(initialScale = 0.85f),
+                exit = fadeOut() + scaleOut(targetScale = 0.85f),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.62f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = KimoPalette.ErrorCoral,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clickable(onClick = onConfirmDelete)
+                            .testTag("staged_delete_confirm_$index")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.DeleteOutline,
+                                contentDescription = "Remove ${item.displayName}",
+                                tint = Color.White,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
-private fun formatDurationUs(durationUs: Long): String {
-    val totalSec = (durationUs / 1_000_000L).coerceAtLeast(0L)
-    val mins = totalSec / 60L
-    val secs = totalSec % 60L
-    return String.format("%d:%02d", mins, secs)
+@Composable
+private fun UploadProcessingProgressCard(
+    state: UploadProcessingState.Processing,
+    hapticsEnabled: Boolean,
+    onCancel: () -> Unit
+) {
+    val pct = (state.progress.coerceIn(0f, 1f) * 100f).toInt()
+    val elapsedText = AutoClipPipelineEngine.formatTimelapseMs(state.elapsedMs)
+    val etaText = AutoClipPipelineEngine.formatEtaMs(state.estimatedRemainingMs)
+
+    StudioSurfaceCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("upload_processing_card")
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(
+                    imageVector = if (state.mode == UploadActionMode.CLIP_VIDEO_AUTO) {
+                        Icons.Default.AutoAwesome
+                    } else {
+                        Icons.Default.FileDownload
+                    },
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp)
+                )
+                Column {
+                    Text(
+                        text = state.stageLabel,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = state.detailLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Text(
+                text = "$pct%",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+
+        Spacer(modifier = Modifier.height(KimoSpacing.md))
+
+        LinearProgressIndicator(
+            progress = { state.progress.coerceIn(0.02f, 1f) },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(8.dp)
+                .clip(RoundedCornerShape(999.dp)),
+            color = MaterialTheme.colorScheme.primary,
+            trackColor = MaterialTheme.colorScheme.surfaceVariant
+        )
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Elapsed $elapsedText",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = etaText,
+                style = MaterialTheme.typography.labelMedium,
+                color = KimoPalette.IceCyan
+            )
+        }
+
+        Spacer(modifier = Modifier.height(KimoSpacing.md))
+
+        StudioBorderlessButton(
+            text = "Cancel Processing",
+            leadingIcon = Icons.Default.Close,
+            tint = KimoPalette.ErrorCoral,
+            onClick = onCancel,
+            hapticsEnabled = hapticsEnabled,
+            modifier = Modifier.fillMaxWidth(),
+            testTag = "upload_processing_cancel_button"
+        )
+    }
 }
