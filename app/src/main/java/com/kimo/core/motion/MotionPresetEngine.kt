@@ -1,0 +1,337 @@
+package com.kimo.core.motion
+
+import com.kimo.core.model.EasingSpec
+import com.kimo.core.model.EasingType
+import com.kimo.core.model.EditorClip
+import com.kimo.core.model.EditorProject
+import com.kimo.core.model.EffectSpec
+import com.kimo.core.model.Keyframe
+import com.kimo.core.model.KeyframeProperty
+import com.kimo.core.model.MotionTemplatePreset
+import com.kimo.core.model.NoiseCleanPreset
+import com.kimo.core.model.TrackType
+import com.kimo.core.model.TransformSpec
+import com.kimo.core.timeline.TimelineEngine
+import java.util.UUID
+
+enum class MotionPresetId(val label: String, val subtitle: String) {
+    KEN_BURNS("Ken Burns", "Slow push-in + drift"),
+    ZOOM_IN_FOCUS("Zoom Focus", "Ease-out subject push"),
+    ZOOM_OUT_REVEAL("Pull Reveal", "Wide pullback reveal"),
+    PAN_LEFT("Pan Left", "Horizontal glide"),
+    SPRING_POP("Spring Pop", "Bouncy entrance"),
+    TILT_FLOAT("3D Float", "Subtle tilt + hover"),
+    PULSE_SPOTLIGHT("Pulse", "Rhythmic beat pop"),
+    NONE("Clear Motion", "Remove keyframes")
+}
+
+enum class VisualEffectPresetId(val effectType: String, val label: String) {
+    CINEMA_CONTRAST("cinema_contrast", "Cinema Contrast"),
+    WARM_BLOOM("warm_bloom", "Warm Glow"),
+    COOL_STUDIO("cool_studio", "Cool Studio"),
+    VIVID_POP("vivid_pop", "Vivid Pop"),
+    SOFT_BLUR("soft_blur", "Soft Focus"),
+    MONO_NOIR("mono_noir", "Mono Noir")
+}
+
+object MotionPresetEngine {
+
+    fun generateKeyframesForPreset(
+        presetId: MotionPresetId,
+        clipDurationUs: Long,
+        easingOverride: EasingSpec? = null
+    ): List<Keyframe> {
+        val dur = clipDurationUs.coerceAtLeast(TimelineEngine.MIN_CLIP_DURATION_US)
+        val mid = dur / 2L
+        val smooth = easingOverride ?: EasingSpec(EasingType.EASE_IN_OUT, 0.25f, 0.1f, 0.25f, 1f)
+        val spring = easingOverride ?: EasingSpec(EasingType.SPRING, stiffness = 210f, damping = 14f, mass = 1f)
+        val easeOut = easingOverride ?: EasingSpec(EasingType.CUBIC_BEZIER, 0.16f, 1f, 0.3f, 1f)
+
+        return when (presetId) {
+            MotionPresetId.KEN_BURNS -> listOf(
+                kf(0L, KeyframeProperty.SCALE, 1.0f, smooth),
+                kf(dur, KeyframeProperty.SCALE, 1.18f, smooth),
+                kf(0L, KeyframeProperty.TRANSLATE_X, -0.04f, smooth),
+                kf(dur, KeyframeProperty.TRANSLATE_X, 0.04f, smooth),
+                kf(0L, KeyframeProperty.TRANSLATE_Y, 0.02f, smooth),
+                kf(dur, KeyframeProperty.TRANSLATE_Y, -0.02f, smooth)
+            )
+            MotionPresetId.ZOOM_IN_FOCUS -> listOf(
+                kf(0L, KeyframeProperty.SCALE, 1.0f, easeOut),
+                kf(dur, KeyframeProperty.SCALE, 1.24f, easeOut)
+            )
+            MotionPresetId.ZOOM_OUT_REVEAL -> listOf(
+                kf(0L, KeyframeProperty.SCALE, 1.26f, easeOut),
+                kf(dur, KeyframeProperty.SCALE, 1.0f, easeOut)
+            )
+            MotionPresetId.PAN_LEFT -> listOf(
+                kf(0L, KeyframeProperty.SCALE, 1.12f, smooth),
+                kf(0L, KeyframeProperty.TRANSLATE_X, 0.06f, smooth),
+                kf(dur, KeyframeProperty.TRANSLATE_X, -0.06f, smooth)
+            )
+            MotionPresetId.SPRING_POP -> listOf(
+                kf(0L, KeyframeProperty.SCALE, 0.72f, spring),
+                kf((dur * 0.45f).toLong().coerceAtLeast(300_000L), KeyframeProperty.SCALE, 1.0f, spring),
+                kf(0L, KeyframeProperty.OPACITY, 0f, easeOut),
+                kf((dur * 0.25f).toLong().coerceAtLeast(200_000L), KeyframeProperty.OPACITY, 1f, easeOut)
+            )
+            MotionPresetId.TILT_FLOAT -> listOf(
+                kf(0L, KeyframeProperty.SCALE, 1.08f, smooth),
+                kf(0L, KeyframeProperty.ROTATION, -2.5f, smooth),
+                kf(mid, KeyframeProperty.ROTATION, 2.5f, smooth),
+                kf(dur, KeyframeProperty.ROTATION, -1.0f, smooth)
+            )
+            MotionPresetId.PULSE_SPOTLIGHT -> listOf(
+                kf(0L, KeyframeProperty.SCALE, 1.0f, spring),
+                kf(mid, KeyframeProperty.SCALE, 1.12f, spring),
+                kf(dur, KeyframeProperty.SCALE, 1.0f, spring)
+            )
+            MotionPresetId.NONE -> emptyList()
+        }
+    }
+
+    fun applyMotionPresetToClip(
+        project: EditorProject,
+        trackId: String,
+        clipId: String,
+        presetId: MotionPresetId
+    ): EditorProject {
+        val updatedTracks = project.tracks.map { track ->
+            if (track.id != trackId || track.locked) track
+            else track.copy(
+                clips = track.clips.map { clip ->
+                    if (clip.id != clipId) clip
+                    else {
+                        val durUs = TimelineEngine.clipDurationUs(clip)
+                        clip.copy(
+                            keyframes = generateKeyframesForPreset(presetId, durUs)
+                        )
+                    }
+                }
+            )
+        }
+        return project.copy(tracks = updatedTracks)
+    }
+
+    fun upsertKeyframeAtPlayhead(
+        project: EditorProject,
+        trackId: String,
+        clipId: String,
+        playheadUs: Long,
+        property: KeyframeProperty,
+        value: Float,
+        easing: EasingSpec
+    ): EditorProject {
+        val updatedTracks = project.tracks.map { track ->
+            if (track.id != trackId || track.locked) track
+            else track.copy(
+                clips = track.clips.map { clip ->
+                    if (clip.id != clipId) clip
+                    else {
+                        val clipDur = TimelineEngine.clipDurationUs(clip)
+                        val offsetUs = (playheadUs - clip.timelineStartUs).coerceIn(0L, clipDur)
+                        val threshold = 120_000L
+                        val filtered = clip.keyframes.filterNot {
+                            it.property == property && kotlin.math.abs(it.timeOffsetUs - offsetUs) <= threshold
+                        }
+                        val next = (filtered + Keyframe(
+                            id = "kf_${UUID.randomUUID().toString().take(6)}",
+                            timeOffsetUs = offsetUs,
+                            property = property,
+                            value = value,
+                            easing = easing
+                        )).sortedBy { it.timeOffsetUs }
+                        clip.copy(keyframes = next)
+                    }
+                }
+            )
+        }
+        return project.copy(tracks = updatedTracks)
+    }
+
+    fun removeKeyframesNearPlayhead(
+        project: EditorProject,
+        trackId: String,
+        clipId: String,
+        playheadUs: Long
+    ): EditorProject {
+        val updatedTracks = project.tracks.map { track ->
+            if (track.id != trackId || track.locked) track
+            else track.copy(
+                clips = track.clips.map { clip ->
+                    if (clip.id != clipId) clip
+                    else {
+                        val offsetUs = (playheadUs - clip.timelineStartUs).coerceAtLeast(0L)
+                        clip.copy(
+                            keyframes = clip.keyframes.filterNot {
+                                kotlin.math.abs(it.timeOffsetUs - offsetUs) <= 180_000L
+                            }
+                        )
+                    }
+                }
+            )
+        }
+        return project.copy(tracks = updatedTracks)
+    }
+
+    fun updateAllKeyframesEasing(
+        project: EditorProject,
+        trackId: String,
+        clipId: String,
+        easing: EasingSpec
+    ): EditorProject {
+        val updatedTracks = project.tracks.map { track ->
+            if (track.id != trackId || track.locked) track
+            else track.copy(
+                clips = track.clips.map { clip ->
+                    if (clip.id != clipId) clip
+                    else clip.copy(keyframes = clip.keyframes.map { it.copy(easing = easing) })
+                }
+            )
+        }
+        return project.copy(tracks = updatedTracks)
+    }
+
+    fun toggleEffectOnClip(
+        project: EditorProject,
+        trackId: String,
+        clipId: String,
+        preset: VisualEffectPresetId,
+        intensity: Float = 0.6f
+    ): EditorProject {
+        val updatedTracks = project.tracks.map { track ->
+            if (track.id != trackId || track.locked) track
+            else track.copy(
+                clips = track.clips.map { clip ->
+                    if (clip.id != clipId) clip
+                    else {
+                        val existing = clip.effects.firstOrNull { it.effectType == preset.effectType }
+                        val nextEffects = if (existing != null) {
+                            clip.effects.filterNot { it.effectType == preset.effectType }
+                        } else {
+                            clip.effects + EffectSpec(
+                                id = "eff_${UUID.randomUUID().toString().take(6)}",
+                                effectType = preset.effectType,
+                                intensity = intensity.coerceIn(0.1f, 1f),
+                                enabled = true
+                            )
+                        }
+                        clip.copy(effects = nextEffects)
+                    }
+                }
+            )
+        }
+        return project.copy(tracks = updatedTracks)
+    }
+
+    fun updateEffectIntensity(
+        project: EditorProject,
+        trackId: String,
+        clipId: String,
+        effectType: String,
+        intensity: Float
+    ): EditorProject {
+        val updatedTracks = project.tracks.map { track ->
+            if (track.id != trackId || track.locked) track
+            else track.copy(
+                clips = track.clips.map { clip ->
+                    if (clip.id != clipId) clip
+                    else clip.copy(
+                        effects = clip.effects.map { eff ->
+                            if (eff.effectType == effectType) eff.copy(intensity = intensity.coerceIn(0.05f, 1f))
+                            else eff
+                        }
+                    )
+                }
+            )
+        }
+        return project.copy(tracks = updatedTracks)
+    }
+
+    /**
+     * Hydrates a newly created template project with editable OpenMotion text callouts,
+     * Brand Kit alignment, and preset-specific noise/effect defaults.
+     */
+    fun hydrateTemplateProject(
+        project: EditorProject,
+        preset: MotionTemplatePreset
+    ): EditorProject {
+        val durUs = preset.defaultDurationSec * 1_000_000L
+        val titleText = when (preset.id) {
+            "preset_brand_reveal" -> project.brandKit.brandName.ifBlank { "KIMO STUDIO" }
+            "preset_ken_burns_story" -> "Story Chapter 01"
+            "preset_product_hero" -> "SPOTLIGHT EDITION"
+            "preset_bilingual_reel" -> "कहानी • Creator Reel"
+            "preset_kinetic_type" -> "CREATE WITH MOTION"
+            "preset_doc_interview" -> "Field Documentary"
+            else -> preset.name
+        }
+
+        val textClipId = "clip_${UUID.randomUUID().toString().take(8)}"
+        val textKeyframes = generateKeyframesForPreset(
+            presetId = when (preset.id) {
+                "preset_brand_reveal", "preset_kinetic_type" -> MotionPresetId.SPRING_POP
+                "preset_product_hero" -> MotionPresetId.PULSE_SPOTLIGHT
+                else -> MotionPresetId.KEN_BURNS
+            },
+            clipDurationUs = durUs.coerceAtMost(4_500_000L)
+        )
+        val textClip = EditorClip(
+            id = textClipId,
+            assetId = "text_$textClipId",
+            label = titleText,
+            timelineStartUs = 0L,
+            sourceStartUs = 0L,
+            sourceEndUs = durUs.coerceAtMost(4_500_000L),
+            transform = TransformSpec(translateY = if (preset.id == "preset_doc_interview") 0.25f else 0f),
+            keyframes = textKeyframes
+        )
+
+        val updatedTracks = project.tracks.map { track ->
+            when (track.type) {
+                TrackType.TEXT -> track.copy(clips = listOf(textClip))
+                TrackType.VIDEO -> track.copy(
+                    clips = track.clips.map { clip ->
+                        val motionPreset = when (preset.id) {
+                            "preset_ken_burns_story" -> MotionPresetId.KEN_BURNS
+                            "preset_product_hero" -> MotionPresetId.ZOOM_IN_FOCUS
+                            "preset_brand_reveal" -> MotionPresetId.SPRING_POP
+                            else -> MotionPresetId.TILT_FLOAT
+                        }
+                        val noisePreset = if (preset.id == "preset_doc_interview") {
+                            NoiseCleanPreset.MAX_CROWD_CUT
+                        } else {
+                            NoiseCleanPreset.STUDIO_SPEECH
+                        }
+                        clip.copy(
+                            keyframes = generateKeyframesForPreset(motionPreset, TimelineEngine.clipDurationUs(clip)),
+                            audioEnhancement = clip.audioEnhancement.copy(
+                                noiseCleanEnabled = true,
+                                preset = noisePreset,
+                                suppressionStrength = noisePreset.suppressionStrength,
+                                voiceIsolationLevel = noisePreset.voiceIsolation
+                            )
+                        )
+                    }
+                )
+                else -> track
+            }
+        }
+
+        val next = project.copy(
+            tracks = updatedTracks,
+            appliedPresetId = preset.id
+        )
+        return next.copy(durationUs = TimelineEngine.computeProjectDurationUs(next).coerceAtLeast(durUs))
+    }
+
+    private fun kf(timeOffsetUs: Long, property: KeyframeProperty, value: Float, easing: EasingSpec): Keyframe {
+        return Keyframe(
+            id = "kf_${UUID.randomUUID().toString().take(6)}",
+            timeOffsetUs = timeOffsetUs,
+            property = property,
+            value = value,
+            easing = easing
+        )
+    }
+}

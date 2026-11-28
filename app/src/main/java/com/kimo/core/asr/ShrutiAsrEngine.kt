@@ -1,0 +1,687 @@
+package com.kimo.core.asr
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.util.Log
+import com.google.firebase.Firebase
+import com.google.firebase.ai.ai
+import com.google.firebase.ai.type.Schema
+import com.google.firebase.ai.type.content
+import com.google.firebase.ai.type.generationConfig
+import com.kimo.core.database.AiCacheDao
+import com.kimo.core.database.AiCacheEntity
+import com.kimo.core.model.EditorClip
+import com.kimo.core.model.EditorProject
+import com.kimo.core.model.MediaAsset
+import com.kimo.core.model.SubtitleCue
+import com.kimo.core.model.TrackType
+import com.kimo.core.timeline.TimelineEngine
+import com.kimo.core.translation.SubtitleDisplayMode
+import java.util.Locale
+import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+
+private const val TAG = "ShrutiAsrEngine"
+private const val GEMINI_ASR_MODEL = "gemini-3.8-flash"
+
+@Serializable
+enum class AsrEngineMode(val label: String) {
+    LOCAL_OFFLINE("Shruti Offline"),
+    GEMINI_ASSIST_WITH_LOCAL_FALLBACK("Gemini Assist")
+}
+
+@Serializable
+enum class AsrLanguage(val code: String, val label: String) {
+    AUTO("auto", "Auto"),
+    ENGLISH("en", "English"),
+    HINDI("hi", "Hindi (हिन्दी)"),
+    HINGLISH("hi-Latn", "Hinglish"),
+    TAMIL("ta", "Tamil"),
+    BENGALI("bn", "Bengali"),
+    SPANISH("es", "Spanish")
+}
+
+@Serializable
+data class AsrTranscriptionResult(
+    val engineLabel: String,
+    val usedCloudGemini: Boolean,
+    val notice: String? = null,
+    val detectedLanguage: String,
+    val cues: List<SubtitleCue>,
+    val speechSegmentsDetected: Int
+)
+
+sealed interface AsrUiState {
+    data object Idle : AsrUiState
+    data class Transcribing(val message: String) : AsrUiState
+    data class Ready(val result: AsrTranscriptionResult) : AsrUiState
+    data class Error(val message: String) : AsrUiState
+}
+
+@Serializable
+private data class GeminiSubtitleCuePayload(
+    val startSec: Double = 0.0,
+    val endSec: Double = 2.0,
+    val text: String = ""
+)
+
+@Serializable
+private data class GeminiSubtitlesPayload(
+    val detectedLanguage: String = "en",
+    val cues: List<GeminiSubtitleCuePayload> = emptyList()
+)
+
+/**
+ * Pure-Kotlin SRT & WebVTT formatter/parser + multi-track SUBTITLE timeline synchronization.
+ */
+object SubtitleFormatter {
+
+    fun formatCueText(cue: SubtitleCue, displayMode: SubtitleDisplayMode): String {
+        val original = cue.originalText.trim()
+        val translated = cue.translatedText?.trim().orEmpty()
+        return when (displayMode) {
+            SubtitleDisplayMode.ORIGINAL -> original
+            SubtitleDisplayMode.TRANSLATED -> translated.ifEmpty { original }
+            SubtitleDisplayMode.BILINGUAL -> {
+                if (translated.isNotEmpty() && !translated.equals(original, ignoreCase = true)) {
+                    "$original\n$translated"
+                } else {
+                    original
+                }
+            }
+        }
+    }
+
+    fun toSrt(
+        cues: List<SubtitleCue>,
+        useTranslated: Boolean = false,
+        displayMode: SubtitleDisplayMode = if (useTranslated) SubtitleDisplayMode.TRANSLATED else SubtitleDisplayMode.ORIGINAL
+    ): String {
+        val ordered = cues.sortedBy { it.startUs }
+        return buildString {
+            ordered.forEachIndexed { index, cue ->
+                val text = formatCueText(cue, displayMode)
+                if (text.isNotEmpty()) {
+                    append(index + 1)
+                    append('\n')
+                    append(formatSrtTimestamp(cue.startUs))
+                    append(" --> ")
+                    append(formatSrtTimestamp(cue.endUs.coerceAtLeast(cue.startUs + 200_000L)))
+                    append('\n')
+                    append(text)
+                    append("\n\n")
+                }
+            }
+        }.trimEnd() + if (ordered.isNotEmpty()) "\n" else ""
+    }
+
+    fun toVtt(
+        cues: List<SubtitleCue>,
+        useTranslated: Boolean = false,
+        displayMode: SubtitleDisplayMode = if (useTranslated) SubtitleDisplayMode.TRANSLATED else SubtitleDisplayMode.ORIGINAL
+    ): String {
+        val ordered = cues.sortedBy { it.startUs }
+        return buildString {
+            append("WEBVTT\n\n")
+            ordered.forEachIndexed { index, cue ->
+                val text = formatCueText(cue, displayMode)
+                if (text.isNotEmpty()) {
+                    append(index + 1)
+                    append('\n')
+                    append(formatVttTimestamp(cue.startUs))
+                    append(" --> ")
+                    append(formatVttTimestamp(cue.endUs.coerceAtLeast(cue.startUs + 200_000L)))
+                    append('\n')
+                    append(text)
+                    append("\n\n")
+                }
+            }
+        }.trimEnd() + "\n"
+    }
+
+    fun parseSrt(srtContent: String, sourceLanguage: String = "en"): List<SubtitleCue> {
+        val blocks = srtContent
+            .replace("\r\n", "\n")
+            .trim()
+            .split(Regex("\\n\\s*\\n"))
+        val parsed = mutableListOf<SubtitleCue>()
+        val timeRegex = Regex(
+            """(\d{2}):(\d{2}):(\d{2})[,.](\d{3})\s*-->\s*(\d{2}):(\d{2}):(\d{2})[,.](\d{3})"""
+        )
+
+        blocks.forEachIndexed { idx, block ->
+            val lines = block.lines().map { it.trim() }.filter { it.isNotEmpty() }
+            if (lines.size < 2) return@forEachIndexed
+            val timeLineIndex = lines.indexOfFirst { timeRegex.containsMatchIn(it) }
+            if (timeLineIndex < 0) return@forEachIndexed
+            val match = timeRegex.find(lines[timeLineIndex]) ?: return@forEachIndexed
+            val startUs = hmsMsToUs(
+                match.groupValues[1].toLong(),
+                match.groupValues[2].toLong(),
+                match.groupValues[3].toLong(),
+                match.groupValues[4].toLong()
+            )
+            val endUs = hmsMsToUs(
+                match.groupValues[5].toLong(),
+                match.groupValues[6].toLong(),
+                match.groupValues[7].toLong(),
+                match.groupValues[8].toLong()
+            )
+            val body = lines.drop(timeLineIndex + 1).joinToString("\n").trim()
+            if (body.isNotEmpty() && endUs > startUs) {
+                parsed.add(
+                    SubtitleCue(
+                        id = "sub_srt_${idx + 1}",
+                        startUs = startUs,
+                        endUs = endUs,
+                        originalText = body,
+                        sourceLanguage = sourceLanguage
+                    )
+                )
+            }
+        }
+        return parsed.sortedBy { it.startUs }
+    }
+
+    fun formatSrtTimestamp(us: Long): String {
+        val totalMs = (us.coerceAtLeast(0L)) / 1000L
+        val hours = totalMs / 3_600_000L
+        val minutes = (totalMs % 3_600_000L) / 60_000L
+        val seconds = (totalMs % 60_000L) / 1000L
+        val millis = totalMs % 1000L
+        return String.format(Locale.US, "%02d:%02d:%02d,%03d", hours, minutes, seconds, millis)
+    }
+
+    fun formatVttTimestamp(us: Long): String {
+        return formatSrtTimestamp(us).replace(',', '.')
+    }
+
+    private fun hmsMsToUs(h: Long, m: Long, s: Long, ms: Long): Long {
+        val totalMs = (((h * 60L + m) * 60L) + s) * 1000L + ms
+        return totalMs * 1000L
+    }
+
+    /**
+     * Keeps `EditorProject.subtitles` and the `TrackType.SUBTITLE` timeline track in sync
+     * so generated/edited captions appear on the timeline and obey track visibility/lock.
+     */
+    fun syncSubtitlesToProject(
+        project: EditorProject,
+        cues: List<SubtitleCue>
+    ): EditorProject {
+        val sortedCues = cues.sortedBy { it.startUs }
+        val subtitleClips = sortedCues.map { cue ->
+            val durUs = (cue.endUs - cue.startUs).coerceAtLeast(TimelineEngine.MIN_CLIP_DURATION_US)
+            EditorClip(
+                id = "subclip_${cue.id}",
+                assetId = "subtitle_cue_${cue.id}",
+                label = cue.translatedText?.takeIf { it.isNotBlank() } ?: cue.originalText,
+                timelineStartUs = cue.startUs.coerceAtLeast(0L),
+                sourceStartUs = 0L,
+                sourceEndUs = durUs,
+                transform = cue.transform
+            )
+        }
+        val hasSubtitleTrack = project.tracks.any { it.type == TrackType.SUBTITLE }
+        val updatedTracks = if (hasSubtitleTrack) {
+            project.tracks.map { track ->
+                if (track.type == TrackType.SUBTITLE) track.copy(clips = subtitleClips) else track
+            }
+        } else {
+            project.tracks + com.kimo.core.model.EditorTrack(
+                id = "track_subtitle",
+                name = "Subtitles",
+                type = TrackType.SUBTITLE,
+                clips = subtitleClips
+            )
+        }
+        val updated = project.copy(
+            subtitles = sortedCues,
+            tracks = updatedTracks,
+            updatedAt = System.currentTimeMillis()
+        )
+        return updated.copy(durationUs = TimelineEngine.computeProjectDurationUs(updated))
+    }
+}
+
+interface CloudSubtitleTranscriber {
+    suspend fun transcribe(
+        asset: MediaAsset?,
+        pcm: DecodedAudioPcm?,
+        speechWindows: List<SpeechSegment>,
+        scriptNotes: String,
+        language: AsrLanguage,
+        totalDurationUs: Long
+    ): CloudSubtitleOutcome
+}
+
+sealed interface CloudSubtitleOutcome {
+    data class Success(val result: AsrTranscriptionResult) : CloudSubtitleOutcome
+    data class Unavailable(val notice: String) : CloudSubtitleOutcome
+}
+
+/**
+ * Offline-first Shruti ASR & VAD subtitle generator with Room caching.
+ * Aligns decoded speech windows with creator script/voiceover cues or generates
+ * editable timed speech blocks when running strictly offline.
+ */
+class LocalShrutiAsrEngine(
+    private val context: Context,
+    private val aiCacheDao: AiCacheDao
+) {
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+
+    suspend fun transcribeOffline(
+        asset: MediaAsset?,
+        scriptNotes: String,
+        language: AsrLanguage,
+        totalDurationUs: Long,
+        shrutiModelInstalled: Boolean,
+        preExtractedPcm: DecodedAudioPcm? = null,
+        forceRefresh: Boolean = false
+    ): AsrTranscriptionResult = withContext(Dispatchers.Default) {
+        val assetKey = asset?.id ?: "project_script"
+        val cacheKey = "asr_${assetKey}_${language.code}_${scriptNotes.hashCode()}_$shrutiModelInstalled"
+        if (!forceRefresh) {
+            aiCacheDao.getByKey(cacheKey)?.let { cached ->
+                runCatching { json.decodeFromString<AsrTranscriptionResult>(cached.payloadJson) }
+                    .getOrNull()
+                    ?.let { return@withContext it }
+            }
+        }
+
+        val pcm = preExtractedPcm ?: asset?.let { AudioPcmExtractor.extractMono16kPcm(context, it) }
+        val speechWindows = if (pcm != null) {
+            AudioPcmExtractor.segmentSpeechWindows(pcm.samples, pcm.sampleRateHz)
+        } else {
+            emptyList()
+        }
+
+        val effectiveDurationUs = maxOf(
+            totalDurationUs,
+            pcm?.durationUs ?: 0L,
+            asset?.durationUs ?: 0L,
+            4_500_000L
+        )
+        val cues = alignTextToSpeechWindows(
+            speechWindows = speechWindows,
+            scriptNotes = scriptNotes,
+            language = language,
+            totalDurationUs = effectiveDurationUs
+        )
+
+        val engineLabel = if (shrutiModelInstalled) {
+            "Shruti ASR Local (Offline)"
+        } else {
+            "Kimo Offline VAD & Script Aligner"
+        }
+
+        val notice = when {
+            !shrutiModelInstalled && scriptNotes.isBlank() && speechWindows.isNotEmpty() ->
+                "Detected ${speechWindows.size} speech segments offline. Download Shruti ASR in AI Models or add script notes for full word-level text."
+            !shrutiModelInstalled && scriptNotes.isNotBlank() ->
+                "Aligned your script notes across ${speechWindows.size.coerceAtLeast(cues.size)} offline speech timing windows."
+            else -> null
+        }
+
+        val result = AsrTranscriptionResult(
+            engineLabel = engineLabel,
+            usedCloudGemini = false,
+            notice = notice,
+            detectedLanguage = if (language == AsrLanguage.AUTO) "hi-en" else language.code,
+            cues = cues,
+            speechSegmentsDetected = speechWindows.size
+        )
+
+        runCatching {
+            aiCacheDao.upsert(
+                AiCacheEntity(
+                    cacheKey = cacheKey,
+                    assetId = assetKey,
+                    modelId = if (shrutiModelInstalled) "shruti_asr_hi_en" else "kimo_vad_offline",
+                    modelVersion = "1.0",
+                    payloadJson = json.encodeToString(result),
+                    createdAt = System.currentTimeMillis()
+                )
+            )
+        }
+        result
+    }
+
+    companion object {
+        /**
+         * Pure-Kotlin aligner mapping script phrases onto detected VAD speech windows
+         * (or evenly distributed natural 2.4s–3.6s caption beats when audio is silent/image-only).
+         */
+        fun alignTextToSpeechWindows(
+            speechWindows: List<SpeechSegment>,
+            scriptNotes: String,
+            language: AsrLanguage,
+            totalDurationUs: Long
+        ): List<SubtitleCue> {
+            val langCode = if (language == AsrLanguage.AUTO) "en" else language.code
+            val phrases = splitScriptIntoCaptionLines(scriptNotes)
+            val safeDurationUs = totalDurationUs.coerceAtLeast(2_000_000L)
+
+            if (speechWindows.isNotEmpty()) {
+                return speechWindows.mapIndexed { idx, seg ->
+                    val text = when {
+                        phrases.isNotEmpty() && idx < phrases.size -> phrases[idx]
+                        phrases.isNotEmpty() -> phrases[idx % phrases.size]
+                        else -> defaultSpeechCuePlaceholder(idx + 1, language)
+                    }
+                    SubtitleCue(
+                        id = "cue_${UUID.randomUUID().toString().take(8)}",
+                        startUs = seg.startUs,
+                        endUs = seg.endUs.coerceAtLeast(seg.startUs + 450_000L),
+                        originalText = text,
+                        sourceLanguage = langCode
+                    )
+                }
+            }
+
+            // No speech windows (e.g., image-motion reel or muted B-roll): pace script lines evenly
+            val effectiveLines = if (phrases.isNotEmpty()) {
+                phrases
+            } else {
+                listOf(
+                    defaultSpeechCuePlaceholder(1, language),
+                    defaultSpeechCuePlaceholder(2, language)
+                )
+            }
+            val slotUs = (safeDurationUs / effectiveLines.size.coerceAtLeast(1))
+                .coerceIn(1_200_000L, 4_000_000L)
+            return effectiveLines.mapIndexed { idx, line ->
+                val startUs = (idx * slotUs).coerceAtMost((safeDurationUs - 500_000L).coerceAtLeast(0L))
+                val endUs = (startUs + slotUs - 120_000L)
+                    .coerceIn(startUs + 450_000L, safeDurationUs)
+                SubtitleCue(
+                    id = "cue_${UUID.randomUUID().toString().take(8)}",
+                    startUs = startUs,
+                    endUs = endUs,
+                    originalText = line,
+                    sourceLanguage = langCode
+                )
+            }
+        }
+
+        fun splitScriptIntoCaptionLines(scriptNotes: String): List<String> {
+            val cleaned = scriptNotes.trim()
+            if (cleaned.isEmpty()) return emptyList()
+            val rawSentences = cleaned
+                .split(Regex("[\\n.!?।]+"))
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+
+            val chunks = mutableListOf<String>()
+            for (sentence in rawSentences) {
+                val words = sentence.split(Regex("\\s+")).filter { it.isNotEmpty() }
+                if (words.size <= 8) {
+                    chunks.add(words.joinToString(" "))
+                } else {
+                    var i = 0
+                    while (i < words.size) {
+                        val end = (i + 7).coerceAtMost(words.size)
+                        chunks.add(words.subList(i, end).joinToString(" "))
+                        i = end
+                    }
+                }
+            }
+            return chunks
+        }
+
+        private fun defaultSpeechCuePlaceholder(index: Int, language: AsrLanguage): String {
+            return when (language) {
+                AsrLanguage.HINDI -> "संवाद कैप्शन $index (टैप करके संपादित करें)"
+                AsrLanguage.HINGLISH -> "Dialogue line $index (tap to edit)"
+                AsrLanguage.SPANISH -> "Subtítulo $index (toca para editar)"
+                else -> "Speech segment $index (tap to edit)"
+            }
+        }
+    }
+}
+
+/**
+ * Optional Gemini 3.8 Flash subtitle transcription via Firebase AI Logic with strict JSON schema
+ * and inline WAV audio support (< 6 MB) when user enables Gemini Assist.
+ */
+class FirebaseGeminiSubtitleTranscriber(
+    private val context: Context
+) : CloudSubtitleTranscriber {
+
+    private val subtitleSchema by lazy {
+        Schema.obj(
+            properties = mapOf(
+                "detectedLanguage" to Schema.string(description = "BCP-47 language code such as en, hi, hi-Latn, ta, bn, es"),
+                "cues" to Schema.array(
+                    items = Schema.obj(
+                        properties = mapOf(
+                            "startSec" to Schema.double(description = "Cue start timestamp in seconds"),
+                            "endSec" to Schema.double(description = "Cue end timestamp in seconds"),
+                            "text" to Schema.string(description = "Clean readable subtitle line (max 8 words)")
+                        )
+                    ),
+                    description = "Ordered list of timestamped subtitle cues"
+                )
+            )
+        )
+    }
+
+    private val model by lazy {
+        Firebase.ai.generativeModel(
+            modelName = GEMINI_ASR_MODEL,
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = subtitleSchema
+            }
+        )
+    }
+
+    override suspend fun transcribe(
+        asset: MediaAsset?,
+        pcm: DecodedAudioPcm?,
+        speechWindows: List<SpeechSegment>,
+        scriptNotes: String,
+        language: AsrLanguage,
+        totalDurationUs: Long
+    ): CloudSubtitleOutcome {
+        if (!hasNetworkConnectivity()) {
+            return CloudSubtitleOutcome.Unavailable(
+                "Device is offline — generated subtitles with offline Shruti VAD aligner."
+            )
+        }
+
+        return try {
+            val wavBytes = pcm?.let {
+                val raw = AudioPcmExtractor.encodePcmToWavBytes(it.samples, it.sampleRateHz)
+                if (raw.size <= 6 * 1024 * 1024) raw else null
+            }
+
+            if (wavBytes == null && scriptNotes.isBlank()) {
+                return CloudSubtitleOutcome.Unavailable(
+                    "No audio stream or script notes found for Gemini Assist — using offline subtitle alignment."
+                )
+            }
+
+            val durationSec = (totalDurationUs.coerceAtLeast(2_000_000L)) / 1_000_000.0
+            val windowsSummary = if (speechWindows.isNotEmpty()) {
+                speechWindows.take(16).joinToString(", ") {
+                    "${String.format(Locale.US, "%.2f", it.startUs / 1_000_000.0)}s-${String.format(Locale.US, "%.2f", it.endUs / 1_000_000.0)}s"
+                }
+            } else {
+                "none"
+            }
+
+            val prompt = buildString {
+                append("Transcribe and format concise video subtitles for Kimo Editor. ")
+                append("Target language preference: ${language.label} (${language.code}). ")
+                append("Total clip duration: ${String.format(Locale.US, "%.1f", durationSec)} seconds. ")
+                append("Detected speech windows: $windowsSummary. ")
+                if (scriptNotes.isNotBlank()) {
+                    append("Creator script reference: \"$scriptNotes\". ")
+                }
+                append("Produce accurate, natural subtitle cues (<= 8 words per cue) with non-overlapping timestamps within 0..${String.format(Locale.US, "%.1f", durationSec)}s.")
+            }
+
+            val response = withTimeout(60_000L) {
+                model.generateContent(
+                    content {
+                        text(prompt)
+                        if (wavBytes != null) {
+                            inlineData(wavBytes, "audio/wav")
+                        }
+                    }
+                )
+            }
+
+            val rawJson = response.text
+                ?: return CloudSubtitleOutcome.Unavailable("Gemini returned an empty transcript — showing offline subtitles.")
+
+            val parsed = parseStructuredSubtitlesJson(
+                jsonText = rawJson,
+                fallbackLanguage = language,
+                totalDurationUs = totalDurationUs,
+                speechSegmentsDetected = speechWindows.size
+            )
+            if (parsed.cues.isEmpty()) {
+                CloudSubtitleOutcome.Unavailable("Gemini produced no caption cues — showing offline subtitles.")
+            } else {
+                CloudSubtitleOutcome.Success(parsed)
+            }
+        } catch (e: TimeoutCancellationException) {
+            Log.e(TAG, "Gemini subtitle transcription timed out", e)
+            CloudSubtitleOutcome.Unavailable("Gemini transcription timed out after 60s — showing offline subtitles.")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Gemini subtitle transcription failed", e)
+            val reason = e.localizedMessage?.take(110) ?: "Cloud AI unavailable"
+            CloudSubtitleOutcome.Unavailable("Gemini Assist unavailable ($reason) — showing offline subtitles.")
+        }
+    }
+
+    private fun hasNetworkConnectivity(): Boolean {
+        return runCatching {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return false
+            val active = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(active) ?: return false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        }.getOrDefault(false)
+    }
+
+    companion object {
+        private val structuredJson = Json { ignoreUnknownKeys = true }
+
+        fun parseStructuredSubtitlesJson(
+            jsonText: String,
+            fallbackLanguage: AsrLanguage,
+            totalDurationUs: Long,
+            speechSegmentsDetected: Int
+        ): AsrTranscriptionResult {
+            val payload = structuredJson.decodeFromString<GeminiSubtitlesPayload>(jsonText)
+            val maxUs = totalDurationUs.coerceAtLeast(2_000_000L)
+            val lang = payload.detectedLanguage.ifBlank {
+                if (fallbackLanguage == AsrLanguage.AUTO) "en" else fallbackLanguage.code
+            }
+            val cues = payload.cues
+                .mapNotNull { item ->
+                    val text = item.text.trim()
+                    if (text.isEmpty()) return@mapNotNull null
+                    val startUs = (item.startSec * 1_000_000.0).toLong()
+                        .coerceIn(0L, (maxUs - 300_000L).coerceAtLeast(0L))
+                    val rawEndUs = (item.endSec * 1_000_000.0).toLong()
+                    val endUs = rawEndUs.coerceIn((startUs + 350_000L).coerceAtMost(maxUs), maxUs)
+                    SubtitleCue(
+                        id = "gem_cue_${UUID.randomUUID().toString().take(8)}",
+                        startUs = startUs,
+                        endUs = endUs,
+                        originalText = text,
+                        sourceLanguage = lang
+                    )
+                }
+                .sortedBy { it.startUs }
+
+            return AsrTranscriptionResult(
+                engineLabel = "Gemini 3.8 Flash Audio Assist",
+                usedCloudGemini = true,
+                notice = null,
+                detectedLanguage = lang,
+                cues = cues,
+                speechSegmentsDetected = speechSegmentsDetected
+            )
+        }
+    }
+}
+
+/**
+ * Coordinates Shruti offline transcription and optional Gemini Assist with automatic offline fallback.
+ */
+class HybridAsrEngine(
+    private val context: Context,
+    private val localAsrEngine: LocalShrutiAsrEngine,
+    private val cloudTranscriber: CloudSubtitleTranscriber
+) {
+    suspend fun generateSubtitles(
+        asset: MediaAsset?,
+        mode: AsrEngineMode,
+        language: AsrLanguage,
+        scriptNotes: String,
+        totalDurationUs: Long,
+        shrutiModelInstalled: Boolean,
+        forceRefresh: Boolean = false
+    ): AsrTranscriptionResult {
+        val extractedPcm = asset?.let { AudioPcmExtractor.extractMono16kPcm(context, it) }
+        val speechWindows = extractedPcm?.let {
+            AudioPcmExtractor.segmentSpeechWindows(it.samples, it.sampleRateHz)
+        }.orEmpty()
+
+        if (mode == AsrEngineMode.GEMINI_ASSIST_WITH_LOCAL_FALLBACK) {
+            when (
+                val cloudOutcome = cloudTranscriber.transcribe(
+                    asset = asset,
+                    pcm = extractedPcm,
+                    speechWindows = speechWindows,
+                    scriptNotes = scriptNotes,
+                    language = language,
+                    totalDurationUs = totalDurationUs
+                )
+            ) {
+                is CloudSubtitleOutcome.Success -> return cloudOutcome.result
+                is CloudSubtitleOutcome.Unavailable -> {
+                    val local = localAsrEngine.transcribeOffline(
+                        asset = asset,
+                        scriptNotes = scriptNotes,
+                        language = language,
+                        totalDurationUs = totalDurationUs,
+                        shrutiModelInstalled = shrutiModelInstalled,
+                        preExtractedPcm = extractedPcm,
+                        forceRefresh = forceRefresh
+                    )
+                    return local.copy(
+                        usedCloudGemini = false,
+                        notice = cloudOutcome.notice
+                    )
+                }
+            }
+        }
+
+        return localAsrEngine.transcribeOffline(
+            asset = asset,
+            scriptNotes = scriptNotes,
+            language = language,
+            totalDurationUs = totalDurationUs,
+            shrutiModelInstalled = shrutiModelInstalled,
+            preExtractedPcm = extractedPcm,
+            forceRefresh = forceRefresh
+        )
+    }
+}

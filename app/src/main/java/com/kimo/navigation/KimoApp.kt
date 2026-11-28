@@ -1,0 +1,616 @@
+package com.kimo.navigation
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AddCircle
+import androidx.compose.material.icons.filled.AutoAwesomeMotion
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.AddCircleOutline
+import androidx.compose.material.icons.outlined.AutoAwesomeMotion
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavDestination.Companion.hasRoute
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.toRoute
+import com.kimo.R
+import com.kimo.core.model.AspectRatioPreset
+import com.kimo.core.model.CreationMode
+import com.kimo.core.model.ExportResolution
+import com.kimo.core.model.MotionTemplatePreset
+import com.kimo.features.MainViewModel
+import com.kimo.features.home.HomeCreationScreen
+import com.kimo.features.models.ModelsScreen
+import com.kimo.features.onboarding.ModelSetupScreen
+import com.kimo.features.onboarding.OnboardingScreen
+import com.kimo.features.projects.ProjectsScreen
+import com.kimo.features.settings.SettingsScreen
+import com.kimo.features.studio.StudioShellScreen
+import com.kimo.features.templates.TemplatesScreen
+import com.kimo.features.upload.BulkMediaUploadSheet
+
+private sealed interface UploadTargetContext {
+    data object HomeNewProject : UploadTargetContext
+    data class TemplateWithMedia(val preset: MotionTemplatePreset) : UploadTargetContext
+    data class StudioInlineRow(val trackId: String?) : UploadTargetContext
+    data class StudioStackLayer(val insertAtUs: Long) : UploadTargetContext
+}
+
+private data class PendingHomeDraft(
+    val title: String = "",
+    val notes: String = "",
+    val mode: CreationMode = CreationMode.VIDEO_EDIT,
+    val aspect: AspectRatioPreset = AspectRatioPreset.PORTRAIT_9_16,
+    val resolution: ExportResolution = ExportResolution.FHD_1080P
+)
+
+private data class TopLevelNavItem(
+    val route: Any,
+    val labelRes: Int,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
+    val testTag: String
+)
+
+private val TOP_LEVEL_ITEMS = listOf(
+    TopLevelNavItem(
+        route = HomeRoute,
+        labelRes = R.string.nav_create,
+        selectedIcon = Icons.Filled.AddCircle,
+        unselectedIcon = Icons.Outlined.AddCircleOutline,
+        testTag = "nav_tab_create"
+    ),
+    TopLevelNavItem(
+        route = ProjectsRoute,
+        labelRes = R.string.nav_projects,
+        selectedIcon = Icons.Filled.Folder,
+        unselectedIcon = Icons.Outlined.Folder,
+        testTag = "nav_tab_projects"
+    ),
+    TopLevelNavItem(
+        route = TemplatesRoute,
+        labelRes = R.string.nav_templates,
+        selectedIcon = Icons.Filled.AutoAwesomeMotion,
+        unselectedIcon = Icons.Outlined.AutoAwesomeMotion,
+        testTag = "nav_tab_templates"
+    ),
+    TopLevelNavItem(
+        route = ModelsRoute,
+        labelRes = R.string.nav_models,
+        selectedIcon = Icons.Filled.Memory,
+        unselectedIcon = Icons.Outlined.Memory,
+        testTag = "nav_tab_models"
+    ),
+    TopLevelNavItem(
+        route = SettingsRoute,
+        labelRes = R.string.nav_settings,
+        selectedIcon = Icons.Filled.Settings,
+        unselectedIcon = Icons.Outlined.Settings,
+        testTag = "nav_tab_settings"
+    )
+)
+
+@Composable
+fun KimoApp(viewModel: MainViewModel) {
+    val settingsLoaded by viewModel.settingsLoaded.collectAsStateWithLifecycle()
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val projects by viewModel.projects.collectAsStateWithLifecycle()
+    val modelStates by viewModel.modelStates.collectAsStateWithLifecycle()
+    val activeProjectState by viewModel.activeProjectState.collectAsStateWithLifecycle()
+    val stagedMedia by viewModel.stagedMedia.collectAsStateWithLifecycle()
+    val grantedFolders by viewModel.grantedFolders.collectAsStateWithLifecycle()
+    val activeFolderTreeUri by viewModel.activeFolderTreeUri.collectAsStateWithLifecycle()
+    val folderMediaItems by viewModel.folderMediaItems.collectAsStateWithLifecycle()
+    val isScanningFolder by viewModel.isScanningFolder.collectAsStateWithLifecycle()
+    val isImportingMedia by viewModel.isImportingMedia.collectAsStateWithLifecycle()
+    val thumbnailsByAssetId by viewModel.thumbnailsByAssetId.collectAsStateWithLifecycle()
+    val missingAssetIds by viewModel.missingAssetIds.collectAsStateWithLifecycle()
+    val selectedTrackId by viewModel.selectedTrackId.collectAsStateWithLifecycle()
+    val selectedClipId by viewModel.selectedClipId.collectAsStateWithLifecycle()
+    val canUndo by viewModel.canUndo.collectAsStateWithLifecycle()
+    val canRedo by viewModel.canRedo.collectAsStateWithLifecycle()
+    val timelineZoom by viewModel.timelineZoom.collectAsStateWithLifecycle()
+    val studioNotification by viewModel.studioNotification.collectAsStateWithLifecycle()
+    val exportState by viewModel.exportState.collectAsStateWithLifecycle()
+    val defaultBrandKit by viewModel.defaultBrandKit.collectAsStateWithLifecycle()
+    val modelDownloads by viewModel.modelDownloads.collectAsStateWithLifecycle()
+    val modelStorageBytes by viewModel.modelStorageBytes.collectAsStateWithLifecycle()
+    val aiAnalysisMode by viewModel.aiAnalysisMode.collectAsStateWithLifecycle()
+    val aiAnalysisState by viewModel.aiAnalysisState.collectAsStateWithLifecycle()
+    val asrMode by viewModel.asrMode.collectAsStateWithLifecycle()
+    val asrLanguage by viewModel.asrLanguage.collectAsStateWithLifecycle()
+    val asrState by viewModel.asrUiState.collectAsStateWithLifecycle()
+    val translationMode by viewModel.translationMode.collectAsStateWithLifecycle()
+    val targetTranslationLanguage by viewModel.targetTranslationLanguage.collectAsStateWithLifecycle()
+    val subtitleDisplayMode by viewModel.subtitleDisplayMode.collectAsStateWithLifecycle()
+    val translationState by viewModel.translationUiState.collectAsStateWithLifecycle()
+    val voiceoverState by viewModel.voiceoverUiState.collectAsStateWithLifecycle()
+
+    var showBulkUploadSheet by remember { mutableStateOf(false) }
+    var uploadTargetContext by remember { mutableStateOf<UploadTargetContext>(UploadTargetContext.HomeNewProject) }
+    var pendingHomeDraft by remember { mutableStateOf(PendingHomeDraft()) }
+
+    if (!settingsLoaded) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background),
+            contentAlignment = Alignment.Center
+        ) {
+            CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+        }
+        return
+    }
+
+    val navController = rememberNavController()
+    val navBackStackEntry by navController.currentBackStackEntryAsState()
+    val currentDestination = navBackStackEntry?.destination
+    val startDestination: Any = if (settings.onboardingCompleted) HomeRoute else OnboardingRoute
+
+    val showTopLevelChrome = currentDestination?.let { dest ->
+        dest.hasRoute<HomeRoute>() ||
+            dest.hasRoute<ProjectsRoute>() ||
+            dest.hasRoute<TemplatesRoute>() ||
+            dest.hasRoute<ModelsRoute>() ||
+            dest.hasRoute<SettingsRoute>()
+    } ?: false
+
+    fun navigateTopLevel(route: Any) {
+        navController.navigate(route) {
+            popUpTo(navController.graph.findStartDestination().id) {
+                saveState = true
+            }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useNavigationRail = maxWidth >= 600.dp
+
+        Scaffold(
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            containerColor = MaterialTheme.colorScheme.background,
+            bottomBar = {
+                if (showTopLevelChrome && !useNavigationRail) {
+                    NavigationBar(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        windowInsets = WindowInsets.navigationBars
+                    ) {
+                        TOP_LEVEL_ITEMS.forEach { item ->
+                            val selected = currentDestination?.hasRoute(item.route::class) == true
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = { navigateTopLevel(item.route) },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
+                                        contentDescription = stringResource(item.labelRes)
+                                    )
+                                },
+                                label = { Text(stringResource(item.labelRes)) },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = MaterialTheme.colorScheme.onPrimary,
+                                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                                    indicatorColor = MaterialTheme.colorScheme.primary,
+                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                ),
+                                modifier = Modifier.testTag(item.testTag)
+                            )
+                        }
+                    }
+                }
+            }
+        ) { innerPadding ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                if (showTopLevelChrome && useNavigationRail) {
+                    NavigationRail(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier.statusBarsPadding()
+                    ) {
+                        TOP_LEVEL_ITEMS.forEach { item ->
+                            val selected = currentDestination?.hasRoute(item.route::class) == true
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = { navigateTopLevel(item.route) },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
+                                        contentDescription = stringResource(item.labelRes)
+                                    )
+                                },
+                                label = { Text(stringResource(item.labelRes)) },
+                                colors = NavigationRailItemDefaults.colors(
+                                    selectedIconColor = MaterialTheme.colorScheme.onPrimary,
+                                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                                    indicatorColor = MaterialTheme.colorScheme.primary,
+                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                ),
+                                modifier = Modifier.testTag(item.testTag)
+                            )
+                        }
+                    }
+                }
+
+                NavHost(
+                    navController = navController,
+                    startDestination = startDestination,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    composable<OnboardingRoute> {
+                        OnboardingScreen(
+                            onGetStarted = {
+                                viewModel.completeOnboarding()
+                                navController.navigate(HomeRoute) {
+                                    popUpTo<OnboardingRoute> { inclusive = true }
+                                }
+                            },
+                            onExploreModels = {
+                                navController.navigate(ModelSetupRoute)
+                            }
+                        )
+                    }
+
+                    composable<ModelSetupRoute> {
+                        ModelSetupScreen(
+                            starterModels = viewModel.modelCatalog.filter { it.isRecommendedStarter },
+                            onBack = { navController.popBackStack() },
+                            onContinue = {
+                                viewModel.completeOnboarding()
+                                navController.navigate(HomeRoute) {
+                                    popUpTo<OnboardingRoute> { inclusive = true }
+                                }
+                            }
+                        )
+                    }
+
+                    composable<HomeRoute> {
+                        HomeCreationScreen(
+                            settings = settings,
+                            recentProjects = projects,
+                            stagedMediaCount = stagedMedia.size,
+                            onOpenBulkUpload = {
+                                pendingHomeDraft = PendingHomeDraft(
+                                    aspect = settings.defaultAspectRatio,
+                                    resolution = settings.defaultResolution
+                                )
+                                uploadTargetContext = UploadTargetContext.HomeNewProject
+                                showBulkUploadSheet = true
+                            },
+                            onCreateProject = { title, notes, mode, aspect, resolution, noiseClean, presetId ->
+                                if (stagedMedia.isNotEmpty()) {
+                                    viewModel.createProjectFromStagedMedia(
+                                        name = title,
+                                        notes = notes,
+                                        creationMode = mode,
+                                        aspectRatio = aspect,
+                                        resolution = resolution,
+                                        autoEditMode = noiseClean,
+                                        presetId = presetId
+                                    ) { createdId ->
+                                        navController.navigate(StudioRoute(createdId))
+                                    }
+                                } else {
+                                    // Strict media-required gate: never load an empty editor without uploaded files.
+                                    pendingHomeDraft = PendingHomeDraft(
+                                        title = title,
+                                        notes = notes,
+                                        mode = mode,
+                                        aspect = aspect,
+                                        resolution = resolution
+                                    )
+                                    uploadTargetContext = UploadTargetContext.HomeNewProject
+                                    showBulkUploadSheet = true
+                                }
+                            },
+                            onOpenProject = { projectId ->
+                                navController.navigate(StudioRoute(projectId))
+                            },
+                            onViewAllProjects = {
+                                navigateTopLevel(ProjectsRoute)
+                            },
+                            modifier = Modifier.statusBarsPadding()
+                        )
+                    }
+
+                    composable<ProjectsRoute> {
+                        ProjectsScreen(
+                            projects = projects,
+                            hapticsEnabled = settings.hapticsEnabled,
+                            onNewProject = { navigateTopLevel(HomeRoute) },
+                            onOpenProject = { projectId ->
+                                navController.navigate(StudioRoute(projectId))
+                            },
+                            onRenameProject = viewModel::renameProject,
+                            onDuplicateProject = viewModel::duplicateProject,
+                            onDeleteProject = viewModel::deleteProject,
+                            modifier = Modifier.statusBarsPadding()
+                        )
+                    }
+
+                    composable<TemplatesRoute> {
+                        TemplatesScreen(
+                            presets = viewModel.templatePresets,
+                            hapticsEnabled = settings.hapticsEnabled,
+                            onUsePreset = { preset ->
+                                if (stagedMedia.isNotEmpty()) {
+                                    viewModel.createProjectFromStagedMedia(
+                                        name = preset.name,
+                                        notes = preset.description,
+                                        creationMode = CreationMode.BRAND_TEMPLATE,
+                                        aspectRatio = preset.defaultAspect,
+                                        resolution = settings.defaultResolution,
+                                        autoEditMode = settings.defaultNoiseCleanEnabled,
+                                        presetId = preset.id
+                                    ) { createdId ->
+                                        navController.navigate(StudioRoute(createdId))
+                                    }
+                                } else {
+                                    // Templates also require at least one uploaded file before opening the Studio Editor.
+                                    uploadTargetContext = UploadTargetContext.TemplateWithMedia(preset)
+                                    showBulkUploadSheet = true
+                                }
+                            },
+                            modifier = Modifier.statusBarsPadding()
+                        )
+                    }
+
+                    composable<ModelsRoute> {
+                        ModelsScreen(
+                            catalog = viewModel.modelCatalog,
+                            modelStates = modelStates,
+                            modelDownloads = modelDownloads,
+                            storageUsedBytes = modelStorageBytes,
+                            wifiOnlyDownloads = settings.wifiOnlyDownloads,
+                            notification = studioNotification,
+                            hapticsEnabled = settings.hapticsEnabled,
+                            onDownloadModel = viewModel::downloadModel,
+                            onCancelDownload = viewModel::cancelModelDownload,
+                            onVerifyModel = viewModel::verifyModel,
+                            onDeleteModel = viewModel::deleteModel,
+                            onDismissNotification = viewModel::dismissStudioNotification,
+                            modifier = Modifier.statusBarsPadding()
+                        )
+                    }
+
+                    composable<SettingsRoute> {
+                        SettingsScreen(
+                            settings = settings,
+                            onThemeModeChange = viewModel::setThemeMode,
+                            onDynamicColorChange = viewModel::setDynamicColor,
+                            onAccentPaletteChange = viewModel::setAccentPalette,
+                            onDefaultAspectChange = viewModel::setDefaultAspectRatio,
+                            onDefaultResolutionChange = viewModel::setDefaultResolution,
+                            onDefaultFpsChange = viewModel::setDefaultFps,
+                            onDefaultNoiseCleanChange = viewModel::setDefaultNoiseCleanEnabled,
+                            onDefaultNoisePresetChange = viewModel::setDefaultNoiseCleanPreset,
+                            onTimelineSnapChange = viewModel::setTimelineSnapEnabled,
+                            onHapticsChange = viewModel::setHapticsEnabled,
+                            onReducedMotionChange = viewModel::setReducedMotion,
+                            onWifiOnlyChange = viewModel::setWifiOnlyDownloads,
+                            onInferenceThreadsChange = viewModel::setInferenceThreads,
+                            modifier = Modifier.statusBarsPadding()
+                        )
+                    }
+
+                    composable<StudioRoute> { backStackEntry ->
+                        val route = backStackEntry.toRoute<StudioRoute>()
+                        StudioShellScreen(
+                            projectId = route.projectId,
+                            projectState = activeProjectState,
+                            thumbnailsByAssetId = thumbnailsByAssetId,
+                            missingAssetIds = missingAssetIds,
+                            selectedTrackId = selectedTrackId,
+                            selectedClipId = selectedClipId,
+                            canUndo = canUndo,
+                            canRedo = canRedo,
+                            timelineZoom = timelineZoom,
+                            notification = studioNotification,
+                            exportState = exportState,
+                            deviceCodecProfile = viewModel.deviceCodecProfile,
+                            aiAnalysisMode = aiAnalysisMode,
+                            aiAnalysisState = aiAnalysisState,
+                            asrMode = asrMode,
+                            asrLanguage = asrLanguage,
+                            asrState = asrState,
+                            translationMode = translationMode,
+                            targetTranslationLanguage = targetTranslationLanguage,
+                            subtitleDisplayMode = subtitleDisplayMode,
+                            translationState = translationState,
+                            voiceoverState = voiceoverState,
+                            defaultNoiseCleanEnabled = settings.defaultNoiseCleanEnabled,
+                            defaultNoiseCleanPreset = settings.defaultNoiseCleanPreset,
+                            defaultBrandKit = defaultBrandKit,
+                            hapticsEnabled = settings.hapticsEnabled,
+                            onLoadProject = viewModel::loadProject,
+                            onBack = { navController.popBackStack() },
+                            onOpenBulkUploadInline = { trackId ->
+                                uploadTargetContext = UploadTargetContext.StudioInlineRow(trackId)
+                                showBulkUploadSheet = true
+                            },
+                            onOpenBulkUploadStack = { insertAtUs ->
+                                uploadTargetContext = UploadTargetContext.StudioStackLayer(insertAtUs)
+                                showBulkUploadSheet = true
+                            },
+                            onRelinkAsset = viewModel::relinkMissingAsset,
+                            onRenameProject = viewModel::renameProject,
+                            onUpdateAspect = viewModel::updateActiveProjectAspect,
+                            onUpdateCustomAspect = viewModel::updateActiveProjectCustomAspect,
+                            onUpdateNotes = viewModel::updateActiveProjectNotes,
+                            onUpdateNoiseClean = viewModel::updateActiveProjectNoiseClean,
+                            onUpdateAudioEnhancement = viewModel::updateActiveProjectAudioEnhancement,
+                            onUpdateTrackVolume = viewModel::updateTrackVolume,
+                            onGenerateVoiceover = viewModel::generateOfflineVoiceover,
+                            onSelectClip = viewModel::selectClip,
+                            onTimelineZoomChange = viewModel::setTimelineZoom,
+                            onUndo = viewModel::undo,
+                            onRedo = viewModel::redo,
+                            onMoveClip = { trackId, clipId, newStartUs, playheadUs ->
+                                viewModel.moveClip(trackId, clipId, newStartUs, playheadUs)
+                            },
+                            onMoveClipAcrossTracks = viewModel::moveClipAcrossTracks,
+                            onReorderClipInTrack = viewModel::reorderClipInTrack,
+                            onTrimClipStart = viewModel::trimClipStart,
+                            onTrimClipEnd = viewModel::trimClipEnd,
+                            onSplitAtPlayhead = viewModel::splitSelectedOrActiveClipAtPlayhead,
+                            onDuplicateSelectedClip = viewModel::duplicateSelectedClip,
+                            onDeleteSelectedClip = viewModel::deleteSelectedClip,
+                            onDeleteClipById = viewModel::deleteClipById,
+                            onUpdateSelectedClipLabel = viewModel::updateSelectedClipLabel,
+                            onUpdateSelectedClipSpeed = viewModel::updateSelectedClipSpeed,
+                            onAddTextOverlay = viewModel::addTextOverlay,
+                            onBeginTransformEdit = viewModel::pushTransformUndoSnapshot,
+                            onUpdateSelectedTransform = viewModel::updateSelectedClipTransform,
+                            onResetSelectedTransform = viewModel::resetSelectedClipTransform,
+                            onToggleTrackVisibility = viewModel::toggleTrackVisibility,
+                            onToggleTrackMute = viewModel::toggleTrackMute,
+                            onToggleTrackLock = viewModel::toggleTrackLock,
+                            onApplyMotionPreset = viewModel::applyMotionPresetToSelectedClip,
+                            onAddKeyframeAtPlayhead = viewModel::addKeyframeAtPlayhead,
+                            onRemoveKeyframesNearPlayhead = viewModel::removeKeyframesNearPlayhead,
+                            onUpdateSelectedClipEasing = viewModel::updateSelectedClipEasingCurve,
+                            onToggleVisualEffect = viewModel::toggleVisualEffectOnSelectedClip,
+                            onUpdateVisualEffectIntensity = viewModel::updateVisualEffectIntensity,
+                            onApplyBrandKit = viewModel::applyBrandKit,
+                            onImportBrandLogo = viewModel::importBrandLogo,
+                            onSetAiAnalysisMode = viewModel::setAiAnalysisMode,
+                            onRunAiAnalysis = viewModel::analyzeSelectedOrFirstAsset,
+                            onApplyAiSmartFraming = viewModel::applyAiSmartFramingAndMotion,
+                            onApplyAiSmartCut = viewModel::applyAiSmartCut,
+                            onSetAsrMode = viewModel::setAsrMode,
+                            onSetAsrLanguage = viewModel::setAsrLanguage,
+                            onGenerateSubtitles = viewModel::generateAutoSubtitles,
+                            onAddManualSubtitleCue = viewModel::addManualSubtitleCue,
+                            onUpdateSubtitleCue = viewModel::updateSubtitleCue,
+                            onDeleteSubtitleCue = viewModel::deleteSubtitleCue,
+                            onSetTranslationMode = viewModel::setTranslationMode,
+                            onSetTargetTranslationLanguage = viewModel::setTargetTranslationLanguage,
+                            onSetSubtitleDisplayMode = viewModel::setSubtitleDisplayMode,
+                            onTranslateSubtitles = viewModel::translateProjectSubtitles,
+                            onUpdateSubtitleCueTranslation = viewModel::updateSubtitleCueTranslation,
+                            onClearSubtitleTranslations = viewModel::clearSubtitleTranslations,
+                            onUpdateSubtitleStyle = viewModel::updateSubtitleStyle,
+                            onApplySubtitlePreset = viewModel::applySubtitlePreset,
+                            onShowStudioNotification = viewModel::showStudioNotification,
+                            onStartMp4Export = viewModel::startMp4Export,
+                            onCancelMp4Export = viewModel::cancelMp4Export,
+                            onResetExportState = viewModel::resetExportState,
+                            onSaveExportToGallery = viewModel::saveLastExportToGallery,
+                            onBuildShareIntent = viewModel::buildShareExportIntent,
+                            onDismissNotification = viewModel::dismissStudioNotification
+                        )
+                    }
+                }
+            }
+        }
+
+        if (showBulkUploadSheet) {
+            BulkMediaUploadSheet(
+                stagedItems = stagedMedia,
+                grantedFolders = grantedFolders,
+                activeFolderTreeUri = activeFolderTreeUri,
+                folderItems = folderMediaItems,
+                isScanningFolder = isScanningFolder,
+                isImportingMedia = isImportingMedia,
+                hapticsEnabled = settings.hapticsEnabled,
+                onDismiss = { showBulkUploadSheet = false },
+                onPickMultipleMediaUris = viewModel::stagePickerUris,
+                onGrantFolderTreeUri = viewModel::onFolderPermissionGranted,
+                onSelectGrantedFolder = viewModel::selectGrantedFolder,
+                onStageFolderItems = viewModel::stageFolderSelection,
+                onRemoveStagedItem = viewModel::removeStagedItem,
+                onMoveStagedItem = viewModel::moveStagedItem,
+                onReorderStagedItem = viewModel::reorderStagedItem,
+                onClearStaged = viewModel::clearStagedMedia,
+                onConfirmUpload = { autoEditMode ->
+                    showBulkUploadSheet = false
+                    when (val target = uploadTargetContext) {
+                        UploadTargetContext.HomeNewProject -> {
+                            viewModel.createProjectFromStagedMedia(
+                                name = pendingHomeDraft.title,
+                                notes = pendingHomeDraft.notes,
+                                creationMode = pendingHomeDraft.mode,
+                                aspectRatio = pendingHomeDraft.aspect,
+                                resolution = pendingHomeDraft.resolution,
+                                autoEditMode = autoEditMode
+                            ) { createdId ->
+                                navController.navigate(StudioRoute(createdId))
+                            }
+                        }
+                        is UploadTargetContext.TemplateWithMedia -> {
+                            viewModel.createProjectFromStagedMedia(
+                                name = target.preset.name,
+                                notes = target.preset.description,
+                                creationMode = CreationMode.BRAND_TEMPLATE,
+                                aspectRatio = target.preset.defaultAspect,
+                                resolution = settings.defaultResolution,
+                                autoEditMode = autoEditMode,
+                                presetId = target.preset.id
+                            ) { createdId ->
+                                navController.navigate(StudioRoute(createdId))
+                            }
+                        }
+                        is UploadTargetContext.StudioInlineRow -> {
+                            viewModel.importStagedIntoActiveProject(
+                                autoEditMode = autoEditMode,
+                                targetTrackId = target.trackId,
+                                stackAsNewLayer = false
+                            )
+                        }
+                        is UploadTargetContext.StudioStackLayer -> {
+                            viewModel.importStagedIntoActiveProject(
+                                autoEditMode = autoEditMode,
+                                targetTrackId = null,
+                                stackAsNewLayer = true,
+                                insertAtUs = target.insertAtUs
+                            )
+                        }
+                    }
+                }
+            )
+        }
+    }
+}

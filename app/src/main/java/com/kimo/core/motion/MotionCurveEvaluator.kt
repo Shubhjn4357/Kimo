@@ -1,0 +1,227 @@
+package com.kimo.core.motion
+
+import com.kimo.core.model.EasingSpec
+import com.kimo.core.model.EasingType
+import com.kimo.core.model.EditorClip
+import com.kimo.core.model.Keyframe
+import com.kimo.core.model.KeyframeProperty
+import com.kimo.core.model.TransformSpec
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.pow
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+data class NamedMotionCurve(
+    val id: String,
+    val label: String,
+    val easing: EasingSpec
+)
+
+/**
+ * Clean-room Kotlin port of OpenMotion's keyframe evaluation, Newton-Raphson cubic-bezier solver,
+ * and analytical damped harmonic spring evaluator. Operates purely on microsecond timeline offsets.
+ */
+object MotionCurveEvaluator {
+
+    val namedCurves: List<NamedMotionCurve> = listOf(
+        NamedMotionCurve("linear", "Linear", EasingSpec(EasingType.LINEAR)),
+        NamedMotionCurve("ease_out", "Ease Out", EasingSpec(EasingType.EASE_OUT, 0.16f, 1f, 0.3f, 1f)),
+        NamedMotionCurve("ease_in_out", "Smooth", EasingSpec(EasingType.EASE_IN_OUT, 0.42f, 0f, 0.58f, 1f)),
+        NamedMotionCurve("snappy", "Snappy", EasingSpec(EasingType.CUBIC_BEZIER, 0.2f, 0.9f, 0.2f, 1f)),
+        NamedMotionCurve("back_out", "Overshoot", EasingSpec(EasingType.CUBIC_BEZIER, 0.34f, 1.56f, 0.64f, 1f)),
+        NamedMotionCurve("cinematic", "Cinematic", EasingSpec(EasingType.CUBIC_BEZIER, 0.22f, 0.61f, 0.36f, 1f)),
+        NamedMotionCurve("spring_snappy", "Spring", EasingSpec(EasingType.SPRING, stiffness = 210f, damping = 18f, mass = 1f)),
+        NamedMotionCurve("spring_bouncy", "Bounce", EasingSpec(EasingType.SPRING, stiffness = 260f, damping = 11f, mass = 1f))
+    )
+
+    fun evaluateEasing(spec: EasingSpec, progress: Float): Float {
+        val t = progress.coerceIn(0f, 1f)
+        if (t <= 0f) return 0f
+        if (t >= 1f) return 1f
+
+        return when (spec.type) {
+            EasingType.LINEAR -> t
+            EasingType.EASE_IN -> solveCubicBezier(0.42f, 0f, 1f, 1f, t)
+            EasingType.EASE_OUT -> solveCubicBezier(0f, 0f, 0.58f, 1f, t)
+            EasingType.EASE_IN_OUT -> solveCubicBezier(0.42f, 0f, 0.58f, 1f, t)
+            EasingType.CUBIC_BEZIER -> solveCubicBezier(spec.p1x, spec.p1y, spec.p2x, spec.p2y, t)
+            EasingType.SPRING -> evaluateSpring(
+                t = t,
+                stiffness = spec.stiffness.coerceIn(20f, 1000f),
+                damping = spec.damping.coerceIn(2f, 100f),
+                mass = spec.mass.coerceIn(0.2f, 10f)
+            )
+        }
+    }
+
+    /**
+     * Evaluates a 1D cubic Bezier curve defined by P0=(0,0), P1=(x1,y1), P2=(x2,y2), P3=(1,1)
+     * using Newton-Raphson iteration followed by bisection fallback for guaranteed convergence.
+     */
+    fun solveCubicBezier(x1: Float, y1: Float, x2: Float, y2: Float, targetX: Float): Float {
+        val cx1 = x1.coerceIn(0f, 1f)
+        val cx2 = x2.coerceIn(0f, 1f)
+        val x = targetX.coerceIn(0f, 1f)
+
+        var u = x
+        for (i in 0 until 8) {
+            val currentX = sampleBezierComponent(cx1, cx2, u) - x
+            if (abs(currentX) < 1e-5f) {
+                return sampleBezierComponent(y1, y2, u)
+            }
+            val d = sampleBezierDerivative(cx1, cx2, u)
+            if (abs(d) < 1e-6f) break
+            u -= currentX / d
+            u = u.coerceIn(0f, 1f)
+        }
+
+        // Bisection fallback
+        var lo = 0f
+        var hi = 1f
+        u = x
+        for (i in 0 until 14) {
+            val currentX = sampleBezierComponent(cx1, cx2, u)
+            if (abs(currentX - x) < 1e-5f) break
+            if (x > currentX) lo = u else hi = u
+            u = 0.5f * (lo + hi)
+        }
+        return sampleBezierComponent(y1, y2, u)
+    }
+
+    private fun sampleBezierComponent(p1: Float, p2: Float, t: Float): Float {
+        val inv = 1f - t
+        return 3f * inv * inv * t * p1 + 3f * inv * t * t * p2 + t * t * t
+    }
+
+    private fun sampleBezierDerivative(p1: Float, p2: Float, t: Float): Float {
+        val inv = 1f - t
+        return 3f * inv * inv * p1 + 6f * inv * t * (p2 - p1) + 3f * t * t * (1f - p2)
+    }
+
+    /**
+     * Analytical damped harmonic oscillator mapped over normalized duration [0, 1] (~0.9s settling window).
+     */
+    fun evaluateSpring(t: Float, stiffness: Float, damping: Float, mass: Float): Float {
+        val durationSec = 0.9f
+        val elapsed = t * durationSec
+        val omega0 = sqrt(stiffness / mass)
+        val zeta = damping / (2f * sqrt(stiffness * mass))
+
+        val displacement = when {
+            zeta < 1f -> {
+                val omegaD = omega0 * sqrt(1f - zeta * zeta)
+                val envelope = exp(-zeta * omega0 * elapsed)
+                val cosPart = cos(omegaD * elapsed)
+                val sinPart = ((zeta * omega0) / omegaD) * sin(omegaD * elapsed)
+                envelope * (cosPart + sinPart)
+            }
+            abs(zeta - 1f) < 1e-4f -> {
+                exp(-omega0 * elapsed) * (1f + omega0 * elapsed)
+            }
+            else -> {
+                val r = sqrt(zeta * zeta - 1f)
+                val s1 = -omega0 * (zeta - r)
+                val s2 = -omega0 * (zeta + r)
+                val c2 = -s1 / (s2 - s1)
+                val c1 = 1f - c2
+                c1 * exp(s1 * elapsed) + c2 * exp(s2 * elapsed)
+            }
+        }
+        val raw = 1f - displacement
+        // Smoothly settle exact endpoint at t -> 1
+        val blendEnd = ((t - 0.92f) / 0.08f).coerceIn(0f, 1f)
+        return raw * (1f - blendEnd) + 1f * blendEnd
+    }
+
+    fun evaluateProperty(
+        keyframes: List<Keyframe>,
+        property: KeyframeProperty,
+        timeOffsetUs: Long,
+        defaultValue: Float
+    ): Float {
+        val matching = keyframes
+            .filter { it.property == property }
+            .sortedBy { it.timeOffsetUs }
+        if (matching.isEmpty()) return defaultValue
+        if (timeOffsetUs <= matching.first().timeOffsetUs) return matching.first().value
+        if (timeOffsetUs >= matching.last().timeOffsetUs) return matching.last().value
+
+        for (i in 0 until matching.lastIndex) {
+            val k0 = matching[i]
+            val k1 = matching[i + 1]
+            if (timeOffsetUs in k0.timeOffsetUs..k1.timeOffsetUs) {
+                val span = (k1.timeOffsetUs - k0.timeOffsetUs).coerceAtLeast(1L)
+                val linearT = ((timeOffsetUs - k0.timeOffsetUs).toFloat() / span.toFloat()).coerceIn(0f, 1f)
+                val easedT = evaluateEasing(k1.easing, linearT)
+                return k0.value + (k1.value - k0.value) * easedT
+            }
+        }
+        return matching.last().value
+    }
+
+    fun evaluateTransformAt(clip: EditorClip, localTimeOffsetUs: Long): TransformSpec {
+        val base = clip.transform
+        if (clip.keyframes.isEmpty()) return base
+        val t = localTimeOffsetUs.coerceAtLeast(0L)
+        val uniformScale = evaluateProperty(clip.keyframes, KeyframeProperty.SCALE, t, base.scaleX)
+        val hasScaleKfs = clip.keyframes.any { it.property == KeyframeProperty.SCALE }
+        return base.copy(
+            translateX = evaluateProperty(clip.keyframes, KeyframeProperty.TRANSLATE_X, t, base.translateX),
+            translateY = evaluateProperty(clip.keyframes, KeyframeProperty.TRANSLATE_Y, t, base.translateY),
+            scaleX = if (hasScaleKfs) uniformScale else base.scaleX,
+            scaleY = if (hasScaleKfs) uniformScale * (base.scaleY / base.scaleX.coerceAtLeast(0.01f)) else base.scaleY,
+            rotationDegrees = evaluateProperty(clip.keyframes, KeyframeProperty.ROTATION, t, base.rotationDegrees),
+            opacity = evaluateProperty(clip.keyframes, KeyframeProperty.OPACITY, t, base.opacity).coerceIn(0f, 1f)
+        )
+    }
+
+    fun evaluateBlurAt(clip: EditorClip, localTimeOffsetUs: Long, defaultBlur: Float = 0f): Float {
+        if (clip.keyframes.isEmpty()) return defaultBlur
+        return evaluateProperty(clip.keyframes, KeyframeProperty.BLUR, localTimeOffsetUs.coerceAtLeast(0L), defaultBlur)
+            .coerceIn(0f, 25f)
+    }
+
+    fun evaluateVolumeAt(clip: EditorClip, localTimeOffsetUs: Long): Float {
+        val base = clip.audioEnhancement.volume
+        if (clip.keyframes.isEmpty()) return base
+        return evaluateProperty(clip.keyframes, KeyframeProperty.VOLUME, localTimeOffsetUs.coerceAtLeast(0L), base)
+            .coerceIn(0f, 2f)
+    }
+
+    /**
+     * Returns deduplicated sorted local keyframe timestamps (in microseconds) for rendering
+     * keyframe diamond markers directly on timeline clips.
+     */
+    fun distinctKeyframeTimesUs(clip: EditorClip, mergeWindowUs: Long = 50_000L): List<Long> {
+        if (clip.keyframes.isEmpty()) return emptyList()
+        val sorted = clip.keyframes.map { it.timeOffsetUs.coerceAtLeast(0L) }.sorted()
+        val distinct = mutableListOf<Long>()
+        for (t in sorted) {
+            if (distinct.isEmpty() || (t - distinct.last()) > mergeWindowUs) {
+                distinct.add(t)
+            }
+        }
+        return distinct
+    }
+
+    fun findPrevKeyframeTimelineUs(clip: EditorClip, currentPlayheadUs: Long): Long? {
+        val times = distinctKeyframeTimesUs(clip).map { clip.timelineStartUs + it }
+        return times.lastOrNull { it < currentPlayheadUs - 40_000L }
+    }
+
+    fun findNextKeyframeTimelineUs(clip: EditorClip, currentPlayheadUs: Long): Long? {
+        val times = distinctKeyframeTimesUs(clip).map { clip.timelineStartUs + it }
+        return times.firstOrNull { it > currentPlayheadUs + 40_000L }
+    }
+
+    fun sampleCurve(easing: EasingSpec, samples: Int = 36): List<Pair<Float, Float>> {
+        val count = samples.coerceAtLeast(8)
+        return (0..count).map { idx ->
+            val x = idx.toFloat() / count.toFloat()
+            x to evaluateEasing(easing, x)
+        }
+    }
+}

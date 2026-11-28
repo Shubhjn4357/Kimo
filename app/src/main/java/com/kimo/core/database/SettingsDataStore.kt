@@ -1,0 +1,141 @@
+package com.kimo.core.database
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.kimo.core.model.AspectRatioPreset
+import com.kimo.core.model.ExportResolution
+import com.kimo.core.model.NoiseCleanPreset
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+private val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore(name = "kimo_settings")
+
+enum class ThemeMode(val label: String) {
+    DARK("Studio Dark"),
+    LIGHT("Studio Light"),
+    SYSTEM("Follow System")
+}
+
+enum class AccentPalette(val label: String) {
+    ICE_MINT("Ice Cyan & Mint"),
+    LAVENDER_SKY("Lavender & Sky"),
+    PRO_AMBER("Slate & Cyan")
+}
+
+data class AppSettings(
+    val onboardingCompleted: Boolean = false,
+    val themeMode: ThemeMode = ThemeMode.DARK,
+    val dynamicColorEnabled: Boolean = false,
+    val accentPalette: AccentPalette = AccentPalette.ICE_MINT,
+    val defaultAspectRatio: AspectRatioPreset = AspectRatioPreset.PORTRAIT_9_16,
+    val defaultResolution: ExportResolution = ExportResolution.FHD_1080P,
+    val defaultFps: Int = 30,
+    val defaultNoiseCleanEnabled: Boolean = true,
+    val defaultNoiseCleanPreset: NoiseCleanPreset = NoiseCleanPreset.STUDIO_SPEECH,
+    val timelineSnapEnabled: Boolean = true,
+    val hapticsEnabled: Boolean = true,
+    val reducedMotion: Boolean = false,
+    val wifiOnlyDownloads: Boolean = true,
+    val inferenceThreads: Int = 2
+)
+
+class SettingsRepository(private val context: Context) {
+
+    private object Keys {
+        val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
+        val THEME_MODE = stringPreferencesKey("theme_mode")
+        val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
+        val ACCENT_PALETTE = stringPreferencesKey("accent_palette")
+        val DEFAULT_ASPECT = stringPreferencesKey("default_aspect")
+        val DEFAULT_RESOLUTION = stringPreferencesKey("default_resolution")
+        val DEFAULT_FPS = intPreferencesKey("default_fps")
+        val NOISE_CLEAN_DEFAULT = booleanPreferencesKey("noise_clean_default")
+        val NOISE_CLEAN_PRESET = stringPreferencesKey("noise_clean_preset")
+        val TIMELINE_SNAP = booleanPreferencesKey("timeline_snap")
+        val HAPTICS = booleanPreferencesKey("haptics")
+        val REDUCED_MOTION = booleanPreferencesKey("reduced_motion")
+        val WIFI_ONLY = booleanPreferencesKey("wifi_only")
+        val INFERENCE_THREADS = intPreferencesKey("inference_threads")
+    }
+
+    val settingsFlow: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
+        AppSettings(
+            onboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false,
+            themeMode = prefs[Keys.THEME_MODE]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() } ?: ThemeMode.DARK,
+            dynamicColorEnabled = prefs[Keys.DYNAMIC_COLOR] ?: false,
+            accentPalette = prefs[Keys.ACCENT_PALETTE]?.let { runCatching { AccentPalette.valueOf(it) }.getOrNull() } ?: AccentPalette.ICE_MINT,
+            defaultAspectRatio = prefs[Keys.DEFAULT_ASPECT]?.let { runCatching { AspectRatioPreset.valueOf(it) }.getOrNull() } ?: AspectRatioPreset.PORTRAIT_9_16,
+            defaultResolution = prefs[Keys.DEFAULT_RESOLUTION]?.let { runCatching { ExportResolution.valueOf(it) }.getOrNull() } ?: ExportResolution.FHD_1080P,
+            defaultFps = prefs[Keys.DEFAULT_FPS] ?: 30,
+            defaultNoiseCleanEnabled = prefs[Keys.NOISE_CLEAN_DEFAULT] ?: true,
+            defaultNoiseCleanPreset = prefs[Keys.NOISE_CLEAN_PRESET]?.let { runCatching { NoiseCleanPreset.valueOf(it) }.getOrNull() } ?: NoiseCleanPreset.STUDIO_SPEECH,
+            timelineSnapEnabled = prefs[Keys.TIMELINE_SNAP] ?: true,
+            hapticsEnabled = prefs[Keys.HAPTICS] ?: true,
+            reducedMotion = prefs[Keys.REDUCED_MOTION] ?: false,
+            wifiOnlyDownloads = prefs[Keys.WIFI_ONLY] ?: true,
+            inferenceThreads = (prefs[Keys.INFERENCE_THREADS] ?: 2).coerceIn(1, 4)
+        )
+    }
+
+    suspend fun setOnboardingCompleted(completed: Boolean) {
+        context.settingsDataStore.edit { it[Keys.ONBOARDING_COMPLETED] = completed }
+    }
+
+    suspend fun setThemeMode(mode: ThemeMode) {
+        context.settingsDataStore.edit { it[Keys.THEME_MODE] = mode.name }
+    }
+
+    suspend fun setDynamicColorEnabled(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.DYNAMIC_COLOR] = enabled }
+    }
+
+    suspend fun setAccentPalette(palette: AccentPalette) {
+        context.settingsDataStore.edit { it[Keys.ACCENT_PALETTE] = palette.name }
+    }
+
+    suspend fun setDefaultAspectRatio(aspect: AspectRatioPreset) {
+        context.settingsDataStore.edit { it[Keys.DEFAULT_ASPECT] = aspect.name }
+    }
+
+    suspend fun setDefaultResolution(resolution: ExportResolution) {
+        context.settingsDataStore.edit { it[Keys.DEFAULT_RESOLUTION] = resolution.name }
+    }
+
+    suspend fun setDefaultFps(fps: Int) {
+        context.settingsDataStore.edit { it[Keys.DEFAULT_FPS] = fps }
+    }
+
+    suspend fun setDefaultNoiseCleanEnabled(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.NOISE_CLEAN_DEFAULT] = enabled }
+    }
+
+    suspend fun setDefaultNoiseCleanPreset(preset: NoiseCleanPreset) {
+        context.settingsDataStore.edit { it[Keys.NOISE_CLEAN_PRESET] = preset.name }
+    }
+
+    suspend fun setTimelineSnapEnabled(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.TIMELINE_SNAP] = enabled }
+    }
+
+    suspend fun setHapticsEnabled(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.HAPTICS] = enabled }
+    }
+
+    suspend fun setReducedMotion(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.REDUCED_MOTION] = enabled }
+    }
+
+    suspend fun setWifiOnlyDownloads(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.WIFI_ONLY] = enabled }
+    }
+
+    suspend fun setInferenceThreads(threads: Int) {
+        context.settingsDataStore.edit { it[Keys.INFERENCE_THREADS] = threads.coerceIn(1, 4) }
+    }
+}

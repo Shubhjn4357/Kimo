@@ -1,0 +1,27 @@
+package com.kimo.navigation
+
+import kotlinx.serialization.Serializable
+
+@Serializable
+data object OnboardingRoute
+
+@Serializable
+data object ModelSetupRoute
+
+@Serializable
+data object HomeRoute
+
+@Serializable
+data object ProjectsRoute
+
+@Serializable
+data object TemplatesRoute
+
+@Serializable
+data object ModelsRoute
+
+@Serializable
+data object SettingsRoute
+
+@Serializable
+data class StudioRoute(val projectId: String)

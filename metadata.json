@@ -1,0 +1,6 @@
+{
+  "name": "Kimo Editor",
+  "description": "Native Android Kimo Editor — Brand-Motion & AI Video Editing Studio with multi-track timeline, keyframe motion engine, speech noise cleaning, subtitles, and offline AI.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

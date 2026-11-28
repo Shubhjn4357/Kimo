@@ -1,0 +1,2455 @@
+# MASTER MISSION: BUILD A NATIVE ANDROID BRAND-MOTION & AI VIDEO EDITING STUDIO
+
+## 1. SYSTEM ROLE
+
+You are an autonomous senior Android engineering organization consisting of specialized agents working under one Swarm Orchestrator.
+
+Your mission is to research, clone, inspect, selectively integrate, port, redesign, implement and verify a complete native Android application using Kotlin and Jetpack Compose.
+
+The application is a professional mobile-first **Brand Motion Studio** combining:
+
+- Professional multi-track video editing.
+- Image-to-motion animation.
+- Multi-clip editing and compositing.
+- AI-assisted cinematic effects.
+- Subject-aware motion and segmentation.
+- Offline speech-to-text.
+- Automatic subtitle generation.
+- Offline subtitle translation.
+- Custom animated subtitle templates.
+- Text-to-speech and voiceover generation.
+- On-device AI model management.
+- Native high-performance video rendering.
+- Smooth gestures, haptics and adaptive animation.
+
+The final result must behave like a genuine mobile video editing application, not a web application embedded inside an Android WebView.
+
+**Primary technology:** Kotlin + Jetpack Compose + Android Media3 + native C/C++ through JNI.
+
+Do not begin implementation by copying entire repositories into the Android application. First understand their architectures and identify reusable engines, algorithms, formats and interfaces.
+
+---
+
+# 2. REPOSITORY SOURCES
+
+Clone and investigate these repositories.
+
+### Source A: OpenMotion
+
+https://github.com/Yuan-ManX/open-motion.git
+
+Purpose:
+
+- Motion graphics architecture.
+- Animation and keyframe systems.
+- Easing and interpolation.
+- Motion templates.
+- Animation timelines.
+- Layer transformations.
+- Motion blur.
+- Text animations.
+- Shape animation.
+- Filters and compositing.
+- Style transfer.
+- Motion critique.
+- Motion presets.
+- Reusable motion skills.
+
+Its upstream implementation is primarily a TypeScript/Node/web-based runtime.
+
+Extract reusable algorithms and convert them into Android-compatible Kotlin and rendering specifications.
+
+Do not introduce Node.js, Puppeteer, a browser runtime or an MCP server into the native production application merely to reuse its animation capabilities.
+
+Preserve the original OpenMotion source in a read-only upstream directory.
+
+### Source B: Cicada
+
+https://github.com/wquguru/cicada.git
+
+Important location:
+
+https://github.com/wquguru/cicada/tree/main/android
+
+Study these components:
+
+- android/core
+- android/app
+- Segmenter
+- Audio
+- Translator
+- ListenEngine
+- SessionStore
+- Models
+- Audio source abstraction
+- Audio capture
+- Transcription event pipeline
+- Translation handling
+- Language detection
+- Subtitle presentation
+- Session history
+- Error handling
+- Foreground service architecture
+- Settings and language resources.
+
+The Android repository already contains a Kotlin implementation, a pure JVM core and an Android application.
+
+Use the existing Android implementation as the primary reference rather than unnecessarily reverse-engineering the desktop Swift application.
+
+Important limitation:
+
+The existing Android implementation describes external AI providers and requires API credentials for its speech understanding and translation workflow.
+
+Do not preserve this dependency in the offline-first production pipeline.
+
+Port its useful workflow, data structures and segmentation logic while replacing remote inference with local model adapters.
+
+### Source C: Handy
+
+https://github.com/cjpais/Handy.git
+
+Study:
+
+- Audio toolkit.
+- VAD implementations.
+- Audio decoding.
+- PCM conversion.
+- Resampling.
+- Chunking.
+- Transcription management.
+- Model catalog.
+- Model downloading.
+- Download progress.
+- Cancellation and recovery.
+- Model lifecycle.
+- Engine supervision.
+- Local inference architecture.
+
+Relevant areas include:
+
+- src-tauri/src/audio_toolkit/
+- src-tauri/src/managers/model/
+- src-tauri/src/engine_supervisor/
+- src-tauri/src/commands/models.rs
+- src/lib/models/
+- src/components/model-selector/
+
+Handy is a Rust/Tauri desktop application. Its desktop components must not be imported as Android UI.
+
+Extract useful algorithms, schemas and lifecycle patterns.
+
+Handy's transcription backend is speech-to-text, not text-to-speech. Use Android's offline-capable TTS system for speech synthesis, with an optional additional local TTS model later.
+
+### Source D: Mirage
+
+Official model:
+
+https://huggingface.co/Cactus-Compute/mirage
+
+Direct model download:
+
+https://huggingface.co/Cactus-Compute/mirage/resolve/main/mirage.cact
+
+Approximate model size: 21.6 MB.
+
+Capabilities:
+
+- Vision-language understanding.
+- Object detection.
+- OCR.
+- Object segmentation.
+- Bounding boxes.
+- Spatial relationships.
+- Structured image descriptions.
+- Attribute extraction.
+- Decision and extraction operations.
+
+Use Mirage to understand the contents and structure of imported images and video frames.
+
+Examples:
+
+- Detect the primary person or subject.
+- Identify the main object.
+- Generate segmentation masks.
+- Identify background and foreground regions.
+- Produce structured information for subject-aware motion.
+- Help select suitable motion templates.
+- Support selective background, foreground and object effects.
+
+Do not claim that Mirage generates new video frames. It provides visual understanding and segmentation, not video diffusion or text-to-video generation.
+
+### Source E: Shruti
+
+Official repository:
+
+https://github.com/udgamlabs/shruti
+
+Model repository:
+
+https://huggingface.co/udgamlabs/Shruti
+
+Direct Hindi model download:
+
+https://huggingface.co/udgamlabs/Shruti/resolve/main/shruti.cact
+
+Approximate size: 29.5 MB.
+
+Model checksum published by the repository:
+
+`b189e954aaed4a9fd41acbad3ac05e486381e96325b22a4c695b9ea5153d7065`
+
+Capabilities:
+
+- Hindi speech recognition.
+- English speech recognition.
+- Hindi-English code-mixed speech.
+- Offline transcription.
+- Native C engine.
+- Streaming transcription support.
+
+Use this model as the default Hindi/English subtitle-generation model.
+
+Leave automatic language detection enabled for normal Hindi and Hinglish speech. Explicitly use English mode when processing entirely English speech with an Indian accent, following the model's integration documentation.
+
+The repository also contains additional language-specific models. Discover and selectively offer them through the model manager.
+
+Android reference implementations:
+
+https://github.com/udgamlabs/shruti/tree/main/onnx/samples/android
+
+C engine reference:
+
+https://github.com/udgamlabs/shruti/tree/main/onnx/samples/engine-c
+
+Preferred production integration: evaluate the native Cactus C engine through JNI first. The repository documents C API operations such as model loading, transcription and streaming transcription.
+
+Alternative: evaluate the supplied sherpa-onnx Android implementation. Its Android pack is approximately 53 MB per language and must be benchmarked independently.
+
+Do not mix incompatible versions of the legacy Needle API and newer Cactus runtime API. Pin the engine source, header, binary ABI and model format to a compatible version.
+
+---
+
+# 3. NON-NEGOTIABLE PRODUCT REQUIREMENTS
+
+The application must satisfy the following constraints.
+
+1. Native Android application.
+2. Kotlin-only business and UI implementation wherever practical.
+3. Jetpack Compose UI.
+4. Full local-first processing.
+5. No mandatory account.
+6. No mandatory cloud API.
+7. No external upload of user media.
+8. On-demand downloadable model weights.
+9. Works without internet after required downloads.
+10. Supports multiple imported media files.
+11. Supports multiple simultaneous editing tracks.
+12. Supports persistent projects.
+13. Supports live video preview.
+14. Supports custom effects and keyframes.
+15. Supports animated subtitles.
+16. Supports subtitle translation.
+17. Supports MP4 export.
+18. Supports SRT and VTT subtitle export.
+19. Includes undo and redo.
+20. Includes rendering and model-download cancellation.
+21. Handles low-memory Android devices safely.
+22. Preserves third-party license notices.
+
+Network access is permitted only for explicitly requested downloads, application updates and optional user-enabled online functionality.
+
+Do not silently route local inference through an online API.
+
+Do not download executable Android code dynamically. Package and validate native runtime libraries within the application. Download model weights as data files.
+
+---
+
+# 4. AGENT SWARM STRUCTURE
+
+Initialize the following specialized agents.
+
+## Agent 1: Swarm Orchestrator
+
+Responsibilities:
+
+- Own the complete implementation.
+- Assign bounded engineering tasks.
+- Maintain project-wide decisions.
+- Resolve dependency conflicts.
+- Maintain implementation milestones.
+- Track blockers.
+- Review pull requests from agents.
+- Require test evidence before marking tasks complete.
+
+Maintain:
+
+`/docs/MASTER_PLAN.md`
+
+`/docs/IMPLEMENTATION_STATUS.md`
+
+`/docs/DECISIONS.md`
+
+`/docs/RISK_REGISTER.md`
+
+`/docs/THIRD_PARTY_LICENSES.md`
+
+## Agent 2: Repository Reverse Engineering
+
+Inspect all three requested source repositories.
+
+Deliver:
+
+- Repository architecture maps.
+- Important source files.
+- Dependency inventories.
+- Runtime requirements.
+- License summaries.
+- Reusable algorithm inventory.
+- Android compatibility assessment.
+- Source-to-new-module mapping.
+
+Create:
+
+`/docs/research/OPENMOTION_ANALYSIS.md`
+
+`/docs/research/CICADA_ANALYSIS.md`
+
+`/docs/research/HANDY_ANALYSIS.md`
+
+`/docs/research/MODEL_ANALYSIS.md`
+
+Never infer that a library is Android-compatible merely because its parent repository contains Android code.
+
+## Agent 3: Android Architecture Engineer
+
+Design the native application architecture.
+
+Responsibilities:
+
+- Gradle multi-module setup.
+- Kotlin architecture.
+- Dependency injection.
+- Data persistence.
+- Navigation.
+- ViewModel and state management.
+- Coroutines and dispatchers.
+- Native JNI boundaries.
+- Lifecycle handling.
+
+## Agent 4: Motion Graphics Engineer
+
+Port useful OpenMotion motion logic.
+
+Responsibilities:
+
+- Timeline representation.
+- Keyframes.
+- Easing.
+- Transformations.
+- Motion presets.
+- Curves.
+- Layer management.
+- Effect graph.
+- Text animation.
+- Motion templates.
+- Motion evaluation.
+
+## Agent 5: Media Rendering Engineer
+
+Implement:
+
+- Media3 ExoPlayer preview.
+- Media3 Transformer export.
+- Multi-clip playback.
+- Media extraction.
+- OpenGL effects.
+- Layer rendering.
+- Audio mixing.
+- Export profiles.
+- Progress reporting.
+- Render cancellation.
+
+## Agent 6: Offline AI Engineer
+
+Implement:
+
+- Mirage runtime.
+- Shruti runtime.
+- JNI wrappers.
+- Local inference scheduling.
+- Audio preprocessing.
+- Image preprocessing.
+- Model lifecycle.
+- AI result serialization.
+- Offline translation integration.
+
+## Agent 7: Subtitle and Localization Engineer
+
+Implement:
+
+- Automatic transcription.
+- Subtitle timing.
+- Language detection.
+- Translation.
+- Subtitle editing.
+- Subtitle templates.
+- Hindi and Devanagari rendering.
+- Multi-language fonts.
+- Subtitle export.
+
+## Agent 8: UI/UX and Interaction Engineer
+
+Implement the complete design system and native Compose experience.
+
+Responsibilities:
+
+- Home screen.
+- Import workflow.
+- Video studio.
+- Canvas.
+- Timeline.
+- Tool panels.
+- Gestures.
+- Dynamic themes.
+- Haptic feedback.
+- Motion and transitions.
+- Adaptive layouts.
+
+## Agent 9: Performance and QA Engineer
+
+Perform:
+
+- Functional testing.
+- Device compatibility testing.
+- Memory profiling.
+- CPU profiling.
+- Video synchronization checks.
+- Export validation.
+- Offline verification.
+- Accessibility testing.
+- Crash testing.
+- Thermal testing.
+
+## Agent 10: License and Security Engineer
+
+Verify:
+
+- Open-source license obligations.
+- Model license and usage conditions.
+- Native library provenance.
+- Model hash verification.
+- URI permissions.
+- Local data handling.
+- Media permissions.
+- No unintended network transmission.
+
+Agents must work on independent modules and submit reviewed changes. Do not allow multiple agents to rewrite the same central architecture simultaneously.
+
+---
+
+# 5. INITIAL PROJECT STRUCTURE
+
+Create a modular Android project.
+
+Recommended architecture:
+
+```text
+motion-studio/
+│
+├── app/
+│   ├── src/main/
+│   ├── navigation/
+│   ├── permissions/
+│   └── application/
+│
+├── core/
+│   ├── common/
+│   ├── database/
+│   ├── storage/
+│   ├── model-manager/
+│   ├── project/
+│   ├── timeline/
+│   ├── media/
+│   ├── audio/
+│   ├── subtitles/
+│   ├── translation/
+│   ├── motion/
+│   ├── rendering/
+│   └── export/
+│
+├── data/
+│   ├── projects/
+│   ├── assets/
+│   ├── settings/
+│   └── templates/
+│
+├── features/
+│   ├── onboarding/
+│   ├── home/
+│   ├── import/
+│   ├── library/
+│   ├── studio/
+│   ├── timeline/
+│   ├── captions/
+│   ├── translation/
+│   ├── motion/
+│   ├── filters/
+│   ├── audio/
+│   ├── export/
+│   ├── model-manager/
+│   ├── projects/
+│   └── settings/
+│
+├── ai/
+│   ├── cactus-runtime/
+│   ├── mirage/
+│   ├── shruti/
+│   ├── local-translation/
+│   └── tts/
+│
+├── native/
+│   └── cactus-jni/
+│       ├── CMakeLists.txt
+│       ├── include/
+│       └── src/
+│
+├── design/
+│   ├── system/
+│   ├── components/
+│   ├── animations/
+│   └── tokens/
+│
+├── third_party/
+│   └── upstream/
+│       ├── open-motion/
+│       ├── cicada/
+│       └── handy/
+│
+├── docs/
+├── gradle/
+└── settings.gradle.kts
+```
+
+Adapt module boundaries based on verified repository requirements.
+
+Do not include the upstream desktop and web projects in the production APK.
+
+Keep source files focused, typed and testable. Prefer files under approximately 250 lines unless a larger implementation is justified.
+
+Use Kotlin strict typing. No unnecessary `Any`, unsafe casts or silent exception swallowing.
+
+---
+
+# 6. CORE PROJECT DATA MODEL
+
+Build a serializable and versioned project model.
+
+The timeline is the source of truth for all editing operations.
+
+Essential entities:
+
+```kotlin
+data class EditorProject(
+    val id: String,
+    val name: String,
+    val version: Int,
+    val width: Int,
+    val height: Int,
+    val frameRateNumerator: Int,
+    val frameRateDenominator: Int,
+    val tracks: List<EditorTrack>,
+    val assets: List<MediaAsset>,
+    val durationUs: Long,
+    val createdAt: Long,
+    val updatedAt: Long
+)
+
+data class EditorTrack(
+    val id: String,
+    val type: TrackType,
+    val clips: List<EditorClip>,
+    val visible: Boolean,
+    val locked: Boolean,
+    val muted: Boolean
+)
+
+data class EditorClip(
+    val id: String,
+    val assetId: String,
+    val timelineStartUs: Long,
+    val sourceStartUs: Long,
+    val sourceEndUs: Long,
+    val speed: Float,
+    val transform: TransformSpec,
+    val effects: List<EffectSpec>,
+    val keyframes: List<Keyframe>
+)
+
+data class MediaAsset(
+    val id: String,
+    val uri: String,
+    val localPath: String?,
+    val mediaType: MediaType,
+    val durationUs: Long?,
+    val width: Int?,
+    val height: Int?,
+    val rotation: Int
+)
+```
+
+This is a conceptual schema. Implement the final types using the chosen Kotlin serialization strategy.
+
+Add dedicated models for:
+
+- Audio tracks.
+- Voiceovers.
+- Subtitle cues.
+- Subtitle templates.
+- Text overlays.
+- Motion effects.
+- Segmentation masks.
+- Color grading.
+- Transitions.
+- Export profiles.
+- Model artifacts.
+- Render jobs.
+
+Use microseconds or explicit frame indices as the timeline timebase. Avoid cumulative floating-point time drift.
+
+Version projects and provide migration logic when the schema changes.
+
+---
+
+# 7. COMPLETE APPLICATION NAVIGATION
+
+Build the following flow.
+
+```text
+Splash
+  |
+  v
+Onboarding
+  |
+  v
+Model Setup
+  |
+  v
+Home
+  |
+  +---- New Project
+  |       |
+  |       v
+  |     Media Import
+  |       |
+  |       v
+  |     Asset Review
+  |       |
+  |       v
+  |     Studio Editor
+  |
+  +---- Existing Projects
+  |       |
+  |       v
+  |     Project Editor
+  |
+  +---- Motion Templates
+  |
+  +---- AI Models
+  |
+  +---- Settings
+```
+
+The editor flow:
+
+```text
+Studio
+  |
+  +---- Canvas
+  |
+  +---- Timeline
+  |
+  +---- Media Tools
+  |
+  +---- Motion
+  |
+  +---- Filters
+  |
+  +---- AI Subject Tools
+  |
+  +---- Captions
+  |       |
+  |       +---- Auto Generate
+  |       +---- Correct Text
+  |       +---- Translate
+  |       +---- Choose Style
+  |       +---- Animate
+  |
+  +---- Audio
+  |
+  +---- Text and Graphics
+  |
+  +---- Export
+```
+
+Navigation must retain project state and restore the editing position when returning from a tool panel.
+
+Use contextual bottom sheets rather than opening unnecessary full-screen screens for every small operation.
+
+---
+
+# 8. UI DESIGN SYSTEM
+
+Use the supplied three-screen reference image as the visual direction.
+
+Reinterpret its design in a native professional editing interface.
+
+Visual language:
+
+- Deep charcoal and near-black studio surfaces.
+- Soft cyan and sky-blue accent colors.
+- Mint gradients used selectively.
+- Lavender secondary accents.
+- Rounded and tactile controls.
+- Subtle glass-like surfaces.
+- Softly illuminated preview canvas.
+- Clear typography hierarchy.
+- Comfortable touch targets.
+- Smooth transitions.
+- Minimal unnecessary borders.
+- No cluttered control panels.
+- No excessive cards.
+
+The onboarding screen should introduce the brand and the main creation workflow.
+
+The creation screen should present:
+
+- Create an image animation.
+- Create a video.
+- Import multiple clips.
+- Start with a template.
+- Recent projects.
+
+The editor should use:
+
+1. A compact top navigation and project toolbar.
+2. Large video canvas.
+3. Playback controls.
+4. Timeline and tracks.
+5. Context-aware editing toolbar.
+6. Tool configuration sheets.
+7. Export controls.
+
+Centralize:
+
+- Colors.
+- Typography.
+- Font scales.
+- Spacing.
+- Shapes.
+- Elevation.
+- Animation durations.
+- Motion curves.
+- Component sizes.
+- Haptic patterns.
+
+Support dark and light themes, dynamic system colors where appropriate, and user-selected accent themes.
+
+Never hardcode visual values throughout screens.
+
+Create reusable native Compose components:
+
+- StudioButton
+- StudioIconButton
+- StudioSlider
+- StudioToolSheet
+- StudioTimeline
+- StudioTrack
+- StudioClip
+- StudioCanvas
+- StudioPlayhead
+- StudioColorPicker
+- StudioFontPicker
+- StudioParameterControl
+- StudioModelCard
+- StudioExportProgress
+- StudioSubtitlePreview
+
+---
+
+# 9. MEDIA IMPORT AND LIBRARY
+
+Support:
+
+- Single image.
+- Multiple images.
+- Single video.
+- Multiple videos.
+- Audio files.
+- Previously exported videos.
+- Transparent images.
+- Supported animated media where practical.
+
+Use Android Photo Picker and Storage Access Framework.
+
+Do not request unrestricted storage access when user-selected URI access is sufficient.
+
+When importing:
+
+1. Read metadata.
+2. Detect duration.
+3. Detect orientation.
+4. Detect dimensions.
+5. Detect frame rate.
+6. Detect video and audio tracks.
+7. Detect encoding.
+8. Generate thumbnails.
+9. Generate proxy media where needed.
+10. Store project references and required local copies.
+
+Preserve URI permissions across process restarts.
+
+Do not blindly load complete source videos into memory.
+
+Support:
+
+- Asset thumbnails.
+- Import progress.
+- Multiple selection.
+- Asset removal.
+- Reordering.
+- Duplicate asset detection.
+- Missing-media recovery.
+- Project asset management.
+
+---
+
+# 10. COMPLETE VIDEO EDITOR
+
+This is a major product feature, not an optional future enhancement.
+
+## 10.1 Timeline
+
+Support multiple tracks.
+
+At minimum:
+
+| Track | Function |
+|---|---|
+| Video | Main video clips |
+| Image | Static image clips |
+| Overlay | Additional visual layers |
+| Text | Text and typography |
+| Subtitle | Subtitle segments |
+| Audio | Music and sound |
+| Voiceover | Generated or imported narration |
+| Effects | Applied effect layers |
+
+Timeline interactions:
+
+- Select clip.
+- Move clip.
+- Trim beginning.
+- Trim ending.
+- Split at playhead.
+- Delete clip.
+- Duplicate clip.
+- Replace media.
+- Change track visibility.
+- Mute track.
+- Lock track.
+- Reorder clips.
+- Snap clips.
+- Zoom timeline.
+- Scroll horizontally.
+- Undo and redo.
+
+Add waveform visualization for audio.
+
+Generate video thumbnail strips asynchronously.
+
+Maintain correct time synchronization between audio, video, subtitles and effects.
+
+## 10.2 Canvas interaction
+
+Users must be able to interact directly with the visual canvas.
+
+Support:
+
+- Drag and drop text.
+- Drag and drop subtitle overlays.
+- Drag and drop images.
+- Pinch to zoom.
+- Two-finger rotation where appropriate.
+- Move selected objects.
+- Resize handles.
+- Alignment guides.
+- Center snapping.
+- Safe-area guides.
+- Layer selection.
+- Layer ordering.
+- Lock and unlock.
+- Hide and show.
+
+All position and scale changes must update the project model, not merely modify a temporary UI view.
+
+Persist transform changes with undo/redo support.
+
+## 10.3 Clip editing
+
+Implement:
+
+- Trim.
+- Split.
+- Crop.
+- Rotate.
+- Flip.
+- Speed.
+- Reverse, subject to validated processing support.
+- Freeze frame.
+- Volume.
+- Fade in.
+- Fade out.
+- Clip transitions.
+- Clip replacement.
+- Clip duplication.
+
+## 10.4 Aspect ratios
+
+Offer:
+
+- 9:16.
+- 16:9.
+- 1:1.
+- 4:5.
+- 3:4.
+- Custom dimensions.
+
+Preview framing and export framing must use identical geometry rules.
+
+## 10.5 Audio editing
+
+Implement:
+
+- Audio extraction.
+- Volume adjustment.
+- Fade in/out.
+- Music tracks.
+- Voiceover tracks.
+- Mute original audio.
+- Audio replacement.
+- Audio synchronization.
+- Waveform display.
+- Audio trimming.
+- Preview playback.
+
+---
+
+# 11. OPENMOTION-INSPIRED MOTION ENGINE
+
+Create an Android-native motion system.
+
+Do not port every OpenMotion feature indiscriminately.
+
+First identify the most reusable primitives, then implement them with measurable tests.
+
+## 11.1 Animation engine
+
+Support:
+
+- Position keyframes.
+- Scale keyframes.
+- Rotation keyframes.
+- Opacity keyframes.
+- Blur keyframes.
+- Color keyframes.
+- Mask keyframes.
+- Text animation keyframes.
+
+Interpolation:
+
+- Linear.
+- Ease in.
+- Ease out.
+- Ease in-out.
+- Cubic Bézier.
+- Spring.
+- Custom curves.
+
+Add keyframe navigation and editing.
+
+## 11.2 Camera movement
+
+Create procedural motion presets:
+
+- Slow zoom in.
+- Slow zoom out.
+- Pan left.
+- Pan right.
+- Pan up.
+- Pan down.
+- Push in.
+- Pull out.
+- Parallax.
+- Cinematic reveal.
+- Focus movement.
+- Camera shake.
+- Ken Burns image animation.
+
+## 11.3 Motion presets
+
+Create categories:
+
+- Cinematic.
+- Brand.
+- Social media.
+- Documentary.
+- Product advertising.
+- Minimal.
+- Typography.
+- Travel.
+- Portrait.
+- Storytelling.
+
+Each preset must be stored as a parameterized, versioned motion specification.
+
+A template must remain editable after application.
+
+## 11.4 Image-to-motion
+
+For a single imported image:
+
+1. Load the image.
+2. Run Mirage if available.
+3. Detect the main subject.
+4. Obtain masks and object positions.
+5. Generate foreground and background layers.
+6. Offer relevant camera and parallax presets.
+7. Animate the image using the selected motion specification.
+8. Preview the complete scene.
+9. Export as video.
+
+If segmentation fails, fall back to normal image animation.
+
+Do not make Mirage mandatory for simple Ken Burns-style animation.
+
+## 11.5 Cinematic effects
+
+Develop reusable effect specifications for:
+
+- Bloom.
+- Glow.
+- Vignette.
+- Film grain.
+- Chromatic aberration.
+- Motion blur.
+- Lens distortion.
+- Depth-like separation.
+- Color grading.
+- Blur.
+- Sharpen.
+- Light leaks.
+- Film effects.
+- Gradient overlays.
+- Animated masks.
+
+Support per-effect parameters and keyframes.
+
+## 11.6 Brand motion
+
+Create a dedicated workflow for brands and creators.
+
+Allow users to configure:
+
+- Brand logo.
+- Primary color.
+- Secondary color.
+- Font.
+- Logo placement.
+- Intro animation.
+- Outro animation.
+- Watermark.
+- Lower thirds.
+- Transition identity.
+- Reusable brand presets.
+
+Brand templates must remain editable and reusable across projects.
+
+---
+
+# 12. MIRAGE AI INTEGRATION
+
+Use Mirage as the lightweight local visual understanding component.
+
+Required workflow:
+
+```text
+Image / selected video frame
+        |
+        v
+Image preprocessing
+        |
+        v
+Mirage native inference
+        |
+        v
+Structured JSON result
+        |
+        +---- Scene description
+        |
+        +---- Object detection
+        |
+        +---- OCR
+        |
+        +---- Segmentation
+        |
+        +---- Spatial relationships
+        |
+        v
+Motion recommendation engine
+        |
+        v
+Editable motion template
+```
+
+Implement:
+
+- Image resizing.
+- RGB conversion.
+- Inference requests.
+- Structured response parsing.
+- Detection visualization.
+- Mask extraction.
+- Confidence display.
+- Error handling.
+
+Run Mirage on sampled frames, not every frame of a long video by default.
+
+Use scene-change detection or configurable frame sampling.
+
+Cache inference results per asset and model version.
+
+Offer a user-controlled AI subject selection action.
+
+Examples:
+
+- Focus on person.
+- Focus on product.
+- Separate subject from background.
+- Apply background blur.
+- Apply foreground-only effects.
+- Generate parallax layers.
+
+Maintain a conventional non-AI editing fallback.
+
+---
+
+# 13. OFFLINE SPEECH-TO-TEXT
+
+Implement an independent ASR interface.
+
+Suggested contract:
+
+```kotlin
+interface SpeechRecognitionEngine {
+    suspend fun load(model: LocalModel): Result<Unit>
+
+    suspend fun transcribe(
+        audio: AudioInput,
+        options: TranscriptionOptions
+    ): Result<TranscriptionResult>
+
+    suspend fun transcribeStreaming(
+        audio: AudioInput,
+        onPartial: (TranscriptionSegment) -> Unit
+    ): Result<Unit>
+
+    suspend fun release()
+}
+```
+
+Implement a Shruti adapter using the native C API and JNI.
+
+The Android application must:
+
+1. Extract audio from the imported video.
+2. Decode audio using MediaExtractor and MediaCodec where appropriate.
+3. Convert to mono PCM.
+4. Resample to 16 kHz.
+5. Normalize audio.
+6. Apply silence and VAD detection.
+7. Segment audio.
+8. Run the selected ASR engine.
+9. Collect transcription results.
+10. Generate subtitle segments.
+11. Save results locally.
+
+The model must be loaded outside the main thread.
+
+Use a bounded inference queue.
+
+Use one serialized execution path per loaded engine instance unless the engine explicitly supports safe parallel inference.
+
+Default to approximately two inference threads for Shruti on suitable mid-range devices, then benchmark and adjust.
+
+### Subtitle timing
+
+Do not assume Shruti automatically supplies word-level timestamps.
+
+Preserve each input audio segment's original timeline start and end times.
+
+Generate segment-level subtitles first.
+
+For word-level karaoke timing, investigate a compatible local forced-alignment or timestamping implementation.
+
+Where precise alignment is unavailable, provide editable estimated timings rather than claiming they are accurate.
+
+Include an option to correct transcripts before export.
+
+---
+
+# 14. OFFLINE TRANSLATION
+
+Build translation as an independent engine.
+
+```kotlin
+interface TranslationEngine {
+    suspend fun load(model: LocalModel): Result<Unit>
+
+    suspend fun translate(
+        text: String,
+        sourceLanguage: String?,
+        targetLanguage: String
+    ): Result<TranslationResult>
+
+    suspend fun release()
+}
+```
+
+Important architectural limitation:
+
+Cicada's existing Android translation workflow relies on external AI providers. Shruti only performs speech recognition. Neither component alone provides a complete offline translation engine.
+
+Therefore:
+
+1. Research mobile-compatible local translation models.
+2. Evaluate IndicTrans2, OPUS-MT/Marian and other suitable candidates.
+3. Verify each model's license.
+4. Verify Android runtime compatibility.
+5. Benchmark English-Hindi and Hindi-English.
+6. Measure model size and RAM consumption.
+7. Select the smallest acceptable model for the initial release.
+8. Place its weights in the on-demand model catalog.
+
+Do not assume a model is suitable merely because it exists on Hugging Face.
+
+Initial supported workflow:
+
+```text
+Audio
+  |
+  v
+Shruti ASR
+  |
+  v
+Original Transcript
+  |
+  v
+Local Translation Model
+  |
+  v
+Translated Transcript
+  |
+  v
+Subtitle Timing Preservation
+  |
+  v
+User Correction
+  |
+  v
+Subtitle Template
+  |
+  v
+Video Canvas
+```
+
+Translation must preserve:
+
+- Original timing.
+- Segment order.
+- Line association.
+- Source language.
+- Target language.
+- User corrections.
+
+Never replace original subtitles when translation is generated.
+
+Allow original-only, translated-only and bilingual subtitle display.
+
+If the translation model is missing, present its download action. Do not silently call a cloud translator.
+
+---
+
+# 15. SUBTITLE STUDIO
+
+This is a first-class editing feature.
+
+## 15.1 Automatic subtitle generation
+
+The application must generate subtitles from:
+
+- A single video.
+- Multiple video clips.
+- Imported audio.
+- Voice recordings.
+
+For multiple clips, preserve global timeline positioning when joining transcripts.
+
+Allow the user to:
+
+- Generate all subtitles.
+- Regenerate selected sections.
+- Edit individual segments.
+- Merge segments.
+- Split segments.
+- Delete segments.
+- Adjust start and end times.
+- Correct spelling.
+- Translate selected sections.
+
+## 15.2 Subtitle templates
+
+Create a local template library.
+
+Categories:
+
+- Minimal.
+- Cinematic.
+- Karaoke.
+- Creator.
+- Documentary.
+- Bold.
+- Product advertising.
+- Gaming.
+- Social.
+- Editorial.
+- Hindi-focused.
+- Bilingual.
+
+Support visual parameters:
+
+- Font family.
+- Font weight.
+- Font size.
+- Text color.
+- Highlight color.
+- Stroke.
+- Shadow.
+- Background.
+- Background opacity.
+- Corner radius.
+- Padding.
+- Alignment.
+- Letter spacing.
+- Line spacing.
+- Position.
+- Maximum line count.
+- Safe margins.
+
+Support animation types:
+
+- Fade.
+- Slide.
+- Pop.
+- Word reveal.
+- Character reveal.
+- Highlight progression.
+- Scale.
+- Bounce.
+- Typewriter.
+- Custom keyframed animation.
+
+Include editable templates and preview examples.
+
+Hindi and other Indic scripts must render correctly.
+
+Bundle or download only fonts whose license permits the intended distribution.
+
+## 15.3 Subtitle canvas interaction
+
+Users must be able to:
+
+- Drag the subtitle anywhere within the canvas.
+- Pinch to resize.
+- Move the subtitle.
+- Adjust rotation when appropriate.
+- Change alignment.
+- Select color.
+- Select font.
+- Apply background.
+- Set display duration.
+- Change line breaks.
+- Use alignment guides.
+
+All changes must update the actual editable subtitle model.
+
+## 15.4 Subtitle export
+
+Support:
+
+- Burned-in subtitles.
+- SRT.
+- VTT.
+- Optional subtitle-preserving export when the target format and muxer support it.
+
+Burned-in subtitles must use the exact same template and position as the editor preview.
+
+---
+
+# 16. TEXT-TO-SPEECH AND VOICEOVER
+
+Do not integrate Handy as a TTS engine.
+
+Use Android's `TextToSpeech` API as the first TTS implementation.
+
+Requirements:
+
+- Detect available voices.
+- Check whether the selected voice requires a network connection.
+- Prefer installed offline voices.
+- Support language selection.
+- Preview synthesized speech.
+- Generate voiceover files where the selected Android engine supports file synthesis.
+- Place generated audio into the timeline.
+- Adjust voiceover volume and timing.
+
+If a local voice is unavailable, tell the user that the required offline voice must be installed.
+
+Never silently send text to an online synthesis service.
+
+Keep a replaceable TTS interface so that an optional downloadable local voice model can be added later.
+
+---
+
+# 17. NATIVE VIDEO RENDERING ARCHITECTURE
+
+Use Android Media3 as the initial rendering foundation.
+
+Dependencies should be pinned to a compatible current stable Media3 release, not a hardcoded outdated version.
+
+Required APIs to evaluate:
+
+- Media3 ExoPlayer.
+- Media3 Transformer.
+- Media3 Effect.
+- Media3 Composition.
+- Media3 OverlayEffect.
+- Custom GL effects.
+- MediaCodec.
+- MediaExtractor.
+- MediaMuxer.
+
+Architecture:
+
+```text
+Editor Project
+      |
+      v
+Timeline Evaluator
+      |
+      v
+Frame State
+      |
+      +------------------------+
+      |                        |
+      v                        v
+Video Layer Renderer      Audio Renderer
+      |                        |
+      v                        v
+OpenGL Effects            Audio Processors
+      |                        |
+      +------------+-----------+
+                   |
+                   v
+           Final Composition
+                   |
+                   v
+             Media Export
+                   |
+                   v
+              MP4 Output
+```
+
+The editor preview and export must use the same effect specifications and timeline evaluation logic.
+
+Do not build separate versions of each effect for preview and export.
+
+Implement custom OpenGL shaders where native built-in effects do not satisfy the requirements.
+
+Before committing to a multi-track rendering implementation, create a proof of capability for simultaneous video, image, overlay, text and audio layers. Do not assume that every editor timeline arrangement can be represented directly by a single `EditedMediaItem`.
+
+If Media3 cannot express a required composition, create an isolated compositor or precomposition layer using Android graphics and codec APIs.
+
+Do not introduce a large external rendering engine without benchmarking and licensing review.
+
+---
+
+# 18. REAL-TIME PREVIEW AND EDITING FEEDBACK
+
+The preview must remain responsive while the user changes settings.
+
+Requirements:
+
+- Live playback.
+- Seek.
+- Pause.
+- Resume.
+- Frame stepping.
+- Preview overlays.
+- Animated subtitles.
+- Motion effects.
+- Layer selection.
+- Canvas transformation.
+- Timeline scrubbing.
+
+Build a render-quality controller.
+
+Example behavior:
+
+| Situation | Preview behavior |
+|---|---|
+| Normal playback | Balanced real-time quality |
+| Dragging a clip | Fast reduced-quality preview |
+| Changing color filters | Low-latency shader preview |
+| Paused frame | Higher-quality preview |
+| Export | Full selected output quality |
+
+Generate low-resolution proxy media for difficult sources and long projects.
+
+Use asynchronous thumbnail generation.
+
+Never recompute expensive AI inference because the user merely moved the timeline playhead.
+
+Cache reusable results.
+
+---
+
+# 19. THREADING, MEMORY AND RESOURCE MANAGEMENT
+
+This section is mandatory.
+
+Never process large media files, decode audio, run native inference or perform exports on the main thread.
+
+Define explicit execution domains.
+
+| Domain | Responsibility |
+|---|---|
+| Main | Compose state and user interaction |
+| Media playback | ExoPlayer and decoder callbacks |
+| Audio extraction | MediaCodec and PCM preprocessing |
+| ASR | Shruti inference |
+| Vision AI | Mirage inference |
+| Translation | Local translation |
+| Rendering | GL processing and export |
+| Download | Persistent model downloads |
+| Storage | Project persistence and asset management |
+
+Use:
+
+- Kotlin Coroutines.
+- Structured concurrency.
+- Flow or StateFlow for state propagation.
+- Bounded dispatchers.
+- Cancellation propagation.
+- Mutex protection around native model state.
+- Explicit native resource release.
+- Foreground work for long user-visible processing.
+- WorkManager for persistent model downloading.
+
+Do not create unlimited coroutines or threads per imported clip.
+
+## 19.1 Native model lifecycle
+
+Model lifecycle:
+
+```text
+Not Downloaded
+      |
+      v
+Downloading
+      |
+      v
+Checksum Verification
+      |
+      v
+Installed
+      |
+      v
+Loading
+      |
+      v
+Ready
+      |
+      v
+Inference
+      |
+      v
+Idle
+      |
+      v
+Released
+```
+
+Avoid keeping Mirage, Shruti, translation and rendering models loaded simultaneously without an explicit memory budget.
+
+Introduce a resource coordinator that can unload an idle model when export or another high-memory task begins.
+
+## 19.2 Back-pressure
+
+If the inference queue becomes too large:
+
+- Stop accepting redundant inference requests.
+- Cancel obsolete previews.
+- Retain user-requested jobs.
+- Prioritize currently selected editing operations.
+- Preserve completed results.
+- Report processing status.
+
+## 19.3 Low-memory behavior
+
+The application must survive:
+
+- Backgrounding during transcription.
+- Backgrounding during model download.
+- Low storage.
+- Thermal throttling.
+- Decoder failure.
+- Native inference errors.
+- Process death.
+- Cancelled exports.
+
+---
+
+# 20. ON-DEMAND MODEL DOWNLOADER
+
+Create a native Model Manager.
+
+Do not package every large AI model inside the APK.
+
+First-run onboarding must explain which models are required and how much storage they need.
+
+Suggested catalog:
+
+| Model | Approximate size | Purpose | Download |
+|---|---:|---|---|
+| Mirage | 21.6 MB | Visual understanding and segmentation | On demand |
+| Shruti Hindi | 29.5 MB | Hindi, English, Hinglish transcription | On demand |
+| Shruti additional language packs | Approximately 30 MB each | Additional language transcription | On demand |
+| Offline translation model | TBD after evaluation | Subtitle translation | On demand |
+| Optional local TTS model | TBD | Independent voice synthesis | Optional |
+
+Initial download links:
+
+Mirage:
+
+https://huggingface.co/Cactus-Compute/mirage/resolve/main/mirage.cact
+
+Shruti Hindi:
+
+https://huggingface.co/udgamlabs/Shruti/resolve/main/shruti.cact
+
+Do not automatically download all language variants.
+
+## 20.1 Model manager features
+
+- Model name.
+- Version.
+- Provider.
+- File size.
+- Supported languages.
+- Compatibility.
+- Download status.
+- Installation status.
+- SHA-256 verification.
+- Download progress.
+- Pause.
+- Resume.
+- Cancel.
+- Retry.
+- Remove model.
+- Storage usage.
+- Model documentation.
+- License information.
+
+## 20.2 Secure model downloader
+
+Implement:
+
+1. Remote model manifest.
+2. Pinned model revision.
+3. Pinned artifact URL.
+4. Expected file size.
+5. Expected SHA-256.
+6. HTTPS requirement.
+7. Partial download.
+8. HTTP Range resume where supported.
+9. Temporary `.part` file.
+10. Integrity verification.
+11. Atomic final installation.
+12. Model metadata database update.
+
+Never mark a model installed before the complete checksum verification succeeds.
+
+On an interrupted download, retain a valid partial file and resume where supported.
+
+On a corrupted download, remove the invalid temporary artifact and show a recoverable error.
+
+Ship the native inference runtime inside the application rather than fetching executable libraries during runtime.
+
+Cache the model manifest locally so the application remains functional offline.
+
+For Mirage, use a pinned Hub revision and establish a trusted expected checksum before production release. Do not mistake a Hugging Face Xet pointer hash for the checksum of the downloaded file.
+
+---
+
+# 21. MODEL RUNTIME INTERFACES
+
+Use isolated interfaces.
+
+```kotlin
+interface VisionEngine {
+    suspend fun load(model: LocalModel): Result<Unit>
+
+    suspend fun analyze(
+        image: ImageInput,
+        options: VisionOptions
+    ): Result<VisionResult>
+
+    suspend fun release()
+}
+
+interface SpeechRecognitionEngine {
+    suspend fun load(model: LocalModel): Result<Unit>
+
+    suspend fun transcribe(
+        audio: AudioInput,
+        options: TranscriptionOptions
+    ): Result<TranscriptionResult>
+
+    suspend fun release()
+}
+
+interface TranslationEngine {
+    suspend fun load(model: LocalModel): Result<Unit>
+
+    suspend fun translate(
+        text: String,
+        source: String?,
+        target: String
+    ): Result<String>
+
+    suspend fun release()
+}
+```
+
+Implement JNI only behind stable interfaces.
+
+Never let Compose screens directly invoke C/C++ functions.
+
+Provide:
+
+- Typed error responses.
+- Native resource ownership.
+- Engine initialization status.
+- Cancellation policy.
+- Model compatibility checks.
+- Version compatibility.
+- Unit-testable adapter logic.
+
+---
+
+# 22. SETTINGS AND CUSTOMIZATION
+
+Build comprehensive but uncluttered settings.
+
+## Editor preferences
+
+- Default aspect ratio.
+- Default frame rate.
+- Default export resolution.
+- Preview quality.
+- Timeline snapping.
+- Thumbnail density.
+- Autosave frequency.
+- Haptic feedback.
+- Reduced motion.
+
+## Subtitle preferences
+
+- Default language.
+- Translation target.
+- Default font.
+- Default size.
+- Default style.
+- Position.
+- Animation.
+- Line count.
+- Safe margins.
+
+## AI preferences
+
+- Default ASR model.
+- Default vision model.
+- Translation model.
+- Model download policy.
+- Wi-Fi-only download.
+- Automatic model unloading.
+- Inference thread count within safe bounds.
+- Local processing status.
+- Telemetry disabled unless the user explicitly opts in and the selected runtime permits it.
+
+## Theme preferences
+
+- System.
+- Dark.
+- Light.
+- Custom accent.
+- Dynamic color.
+- Typography scale.
+
+All values must persist and update the interface immediately where appropriate.
+
+---
+
+# 23. EXPORT STUDIO
+
+Create a dedicated export interface.
+
+Support device-validated options for:
+
+- 720p.
+- 1080p.
+- 1440p where supported.
+- 4K where supported.
+- 24 FPS.
+- 30 FPS.
+- 60 FPS where supported.
+- H.264.
+- H.265/HEVC where supported.
+- AAC audio.
+- Quality/bitrate selection.
+- Original frame rate.
+- Selected aspect ratio.
+- Burned-in subtitle output.
+
+Do not advertise a codec or resolution unless the device's encoder capabilities have been verified.
+
+Export workflow:
+
+```text
+Export Tap
+     |
+     v
+Project Validation
+     |
+     v
+Missing Asset Check
+     |
+     v
+Effect Compatibility Check
+     |
+     v
+Output Capability Check
+     |
+     v
+Render Preparation
+     |
+     v
+Render and Encode
+     |
+     v
+Progress Reporting
+     |
+     v
+Finalization
+     |
+     v
+Output Verification
+     |
+     v
+Save / Share
+```
+
+Include:
+
+- Progress.
+- Estimated remaining time only when supported by measured progress.
+- Cancel.
+- Error recovery.
+- Output file size.
+- Output location.
+- Share.
+- Save to gallery.
+
+Do not report successful export until the resulting media file can be opened and its streams verified.
+
+---
+
+# 24. PERMISSIONS AND DATA SECURITY
+
+Use the minimum required Android permissions.
+
+Implement permission flows for:
+
+- User-selected photos and videos.
+- Microphone when recording is requested.
+- Notifications where needed.
+- Foreground processing where needed.
+- Camera only if camera recording is implemented.
+- Media playback capture only if the user explicitly selects live internal audio capture.
+
+Prefer the Photo Picker and Storage Access Framework over unrestricted filesystem access.
+
+For internal playback capture, respect Android's recording restrictions and the source application's capture policy. Not every meeting or call application permits audio capture.
+
+Never bypass Android permission prompts.
+
+Use app-private storage for project metadata and downloaded model weights where appropriate.
+
+Keep audio, images, transcripts and translated subtitles local.
+
+Add a privacy screen that accurately explains what the application accesses and processes.
+
+---
+
+# 25. ANIMATION AND HAPTIC SYSTEM
+
+Implement a coherent interaction language.
+
+Use Compose animation APIs for native interactions.
+
+Use subtle haptics for:
+
+- Clip selection.
+- Timeline snapping.
+- Keyframe creation.
+- Split.
+- Delete.
+- Drag-and-drop placement.
+- Slider threshold.
+- Export completion.
+- Download completion.
+
+Animations:
+
+- Shared transitions.
+- Bottom sheet transitions.
+- Spring-based control movement.
+- Timeline selection.
+- Canvas selection handles.
+- Tool selection.
+- Project loading.
+- Export progress.
+- Model installation.
+
+Respect system animation and reduced-motion preferences.
+
+No blinking or pulsing status indicator unless it represents actual live activity.
+
+Avoid excessive motion that reduces editing accuracy.
+
+For canvas and timeline interactions, prioritize precise touch handling over decorative animation.
+
+---
+
+# 26. DEVELOPMENT MILESTONES
+
+Implementation must proceed through verifiable gates.
+
+## M0: Repository audit
+
+Outputs:
+
+- All three repositories cloned.
+- Upstream commit SHAs recorded.
+- License inventory complete.
+- Source architecture maps complete.
+- Reusable source files identified.
+- Android compatibility verified.
+- Model integration feasibility documented.
+
+Exit criteria: the orchestrator approves the architecture and source mapping.
+
+## M1: Android foundation
+
+Deliver:
+
+- Gradle project.
+- Modular architecture.
+- Compose design system.
+- Navigation.
+- Room database.
+- DataStore.
+- Local project storage.
+- Basic project management.
+- Initial import screen.
+
+Exit criteria: APK builds and users can create, save, reopen and delete projects.
+
+## M2: Video import and playback
+
+Deliver:
+
+- Image import.
+- Video import.
+- Multiple clip import.
+- Asset thumbnails.
+- Metadata.
+- ExoPlayer preview.
+- Timeline representation.
+- Seek and playback.
+
+Exit criteria: multiple clips can be added, ordered and previewed.
+
+## M3: Editing foundation
+
+Deliver:
+
+- Timeline interactions.
+- Clip selection.
+- Trim.
+- Split.
+- Delete.
+- Duplicate.
+- Crop.
+- Rotate.
+- Aspect ratios.
+- Undo/redo.
+- Basic export.
+
+Exit criteria: a user can create and export a multi-clip edited video.
+
+## M4: Motion engine
+
+Deliver:
+
+- Keyframes.
+- Interpolation.
+- Easing.
+- Motion presets.
+- Image-to-motion.
+- Text animation.
+- Basic cinematic filters.
+- Preview/render parity.
+
+Exit criteria: motion effects are editable, previewable and export consistently.
+
+## M5: Mirage
+
+Deliver:
+
+- Model download.
+- Checksum verification.
+- Runtime loading.
+- JNI wrapper.
+- Image understanding.
+- Segmentation.
+- Detection display.
+- Subject-aware motion presets.
+
+Exit criteria: imported images can be processed without internet after model installation.
+
+## M6: Shruti and auto subtitles
+
+Deliver:
+
+- Shruti Hindi integration.
+- Model manager.
+- Audio extraction.
+- Audio preprocessing.
+- VAD.
+- Segmentation.
+- Transcription.
+- Subtitle generation.
+- Subtitle correction.
+
+Exit criteria: local transcription and subtitles work with network disabled.
+
+## M7: Translation
+
+Deliver:
+
+- Translation candidate benchmark.
+- Selected local translation runtime.
+- On-demand language packs.
+- Translation interface.
+- Bilingual subtitle output.
+- Manual correction.
+
+Exit criteria: a supported language pair can translate locally after its model is installed.
+
+## M8: Subtitle studio
+
+Deliver:
+
+- Subtitle templates.
+- Font controls.
+- Text styling.
+- Canvas drag-and-drop.
+- Pinch resizing.
+- Keyframe animations.
+- Karaoke-style presentation.
+- Export integration.
+
+Exit criteria: subtitles can be styled and manipulated directly on the video canvas.
+
+## M9: Advanced audio and voice
+
+Deliver:
+
+- Audio editor.
+- Voiceover.
+- Offline TTS selection.
+- Audio mixing.
+- Fade effects.
+- Audio synchronization.
+
+Exit criteria: narration and music can be edited and exported with video.
+
+## M10: Production rendering
+
+Deliver:
+
+- Multi-layer compositor verification.
+- Full export profiles.
+- Codec detection.
+- Render cancellation.
+- Resource management.
+- Export validation.
+- Error recovery.
+
+Exit criteria: complex projects render reliably on supported devices.
+
+## M11: Production QA
+
+Deliver:
+
+- Full workflow tests.
+- Offline tests.
+- Memory tests.
+- Performance tests.
+- Accessibility.
+- License verification.
+- Final release APK.
+- Technical documentation.
+
+Exit criteria: all mandatory acceptance tests pass.
+
+Do not mark a milestone complete merely because its interface exists.
+
+---
+
+# 27. REQUIRED TESTING
+
+Create unit, integration and instrumented tests.
+
+## Project and timeline tests
+
+- Create project.
+- Save project.
+- Reopen project.
+- Add media.
+- Move clip.
+- Trim.
+- Split.
+- Delete.
+- Undo.
+- Redo.
+- Reorder tracks.
+- Restore after process death.
+
+## Video tests
+
+- Portrait video.
+- Landscape video.
+- Square video.
+- Variable frame rate.
+- Different orientations.
+- Multiple codecs.
+- Audio/video synchronization.
+- HDR input.
+- Corrupt file.
+- Missing media.
+- Long-duration media.
+
+## AI tests
+
+- Shruti Hindi.
+- Shruti English.
+- Shruti Hinglish.
+- Empty audio.
+- Silence.
+- Noisy input.
+- Long input.
+- Model interrupted during download.
+- Corrupted model.
+- Missing model.
+- Native runtime failure.
+- Mirage image detection.
+- Mirage segmentation.
+- Mirage invalid image.
+
+## Subtitle tests
+
+- Multiple subtitle segments.
+- Translation.
+- Manual editing.
+- Hindi script.
+- Bilingual layout.
+- Long sentences.
+- Line breaks.
+- Timing changes.
+- Subtitle movement.
+- Subtitle scale.
+- Burned-in export.
+- SRT export.
+- VTT export.
+
+## Gesture tests
+
+- Single tap.
+- Long press.
+- Drag.
+- Pinch.
+- Rotate.
+- Timeline zoom.
+- Timeline pan.
+- Canvas selection.
+- Snap.
+- Gesture cancellation.
+
+## Offline tests
+
+Perform a full network-disabled workflow:
+
+1. Fresh installation.
+2. Download Mirage.
+3. Download Shruti.
+4. Download the selected translation model.
+5. Disable network.
+6. Import video.
+7. Generate subtitles.
+8. Translate.
+9. Apply animation.
+10. Add motion effects.
+11. Export.
+12. Reopen the project.
+
+No inference request may attempt to use an online provider.
+
+## Performance tests
+
+Measure:
+
+- Cold model load.
+- Warm inference.
+- Peak memory.
+- Idle memory.
+- CPU utilization.
+- UI frame stability.
+- Preview latency.
+- Export duration.
+- Thermal throttling.
+- Battery consumption.
+
+Run the tests on physical devices, not just emulators.
+
+Establish actual performance budgets from measurements rather than inventing benchmark results.
+
+---
+
+# 28. IMPLEMENTATION RULES
+
+1. Do not build mock functionality and call it complete.
+2. Do not use placeholder buttons.
+3. Do not leave TODO-only production workflows.
+4. Do not copy entire desktop applications.
+5. Do not insert a web-based editor into the native application.
+6. Do not run media or model inference on the main thread.
+7. Do not hardcode model URLs throughout the app.
+8. Do not hardcode colors throughout the UI.
+9. Do not duplicate project state between the UI and rendering engine.
+10. Do not create independent preview and export effect implementations.
+11. Do not load all AI models at startup.
+12. Do not request unnecessary Android permissions.
+13. Do not silently use cloud processing.
+14. Do not claim subtitle word timing without actual alignment.
+15. Do not claim generative video from Mirage.
+16. Do not claim an effect works until its export has been verified.
+17. Do not bundle models that the user has not selected.
+18. Do not remove upstream license notices.
+19. Do not swallow runtime exceptions.
+20. Do not create unbounded background tasks.
+
+Use:
+
+- Typed Kotlin APIs.
+- Immutable UI state.
+- Small, focused modules.
+- Centralized design tokens.
+- Centralized model registry.
+- Stable model interfaces.
+- Versioned project schemas.
+- Explicit cancellation.
+- Structured concurrency.
+- Consistent error reporting.
+- Automated regression tests.
+
+---
+
+# 29. THIRD-PARTY LICENSE REQUIREMENTS
+
+Before copying source code, verify the current upstream license and preserve all required notices.
+
+Initial inventory:
+
+| Component | Upstream license |
+|---|---|
+| OpenMotion | MIT |
+| Cicada | Apache-2.0 |
+| Handy | MIT |
+| Shruti weights and repository | Apache-2.0 |
+| Cactus runtime | Apache-2.0 |
+
+References:
+
+- https://github.com/Yuan-ManX/open-motion/blob/main/LICENSE
+- https://github.com/wquguru/cicada/blob/main/LICENSE
+- https://github.com/cjpais/Handy/blob/main/LICENSE
+- https://github.com/udgamlabs/shruti/blob/main/LICENSE
+- https://github.com/cactus-compute/cactus/blob/main/LICENSE
+
+Verify the licenses of all transitive dependencies, fonts, native binaries, translation models and additional model packs independently.
+
+Create a third-party notices screen and include the required notices in release artifacts.
+
+---
+
+# 30. REQUIRED FINAL DELIVERABLES
+
+At completion, produce:
+
+1. Fully working Android source project.
+2. Native Kotlin/Compose application.
+3. Multi-track editing studio.
+4. Motion engine.
+5. Local model downloader.
+6. Mirage integration.
+7. Shruti integration.
+8. Offline translation integration.
+9. Subtitle studio.
+10. Local TTS integration.
+11. Media3 preview and rendering.
+12. Export workflow.
+13. Settings and theme customization.
+14. Project persistence.
+15. Automated tests.
+16. Release APK.
+17. Model catalog documentation.
+18. Third-party license documentation.
+19. Architecture documentation.
+20. Performance benchmark report.
+
+Required final reports:
+
+`docs/FINAL_ARCHITECTURE.md`
+
+`docs/FINAL_REPOSITORY_MAPPING.md`
+
+`docs/FINAL_MODEL_INTEGRATION.md`
+
+`docs/FINAL_PERFORMANCE_REPORT.md`
+
+`docs/FINAL_TEST_REPORT.md`
+
+`docs/FINAL_LICENSE_REPORT.md`
+
+The final report must include actual build results, test results, known limitations, model sizes, measured inference performance, supported device capabilities and unimplemented features.
+
+Never fabricate successful tests or claim unverified support.
+
+---
+
+# 31. FINAL PRODUCT ACCEPTANCE CRITERIA
+
+The application is accepted only when the following complete workflow works:
+
+```text
+OPEN APP
+   |
+   v
+CREATE PROJECT
+   |
+   v
+IMPORT MULTIPLE VIDEOS / IMAGES
+   |
+   v
+OPEN NATIVE EDITOR
+   |
+   v
+ARRANGE MULTIPLE TIMELINE TRACKS
+   |
+   v
+TRIM / SPLIT / MOVE / TRANSFORM
+   |
+   v
+APPLY MOTION PRESETS
+   |
+   v
+RUN MIRAGE SUBJECT DETECTION
+   |
+   v
+APPLY SUBJECT-AWARE EFFECTS
+   |
+   v
+EXTRACT VIDEO AUDIO
+   |
+   v
+RUN SHRUTI LOCALLY
+   |
+   v
+GENERATE SUBTITLES
+   |
+   v
+TRANSLATE LOCALLY
+   |
+   v
+SELECT SUBTITLE TEMPLATE
+   |
+   v
+DRAG / PINCH / CUSTOMIZE ON CANVAS
+   |
+   v
+ADD MOTION / MUSIC / VOICEOVER
+   |
+   v
+PREVIEW COMPLETE PROJECT
+   |
+   v
+EXPORT VIDEO
+   |
+   v
+VERIFY RESULT
+   |
+   v
+SAVE / SHARE
+```
+
+The application must complete this workflow with the network disabled after the required models have been installed.
+
+**Final instruction to the orchestrator:**
+
+Start with M0. Inspect the upstream sources and record exact commits, licenses, dependencies and integration boundaries. Produce the architecture decisions and source mapping before implementation.
+
+Then build incrementally through the milestones. Maintain one reliable native editing engine, one persistent project model, one canonical timeline and one model-management subsystem.
+
+The target is a polished, genuinely usable, offline-capable Android video editing studio. A beautiful home screen with a nonfunctional timeline is not an acceptable result.

@@ -1,0 +1,162 @@
+name: Build & Publish Android Release APK (arm64-v8a)
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Optional GitHub Release tag (defaults to v1.0.<run_number>)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: Build Signed arm64-v8a Release APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Set up Gradle 9.3.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.3.1"
+
+      - name: Decode persistent release keystore from GitHub Secrets
+        id: keystore
+        shell: bash
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          if [ -z "$RELEASE_KEYSTORE_BASE64" ] || [ -z "$RELEASE_STORE_PASSWORD" ] || [ -z "$RELEASE_KEY_PASSWORD" ]; then
+            echo "::error::Missing persistent release signing secrets (RELEASE_KEYSTORE_BASE64, RELEASE_STORE_PASSWORD, RELEASE_KEY_PASSWORD)."
+            echo "To keep a consistent signing fingerprint across every release without committing private keys into git:"
+            echo "  1) Generate one persistent upload keystore locally:"
+            echo "     keytool -genkeypair -v -keystore my-upload-key.jks -storetype PKCS12 -keyalg RSA -keysize 2048 -validity 10000 -alias upload"
+            echo "  2) Base64-encode it: base64 -w 0 my-upload-key.jks"
+            echo "  3) Add RELEASE_KEYSTORE_BASE64, RELEASE_STORE_PASSWORD, and RELEASE_KEY_PASSWORD under GitHub -> Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+
+          KEYSTORE_FILE="${RUNNER_TEMP}/my-upload-key.jks"
+          printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '\n\r ' | base64 --decode > "$KEYSTORE_FILE"
+          chmod 600 "$KEYSTORE_FILE"
+
+          SHA256_FP=$(keytool -list -v -keystore "$KEYSTORE_FILE" -storepass "$RELEASE_STORE_PASSWORD" -alias upload 2>/dev/null \
+            | awk '/SHA256:/ {print $2; exit}')
+          if [ -z "$SHA256_FP" ]; then
+            echo "::error::Failed to verify alias 'upload' inside RELEASE_KEYSTORE_BASE64. Ensure keyAlias is 'upload' and RELEASE_STORE_PASSWORD is correct."
+            exit 1
+          fi
+
+          echo "keystore_path=$KEYSTORE_FILE" >> "$GITHUB_OUTPUT"
+          echo "sha256_fingerprint=$SHA256_FP" >> "$GITHUB_OUTPUT"
+          echo "Verified persistent signing key (alias: upload, SHA-256: $SHA256_FP)"
+
+      - name: Run pure-JVM unit tests
+        run: |
+          gradle :app:testDebugUnitTest \
+            --tests com.kimo.StudioEditorUxUnitTest \
+            --tests com.kimo.M10ExportPipelineUnitTest \
+            --tests com.kimo.M9AudioDspAndTimelineViewModelUnitTest \
+            --tests com.kimo.M8SubtitleStudioUnitTest \
+            --tests com.kimo.M7OfflineTranslationUnitTest \
+            --tests com.kimo.M6ShrutiAsrSubtitleUnitTest \
+            --tests com.kimo.M5AiAndModelManagerUnitTest \
+            --tests com.kimo.TimelineKeyframeEngineUnitTest \
+            --no-daemon
+
+      - name: Build signed arm64-v8a Release APK
+        env:
+          KEYSTORE_PATH: ${{ steps.keystore.outputs.keystore_path }}
+          STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: gradle :app:assembleRelease --no-daemon
+
+      - name: Verify APK signature, ABI & package release artifact
+        id: package
+        shell: bash
+        run: |
+          APK_SOURCE="app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$APK_SOURCE" ]; then
+            echo "::error::Expected release APK not found at $APK_SOURCE"
+            exit 1
+          fi
+
+          # Verify APK signature with apksigner
+          BUILD_TOOLS_DIR=$(ls -d "${ANDROID_SDK_ROOT}/build-tools/"* | sort -V | tail -n 1)
+          "${BUILD_TOOLS_DIR}/apksigner" verify --verbose "$APK_SOURCE"
+
+          # Determine release tag
+          if [ -n "${{ github.event.inputs.release_tag }}" ]; then
+            TAG="${{ github.event.inputs.release_tag }}"
+          elif [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+          else
+            TAG="v1.0.${GITHUB_RUN_NUMBER}"
+          fi
+
+          OUT_DIR="${RUNNER_TEMP}/release-assets"
+          mkdir -p "$OUT_DIR"
+          APK_NAME="kimo-editor-arm64-v8a-${TAG}.apk"
+          cp "$APK_SOURCE" "${OUT_DIR}/${APK_NAME}"
+          (cd "$OUT_DIR" && sha256sum "$APK_NAME" > "${APK_NAME}.sha256")
+
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "apk_name=$APK_NAME" >> "$GITHUB_OUTPUT"
+          echo "apk_path=${OUT_DIR}/${APK_NAME}" >> "$GITHUB_OUTPUT"
+          echo "sha_path=${OUT_DIR}/${APK_NAME}.sha256" >> "$GITHUB_OUTPUT"
+
+      - name: Upload signed APK workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: kimo-editor-arm64-v8a-${{ steps.package.outputs.tag }}
+          path: |
+            ${{ steps.package.outputs.apk_path }}
+            ${{ steps.package.outputs.sha_path }}
+          retention-days: 30
+
+      - name: Publish APK to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.package.outputs.tag }}
+          name: Kimo Editor ${{ steps.package.outputs.tag }} (arm64-v8a)
+          draft: false
+          prerelease: false
+          generate_release_notes: true
+          body: |
+            ## Kimo Editor Android Release (`arm64-v8a`)
+
+            - **Target ABI:** `arm64-v8a`
+            - **Artifact:** `${{ steps.package.outputs.apk_name }}`
+            - **Consistent Signing Key Alias:** `upload`
+            - **Signing Certificate SHA-256:** `${{ steps.keystore.outputs.sha256_fingerprint }}`
+
+            Download the `.apk` below to install or upgrade seamlessly over previous builds signed with the same persistent upload keystore.
+          files: |
+            ${{ steps.package.outputs.apk_path }}
+            ${{ steps.package.outputs.sha_path }}
+
+      - name: Clean up temporary keystore
+        if: always()
+        shell: bash
+        run: rm -f "${RUNNER_TEMP}/my-upload-key.jks"
