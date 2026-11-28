@@ -52,7 +52,8 @@ sealed interface ExportState {
         val fileSizeBytes: Long,
         val durationMs: Long,
         val verifiedReport: VerifiedExportReport? = null,
-        val appliedProfile: ExportRenderProfile = ExportRenderProfile()
+        val appliedProfile: ExportRenderProfile = ExportRenderProfile(),
+        val savedToGallery: Boolean = false
     ) : ExportState
     data class Failed(
         val message: String,
@@ -123,7 +124,8 @@ class BasicMediaExporter(private val context: Context) {
             height = targetH,
             fps = effectiveProfile.fps,
             codec = effectiveProfile.codec,
-            tier = effectiveProfile.bitrateTier
+            tier = effectiveProfile.bitrateTier,
+            customBitrateMbps = effectiveProfile.customVideoBitrateMbps
         )
 
         val safeName = project.name.replace(Regex("[^A-Za-z0-9_-]"), "_").ifBlank { "kimo_export" }
@@ -175,12 +177,25 @@ class BasicMediaExporter(private val context: Context) {
                         )
                         val fileLen = outputFile.length().coerceAtLeast(exportResult.fileSizeBytes)
                         if (outputFile.exists() && fileLen > 0L && verified.isValid) {
+                            val savedToGallery = if (effectiveProfile.autoSaveToGallery) {
+                                _exportState.value = ExportState.Exporting(
+                                    progressPercent = 99,
+                                    elapsedMs = System.currentTimeMillis() - startedAtMs,
+                                    estimatedRemainingMs = 0L,
+                                    stageLabel = "Saving MP4 to Movies/Kimo Editor…",
+                                    fallbackNotice = fallbackNotice
+                                )
+                                saveExportToGallery(outputFile.absolutePath, safeName) != null
+                            } else {
+                                false
+                            }
                             _exportState.value = ExportState.Completed(
                                 outputFilePath = outputFile.absolutePath,
                                 fileSizeBytes = fileLen,
                                 durationMs = verified.durationMs.coerceAtLeast(exportResult.durationMs.coerceAtLeast(0L)),
                                 verifiedReport = verified,
-                                appliedProfile = effectiveProfile
+                                appliedProfile = effectiveProfile,
+                                savedToGallery = savedToGallery
                             )
                         } else {
                             runCatching { if (outputFile.exists()) outputFile.delete() }

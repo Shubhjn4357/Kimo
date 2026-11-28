@@ -13,7 +13,8 @@ data class StagedMediaItem(
     val height: Int? = null,
     val rotation: Int = 0,
     val sizeBytes: Long = 0L,
-    val dateModifiedMs: Long = 0L
+    val dateModifiedMs: Long = 0L,
+    val previewPath: String? = null
 )
 
 data class GrantedStorageFolder(

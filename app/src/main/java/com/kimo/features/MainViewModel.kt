@@ -332,13 +332,20 @@ class MainViewModel(
         if (uris.isEmpty()) return
         viewModelScope.launch {
             _isImportingMedia.value = true
-            val inspected = coroutineScope {
-                uris.map { uri ->
-                    async { container.mediaImportEngine.inspectUriForStaging(uri) }
-                }.awaitAll().filterNotNull()
+            try {
+                val inspected = coroutineScope {
+                    uris.map { uri ->
+                        async {
+                            runCatching {
+                                container.mediaImportEngine.inspectUriForStaging(uri)
+                            }.getOrNull()
+                        }
+                    }.awaitAll().filterNotNull()
+                }
+                appendStagedItems(inspected)
+            } finally {
+                _isImportingMedia.value = false
             }
-            appendStagedItems(inspected)
-            _isImportingMedia.value = false
         }
     }
 
@@ -354,8 +361,8 @@ class MainViewModel(
         }
     }
 
-    fun removeStagedItem(id: String) {
-        _stagedMedia.update { list -> list.filterNot { it.id == id } }
+    fun removeStagedItem(idOrUri: String) {
+        _stagedMedia.update { list -> list.filterNot { it.id == idOrUri || it.uriString == idOrUri } }
     }
 
     fun moveStagedItem(id: String, delta: Int) {

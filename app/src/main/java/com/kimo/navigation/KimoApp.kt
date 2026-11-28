@@ -20,17 +20,18 @@ import androidx.compose.material.icons.outlined.AutoAwesomeMotion
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -62,6 +63,8 @@ import com.kimo.features.onboarding.ModelSetupScreen
 import com.kimo.features.onboarding.OnboardingScreen
 import com.kimo.features.projects.ProjectsScreen
 import com.kimo.features.settings.SettingsScreen
+import com.kimo.design.components.FloatingGlassBottomNavBar
+import com.kimo.design.components.FloatingGlassNavItem
 import com.kimo.features.studio.StudioShellScreen
 import com.kimo.features.templates.TemplatesScreen
 import com.kimo.features.upload.BulkMediaUploadSheet
@@ -208,38 +211,7 @@ fun KimoApp(viewModel: MainViewModel) {
 
         Scaffold(
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
-            containerColor = MaterialTheme.colorScheme.background,
-            bottomBar = {
-                if (showTopLevelChrome && !useNavigationRail) {
-                    NavigationBar(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        windowInsets = WindowInsets.navigationBars
-                    ) {
-                        TOP_LEVEL_ITEMS.forEach { item ->
-                            val selected = currentDestination?.hasRoute(item.route::class) == true
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { navigateTopLevel(item.route) },
-                                icon = {
-                                    Icon(
-                                        imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
-                                        contentDescription = stringResource(item.labelRes)
-                                    )
-                                },
-                                label = { Text(stringResource(item.labelRes)) },
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = MaterialTheme.colorScheme.onPrimary,
-                                    selectedTextColor = MaterialTheme.colorScheme.primary,
-                                    indicatorColor = MaterialTheme.colorScheme.primary,
-                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                ),
-                                modifier = Modifier.testTag(item.testTag)
-                            )
-                        }
-                    }
-                }
-            }
+            containerColor = MaterialTheme.colorScheme.background
         ) { innerPadding ->
             Row(
                 modifier = Modifier
@@ -312,6 +284,8 @@ fun KimoApp(viewModel: MainViewModel) {
                         HomeCreationScreen(
                             settings = settings,
                             recentProjects = projects,
+                            modelCatalog = viewModel.modelCatalog,
+                            modelStates = modelStates,
                             stagedMediaCount = stagedMedia.size,
                             onOpenBulkUpload = {
                                 pendingHomeDraft = PendingHomeDraft(
@@ -548,6 +522,48 @@ fun KimoApp(viewModel: MainViewModel) {
             }
         }
 
+        // Floating pill-shaped glassmorphism bottom navigation bar with system dynamic colors & spring active pill
+        if (showTopLevelChrome && !useNavigationRail) {
+            val activeTabIndex = TOP_LEVEL_ITEMS.indexOfFirst { item ->
+                currentDestination?.hasRoute(item.route::class) == true
+            }.coerceAtLeast(0)
+            val navItems = TOP_LEVEL_ITEMS.map { item ->
+                FloatingGlassNavItem(
+                    id = item.testTag,
+                    label = stringResource(item.labelRes),
+                    selectedIcon = item.selectedIcon,
+                    unselectedIcon = item.unselectedIcon,
+                    testTag = item.testTag
+                )
+            }
+
+            // Subtle bottom fade vignette so scrolling cards glide smoothly under the glass pill
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(104.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                MaterialTheme.colorScheme.background.copy(alpha = 0.72f)
+                            )
+                        )
+                    )
+            )
+
+            FloatingGlassBottomNavBar(
+                items = navItems,
+                selectedIndex = activeTabIndex,
+                hapticsEnabled = settings.hapticsEnabled,
+                onSelectIndex = { idx ->
+                    TOP_LEVEL_ITEMS.getOrNull(idx)?.let { navigateTopLevel(it.route) }
+                },
+                modifier = Modifier.align(Alignment.BottomCenter)
+            )
+        }
+
         if (showBulkUploadSheet) {
             BulkMediaUploadSheet(
                 stagedItems = stagedMedia,
@@ -559,6 +575,7 @@ fun KimoApp(viewModel: MainViewModel) {
                 },
                 onPickMultipleMediaUris = viewModel::stagePickerUris,
                 onRemoveStagedItem = viewModel::removeStagedItem,
+                onReorderStagedItem = viewModel::reorderStagedItem,
                 onClearStaged = viewModel::clearStagedMedia,
                 onCancelProcessing = viewModel::cancelUploadProcessing,
                 onConfirmUpload = { autoEditMode ->

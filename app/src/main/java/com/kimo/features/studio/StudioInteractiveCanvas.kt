@@ -2,6 +2,9 @@ package com.kimo.features.studio
 
 import android.net.Uri
 import androidx.annotation.OptIn
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -47,8 +50,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -72,6 +78,7 @@ import coil.compose.AsyncImage
 import com.kimo.core.model.EditorClip
 import com.kimo.core.model.EditorProject
 import com.kimo.core.model.MediaAsset
+import com.kimo.core.model.MediaType
 import com.kimo.core.model.SubtitleCue
 import com.kimo.core.model.TrackType
 import com.kimo.core.model.TransformSpec
@@ -217,26 +224,51 @@ fun StudioInteractiveCanvas(
         onUpdateTransform(snapResult.transform, saveNow)
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier.fillMaxWidth(),
         contentAlignment = Alignment.Center
     ) {
+        val safeRatio = ratio.coerceIn(0.45f, 1.95f)
+        val availW = maxWidth.coerceAtLeast(120.dp)
+        val availH = maxHeight.coerceAtLeast(120.dp)
+        val fitByWidthH = availW / safeRatio
+        val (targetCanvasW, targetCanvasH) = if (fitByWidthH <= availH) {
+            availW to fitByWidthH
+        } else {
+            (availH * safeRatio) to availH
+        }
+        val animatedCanvasW by animateDpAsState(
+            targetValue = targetCanvasW.coerceIn(110.dp, availW),
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = Spring.StiffnessMediumLow
+            ),
+            label = "canvas_auto_width"
+        )
+        val animatedCanvasH by animateDpAsState(
+            targetValue = targetCanvasH.coerceIn(110.dp, availH),
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = Spring.StiffnessMediumLow
+            ),
+            label = "canvas_auto_height"
+        )
+
         Surface(
-            shape = RoundedCornerShape(18.dp),
+            shape = RoundedCornerShape(24.dp),
             color = KimoPalette.StudioVoid,
             border = BorderStroke(
                 width = 1.dp,
                 color = if (isVisualSelection) {
-                    MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.58f)
                 } else {
                     MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)
                 }
             ),
             modifier = Modifier
-                .widthIn(max = 360.dp)
-                .fillMaxHeight()
-                .aspectRatio(ratio.coerceIn(0.45f, 1.9f), matchHeightConstraintsFirst = true)
-                .clip(RoundedCornerShape(18.dp))
+                .width(animatedCanvasW)
+                .height(animatedCanvasH)
+                .clip(RoundedCornerShape(24.dp))
                 .testTag("studio_interactive_canvas")
         ) {
             BoxWithConstraints(
@@ -317,24 +349,91 @@ fun StudioInteractiveCanvas(
                             alpha = baseTransform.opacity.coerceIn(0.05f, 1f)
                         }
                 ) {
-                    if (hasPlayableComposition && player != null) {
+                    val baseIsImage = baseVideoLayer?.asset?.mediaType == MediaType.IMAGE
+                    val activeBaseEffect = baseVideoLayer?.clip?.effects?.lastOrNull { it.enabled }
+                    val baseColorFilter = remember(activeBaseEffect?.effectType, activeBaseEffect?.intensity) {
+                        val intensity = (activeBaseEffect?.intensity ?: 0.6f).coerceIn(0.1f, 1f)
+                        when (activeBaseEffect?.effectType) {
+                            "mono_noir" -> ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(1f - intensity) })
+                            "vivid_pop" -> ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(1f + 0.7f * intensity) })
+                            "cinema_contrast" -> {
+                                val c = 1f + 0.28f * intensity
+                                val o = -22f * intensity
+                                ColorFilter.colorMatrix(ColorMatrix(floatArrayOf(c, 0f, 0f, 0f, o, 0f, c, 0f, 0f, o, 0f, 0f, c, 0f, o, 0f, 0f, 0f, 1f, 0f)))
+                            }
+                            "warm_bloom" -> ColorFilter.colorMatrix(
+                                ColorMatrix(
+                                    floatArrayOf(
+                                        1f + 0.16f * intensity, 0f, 0f, 0f, 14f * intensity,
+                                        0f, 1f + 0.04f * intensity, 0f, 0f, 4f * intensity,
+                                        0f, 0f, 1f - 0.14f * intensity, 0f, -10f * intensity,
+                                        0f, 0f, 0f, 1f, 0f
+                                    )
+                                )
+                            )
+                            "cool_studio" -> ColorFilter.colorMatrix(
+                                ColorMatrix(
+                                    floatArrayOf(
+                                        1f - 0.14f * intensity, 0f, 0f, 0f, -8f * intensity,
+                                        0f, 1f + 0.03f * intensity, 0f, 0f, 4f * intensity,
+                                        0f, 0f, 1f + 0.20f * intensity, 0f, 16f * intensity,
+                                        0f, 0f, 0f, 1f, 0f
+                                    )
+                                )
+                            )
+                            else -> null
+                        }
+                    }
+                    val baseBlurModifier = if (activeBaseEffect?.effectType == "soft_blur") {
+                        Modifier.blur((activeBaseEffect.intensity * 4f).coerceIn(1f, 5f).dp)
+                    } else Modifier
+
+                    if (hasPlayableComposition && player != null && !baseIsImage) {
                         PlayerSurface(
                             player = player,
-                            modifier = Modifier.fillMaxSize()
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .then(baseBlurModifier)
                         )
                     } else if (baseVideoLayer != null) {
-                        // Immediate visual fallback thumbnail while CompositionPlayer prepares
-                        val fallbackThumb = thumbnailsByAssetId[baseVideoLayer.clip.assetId]?.firstOrNull()
-                        val model: Any? = fallbackThumb?.let { File(it) }
+                        // Direct high-res local image or fallback thumbnail with live 60fps graphicsLayer motion
+                        val localImgFile = baseVideoLayer.asset?.localPath
+                            ?.let { File(it) }
+                            ?.takeIf { it.exists() && it.length() > 0L }
+                        val fallbackThumb = thumbnailsByAssetId[baseVideoLayer.clip.assetId]
+                            ?.firstOrNull()
+                            ?.let { File(it) }
+                            ?.takeIf { it.exists() && it.length() > 0L }
+                        val model: Any? = localImgFile
+                            ?: fallbackThumb
                             ?: baseVideoLayer.asset?.uri?.let { Uri.parse(it) }
                         if (model != null) {
                             AsyncImage(
                                 model = model,
                                 contentDescription = baseVideoLayer.clip.label,
                                 contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
+                                colorFilter = baseColorFilter,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .then(baseBlurModifier)
                             )
                         }
+                    }
+
+                    // Live translucent color tint preview for video playback & effects
+                    val effectOverlayColor = when (activeBaseEffect?.effectType) {
+                        "warm_bloom" -> Color(0xFFFFA726).copy(alpha = 0.14f * activeBaseEffect.intensity)
+                        "cool_studio" -> Color(0xFF42A5F5).copy(alpha = 0.16f * activeBaseEffect.intensity)
+                        "cinema_contrast" -> Color(0xFF1A237E).copy(alpha = 0.12f * activeBaseEffect.intensity)
+                        "vivid_pop" -> Color(0xFFE040FB).copy(alpha = 0.08f * activeBaseEffect.intensity)
+                        else -> null
+                    }
+                    if (effectOverlayColor != null) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(effectOverlayColor)
+                        )
                     }
                 }
 
@@ -366,10 +465,14 @@ fun StudioInteractiveCanvas(
                                 color = if (isThisSelected) KimoPalette.IceCyan else Color.White.copy(alpha = 0.25f),
                                 shape = RoundedCornerShape(10.dp)
                             )
-                            .clickable {
-                                KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                onSelectClip(overlayLayer.trackId, overlayLayer.clip.id)
-                            }
+                            .then(
+                                if (!isThisSelected) {
+                                    Modifier.clickable {
+                                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                        onSelectClip(overlayLayer.trackId, overlayLayer.clip.id)
+                                    }
+                                } else Modifier
+                            )
                             .testTag("canvas_overlay_${overlayLayer.clip.id}")
                     ) {
                         if (imageModel != null) {
@@ -436,10 +539,14 @@ fun StudioInteractiveCanvas(
                                 rotationZ = t.rotationDegrees
                                 alpha = t.opacity.coerceIn(0.05f, 1f)
                             }
-                            .clickable {
-                                KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                onSelectClip(textLayer.trackId, textLayer.clip.id)
-                            }
+                            .then(
+                                if (!isSelectedText) {
+                                    Modifier.clickable {
+                                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                        onSelectClip(textLayer.trackId, textLayer.clip.id)
+                                    }
+                                } else Modifier
+                            )
                             .testTag("canvas_text_${textLayer.clip.id}")
                     ) {
                         Text(
@@ -569,14 +676,13 @@ fun StudioInteractiveCanvas(
                         TrackType.TEXT -> 0.24f
                         else -> 0.45f
                     }
-                    val boxW = (canvasWidthPx * baseFractionW * activeT.scaleX).coerceIn(
-                        with(density) { 88.dp.toPx() },
-                        canvasWidthPx * 0.94f
-                    )
-                    val boxH = (canvasHeightPx * baseFractionH * activeT.scaleY).coerceIn(
-                        with(density) { 54.dp.toPx() },
-                        canvasHeightPx * 0.92f
-                    )
+                    val maxBoxW = (canvasWidthPx * 0.94f).coerceAtLeast(24f)
+                    val minBoxW = with(density) { 72.dp.toPx() }.coerceAtMost(maxBoxW)
+                    val boxW = (canvasWidthPx * baseFractionW * activeT.scaleX).coerceIn(minBoxW, maxBoxW)
+
+                    val maxBoxH = (canvasHeightPx * 0.92f).coerceAtLeast(24f)
+                    val minBoxH = with(density) { 48.dp.toPx() }.coerceAtMost(maxBoxH)
+                    val boxH = (canvasHeightPx * baseFractionH * activeT.scaleY).coerceIn(minBoxH, maxBoxH)
                     val offsetX = (activeT.translateX * canvasWidthPx).roundToInt()
                     val offsetY = (activeT.translateY * canvasHeightPx).roundToInt()
 

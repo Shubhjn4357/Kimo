@@ -85,6 +85,24 @@ import com.kimo.design.tokens.KimoHaptics
 import com.kimo.design.tokens.KimoPalette
 import com.kimo.design.tokens.KimoSpacing
 
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.layout.offset
+import androidx.compose.material.icons.filled.DragIndicator
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.zIndex
+import coil.request.ImageRequest
+import java.io.File
+import kotlin.math.roundToInt
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BulkMediaUploadSheet(
@@ -94,6 +112,7 @@ fun BulkMediaUploadSheet(
     onDismiss: () -> Unit,
     onPickMultipleMediaUris: (List<Uri>) -> Unit,
     onRemoveStagedItem: (String) -> Unit,
+    onReorderStagedItem: (fromIndex: Int, toIndex: Int) -> Unit = { _, _ -> },
     onClearStaged: () -> Unit,
     onConfirmUpload: (autoEditMode: Boolean) -> Unit,
     onCancelProcessing: () -> Unit
@@ -110,9 +129,12 @@ fun BulkMediaUploadSheet(
         }
     }
 
+    var pickerErrorMessage by remember { mutableStateOf<String?>(null) }
+
     val mediaPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 50)
+        contract = ActivityResultContracts.PickMultipleVisualMedia()
     ) { uris ->
+        pickerErrorMessage = null
         if (uris.isNotEmpty()) {
             armedDeleteUri = null
             onPickMultipleMediaUris(uris)
@@ -122,9 +144,59 @@ fun BulkMediaUploadSheet(
     val audioAndFilesLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
     ) { uris ->
+        pickerErrorMessage = null
         if (uris.isNotEmpty()) {
             armedDeleteUri = null
             onPickMultipleMediaUris(uris)
+        }
+    }
+
+    val fallbackContentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetMultipleContents()
+    ) { uris ->
+        pickerErrorMessage = null
+        if (uris.isNotEmpty()) {
+            armedDeleteUri = null
+            onPickMultipleMediaUris(uris)
+        }
+    }
+
+    fun launchSafeVisualPicker() {
+        pickerErrorMessage = null
+        val launched = runCatching {
+            mediaPickerLauncher.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+            )
+            true
+        }.getOrElse {
+            runCatching {
+                audioAndFilesLauncher.launch(arrayOf("image/*", "video/*"))
+                true
+            }.getOrElse {
+                runCatching {
+                    fallbackContentLauncher.launch("*/*")
+                    true
+                }.getOrDefault(false)
+            }
+        }
+        if (!launched) {
+            pickerErrorMessage = "No compatible media picker found on this device."
+        }
+    }
+
+    fun launchSafeFilesPicker() {
+        pickerErrorMessage = null
+        val launched = runCatching {
+            audioAndFilesLauncher.launch(arrayOf("video/*", "image/*", "audio/*"))
+            true
+        }.getOrElse {
+            runCatching {
+                fallbackContentLauncher.launch("*/*")
+                true
+            }.getOrDefault(false)
+        }
+        if (!launched) {
+            pickerErrorMessage = "No compatible file browser found on this device."
         }
     }
 
@@ -193,19 +265,25 @@ fun BulkMediaUploadSheet(
                     onOpenMediaPicker = {
                         KimoHaptics.performSnapTick(view, hapticsEnabled)
                         armedDeleteUri = null
-                        mediaPickerLauncher.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
-                        )
+                        launchSafeVisualPicker()
                     },
                     onOpenFilesPicker = {
                         KimoHaptics.performSnapTick(view, hapticsEnabled)
                         armedDeleteUri = null
-                        audioAndFilesLauncher.launch(arrayOf("video/*", "image/*", "audio/*"))
+                        launchSafeFilesPicker()
                     }
                 )
 
                 // Feedback banner if user cancelled or hit an error
-                if (processingState is UploadProcessingState.Cancelled) {
+                if (pickerErrorMessage != null) {
+                    Spacer(modifier = Modifier.height(KimoSpacing.sm))
+                    Text(
+                        text = pickerErrorMessage.orEmpty(),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = KimoPalette.ErrorCoral,
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                    )
+                } else if (processingState is UploadProcessingState.Cancelled) {
                     Spacer(modifier = Modifier.height(KimoSpacing.sm))
                     Text(
                         text = processingState.message,
@@ -233,9 +311,12 @@ fun BulkMediaUploadSheet(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Selected (${stagedItems.size}) • Tap item to remove",
+                                text = "Selected (${stagedItems.size}) • Tap to remove • Hold & drag to reorder",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
                             )
                             StudioBorderlessButton(
                                 text = "Clear",
@@ -264,7 +345,9 @@ fun BulkMediaUploadSheet(
                                 StagedCarouselItemCard(
                                     item = item,
                                     index = index,
+                                    totalCount = stagedItems.size,
                                     showTrashOverlay = isArmed,
+                                    hapticsEnabled = hapticsEnabled,
                                     onTapCard = {
                                         KimoHaptics.performSnapTick(view, hapticsEnabled)
                                         armedDeleteUri = if (isArmed) null else item.uriString
@@ -273,6 +356,10 @@ fun BulkMediaUploadSheet(
                                         KimoHaptics.performPrimaryAction(view, hapticsEnabled)
                                         armedDeleteUri = null
                                         onRemoveStagedItem(item.uriString)
+                                    },
+                                    onReorder = { fromIdx, toIdx ->
+                                        armedDeleteUri = null
+                                        onReorderStagedItem(fromIdx, toIdx)
                                     }
                                 )
                             }
@@ -425,25 +512,85 @@ private fun DashedUploadDropCard(
 private fun StagedCarouselItemCard(
     item: StagedMediaItem,
     index: Int,
+    totalCount: Int,
     showTrashOverlay: Boolean,
+    hapticsEnabled: Boolean,
     onTapCard: () -> Unit,
-    onConfirmDelete: () -> Unit
+    onConfirmDelete: () -> Unit,
+    onReorder: (fromIndex: Int, toIndex: Int) -> Unit
 ) {
+    val view = LocalView.current
+    val density = LocalDensity.current
+    val cardStepPx = with(density) { 114.dp.toPx() }
+    val latestIndex by rememberUpdatedState(index)
+    val latestTotal by rememberUpdatedState(totalCount)
+    var isDragging by remember(item.uriString) { mutableStateOf(false) }
+    var dragOffsetX by remember(item.uriString) { mutableFloatStateOf(0f) }
+
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceVariant,
         border = BorderStroke(
-            width = if (showTrashOverlay) 1.5.dp else 1.dp,
-            color = if (showTrashOverlay) KimoPalette.ErrorCoral else MaterialTheme.colorScheme.outlineVariant
+            width = when {
+                isDragging -> 2.dp
+                showTrashOverlay -> 1.5.dp
+                else -> 1.dp
+            },
+            color = when {
+                isDragging -> KimoPalette.IceCyan
+                showTrashOverlay -> KimoPalette.ErrorCoral
+                else -> MaterialTheme.colorScheme.outlineVariant
+            }
         ),
+        shadowElevation = if (isDragging) 10.dp else 0.dp,
         modifier = Modifier
+            .zIndex(if (isDragging) 20f else 0f)
+            .offset { IntOffset(if (isDragging) dragOffsetX.roundToInt() else 0, 0) }
+            .graphicsLayer {
+                if (isDragging) {
+                    scaleX = 1.06f
+                    scaleY = 1.06f
+                    alpha = 0.95f
+                }
+            }
             .width(104.dp)
             .height(114.dp)
+            .pointerInput(item.uriString, totalCount > 1) {
+                if (totalCount <= 1) return@pointerInput
+                detectDragGesturesAfterLongPress(
+                    onDragStart = {
+                        KimoHaptics.performDragStart(view, hapticsEnabled)
+                        isDragging = true
+                        dragOffsetX = 0f
+                    },
+                    onDragEnd = {
+                        isDragging = false
+                        dragOffsetX = 0f
+                    },
+                    onDragCancel = {
+                        isDragging = false
+                        dragOffsetX = 0f
+                    },
+                    onDrag = { change, dragAmount ->
+                        change.consume()
+                        dragOffsetX += dragAmount.x
+                        if (dragOffsetX > cardStepPx * 0.65f && latestIndex < latestTotal - 1) {
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            onReorder(latestIndex, latestIndex + 1)
+                            dragOffsetX -= cardStepPx
+                        } else if (dragOffsetX < -cardStepPx * 0.65f && latestIndex > 0) {
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            onReorder(latestIndex, latestIndex - 1)
+                            dragOffsetX += cardStepPx
+                        }
+                    }
+                )
+            }
             .clickable(onClick = onTapCard)
             .testTag("staged_carousel_item_$index")
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            // Media preview thumbnail or audio icon
+            // Live media preview thumbnail or audio waveform visual
             if (item.mediaType == MediaType.AUDIO) {
                 Box(
                     modifier = Modifier
@@ -451,20 +598,105 @@ private fun StagedCarouselItemCard(
                         .background(KimoPalette.StudioSurfaceElevated),
                     contentAlignment = Alignment.Center
                 ) {
+                    Canvas(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp)
+                            .padding(horizontal = 12.dp)
+                    ) {
+                        val bars = 12
+                        val step = size.width / bars
+                        val heights = floatArrayOf(0.32f, 0.72f, 0.55f, 0.92f, 0.48f, 0.85f, 0.64f, 0.95f, 0.42f, 0.76f, 0.52f, 0.36f)
+                        for (i in 0 until bars) {
+                            val h = size.height * heights[i % heights.size]
+                            val x = i * step + step * 0.5f
+                            val top = (size.height - h) / 2f
+                            drawLine(
+                                color = KimoPalette.MintGlow.copy(alpha = 0.82f),
+                                start = Offset(x, top),
+                                end = Offset(x, top + h),
+                                strokeWidth = 4.dp.toPx(),
+                                cap = StrokeCap.Round
+                            )
+                        }
+                    }
                     Icon(
                         imageVector = Icons.Default.AudioFile,
                         contentDescription = item.displayName,
-                        tint = MaterialTheme.colorScheme.secondary,
-                        modifier = Modifier.size(32.dp)
+                        tint = KimoPalette.TextPrimary.copy(alpha = 0.88f),
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             } else {
-                AsyncImage(
-                    model = Uri.parse(item.uriString),
-                    contentDescription = item.displayName,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
+                val context = LocalContext.current
+                val previewFile = remember(item.previewPath) {
+                    item.previewPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
+                }
+                val previewData: Any? = remember(previewFile, item.uriString, item.mediaType) {
+                    previewFile ?: if (item.mediaType == MediaType.IMAGE) {
+                        runCatching { Uri.parse(item.uriString) }.getOrNull()
+                    } else {
+                        null
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(KimoPalette.StudioSurfaceElevated),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (item.mediaType == MediaType.VIDEO) Icons.Default.Videocam else Icons.Default.Image,
+                        contentDescription = null,
+                        tint = KimoPalette.IceCyan.copy(alpha = 0.55f),
+                        modifier = Modifier.size(28.dp)
+                    )
+                    if (previewData != null) {
+                        val request = remember(previewData) {
+                            ImageRequest.Builder(context)
+                                .data(previewData)
+                                .size(280)
+                                .crossfade(true)
+                                .build()
+                        }
+                        AsyncImage(
+                            model = request,
+                            contentDescription = item.displayName,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                }
+            }
+
+            // Order badge + drag grip in top-right
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = if (isDragging) KimoPalette.IceCyan else Color.Black.copy(alpha = 0.65f),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(5.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(1.dp),
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                ) {
+                    if (totalCount > 1) {
+                        Icon(
+                            imageVector = Icons.Default.DragIndicator,
+                            contentDescription = "Hold and drag to reorder",
+                            tint = if (isDragging) KimoPalette.StudioVoid else Color.White.copy(alpha = 0.8f),
+                            modifier = Modifier.size(10.dp)
+                        )
+                    }
+                    Text(
+                        text = "#${index + 1}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isDragging) KimoPalette.StudioVoid else Color.White
+                    )
+                }
             }
 
             // Subtle bottom gradient scrim with filename & media type icon

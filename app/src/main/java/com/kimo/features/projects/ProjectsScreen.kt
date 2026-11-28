@@ -193,7 +193,7 @@ fun ProjectsScreen(
                     columns = GridCells.Fixed(columns),
                     verticalArrangement = Arrangement.spacedBy(KimoSpacing.sm),
                     horizontalArrangement = Arrangement.spacedBy(KimoSpacing.sm),
-                    contentPadding = PaddingValues(bottom = KimoSpacing.lg),
+                    contentPadding = PaddingValues(bottom = 104.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
                     items(filtered, key = { it.id }) { project ->

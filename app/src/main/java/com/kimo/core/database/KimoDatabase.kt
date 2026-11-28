@@ -29,7 +29,10 @@ abstract class KimoDatabase : RoomDatabase() {
                     context.applicationContext,
                     KimoDatabase::class.java,
                     "kimo_editor.db"
-                ).build().also { INSTANCE = it }
+                )
+                    .fallbackToDestructiveMigration(dropAllTables = true)
+                    .build()
+                    .also { INSTANCE = it }
             }
         }
     }

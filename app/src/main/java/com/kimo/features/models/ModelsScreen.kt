@@ -212,7 +212,7 @@ fun ModelsScreen(
 
             LazyColumn(
                 verticalArrangement = Arrangement.spacedBy(KimoSpacing.sm),
-                contentPadding = PaddingValues(bottom = KimoSpacing.lg),
+                contentPadding = PaddingValues(bottom = 104.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
                 items(filteredCatalog, key = { it.id }) { spec ->

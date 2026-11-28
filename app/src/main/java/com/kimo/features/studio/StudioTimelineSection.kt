@@ -73,12 +73,21 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
+import android.net.Uri
+import androidx.compose.foundation.Canvas
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Subtitles
+import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
 import com.kimo.core.model.EasingSpec
 import com.kimo.core.model.EasingType
 import com.kimo.core.model.EditorClip
 import com.kimo.core.model.EditorProject
 import com.kimo.core.model.EditorTrack
 import com.kimo.core.model.KeyframeProperty
+import com.kimo.core.model.MediaAsset
+import com.kimo.core.model.MediaType
 import com.kimo.core.model.TrackType
 import com.kimo.core.motion.MotionCurveEvaluator
 import com.kimo.core.timeline.TimelineEngine
@@ -110,6 +119,7 @@ private data class ActiveClipDragState(
     val sourceRowIndex: Int,
     val clipId: String,
     val clipLabel: String,
+    val previewModel: Any?,
     val targetRowIndex: Int, // -1 means drop to create a new stacked layer on top
     val previewStartUs: Long
 )
@@ -158,6 +168,8 @@ fun StudioTimelineSection(
 
     var showStackMenu by remember { mutableStateOf(false) }
     var activeDrag by remember { mutableStateOf<ActiveClipDragState?>(null) }
+
+    val assetMap = remember(project.assets) { project.assets.associateBy { it.id } }
 
     // Dynamic layer-by-layer rows: ONLY populated tracks (ordered visual overlays on top -> base video -> text/subtitles -> audio)
     val dynamicTracks = remember(project.tracks) {
@@ -304,15 +316,30 @@ fun StudioTimelineSection(
                 border = BorderStroke(1.dp, KimoPalette.IceCyan.copy(alpha = 0.65f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text(
-                    text = targetLabel,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = KimoPalette.IceCyan,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    if (drag.previewModel != null) {
+                        AsyncImage(
+                            model = drag.previewModel,
+                            contentDescription = drag.clipLabel,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(RoundedCornerShape(5.dp))
+                        )
+                    }
+                    Text(
+                        text = targetLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = KimoPalette.IceCyan,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
 
@@ -435,6 +462,7 @@ fun StudioTimelineSection(
                                         activeDrag?.sourceTrackId != track.id
                                     TimelineTrackRow(
                                         track = track,
+                                        assetMap = assetMap,
                                         rowIndex = rowIndex,
                                         totalRows = dynamicTracks.size,
                                         rowStepPx = rowStepPx,
@@ -453,11 +481,17 @@ fun StudioTimelineSection(
                                             onSelectClip(track.id, clip.id, clip.timelineStartUs + kfOffsetUs)
                                         },
                                         onDragUpdate = { clip, previewStartUs, targetRowIdx ->
+                                            val clipAsset = assetMap[clip.assetId]
+                                            val thumbModel: Any? = thumbnailsByAssetId[clip.assetId]
+                                                ?.firstOrNull()?.let { File(it) }?.takeIf { it.exists() }
+                                                ?: clipAsset?.localPath?.let { File(it) }?.takeIf { it.exists() }
+                                                ?: clipAsset?.takeIf { it.mediaType != MediaType.AUDIO }?.uri?.let { Uri.parse(it) }
                                             activeDrag = ActiveClipDragState(
                                                 sourceTrackId = track.id,
                                                 sourceRowIndex = rowIndex,
                                                 clipId = clip.id,
                                                 clipLabel = clip.label.ifBlank { "Clip" },
+                                                previewModel = thumbModel,
                                                 targetRowIndex = targetRowIdx,
                                                 previewStartUs = previewStartUs
                                             )
@@ -557,6 +591,7 @@ fun StudioTimelineSection(
                     selectedItem = quickKfProperty,
                     labelFor = { it.second },
                     onSelect = { quickKfProperty = it },
+                    scrollable = false,
                     hapticsEnabled = hapticsEnabled,
                     testTagPrefix = "timeline_kf_prop"
                 )
@@ -707,6 +742,7 @@ private fun CompactTrackHeaderBadge(
 @Composable
 private fun TimelineTrackRow(
     track: EditorTrack,
+    assetMap: Map<String, MediaAsset>,
     rowIndex: Int,
     totalRows: Int,
     rowStepPx: Float,
@@ -765,6 +801,8 @@ private fun TimelineTrackRow(
 
                 TimelineDraggableClipItem(
                     clip = clip,
+                    trackType = track.type,
+                    asset = assetMap[clip.assetId],
                     trackLocked = track.locked,
                     rowIndex = rowIndex,
                     totalRows = totalRows,
@@ -827,6 +865,8 @@ private fun TimelineTrackRow(
 @Composable
 private fun TimelineDraggableClipItem(
     clip: EditorClip,
+    trackType: TrackType,
+    asset: MediaAsset?,
     trackLocked: Boolean,
     rowIndex: Int,
     totalRows: Int,
@@ -949,24 +989,78 @@ private fun TimelineDraggableClipItem(
             .testTag("timeline_clip_${clip.id}")
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            if (thumbnailPaths.isNotEmpty()) {
-                Row(modifier = Modifier.fillMaxSize()) {
-                    thumbnailPaths.take(4).forEach { path ->
-                        AsyncImage(
-                            model = File(path),
-                            contentDescription = clip.label,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                        )
+            // Instant Live Asset Preview per media/track type
+            val validThumbs = remember(thumbnailPaths) {
+                thumbnailPaths.map { File(it) }.filter { it.exists() && it.length() > 0L }
+            }
+            val directVisualModel: Any? = remember(asset?.localPath, asset?.uri, asset?.mediaType) {
+                if (asset == null || asset.mediaType == MediaType.AUDIO) null
+                else asset.localPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
+                    ?: Uri.parse(asset.uri)
+            }
+
+            when {
+                validThumbs.isNotEmpty() -> {
+                    Row(modifier = Modifier.fillMaxSize()) {
+                        validThumbs.take(4).forEach { thumbFile ->
+                            AsyncImage(
+                                model = thumbFile,
+                                contentDescription = clip.label,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                            )
+                        }
                     }
                 }
+                directVisualModel != null -> {
+                    AsyncImage(
+                        model = directVisualModel,
+                        contentDescription = clip.label,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                trackType == TrackType.AUDIO || trackType == TrackType.VOICEOVER -> {
+                    Canvas(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(KimoPalette.MintGlow.copy(alpha = 0.14f))
+                            .padding(horizontal = 6.dp, vertical = 10.dp)
+                    ) {
+                        val barCount = (size.width / 7.dp.toPx()).toInt().coerceIn(8, 36)
+                        val step = size.width / barCount
+                        val seed = clip.id.hashCode()
+                        for (i in 0 until barCount) {
+                            val wave = ((kotlin.math.sin((i + (seed and 7)) * 0.85) + 1.0) * 0.42 + 0.16).toFloat()
+                            val h = size.height * wave
+                            val x = i * step + step * 0.5f
+                            val top = (size.height - h) / 2f
+                            drawLine(
+                                color = KimoPalette.MintGlow.copy(alpha = 0.65f),
+                                start = Offset(x, top),
+                                end = Offset(x, top + h),
+                                strokeWidth = 2.5.dp.toPx(),
+                                cap = StrokeCap.Round
+                            )
+                        }
+                    }
+                }
+                trackType == TrackType.TEXT || trackType == TrackType.SUBTITLE -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(laneAccent.copy(alpha = 0.18f))
+                    )
+                }
             }
+
+            val hasVisualFilmstrip = validThumbs.isNotEmpty() || directVisualModel != null
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(KimoPalette.StudioVoid.copy(alpha = if (thumbnailPaths.isEmpty()) 0.28f else 0.42f))
+                    .background(KimoPalette.StudioVoid.copy(alpha = if (hasVisualFilmstrip) 0.40f else 0.24f))
                     .padding(horizontal = if (isSelected) 15.dp else 8.dp, vertical = 4.dp)
             ) {
                 Row(
@@ -978,11 +1072,24 @@ private fun TimelineDraggableClipItem(
                         imageVector = Icons.Default.DragIndicator,
                         contentDescription = null,
                         tint = if (isDragging) KimoPalette.IceCyan else laneAccent,
-                        modifier = Modifier.size(12.dp)
+                        modifier = Modifier.size(11.dp)
+                    )
+                    Icon(
+                        imageVector = when {
+                            trackType == TrackType.TEXT -> Icons.Default.TextFields
+                            trackType == TrackType.SUBTITLE -> Icons.Default.Subtitles
+                            trackType == TrackType.AUDIO || trackType == TrackType.VOICEOVER -> Icons.Default.GraphicEq
+                            asset?.mediaType == MediaType.IMAGE -> Icons.Default.Image
+                            else -> Icons.Default.Videocam
+                        },
+                        contentDescription = null,
+                        tint = laneAccent,
+                        modifier = Modifier.size(11.dp)
                     )
                     Text(
                         text = clip.label.ifBlank { "Clip" },
                         style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Medium,
                         color = KimoPalette.TextPrimary,
                         maxLines = 1,
                         softWrap = false,

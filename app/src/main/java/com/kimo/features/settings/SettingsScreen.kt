@@ -241,7 +241,7 @@ fun SettingsScreen(
                 )
             }
 
-            Spacer(modifier = Modifier.height(KimoSpacing.md))
+            Spacer(modifier = Modifier.height(104.dp))
         }
     }
 }

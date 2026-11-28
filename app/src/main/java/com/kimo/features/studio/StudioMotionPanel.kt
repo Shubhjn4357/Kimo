@@ -49,6 +49,20 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalView
+import coil.compose.AsyncImage
 import com.kimo.R
 import com.kimo.core.model.EasingSpec
 import com.kimo.core.model.EditorClip
@@ -59,11 +73,13 @@ import com.kimo.core.motion.NamedMotionCurve
 import com.kimo.core.motion.VisualEffectPresetId
 import com.kimo.design.components.StudioBorderlessButton
 import com.kimo.design.components.StudioExpressiveButtonGroup
-import com.kimo.design.components.StudioSelectableChip
 import com.kimo.design.components.StudioSlider
+import com.kimo.design.tokens.KimoHaptics
 import com.kimo.design.tokens.KimoPalette
 import com.kimo.design.tokens.KimoSpacing
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.sin
 
 private data class KeyframePropertyChoice(
     val property: KeyframeProperty,
@@ -90,6 +106,7 @@ fun StudioMotionPanel(
     onToggleEffect: (VisualEffectPresetId) -> Unit,
     onUpdateEffectIntensity: (String, Float) -> Unit,
     modifier: Modifier = Modifier,
+    previewModel: Any? = null,
     showMotionSection: Boolean = true,
     showEffectsSection: Boolean = true
 ) {
@@ -145,17 +162,38 @@ fun StudioMotionPanel(
                 )
             }
 
-            StudioExpressiveButtonGroup(
-                items = MotionPresetId.entries,
-                selectedItem = selectedPreset,
-                labelFor = { it.label },
-                onSelect = { preset ->
-                    selectedPreset = preset
-                    onApplyMotionPreset(preset)
-                },
-                hapticsEnabled = hapticsEnabled,
-                testTagPrefix = "motion_preset"
+            val motionPreviewTransition = rememberInfiniteTransition(label = "motion_tiles_loop")
+            val motionPhase by motionPreviewTransition.animateFloat(
+                initialValue = 0f,
+                targetValue = 1f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 2200, easing = LinearEasing),
+                    repeatMode = RepeatMode.Restart
+                ),
+                label = "motion_tile_phase"
             )
+            val view = LocalView.current
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                MotionPresetId.entries.forEach { preset ->
+                    LiveMotionPresetPreviewTile(
+                        preset = preset,
+                        previewModel = previewModel,
+                        phase = motionPhase,
+                        selected = selectedPreset == preset,
+                        onClick = {
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            selectedPreset = preset
+                            onApplyMotionPreset(preset)
+                        }
+                    )
+                }
+            }
 
             // 2. Keyframe Target Property + Live Value Slider + Add/Remove at Playhead
             Row(
@@ -296,6 +334,7 @@ fun StudioMotionPanel(
             )
         }
 
+        val effectsView = LocalView.current
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -304,12 +343,14 @@ fun StudioMotionPanel(
         ) {
             VisualEffectPresetId.entries.forEach { preset ->
                 val isActive = selectedClip.effects.any { it.effectType == preset.effectType && it.enabled }
-                StudioSelectableChip(
-                    label = preset.label,
+                LiveVisualEffectPreviewTile(
+                    preset = preset,
+                    previewModel = previewModel,
                     selected = isActive,
-                    onClick = { onToggleEffect(preset) },
-                    hapticsEnabled = hapticsEnabled,
-                    testTag = "effect_chip_${preset.effectType}"
+                    onClick = {
+                        KimoHaptics.performSnapTick(effectsView, hapticsEnabled)
+                        onToggleEffect(preset)
+                    }
                 )
             }
         }
@@ -473,6 +514,270 @@ private fun MotionCurveGraphCard(
                     center = Offset(mapX(animProgress), mapY(easedDotY))
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun LiveMotionPresetPreviewTile(
+    preset: MotionPresetId,
+    previewModel: Any?,
+    phase: Float,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val wave = sin(phase * 2.0 * PI).toFloat()
+    val smoothT = (1f - kotlin.math.cos(phase * PI).toFloat()) * 0.5f
+
+    val animScale = when (preset) {
+        MotionPresetId.KEN_BURNS -> 1.0f + 0.20f * smoothT
+        MotionPresetId.ZOOM_IN_FOCUS -> 1.0f + 0.28f * smoothT
+        MotionPresetId.ZOOM_OUT_REVEAL -> 1.28f - 0.26f * smoothT
+        MotionPresetId.PAN_LEFT -> 1.18f
+        MotionPresetId.SPRING_POP -> if (phase < 0.4f) 0.72f + (phase / 0.4f) * 0.36f else 1.0f + 0.04f * wave
+        MotionPresetId.TILT_FLOAT -> 1.12f
+        MotionPresetId.PULSE_SPOTLIGHT -> 1.04f + 0.12f * abs(wave)
+        MotionPresetId.NONE -> 1.0f
+    }
+    val animTxPx = when (preset) {
+        MotionPresetId.KEN_BURNS -> -8f + 16f * smoothT
+        MotionPresetId.PAN_LEFT -> 12f - 24f * smoothT
+        else -> 0f
+    }
+    val animTyPx = when (preset) {
+        MotionPresetId.KEN_BURNS -> 4f - 8f * smoothT
+        MotionPresetId.TILT_FLOAT -> 5f * wave
+        else -> 0f
+    }
+    val animRot = when (preset) {
+        MotionPresetId.TILT_FLOAT -> 4.5f * wave
+        else -> 0f
+    }
+    val animAlpha = if (preset == MotionPresetId.SPRING_POP && phase < 0.25f) {
+        (phase / 0.25f).coerceIn(0.2f, 1f)
+    } else 1f
+
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = KimoPalette.StudioVoid,
+        border = BorderStroke(
+            width = if (selected) 2.dp else 1.dp,
+            color = if (selected) KimoPalette.IceCyan else MaterialTheme.colorScheme.outline.copy(alpha = 0.32f)
+        ),
+        modifier = Modifier
+            .width(92.dp)
+            .clickable(onClick = onClick)
+            .testTag("motion_preset_${preset.label}")
+    ) {
+        Column {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(62.dp)
+                    .clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp))
+                    .background(
+                        Brush.linearGradient(
+                            listOf(Color(0xFF1A2438), Color(0xFF283A5A))
+                        )
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                if (previewModel != null) {
+                    AsyncImage(
+                        model = previewModel,
+                        contentDescription = preset.label,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                scaleX = animScale
+                                scaleY = animScale
+                                translationX = animTxPx
+                                translationY = animTyPx
+                                rotationZ = animRot
+                                alpha = animAlpha
+                            }
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .graphicsLayer {
+                                scaleX = animScale
+                                scaleY = animScale
+                                translationX = animTxPx
+                                translationY = animTyPx
+                                rotationZ = animRot
+                                alpha = animAlpha
+                            }
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(KimoPalette.IceCyan.copy(alpha = 0.65f))
+                    )
+                }
+
+                if (selected) {
+                    Surface(
+                        shape = CircleShape,
+                        color = KimoPalette.IceCyan,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(4.dp)
+                            .size(16.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = null,
+                                tint = KimoPalette.StudioVoid,
+                                modifier = Modifier.size(11.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 5.dp)
+            ) {
+                Text(
+                    text = preset.label,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (selected) KimoPalette.IceCyan else KimoPalette.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = preset.subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = KimoPalette.TextSecondary.copy(alpha = 0.78f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LiveVisualEffectPreviewTile(
+    preset: VisualEffectPresetId,
+    previewModel: Any?,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val colorMatrix = remember(preset) {
+        when (preset) {
+            VisualEffectPresetId.MONO_NOIR -> ColorMatrix().apply { setToSaturation(0f) }
+            VisualEffectPresetId.VIVID_POP -> ColorMatrix().apply { setToSaturation(1.55f) }
+            VisualEffectPresetId.CINEMA_CONTRAST -> ColorMatrix(
+                floatArrayOf(
+                    1.22f, 0f, 0f, 0f, -20f,
+                    0f, 1.18f, 0f, 0f, -18f,
+                    0f, 0f, 1.25f, 0f, -15f,
+                    0f, 0f, 0f, 1f, 0f
+                )
+            )
+            VisualEffectPresetId.WARM_BLOOM -> ColorMatrix(
+                floatArrayOf(
+                    1.15f, 0f, 0f, 0f, 14f,
+                    0f, 1.04f, 0f, 0f, 4f,
+                    0f, 0f, 0.88f, 0f, -10f,
+                    0f, 0f, 0f, 1f, 0f
+                )
+            )
+            VisualEffectPresetId.COOL_STUDIO -> ColorMatrix(
+                floatArrayOf(
+                    0.88f, 0f, 0f, 0f, -8f,
+                    0f, 1.02f, 0f, 0f, 4f,
+                    0f, 0f, 1.18f, 0f, 16f,
+                    0f, 0f, 0f, 1f, 0f
+                )
+            )
+            VisualEffectPresetId.SOFT_BLUR -> ColorMatrix().apply { setToSaturation(0.95f) }
+        }
+    }
+    val tintScrim = when (preset) {
+        VisualEffectPresetId.WARM_BLOOM -> Color(0xFFFFA726).copy(alpha = 0.16f)
+        VisualEffectPresetId.COOL_STUDIO -> Color(0xFF42A5F5).copy(alpha = 0.18f)
+        VisualEffectPresetId.CINEMA_CONTRAST -> Color(0xFF1A237E).copy(alpha = 0.14f)
+        VisualEffectPresetId.VIVID_POP -> Color(0xFFE040FB).copy(alpha = 0.10f)
+        VisualEffectPresetId.SOFT_BLUR -> Color.White.copy(alpha = 0.08f)
+        VisualEffectPresetId.MONO_NOIR -> Color.Black.copy(alpha = 0.12f)
+    }
+
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = KimoPalette.StudioVoid,
+        border = BorderStroke(
+            width = if (selected) 2.dp else 1.dp,
+            color = if (selected) KimoPalette.IceCyan else MaterialTheme.colorScheme.outline.copy(alpha = 0.32f)
+        ),
+        modifier = Modifier
+            .width(92.dp)
+            .clickable(onClick = onClick)
+            .testTag("effect_chip_${preset.effectType}")
+    ) {
+        Column {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(62.dp)
+                    .clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp))
+                    .background(
+                        Brush.linearGradient(
+                            listOf(Color(0xFF23324D), Color(0xFF3A4E74))
+                        )
+                    )
+            ) {
+                val blurMod = if (preset == VisualEffectPresetId.SOFT_BLUR) Modifier.blur(2.dp) else Modifier
+                if (previewModel != null) {
+                    AsyncImage(
+                        model = previewModel,
+                        contentDescription = preset.label,
+                        contentScale = ContentScale.Crop,
+                        colorFilter = ColorFilter.colorMatrix(colorMatrix),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .then(blurMod)
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(tintScrim)
+                )
+                if (selected) {
+                    Surface(
+                        shape = CircleShape,
+                        color = KimoPalette.IceCyan,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(4.dp)
+                            .size(16.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = null,
+                                tint = KimoPalette.StudioVoid,
+                                modifier = Modifier.size(11.dp)
+                            )
+                        }
+                    }
+                }
+            }
+            Text(
+                text = preset.label,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = if (selected) KimoPalette.IceCyan else KimoPalette.TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp)
+            )
         }
     }
 }

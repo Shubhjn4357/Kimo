@@ -4,11 +4,13 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
+import android.util.Log
 import androidx.exifinterface.media.ExifInterface
 import com.kimo.core.model.AudioEnhancementSpec
 import com.kimo.core.model.CreationMode
@@ -36,6 +38,14 @@ class MediaImportEngine(private val context: Context) {
         File(context.filesDir, "thumbs").apply { mkdirs() }
     }
 
+    private val stagedThumbsDir: File by lazy {
+        File(context.cacheDir, "staged_thumbs").apply { mkdirs() }
+    }
+
+    private val importedMediaDir: File by lazy {
+        File(context.filesDir, "imported_media").apply { mkdirs() }
+    }
+
     fun takePersistableReadPermission(uri: Uri) {
         runCatching {
             context.contentResolver.takePersistableUriPermission(
@@ -46,16 +56,18 @@ class MediaImportEngine(private val context: Context) {
     }
 
     fun getPersistedStorageFolders(): List<GrantedStorageFolder> {
-        return context.contentResolver.persistedUriPermissions
-            .filter { it.isReadPermission && DocumentsContract.isTreeUri(it.uri) }
-            .map { perm ->
-                GrantedStorageFolder(
-                    treeUri = perm.uri.toString(),
-                    displayName = resolveTreeDisplayName(perm.uri),
-                    grantedAtMs = perm.persistedTime
-                )
-            }
-            .sortedByDescending { it.grantedAtMs }
+        return runCatching {
+            context.contentResolver.persistedUriPermissions
+                .filter { it.isReadPermission && DocumentsContract.isTreeUri(it.uri) }
+                .map { perm ->
+                    GrantedStorageFolder(
+                        treeUri = perm.uri.toString(),
+                        displayName = resolveTreeDisplayName(perm.uri),
+                        grantedAtMs = perm.persistedTime
+                    )
+                }
+                .sortedByDescending { it.grantedAtMs }
+        }.getOrDefault(emptyList())
     }
 
     suspend fun scanStorageFolder(
@@ -135,76 +147,178 @@ class MediaImportEngine(private val context: Context) {
     }
 
     suspend fun inspectUriForStaging(uri: Uri): StagedMediaItem? = withContext(Dispatchers.IO) {
-        takePersistableReadPermission(uri)
-        val mime = context.contentResolver.getType(uri).orEmpty()
-        val (name, size) = queryNameAndSize(uri)
-        val mediaType = classifyMediaType(mime, name) ?: return@withContext null
+        runCatching {
+            takePersistableReadPermission(uri)
+            val mime = runCatching { context.contentResolver.getType(uri).orEmpty() }.getOrDefault("")
+            val (name, size) = queryNameAndSize(uri)
+            var mediaType = classifyMediaType(mime, name)
 
-        var durationUs: Long? = null
-        var width: Int? = null
-        var height: Int? = null
-        var rotation = 0
+            var durationUs: Long? = null
+            var width: Int? = null
+            var height: Int? = null
+            var rotation = 0
 
-        when (mediaType) {
-            MediaType.IMAGE -> {
-                val bounds = readImageBounds(uri)
-                width = bounds.first
-                height = bounds.second
-                rotation = readExifRotation(uri)
+            // Fallback probe for extensionless Photo Picker URIs whose MIME is null/generic
+            if (mediaType == null) {
+                val probedBounds = readImageBounds(uri)
+                if (probedBounds.first != null && probedBounds.second != null) {
+                    mediaType = MediaType.IMAGE
+                    width = probedBounds.first
+                    height = probedBounds.second
+                    rotation = readExifRotation(uri)
+                } else {
+                    val probedMeta = readMediaMetadata(uri)
+                    if (probedMeta.durationUs != null) {
+                        mediaType = if (probedMeta.width != null && probedMeta.width > 0) {
+                            MediaType.VIDEO
+                        } else {
+                            MediaType.AUDIO
+                        }
+                        durationUs = probedMeta.durationUs
+                        width = probedMeta.width
+                        height = probedMeta.height
+                        rotation = probedMeta.rotation
+                    }
+                }
+            } else {
+                when (mediaType) {
+                    MediaType.IMAGE -> {
+                        val bounds = readImageBounds(uri)
+                        width = bounds.first
+                        height = bounds.second
+                        rotation = readExifRotation(uri)
+                    }
+                    MediaType.VIDEO, MediaType.AUDIO -> {
+                        val meta = readMediaMetadata(uri)
+                        durationUs = meta.durationUs
+                        width = meta.width
+                        height = meta.height
+                        rotation = meta.rotation
+                    }
+                }
             }
-            MediaType.VIDEO, MediaType.AUDIO -> {
-                val meta = readMediaMetadata(uri)
-                durationUs = meta.durationUs
-                width = meta.width
-                height = meta.height
-                rotation = meta.rotation
+
+            val resolvedType = mediaType ?: return@runCatching null
+            val previewPath = generateStagedPreviewThumbnail(uri, resolvedType)
+            StagedMediaItem(
+                id = "stg_${UUID.randomUUID().toString().take(8)}",
+                uriString = uri.toString(),
+                displayName = name,
+                mimeType = mime.ifBlank { fallbackMimeFor(resolvedType) },
+                mediaType = resolvedType,
+                durationUs = durationUs,
+                width = width,
+                height = height,
+                rotation = rotation,
+                sizeBytes = size,
+                dateModifiedMs = System.currentTimeMillis(),
+                previewPath = previewPath
+            )
+        }.onFailure { err ->
+            Log.e(TAG, "Failed to inspect picked URI: $uri", err)
+        }.getOrNull()
+    }
+
+    private fun generateStagedPreviewThumbnail(uri: Uri, mediaType: MediaType): String? {
+        if (mediaType == MediaType.AUDIO) return null
+        val outFile = File(stagedThumbsDir, "stg_${uri.toString().hashCode().toUInt()}.jpg")
+        if (outFile.exists() && outFile.length() > 0L) return outFile.absolutePath
+        return when (mediaType) {
+            MediaType.IMAGE -> if (saveScaledImageThumbnail(uri, outFile)) outFile.absolutePath else null
+            MediaType.VIDEO -> {
+                val retriever = MediaMetadataRetriever()
+                try {
+                    retriever.setDataSource(context, uri)
+                    val bmp = extractScaledVideoFrame(retriever, 250_000L)
+                        ?: extractScaledVideoFrame(retriever, 0L)
+                    if (bmp != null) {
+                        val saved = runCatching {
+                            FileOutputStream(outFile).use { fos ->
+                                bmp.compress(Bitmap.CompressFormat.JPEG, 78, fos)
+                            }
+                            outFile.exists() && outFile.length() > 0L
+                        }.getOrDefault(false)
+                        bmp.recycle()
+                        if (saved) outFile.absolutePath else null
+                    } else {
+                        null
+                    }
+                } catch (_: Throwable) {
+                    null
+                } finally {
+                    runCatching { retriever.release() }
+                }
             }
+            MediaType.AUDIO -> null
         }
-
-        StagedMediaItem(
-            id = "stg_${UUID.randomUUID().toString().take(8)}",
-            uriString = uri.toString(),
-            displayName = name,
-            mimeType = mime.ifBlank { fallbackMimeFor(mediaType) },
-            mediaType = mediaType,
-            durationUs = durationUs,
-            width = width,
-            height = height,
-            rotation = rotation,
-            sizeBytes = size,
-            dateModifiedMs = System.currentTimeMillis()
-        )
     }
 
     suspend fun materializeAsset(staged: StagedMediaItem): MediaAsset = withContext(Dispatchers.IO) {
+        val assetId = "ast_${UUID.randomUUID().toString().take(8)}"
         val uri = Uri.parse(staged.uriString)
         var durationUs = staged.durationUs
         var width = staged.width
         var height = staged.height
         var rotation = staged.rotation
+        var localPath: String? = null
+        var resolvedUriString = staged.uriString
 
-        if (width == null || (staged.mediaType != MediaType.IMAGE && durationUs == null)) {
+        runCatching {
             when (staged.mediaType) {
                 MediaType.IMAGE -> {
-                    val bounds = readImageBounds(uri)
-                    width = bounds.first
-                    height = bounds.second
-                    rotation = readExifRotation(uri)
+                    // Copy & normalize every imported image locally (EXIF-rotated, <=2048px, even dimensions)
+                    // so ephemeral Photo Picker grants & oversized 12-50MP photos never crash Media3 or OpenGL.
+                    val normalized = copyAndNormalizeImageLocally(
+                        uri = uri,
+                        assetId = assetId,
+                        mimeType = staged.mimeType
+                    )
+                    if (normalized != null) {
+                        localPath = normalized.file.absolutePath
+                        resolvedUriString = Uri.fromFile(normalized.file).toString()
+                        width = normalized.width
+                        height = normalized.height
+                        rotation = 0
+                    } else if (width == null || height == null) {
+                        val bounds = readImageBounds(uri)
+                        width = bounds.first
+                        height = bounds.second
+                        rotation = readExifRotation(uri)
+                    }
                 }
                 MediaType.VIDEO, MediaType.AUDIO -> {
-                    val meta = readMediaMetadata(uri)
-                    durationUs = meta.durationUs
-                    width = meta.width
-                    height = meta.height
-                    rotation = meta.rotation
+                    // Copy video/audio locally when <= 300MB so ephemeral Android Photo Picker URIs
+                    // (content://media/picker/...) never lose read permission or throw SecurityException.
+                    val copiedFile = copyStreamLocallyIfSafe(
+                        uri = uri,
+                        assetId = assetId,
+                        displayName = staged.displayName,
+                        mimeType = staged.mimeType,
+                        mediaType = staged.mediaType,
+                        knownSizeBytes = staged.sizeBytes
+                    )
+                    if (copiedFile != null) {
+                        localPath = copiedFile.absolutePath
+                        resolvedUriString = Uri.fromFile(copiedFile).toString()
+                    }
+                    val probeUri = copiedFile?.let { Uri.fromFile(it) } ?: uri
+                    if (width == null || durationUs == null) {
+                        val meta = readMediaMetadata(probeUri)
+                        durationUs = meta.durationUs ?: durationUs
+                        width = meta.width ?: width
+                        height = meta.height ?: height
+                        rotation = if (meta.rotation != 0) meta.rotation else rotation
+                    }
                 }
             }
+        }.onFailure { err ->
+            Log.w(TAG, "Non-fatal error materializing ${staged.displayName}", err)
         }
 
         MediaAsset(
-            id = "ast_${UUID.randomUUID().toString().take(8)}",
-            uri = staged.uriString,
-            localPath = null,
+            id = assetId,
+            uri = resolvedUriString,
+            localPath = localPath,
             displayName = staged.displayName,
             mediaType = staged.mediaType,
             durationUs = durationUs,
@@ -214,20 +328,173 @@ class MediaImportEngine(private val context: Context) {
         )
     }
 
+    private fun copyStreamLocallyIfSafe(
+        uri: Uri,
+        assetId: String,
+        displayName: String,
+        mimeType: String,
+        mediaType: MediaType,
+        knownSizeBytes: Long
+    ): File? {
+        if (knownSizeBytes > MAX_LOCAL_MEDIA_COPY_BYTES) return null
+        val ext = resolveExtension(displayName, mimeType, mediaType)
+        val outFile = File(importedMediaDir, "$assetId.$ext")
+        val tmpFile = File(importedMediaDir, "$assetId.$ext.tmp")
+        return runCatching {
+            val copiedBytes = context.contentResolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(tmpFile).use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    var total = 0L
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read <= 0) break
+                        total += read
+                        if (total > MAX_LOCAL_MEDIA_COPY_BYTES) {
+                            return@runCatching null
+                        }
+                        output.write(buffer, 0, read)
+                    }
+                    output.flush()
+                    total
+                }
+            } ?: return@runCatching null
+
+            if (copiedBytes <= 0L) {
+                tmpFile.delete()
+                return@runCatching null
+            }
+            if (!tmpFile.renameTo(outFile)) {
+                tmpFile.copyTo(outFile, overwrite = true)
+                tmpFile.delete()
+            }
+            outFile.takeIf { it.exists() && it.length() > 0L }
+        }.onFailure {
+            tmpFile.delete()
+        }.getOrNull()
+    }
+
+    private fun resolveExtension(displayName: String, mimeType: String, mediaType: MediaType): String {
+        val rawExt = displayName.substringAfterLast('.', "").lowercase()
+        if (rawExt in setOf("mp4", "mov", "mkv", "webm", "3gp", "m4v", "mp3", "wav", "m4a", "aac", "ogg", "flac")) {
+            return rawExt
+        }
+        val lowerMime = mimeType.lowercase()
+        return when {
+            lowerMime.contains("webm") -> "webm"
+            lowerMime.contains("matroska") -> "mkv"
+            lowerMime.contains("quicktime") -> "mov"
+            lowerMime.contains("mpeg") -> "mp3"
+            lowerMime.contains("wav") -> "wav"
+            lowerMime.contains("ogg") -> "ogg"
+            lowerMime.contains("flac") -> "flac"
+            mediaType == MediaType.AUDIO -> "m4a"
+            else -> "mp4"
+        }
+    }
+
+    private data class NormalizedImageResult(
+        val file: File,
+        val width: Int,
+        val height: Int
+    )
+
+    private fun copyAndNormalizeImageLocally(
+        uri: Uri,
+        assetId: String,
+        mimeType: String
+    ): NormalizedImageResult? {
+        return runCatching {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, bounds)
+            }
+            val srcW = bounds.outWidth
+            val srcH = bounds.outHeight
+            if (srcW <= 0 || srcH <= 0) return@runCatching null
+
+            val maxEdge = 2048
+            var sampleSize = 1
+            while ((srcW / sampleSize) > maxEdge * 2 || (srcH / sampleSize) > maxEdge * 2) {
+                sampleSize *= 2
+            }
+
+            val decodeOpts = BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            var bmp = context.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, decodeOpts)
+            } ?: return@runCatching null
+
+            // Bake EXIF orientation directly into normalized pixels
+            val exifDeg = readExifRotation(uri)
+            if (exifDeg != 0) {
+                val matrix = Matrix().apply { postRotate(exifDeg.toFloat()) }
+                val rotated = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, matrix, true)
+                if (rotated !== bmp) bmp.recycle()
+                bmp = rotated
+            }
+
+            // Clamp max edge <= 2048px and guarantee even dimensions for hardware GL/MediaCodec surfaces
+            val curMax = maxOf(bmp.width, bmp.height)
+            val scale = if (curMax > maxEdge) maxEdge.toFloat() / curMax.toFloat() else 1f
+            val targetW = (((bmp.width * scale).toInt().coerceAtLeast(2)) / 2) * 2
+            val targetH = (((bmp.height * scale).toInt().coerceAtLeast(2)) / 2) * 2
+            if (targetW != bmp.width || targetH != bmp.height) {
+                val scaled = Bitmap.createScaledBitmap(bmp, targetW, targetH, true)
+                if (scaled !== bmp) bmp.recycle()
+                bmp = scaled
+            }
+
+            val preservePng = (mimeType.contains("png", ignoreCase = true) ||
+                mimeType.contains("webp", ignoreCase = true)) && bmp.hasAlpha()
+            val outFile = File(importedMediaDir, if (preservePng) "$assetId.png" else "$assetId.jpg")
+            FileOutputStream(outFile).use { fos ->
+                if (preservePng) {
+                    bmp.compress(Bitmap.CompressFormat.PNG, 100, fos)
+                } else {
+                    bmp.compress(Bitmap.CompressFormat.JPEG, 92, fos)
+                }
+            }
+            val finalW = bmp.width
+            val finalH = bmp.height
+            bmp.recycle()
+
+            if (outFile.exists() && outFile.length() > 0L) {
+                NormalizedImageResult(outFile, finalW, finalH)
+            } else {
+                null
+            }
+        }.onFailure { err ->
+            Log.w(TAG, "Local image normalization fallback for $uri", err)
+        }.getOrNull()
+    }
+
     suspend fun generateThumbnailStrip(
         asset: MediaAsset,
         frameCount: Int = 5
     ): List<String> = withContext(Dispatchers.IO) {
         if (asset.mediaType == MediaType.AUDIO) return@withContext emptyList()
-        val uri = Uri.parse(asset.uri)
+        val localFile = asset.localPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
+        val uri = localFile?.let { Uri.fromFile(it) } ?: Uri.parse(asset.uri)
 
         if (asset.mediaType == MediaType.IMAGE) {
             val outFile = File(thumbsDir, "${asset.id}_0.jpg")
             if (outFile.exists() && outFile.length() > 0L) {
                 return@withContext listOf(outFile.absolutePath)
             }
-            val saved = saveScaledImageThumbnail(uri, outFile)
-            return@withContext if (saved) listOf(outFile.absolutePath) else emptyList()
+            val saved = if (localFile != null) {
+                saveScaledImageThumbnailFromFile(localFile, outFile)
+            } else {
+                saveScaledImageThumbnail(uri, outFile)
+            }
+            return@withContext if (saved) {
+                listOf(outFile.absolutePath)
+            } else if (localFile != null) {
+                listOf(localFile.absolutePath)
+            } else {
+                emptyList()
+            }
         }
 
         val count = frameCount.coerceIn(1, 8)
@@ -388,6 +655,22 @@ class MediaImportEngine(private val context: Context) {
         }.getOrDefault(false)
     }
 
+    private fun saveScaledImageThumbnailFromFile(sourceFile: File, outFile: File): Boolean {
+        return runCatching {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(sourceFile.absolutePath, bounds)
+            val maxDim = maxOf(bounds.outWidth, bounds.outHeight).coerceAtLeast(1)
+            val sampleSize = (maxDim / 256).coerceAtLeast(1)
+            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            val bmp = BitmapFactory.decodeFile(sourceFile.absolutePath, decodeOpts) ?: return@runCatching false
+            FileOutputStream(outFile).use { fos ->
+                bmp.compress(Bitmap.CompressFormat.JPEG, 82, fos)
+            }
+            bmp.recycle()
+            true
+        }.getOrDefault(false)
+    }
+
     private fun extractScaledVideoFrame(retriever: MediaMetadataRetriever, timeUs: Long): Bitmap? {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             retriever.getScaledFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 240, 240)
@@ -410,6 +693,7 @@ class MediaImportEngine(private val context: Context) {
     }
 
     companion object {
+        private const val TAG = "KimoMediaImport"
         const val DEFAULT_IMAGE_AUTO_DURATION_US = 3_500_000L
         const val DEFAULT_IMAGE_MANUAL_DURATION_US = 4_000_000L
         const val DEFAULT_FALLBACK_VIDEO_DURATION_US = 5_000_000L

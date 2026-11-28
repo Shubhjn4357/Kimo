@@ -1,9 +1,11 @@
 package com.kimo.core.playback
 
 import android.net.Uri
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.EditedMediaItem
@@ -17,6 +19,7 @@ import com.kimo.core.model.MediaType
 import com.kimo.core.model.TrackType
 import com.kimo.core.rendering.StudioEffectBuilder
 import com.kimo.core.timeline.TimelineEngine
+import java.io.File
 
 data class TimelinePlaybackSnapshot(
     val totalDurationUs: Long,
@@ -29,10 +32,12 @@ data class TimelinePlaybackSnapshot(
 @OptIn(UnstableApi::class)
 data class CompositionPreviewSpec(
     val composition: Composition,
-    val usesMultipleVideoSequences: Boolean
+    val usesMultipleVideoSequences: Boolean,
+    val isImageOnlyVisual: Boolean = false
 )
 
 object StudioCompositionFactory {
+    private const val TAG = "KimoCompositionFactory"
 
     fun resolveTimelineSnapshot(
         project: EditorProject,
@@ -94,7 +99,7 @@ object StudioCompositionFactory {
 
     /**
      * Builds a synchronized multi-track Media3 Composition supporting:
-     * - Primary VIDEO sequence (with gap alignment & KimoSpeechAudioProcessor DSP)
+     * - Primary VIDEO / IMAGE sequence (with safe video-only trackTypes for image-only tracks & explicit MIME types)
      * - Parallel OVERLAY / IMAGE visual sequence composited via VideoCompositorSettings
      * - Parallel AUDIO and VOICEOVER sequences (with gap alignment, ducking & DSP)
      */
@@ -106,12 +111,14 @@ object StudioCompositionFactory {
         targetHeight: Int?,
         compositionEffects: Effects? = null,
         bypassNoiseClean: Boolean = false
-    ): CompositionPreviewSpec? {
+    ): CompositionPreviewSpec? = runCatching {
         val assetMap = project.assets.associateBy { it.id }
         val fps = project.frameRateNumerator.coerceIn(24, 60)
 
         val sequences = mutableListOf<EditedMediaItemSequence>()
         val visualClipSequences = mutableListOf<List<EditorClip>>()
+        var hasAnyVideoClip = false
+        var hasAnyImageClip = false
 
         val voiceoverClips = project.tracks
             .filter { it.type == TrackType.VOICEOVER && !it.muted }
@@ -131,7 +138,14 @@ object StudioCompositionFactory {
                 .filter { clip -> assetMap[clip.assetId]?.let { it.id !in missingAssetIds } == true }
                 .sortedBy { it.timelineStartUs }
             if (clips.isNotEmpty()) {
-                val trackTypes = if (!track.muted) {
+                val trackHasVideo = clips.any { assetMap[it.assetId]?.mediaType == MediaType.VIDEO }
+                val trackHasImage = clips.any { assetMap[it.assetId]?.mediaType == MediaType.IMAGE }
+                if (trackHasVideo) hasAnyVideoClip = true
+                if (trackHasImage) hasAnyImageClip = true
+
+                // Only declare TRACK_TYPE_AUDIO when the sequence actually contains video clips (not image-only!).
+                // Declaring TRACK_TYPE_AUDIO on an image-only sequence causes Media3 CompositionPlayer crashes.
+                val trackTypes = if (!track.muted && trackHasVideo) {
                     setOf(C.TRACK_TYPE_VIDEO, C.TRACK_TYPE_AUDIO)
                 } else {
                     setOf(C.TRACK_TYPE_VIDEO)
@@ -160,6 +174,8 @@ object StudioCompositionFactory {
                 }
                 .sortedBy { it.timelineStartUs }
             if (clips.isNotEmpty()) {
+                if (clips.any { assetMap[it.assetId]?.mediaType == MediaType.VIDEO }) hasAnyVideoClip = true
+                if (clips.any { assetMap[it.assetId]?.mediaType == MediaType.IMAGE }) hasAnyImageClip = true
                 sequences.add(
                     buildGapAlignedSequence(
                         clips = clips,
@@ -212,7 +228,7 @@ object StudioCompositionFactory {
             )
         }
 
-        if (sequences.isEmpty()) return null
+        if (sequences.isEmpty()) return@runCatching null
 
         val compositionBuilder = Composition.Builder(sequences)
         if (compositionEffects != null) {
@@ -228,11 +244,14 @@ object StudioCompositionFactory {
                 )
             )
         }
-        return CompositionPreviewSpec(
+        CompositionPreviewSpec(
             composition = compositionBuilder.build(),
-            usesMultipleVideoSequences = usesMultipleVideo
+            usesMultipleVideoSequences = usesMultipleVideo,
+            isImageOnlyVisual = hasAnyImageClip && !hasAnyVideoClip
         )
-    }
+    }.onFailure { err ->
+        Log.e(TAG, "Failed to build Media3 Composition", err)
+    }.getOrNull()
 
     @OptIn(UnstableApi::class)
     private fun buildGapAlignedSequence(
@@ -280,8 +299,9 @@ object StudioCompositionFactory {
         duckingGain: Float,
         bypassNoiseClean: Boolean
     ): EditedMediaItem {
-        val uri = Uri.parse(asset.uri)
-        val clipDurationUs = clipDurationUs(clip)
+        val localFile = asset.localPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
+        val uri = localFile?.let { Uri.fromFile(it) } ?: Uri.parse(asset.uri)
+        val clipDurationUs = clipDurationUs(clip).coerceAtLeast(250_000L)
         val clipDurationMs = (clipDurationUs / 1000L).coerceAtLeast(250L)
         val videoEffects = if (asset.mediaType != MediaType.AUDIO) {
             StudioEffectBuilder.buildClipVideoEffects(clip, targetWidth, targetHeight)
@@ -302,13 +322,16 @@ object StudioCompositionFactory {
 
         return when (asset.mediaType) {
             MediaType.IMAGE -> {
+                val imageMime = resolveImageMimeType(asset, localFile)
                 val mediaItem = MediaItem.Builder()
                     .setUri(uri)
+                    .setMimeType(imageMime)
                     .setImageDurationMs(clipDurationMs)
                     .build()
                 EditedMediaItem.Builder(mediaItem)
                     .setDurationUs(clipDurationUs)
                     .setFrameRate(fps)
+                    .setRemoveAudio(true)
                     .setEffects(Effects(emptyList(), videoEffects))
                     .build()
             }
@@ -325,7 +348,7 @@ object StudioCompositionFactory {
                     )
                     .build()
                 EditedMediaItem.Builder(mediaItem)
-                    .setDurationUs(asset.durationUs ?: clipDurationUs)
+                    .setDurationUs((asset.durationUs ?: clipDurationUs).coerceAtLeast(clipDurationUs))
                     .setEffects(Effects(audioProcessors, videoEffects))
                     .build()
             }
@@ -342,10 +365,21 @@ object StudioCompositionFactory {
                     )
                     .build()
                 EditedMediaItem.Builder(mediaItem)
-                    .setDurationUs(asset.durationUs ?: clipDurationUs)
+                    .setDurationUs((asset.durationUs ?: clipDurationUs).coerceAtLeast(clipDurationUs))
                     .setEffects(Effects(audioProcessors, emptyList()))
                     .build()
             }
+        }
+    }
+
+    private fun resolveImageMimeType(asset: MediaAsset, localFile: File?): String {
+        val candidate = (localFile?.name ?: asset.displayName).lowercase()
+        return when {
+            candidate.endsWith(".png") -> MimeTypes.IMAGE_PNG
+            candidate.endsWith(".webp") -> MimeTypes.IMAGE_WEBP
+            candidate.endsWith(".bmp") -> MimeTypes.IMAGE_BMP
+            candidate.endsWith(".heic") || candidate.endsWith(".heif") -> MimeTypes.IMAGE_HEIF
+            else -> MimeTypes.IMAGE_JPEG
         }
     }
 }

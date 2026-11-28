@@ -277,7 +277,7 @@ fun <T> StudioExpressiveButtonGroup(
     val rowModifier = if (scrollable) {
         modifier.horizontalScroll(rememberScrollState())
     } else {
-        modifier.fillMaxWidth()
+        modifier
     }
     Row(
         modifier = rowModifier,

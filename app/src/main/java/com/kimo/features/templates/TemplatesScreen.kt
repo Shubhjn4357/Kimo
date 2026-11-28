@@ -10,6 +10,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,6 +19,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -64,9 +67,13 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.kimo.R
 import com.kimo.core.model.MotionTemplatePreset
 import com.kimo.design.components.StudioBottomDrawer
@@ -145,7 +152,7 @@ fun TemplatesScreen(
                 columns = GridCells.Fixed(columns),
                 verticalArrangement = Arrangement.spacedBy(KimoSpacing.sm),
                 horizontalArrangement = Arrangement.spacedBy(KimoSpacing.sm),
-                contentPadding = PaddingValues(bottom = KimoSpacing.lg),
+                contentPadding = PaddingValues(bottom = 104.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
                 items(visiblePresets, key = { it.id }) { preset ->
@@ -439,12 +446,75 @@ private fun DetailSpecBadge(
     }
 }
 
+private data class TemplateVisualStyle(
+    val primary: Color,
+    val accent: Color,
+    val bgTint: Color,
+    val logoTag: String,
+    val headline: String,
+    val captionWords: List<String>,
+    val secondaryCaption: String? = null
+)
+
+private fun templateVisualStyleFor(preset: MotionTemplatePreset): TemplateVisualStyle = when (preset.id) {
+    "preset_brand_reveal" -> TemplateVisualStyle(
+        primary = KimoPalette.IceCyan,
+        accent = KimoPalette.MintGlow,
+        bgTint = Color(0xFF0E2336),
+        logoTag = "BRAND",
+        headline = "KIMO STUDIO",
+        captionWords = listOf("Launch", "your", "brand", "story")
+    )
+    "preset_ken_burns_story" -> TemplateVisualStyle(
+        primary = Color(0xFF81D4FA),
+        accent = Color(0xFFFFD54F),
+        bgTint = Color(0xFF1A2332),
+        logoTag = "PHOTO",
+        headline = "CINEMA PAN",
+        captionWords = listOf("Smooth", "24fps", "photo", "motion")
+    )
+    "preset_product_hero" -> TemplateVisualStyle(
+        primary = KimoPalette.LavenderAccent,
+        accent = KimoPalette.MintGlow,
+        bgTint = Color(0xFF1F1836),
+        logoTag = "HERO",
+        headline = "SPOTLIGHT 3D",
+        captionWords = listOf("New", "drop", "in", "4K")
+    )
+    "preset_bilingual_reel" -> TemplateVisualStyle(
+        primary = KimoPalette.MintGlow,
+        accent = KimoPalette.IceCyan,
+        bgTint = Color(0xFF0F2B28),
+        logoTag = "REEL",
+        headline = "कहानी • STORY",
+        captionWords = listOf("Create", "fast", "offline"),
+        secondaryCaption = "ऑफ़लाइन कहानी बनाएं"
+    )
+    "preset_doc_interview" -> TemplateVisualStyle(
+        primary = Color(0xFF80CBC4),
+        accent = Color(0xFFFFCC80),
+        bgTint = Color(0xFF15252A),
+        logoTag = "VOICE",
+        headline = "CLEAN INTERVIEW",
+        captionWords = listOf("Crystal", "clear", "studio", "voice")
+    )
+    else -> TemplateVisualStyle(
+        primary = KimoPalette.IceCyan,
+        accent = KimoPalette.LavenderAccent,
+        bgTint = Color(0xFF181D33),
+        logoTag = "TYPE",
+        headline = "CREATE • MOTION",
+        captionWords = listOf("Bold", "kinetic", "captions")
+    )
+}
+
 @Composable
 private fun AnimatedTemplatePreview(
     preset: MotionTemplatePreset,
     isLarge: Boolean,
     modifier: Modifier = Modifier
 ) {
+    val style = remember(preset.id) { templateVisualStyleFor(preset) }
     val transition = rememberInfiniteTransition(label = "tpl_anim_${preset.id}")
     val phase by transition.animateFloat(
         initialValue = 0f,
@@ -456,14 +526,19 @@ private fun AnimatedTemplatePreview(
         label = "tpl_phase_${preset.id}"
     )
     val pulse by transition.animateFloat(
-        initialValue = 0.94f,
-        targetValue = 1.08f,
+        initialValue = 0.96f,
+        targetValue = 1.07f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1800, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = 1900, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "tpl_pulse_${preset.id}"
     )
+
+    val aspectRatio = (preset.defaultAspect.width.toFloat() / preset.defaultAspect.height.toFloat().coerceAtLeast(1f))
+        .coerceIn(0.56f, 1.78f)
+    val activeWordIndex = ((phase * style.captionWords.size).toInt())
+        .coerceIn(0, (style.captionWords.size - 1).coerceAtLeast(0))
 
     Box(
         modifier = modifier
@@ -472,180 +547,263 @@ private fun AnimatedTemplatePreview(
                 Brush.linearGradient(
                     colors = listOf(
                         KimoPalette.StudioVoid,
-                        KimoPalette.StudioSurfaceElevated,
+                        style.bgTint,
                         KimoPalette.StudioCharcoal
                     )
                 )
             )
+            .border(1.dp, style.primary.copy(alpha = 0.28f), RoundedCornerShape(18.dp))
+            .padding(8.dp)
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
-            when (preset.id) {
-                "preset_brand_reveal" -> {
-                    val scale = 0.85f + 0.25f * abs(sin(phase * PI)).toFloat()
-                    val radius = minOf(w, h) * 0.22f * scale
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(KimoPalette.IceCyan.copy(alpha = 0.45f), Color.Transparent),
+        // Centered Proportional Format Preview Viewport (shows actual 9:16, 1:1, 16:9, 4:5 frame!)
+        Box(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .fillMaxHeight()
+                .aspectRatio(aspectRatio, matchHeightConstraintsFirst = true)
+                .clip(RoundedCornerShape(12.dp))
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            style.bgTint,
+                            KimoPalette.StudioVoid
+                        )
+                    )
+                )
+                .border(1.2.dp, style.primary.copy(alpha = 0.65f), RoundedCornerShape(12.dp))
+        ) {
+            // Animated media asset / camera motion layer inside the proportional viewport
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val w = size.width
+                val h = size.height
+                when (preset.id) {
+                    "preset_brand_reveal" -> {
+                        val scale = 0.85f + 0.22f * abs(sin(phase * PI)).toFloat()
+                        val radius = minOf(w, h) * 0.22f * scale
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(style.primary.copy(alpha = 0.45f), Color.Transparent),
+                                center = Offset(w * 0.5f, h * 0.42f),
+                                radius = radius * 2.2f
+                            ),
                             center = Offset(w * 0.5f, h * 0.42f),
-                            radius = radius * 2.1f
-                        ),
-                        center = Offset(w * 0.5f, h * 0.42f),
-                        radius = radius * 2.1f
-                    )
-                    drawRoundRect(
-                        color = KimoPalette.IceCyan,
-                        topLeft = Offset(w * 0.5f - radius, h * 0.42f - radius),
-                        size = Size(radius * 2f, radius * 2f),
-                        cornerRadius = CornerRadius(18f, 18f),
-                        style = Stroke(width = 3.5f)
-                    )
-                    val barSlide = (phase * 1.4f).coerceIn(0f, 1f)
-                    drawRoundRect(
-                        color = KimoPalette.MintGlow.copy(alpha = 0.85f),
-                        topLeft = Offset(w * 0.22f, h * 0.78f),
-                        size = Size(w * 0.56f * barSlide, 10f),
-                        cornerRadius = CornerRadius(5f, 5f)
-                    )
-                }
-                "preset_ken_burns_story" -> {
-                    val panX = (phase - 0.5f) * w * 0.14f
-                    val panY = (0.5f - phase) * h * 0.08f
-                    drawRoundRect(
-                        color = KimoPalette.IceCyan.copy(alpha = 0.22f),
-                        topLeft = Offset(w * 0.16f + panX, h * 0.14f + panY),
-                        size = Size(w * 0.68f, h * 0.66f),
-                        cornerRadius = CornerRadius(14f, 14f)
-                    )
-                    drawRoundRect(
-                        color = KimoPalette.IceCyan.copy(alpha = 0.75f),
-                        topLeft = Offset(w * 0.16f + panX, h * 0.14f + panY),
-                        size = Size(w * 0.68f, h * 0.66f),
-                        cornerRadius = CornerRadius(14f, 14f),
-                        style = Stroke(width = 2.5f)
-                    )
-                    // Corner crop marks
-                    drawCircle(KimoPalette.MintGlow, radius = 5f, center = Offset(w * 0.18f, h * 0.18f))
-                    drawCircle(KimoPalette.MintGlow, radius = 5f, center = Offset(w * 0.82f, h * 0.82f))
-                }
-                "preset_product_hero" -> {
-                    val sweepX = phase * w * 1.2f
-                    drawCircle(
-                        color = KimoPalette.LavenderAccent.copy(alpha = 0.22f),
-                        radius = minOf(w, h) * 0.34f * pulse,
-                        center = Offset(w * 0.5f, h * 0.48f)
-                    )
-                    drawLine(
-                        brush = Brush.linearGradient(listOf(Color.Transparent, KimoPalette.IceCyan, Color.Transparent)),
-                        start = Offset(sweepX - 40f, 0f),
-                        end = Offset(sweepX + 40f, h),
-                        strokeWidth = 6f
-                    )
-                }
-                "preset_bilingual_reel", "preset_doc_interview" -> {
-                    val bars = 18
-                    val step = w / (bars + 2)
-                    for (i in 0 until bars) {
-                        val amp = 0.25f + 0.65f * abs(sin(phase * 2 * PI + i * 0.55)).toFloat()
-                        val barH = h * 0.42f * amp
+                            radius = radius * 2.2f
+                        )
                         drawRoundRect(
-                            color = if (i % 2 == 0) KimoPalette.MintGlow else KimoPalette.IceCyan,
-                            topLeft = Offset(step * (i + 1.2f), h * 0.45f - barH / 2f),
-                            size = Size(step * 0.48f, barH),
-                            cornerRadius = CornerRadius(4f, 4f)
+                            color = style.primary,
+                            topLeft = Offset(w * 0.5f - radius, h * 0.42f - radius),
+                            size = Size(radius * 2f, radius * 2f),
+                            cornerRadius = CornerRadius(14f, 14f),
+                            style = Stroke(width = 3f)
+                        )
+                    }
+                    "preset_ken_burns_story" -> {
+                        val panX = (phase - 0.5f) * w * 0.16f
+                        val panY = (0.5f - phase) * h * 0.10f
+                        drawRoundRect(
+                            color = style.primary.copy(alpha = 0.24f),
+                            topLeft = Offset(w * 0.14f + panX, h * 0.16f + panY),
+                            size = Size(w * 0.72f, h * 0.56f),
+                            cornerRadius = CornerRadius(12f, 12f)
+                        )
+                        drawRoundRect(
+                            color = style.accent.copy(alpha = 0.75f),
+                            topLeft = Offset(w * 0.14f + panX, h * 0.16f + panY),
+                            size = Size(w * 0.72f, h * 0.56f),
+                            cornerRadius = CornerRadius(12f, 12f),
+                            style = Stroke(width = 2.2f)
+                        )
+                    }
+                    "preset_product_hero" -> {
+                        val sweepX = phase * w * 1.25f
+                        drawCircle(
+                            color = style.primary.copy(alpha = 0.30f),
+                            radius = minOf(w, h) * 0.34f * pulse,
+                            center = Offset(w * 0.5f, h * 0.46f)
+                        )
+                        drawLine(
+                            brush = Brush.linearGradient(listOf(Color.Transparent, style.accent, Color.Transparent)),
+                            start = Offset(sweepX - 30f, 0f),
+                            end = Offset(sweepX + 30f, h),
+                            strokeWidth = 5f
+                        )
+                    }
+                    "preset_bilingual_reel", "preset_doc_interview" -> {
+                        val bars = 12
+                        val step = w / (bars + 2)
+                        for (i in 0 until bars) {
+                            val amp = 0.25f + 0.65f * abs(sin(phase * 2 * PI + i * 0.55)).toFloat()
+                            val barH = h * 0.34f * amp
+                            drawRoundRect(
+                                color = if (i % 2 == 0) style.primary else style.accent,
+                                topLeft = Offset(step * (i + 1.2f), h * 0.44f - barH / 2f),
+                                size = Size(step * 0.48f, barH),
+                                cornerRadius = CornerRadius(3f, 3f)
+                            )
+                        }
+                    }
+                    else -> {
+                        val bounce = abs(sin(phase * 2 * PI)).toFloat()
+                        drawRoundRect(
+                            color = style.accent.copy(alpha = 0.30f),
+                            topLeft = Offset(w * 0.14f, h * (0.24f - 0.06f * bounce)),
+                            size = Size(w * 0.72f, h * 0.42f),
+                            cornerRadius = CornerRadius(12f, 12f)
                         )
                     }
                 }
-                else -> {
-                    val bounce = abs(sin(phase * 2 * PI)).toFloat()
-                    drawRoundRect(
-                        color = KimoPalette.LavenderAccent.copy(alpha = 0.28f),
-                        topLeft = Offset(w * 0.18f, h * (0.28f - 0.06f * bounce)),
-                        size = Size(w * 0.64f, h * 0.42f),
-                        cornerRadius = CornerRadius(16f, 16f)
+            }
+
+            // Brand Watermark Badge (Top-End inside viewport)
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(4.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(style.primary.copy(alpha = 0.22f))
+                    .border(0.6.dp, style.primary.copy(alpha = 0.6f), RoundedCornerShape(4.dp))
+                    .padding(horizontal = 4.dp, vertical = 1.dp)
+            ) {
+                Text(
+                    text = style.logoTag,
+                    fontSize = 7.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = style.primary,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+
+            // Animated Headline Overlay (Center)
+            Text(
+                text = style.headline,
+                fontFamily = if (preset.id == "preset_bilingual_reel") NotoDevanagariFontFamily else null,
+                fontSize = if (isLarge) 13.sp else 10.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = KimoPalette.TextPrimary,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .graphicsLayer {
+                        scaleX = pulse
+                        scaleY = pulse
+                    }
+                    .padding(horizontal = 4.dp)
+            )
+
+            // Live Animated Karaoke Subtitle Strip (Bottom of viewport)
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = Color.Black.copy(alpha = 0.72f),
+                border = BorderStroke(0.6.dp, style.accent.copy(alpha = 0.55f)),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 4.dp, vertical = 5.dp)
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                ) {
+                    val karaokeText = buildAnnotatedString {
+                        style.captionWords.forEachIndexed { idx, w ->
+                            if (idx > 0) append(' ')
+                            withStyle(
+                                SpanStyle(
+                                    color = if (idx == activeWordIndex) style.accent else Color.White,
+                                    fontWeight = if (idx == activeWordIndex) FontWeight.ExtraBold else FontWeight.Medium
+                                )
+                            ) {
+                                append(w)
+                            }
+                        }
+                    }
+                    Text(
+                        text = karaokeText,
+                        fontSize = if (isLarge) 9.sp else 7.5.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
                     )
+                    if (!style.secondaryCaption.isNullOrBlank()) {
+                        Text(
+                            text = style.secondaryCaption,
+                            fontFamily = NotoDevanagariFontFamily,
+                            fontSize = if (isLarge) 8.sp else 6.5.sp,
+                            color = style.primary,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }
 
-        // Dynamic Animated Overlay Text / Motion Badge
-        val scaleText = if (preset.id == "preset_kinetic_type" || preset.id == "preset_brand_reveal") pulse else 1f
-        Column(
-            modifier = Modifier
-                .align(Alignment.Center)
-                .graphicsLayer {
-                    scaleX = scaleText
-                    scaleY = scaleText
-                },
-            horizontalAlignment = Alignment.CenterHorizontally
+        // Top-Start Category + Format Badge
+        Surface(
+            shape = CircleShape,
+            color = KimoPalette.StudioVoid.copy(alpha = 0.84f),
+            border = BorderStroke(1.dp, style.primary.copy(alpha = 0.42f)),
+            modifier = Modifier.align(Alignment.TopStart)
         ) {
-            when (preset.id) {
-                "preset_bilingual_reel" -> {
-                    Text(
-                        text = "कहानी • Story",
-                        fontFamily = NotoDevanagariFontFamily,
-                        style = if (isLarge) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.titleMedium,
-                        color = KimoPalette.TextPrimary,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-                "preset_kinetic_type" -> {
-                    Text(
-                        text = "CREATE • MOTION",
-                        style = if (isLarge) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.titleLarge,
-                        color = KimoPalette.IceCyan,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-                "preset_brand_reveal" -> {
-                    Text(
-                        text = "KIMO STUDIO",
-                        style = if (isLarge) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
-                        color = KimoPalette.TextPrimary,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-                "preset_product_hero" -> {
-                    Text(
-                        text = "SPOTLIGHT 3D",
-                        style = if (isLarge) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
-                        color = KimoPalette.MintGlow,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-                "preset_doc_interview" -> {
-                    Text(
-                        text = "VOICE ISOLATED",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = KimoPalette.MintGlow
-                    )
-                }
-                else -> {
-                    Text(
-                        text = "KEN BURNS 24FPS",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = KimoPalette.IceCyan
-                    )
-                }
+            Text(
+                text = "${preset.category} • ${preset.defaultAspect.label}",
+                style = MaterialTheme.typography.labelSmall,
+                color = style.primary,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+            )
+        }
+
+        // Top-End Brand Palette Swatch Dots
+        Surface(
+            shape = CircleShape,
+            color = KimoPalette.StudioVoid.copy(alpha = 0.80f),
+            modifier = Modifier.align(Alignment.TopEnd)
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(9.dp)
+                        .clip(CircleShape)
+                        .background(style.primary)
+                )
+                Box(
+                    modifier = Modifier
+                        .size(9.dp)
+                        .clip(CircleShape)
+                        .background(style.accent)
+                )
+                Box(
+                    modifier = Modifier
+                        .size(9.dp)
+                        .clip(CircleShape)
+                        .background(style.bgTint)
+                        .border(0.7.dp, Color.White.copy(alpha = 0.5f), CircleShape)
+                )
             }
         }
 
+        // Bottom-Start Duration + Audio Spec Chip
         Surface(
             shape = CircleShape,
             color = KimoPalette.StudioVoid.copy(alpha = 0.78f),
-            border = BorderStroke(1.dp, KimoPalette.IceCyan.copy(alpha = 0.35f)),
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(8.dp)
+            modifier = Modifier.align(Alignment.BottomStart)
         ) {
             Text(
-                text = preset.category,
-                style = MaterialTheme.typography.labelSmall,
-                color = KimoPalette.IceCyan,
+                text = "${preset.defaultDurationSec}s • DSP",
+                fontSize = 9.sp,
+                color = KimoPalette.TextSecondary,
                 maxLines = 1,
                 softWrap = false,
-                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
             )
         }
     }

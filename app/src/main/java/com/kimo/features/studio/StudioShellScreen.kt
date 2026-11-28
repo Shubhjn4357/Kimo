@@ -2,10 +2,14 @@ package com.kimo.features.studio
 
 import android.content.Intent
 import android.net.Uri
+import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -95,11 +99,18 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.MultipleInputVideoGraph
 import androidx.media3.effect.SingleInputVideoGraph
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.ui.layout.ContentScale
 import androidx.media3.transformer.CompositionPlayer
+import coil.compose.AsyncImage
+import java.io.File
 import com.kimo.R
 import com.kimo.core.ai.AiAnalysisMode
 import com.kimo.core.ai.AiAnalysisUiState
@@ -475,6 +486,17 @@ fun StudioShellScreen(
                 }
                 val composition = compositionSpec?.composition
                 val usesMultiVideo = compositionSpec?.usesMultipleVideoSequences == true
+                val hasPlayableAudioTrack = remember(project.tracks, missingAssetIds) {
+                    project.tracks.any { t ->
+                        (t.type == TrackType.AUDIO || t.type == TrackType.VOICEOVER) &&
+                            !t.muted &&
+                            t.clips.any { it.assetId != null && it.assetId !in missingAssetIds }
+                    }
+                }
+                // Pure image-only timelines render crisply in Compose graphicsLayer without risking
+                // Media3 CompositionPlayer ImageRenderer/GL texture crashes on diverse Android devices.
+                val shouldUseHardwareCompositionPlayer = composition != null &&
+                    (compositionSpec?.isImageOnlyVisual != true || hasPlayableAudioTrack)
 
                 val timelineSnapshot = remember(project.tracks, project.assets, playheadUs) {
                     StudioCompositionFactory.resolveTimelineSnapshot(project, playheadUs)
@@ -506,7 +528,10 @@ fun StudioShellScreen(
                     else project.subtitles.firstOrNull { cue -> playheadUs in cue.startUs..cue.endUs }
                 }
 
-                val player = remember(project.id, usesMultiVideo) {
+                var playerErrorOccurred by remember(project.id, composition) { mutableStateOf(false) }
+
+                val player = remember(project.id, usesMultiVideo, shouldUseHardwareCompositionPlayer) {
+                    if (!shouldUseHardwareCompositionPlayer) return@remember null
                     runCatching {
                         val builder = CompositionPlayer.Builder(context)
                         if (usesMultiVideo) {
@@ -515,6 +540,8 @@ fun StudioShellScreen(
                             builder.setVideoGraphFactory(SingleInputVideoGraph.Factory())
                         }
                         builder.build()
+                    }.onFailure { err ->
+                        Log.e("KimoStudioPlayer", "Failed to build CompositionPlayer", err)
                     }.getOrNull()
                 }
 
@@ -530,11 +557,18 @@ fun StudioShellScreen(
                                 player?.pause()
                             }
                         }
+
+                        override fun onPlayerError(error: PlaybackException) {
+                            Log.e("KimoStudioPlayer", "CompositionPlayer playback error; switching to safe canvas preview", error)
+                            playerErrorOccurred = true
+                            isPlaying = false
+                        }
                     }
                     player?.addListener(listener)
 
                     val observer = LifecycleEventObserver { _, event ->
                         if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                            isPlaying = false
                             player?.pause()
                         }
                     }
@@ -543,30 +577,84 @@ fun StudioShellScreen(
                     onDispose {
                         lifecycleOwner.lifecycle.removeObserver(observer)
                         player?.removeListener(listener)
-                        player?.release()
+                        runCatching { player?.release() }
                     }
                 }
 
-                LaunchedEffect(player, composition) {
-                    if (player != null && composition != null) {
+                val hardwarePlayerActive = player != null && composition != null && !playerErrorOccurred
+
+                LaunchedEffect(player, composition, hardwarePlayerActive) {
+                    if (hardwarePlayerActive && player != null && composition != null) {
                         runCatching {
                             player.setComposition(composition)
                             player.prepare()
+                        }.onFailure { err ->
+                            Log.e("KimoStudioPlayer", "Failed to prepare CompositionPlayer", err)
+                            playerErrorOccurred = true
                         }
                     }
                 }
 
-                LaunchedEffect(player, isPlaying) {
-                    while (isPlaying && player != null) {
-                        playheadUs = (player.currentPosition * 1000L).coerceAtLeast(0L)
-                        delay(40L)
+                // Dual playback clock: syncs with CompositionPlayer when active, or runs 60fps software
+                // clock for image-only & fallback timelines so motion/subtitles always play smoothly.
+                LaunchedEffect(player, isPlaying, hardwarePlayerActive, timelineSnapshot.totalDurationUs) {
+                    if (!isPlaying) return@LaunchedEffect
+                    if (hardwarePlayerActive && player != null) {
+                        while (isPlaying && hardwarePlayerActive) {
+                            playheadUs = (player.currentPosition * 1000L).coerceAtLeast(0L)
+                            delay(33L)
+                        }
+                    } else {
+                        val totalUs = timelineSnapshot.totalDurationUs.coerceAtLeast(1_000_000L)
+                        var lastTickMs = System.currentTimeMillis()
+                        while (isPlaying) {
+                            delay(24L)
+                            val nowMs = System.currentTimeMillis()
+                            val deltaUs = ((nowMs - lastTickMs).coerceIn(1L, 120L)) * 1000L
+                            lastTickMs = nowMs
+                            val nextUs = playheadUs + deltaUs
+                            if (nextUs >= totalUs) {
+                                playheadUs = totalUs
+                                isPlaying = false
+                            } else {
+                                playheadUs = nextUs
+                            }
+                        }
                     }
                 }
 
                 fun seekToUs(targetUs: Long) {
                     val clamped = targetUs.coerceIn(0L, timelineSnapshot.totalDurationUs.coerceAtLeast(0L))
                     playheadUs = clamped
-                    player?.seekTo(clamped / 1000L)
+                    if (hardwarePlayerActive) {
+                        runCatching { player?.seekTo(clamped / 1000L) }
+                    }
+                }
+
+                val workspaceBottomClearance by animateDpAsState(
+                    targetValue = if (activeTool != null) 186.dp else 70.dp,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    ),
+                    label = "workspace_bottom_clearance"
+                )
+
+                val leadPreviewModel: Any? = remember(project.assets, thumbnailsByAssetId) {
+                    val visualAsset = project.assets.firstOrNull { it.mediaType != com.kimo.core.model.MediaType.AUDIO }
+                    val local = visualAsset?.localPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
+                    val thumb = visualAsset?.let { thumbnailsByAssetId[it.id]?.firstOrNull() }
+                        ?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
+                    local ?: thumb ?: visualAsset?.uri?.let { Uri.parse(it) }
+                }
+
+                val selectedClipPreviewModel: Any? = remember(selectedClip?.assetId, project.assets, thumbnailsByAssetId, leadPreviewModel) {
+                    val asset = project.assets.firstOrNull { it.id == selectedClip?.assetId }
+                        ?.takeIf { it.mediaType != com.kimo.core.model.MediaType.AUDIO }
+                    val local = asset?.localPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
+                    val thumb = asset?.let { thumbnailsByAssetId[it.id]?.firstOrNull() }
+                        ?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
+                    local ?: thumb ?: asset?.uri?.let { Uri.parse(it) } ?: leadPreviewModel
                 }
 
                 // Full-bleed dark studio root with SINGLE statusBarsPadding (no white space gap!)
@@ -582,7 +670,7 @@ fun StudioShellScreen(
                         modifier = Modifier
                             .fillMaxSize()
                             .navigationBarsPadding()
-                            .padding(bottom = 70.dp), // Reserves clean space for pinned bottom bar
+                            .padding(bottom = workspaceBottomClearance),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Column(
@@ -694,7 +782,7 @@ fun StudioShellScreen(
                             StudioInteractiveCanvas(
                                 project = project,
                                 player = player,
-                                hasPlayableComposition = composition != null,
+                                hasPlayableComposition = hardwarePlayerActive,
                                 playheadUs = playheadUs,
                                 activeAsset = timelineSnapshot.activeAsset,
                                 selectedTrackId = selectedTrackId,
@@ -715,7 +803,7 @@ fun StudioShellScreen(
                                 },
                                 modifier = Modifier
                                     .weight(1f)
-                                    .heightIn(min = 175.dp)
+                                    .heightIn(min = 148.dp)
                             )
 
                             // 3. Compact Transport Bar: (Undo ↶) (Redo ↷) | (|◀) (▶/⏸) (▶|) | (•••)
@@ -765,8 +853,8 @@ fun StudioShellScreen(
                                     )
                                     Surface(
                                         onClick = {
-                                            if (composition != null && player != null) {
-                                                KimoHaptics.performPrimaryAction(view, hapticsEnabled)
+                                            KimoHaptics.performPrimaryAction(view, hapticsEnabled)
+                                            if (hardwarePlayerActive && player != null) {
                                                 if (isPlaying) {
                                                     player.pause()
                                                 } else {
@@ -774,6 +862,15 @@ fun StudioShellScreen(
                                                         seekToUs(0L)
                                                     }
                                                     player.play()
+                                                }
+                                            } else {
+                                                if (isPlaying) {
+                                                    isPlaying = false
+                                                } else {
+                                                    if (playheadUs >= timelineSnapshot.totalDurationUs && timelineSnapshot.totalDurationUs > 0L) {
+                                                        playheadUs = 0L
+                                                    }
+                                                    isPlaying = true
                                                 }
                                             }
                                         },
@@ -1142,6 +1239,7 @@ fun StudioShellScreen(
                                     onSelectEasingCurve = onUpdateSelectedClipEasing,
                                     onToggleEffect = onToggleVisualEffect,
                                     onUpdateEffectIntensity = onUpdateVisualEffectIntensity,
+                                    previewModel = selectedClipPreviewModel,
                                     showMotionSection = true,
                                     showEffectsSection = false
                                 )
@@ -1271,6 +1369,7 @@ fun StudioShellScreen(
                                     onSelectEasingCurve = onUpdateSelectedClipEasing,
                                     onToggleEffect = onToggleVisualEffect,
                                     onUpdateEffectIntensity = onUpdateVisualEffectIntensity,
+                                    previewModel = selectedClipPreviewModel,
                                     showMotionSection = false,
                                     showEffectsSection = true
                                 )
@@ -1387,6 +1486,106 @@ fun StudioShellScreen(
                             }
 
                             StudioToolOption.LAYERS -> {
+                                // Live visual preview strip of every active layer/asset in the project for instant identification
+                                val layerCards = remember(project.tracks, project.assets) {
+                                    val assetLookup = project.assets.associateBy { it.id }
+                                    project.tracks.flatMap { t ->
+                                        t.clips.map { c -> Triple(t, c, assetLookup[c.assetId]) }
+                                    }
+                                }
+                                if (layerCards.isNotEmpty()) {
+                                    Text(
+                                        text = "Active Assets & Layers (${layerCards.size})",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        layerCards.forEach { (track, clip, asset) ->
+                                            val isSelectedLayer = clip.id == selectedClipId
+                                            val previewObj: Any? = if (asset != null && asset.mediaType != com.kimo.core.model.MediaType.AUDIO) {
+                                                asset.localPath?.let { File(it) }?.takeIf { it.exists() }
+                                                    ?: thumbnailsByAssetId[asset.id]?.firstOrNull()?.let { File(it) }?.takeIf { it.exists() }
+                                                    ?: Uri.parse(asset.uri)
+                                            } else null
+                                            Surface(
+                                                onClick = {
+                                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                                    onSelectClip(track.id, clip.id)
+                                                    seekToUs(clip.timelineStartUs)
+                                                },
+                                                shape = RoundedCornerShape(12.dp),
+                                                color = KimoPalette.StudioVoid,
+                                                border = BorderStroke(
+                                                    width = if (isSelectedLayer) 2.dp else 1.dp,
+                                                    color = if (isSelectedLayer) KimoPalette.IceCyan else MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
+                                                ),
+                                                modifier = Modifier
+                                                    .width(88.dp)
+                                                    .testTag("layer_preview_card_${clip.id}")
+                                            ) {
+                                                Column {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .height(52.dp)
+                                                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        if (previewObj != null) {
+                                                            AsyncImage(
+                                                                model = previewObj,
+                                                                contentDescription = clip.label,
+                                                                contentScale = ContentScale.Crop,
+                                                                modifier = Modifier.fillMaxSize()
+                                                            )
+                                                        } else {
+                                                            Icon(
+                                                                imageVector = when (track.type) {
+                                                                    TrackType.TEXT -> Icons.Default.TextFields
+                                                                    TrackType.SUBTITLE -> Icons.Default.Subtitles
+                                                                    TrackType.AUDIO, TrackType.VOICEOVER -> Icons.Default.GraphicEq
+                                                                    else -> if (asset?.mediaType == com.kimo.core.model.MediaType.IMAGE) {
+                                                                        Icons.Default.Image
+                                                                    } else {
+                                                                        Icons.Default.Videocam
+                                                                    }
+                                                                },
+                                                                contentDescription = clip.label,
+                                                                tint = if (isSelectedLayer) KimoPalette.IceCyan else MaterialTheme.colorScheme.primary,
+                                                                modifier = Modifier.size(22.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                    Column(modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)) {
+                                                        Text(
+                                                            text = clip.label.ifBlank { track.name },
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            color = if (isSelectedLayer) KimoPalette.IceCyan else KimoPalette.TextPrimary,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                        Text(
+                                                            text = track.name,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = KimoPalette.TextSecondary.copy(alpha = 0.78f),
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                }
+
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -1435,22 +1634,74 @@ fun StudioShellScreen(
                             }
 
                             StudioToolOption.FORMAT -> {
-                                StudioExpressiveButtonGroup(
-                                    items = AspectRatioPreset.entries,
-                                    selectedItem = project.aspectRatio,
-                                    labelFor = { it.label },
-                                    onSelect = { preset ->
-                                        if (preset == AspectRatioPreset.CUSTOM) {
-                                            customWidthInput = project.width.toString()
-                                            customHeightInput = project.height.toString()
-                                            showCustomAspectDialog = true
-                                        } else {
-                                            onUpdateAspect(preset)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    AspectRatioPreset.entries.forEach { preset ->
+                                        val selected = project.aspectRatio == preset
+                                        val (boxW, boxH) = when (preset) {
+                                            AspectRatioPreset.PORTRAIT_9_16 -> 18.dp to 32.dp
+                                            AspectRatioPreset.PORTRAIT_3_4 -> 22.dp to 30.dp
+                                            AspectRatioPreset.SOCIAL_4_5 -> 24.dp to 30.dp
+                                            AspectRatioPreset.SQUARE_1_1 -> 26.dp to 26.dp
+                                            AspectRatioPreset.LANDSCAPE_4_3 -> 30.dp to 22.dp
+                                            AspectRatioPreset.LANDSCAPE_16_9 -> 34.dp to 19.dp
+                                            AspectRatioPreset.CUSTOM -> 28.dp to 24.dp
                                         }
-                                    },
-                                    hapticsEnabled = hapticsEnabled,
-                                    testTagPrefix = "studio_aspect"
-                                )
+                                        Surface(
+                                            onClick = {
+                                                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                                if (preset == AspectRatioPreset.CUSTOM) {
+                                                    customWidthInput = project.width.toString()
+                                                    customHeightInput = project.height.toString()
+                                                    showCustomAspectDialog = true
+                                                } else {
+                                                    onUpdateAspect(preset)
+                                                }
+                                            },
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else KimoPalette.StudioVoid,
+                                            border = BorderStroke(
+                                                width = if (selected) 1.8.dp else 1.dp,
+                                                color = if (selected) KimoPalette.IceCyan else MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
+                                            ),
+                                            modifier = Modifier
+                                                .width(66.dp)
+                                                .testTag("studio_aspect_${preset.label}")
+                                        ) {
+                                            Column(
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.spacedBy(5.dp),
+                                                modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier.height(34.dp),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(width = boxW, height = boxH)
+                                                            .clip(RoundedCornerShape(4.dp))
+                                                            .background(
+                                                                if (selected) KimoPalette.IceCyan.copy(alpha = 0.28f)
+                                                                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+                                                            )
+                                                    )
+                                                }
+                                                Text(
+                                                    text = preset.label,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                                    color = if (selected) KimoPalette.IceCyan else KimoPalette.TextPrimary,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                                 Spacer(modifier = Modifier.height(8.dp))
                                 OutlinedTextField(
                                     value = notesDraft,
@@ -1631,6 +1882,7 @@ fun StudioShellScreen(
                         exportState = exportState,
                         deviceCapabilities = deviceCodecProfile,
                         subtitleDisplayMode = subtitleDisplayMode,
+                        leadPreviewModel = leadPreviewModel,
                         hapticsEnabled = hapticsEnabled,
                         onToggleSubtitleBurnIn = { enabled ->
                             onUpdateSubtitleStyle(project.subtitleStyle.copy(burnInOnExport = enabled))

@@ -160,4 +160,39 @@ class M10ExportPipelineUnitTest {
             assertEquals(res.shortEdgePx, minOf(w, h))
         }
     }
+
+    @Test
+    fun deviceCodecProber_respectsCustomVideoBitrateMbpsAndAudioBps() {
+        val bps20 = DeviceCodecProber.computeTargetBitrateBps(
+            width = 1080,
+            height = 1920,
+            fps = 30,
+            codec = ExportVideoCodec.H264,
+            tier = ExportBitrateTier.STANDARD,
+            customBitrateMbps = 20f
+        )
+        assertEquals(20_000_000, bps20)
+
+        val lowSize = DeviceCodecProber.estimateOutputSizeBytes(
+            durationUs = 10_000_000L,
+            width = 1080,
+            height = 1920,
+            fps = 30,
+            codec = ExportVideoCodec.H264,
+            tier = ExportBitrateTier.STANDARD,
+            audioBitrateBps = 128_000,
+            customBitrateMbps = 4f
+        )
+        val highSize = DeviceCodecProber.estimateOutputSizeBytes(
+            durationUs = 10_000_000L,
+            width = 1080,
+            height = 1920,
+            fps = 30,
+            codec = ExportVideoCodec.H264,
+            tier = ExportBitrateTier.STANDARD,
+            audioBitrateBps = 320_000,
+            customBitrateMbps = 24f
+        )
+        assertTrue("Higher custom Mbps + audio bps must produce larger estimate", highSize > lowSize * 4)
+    }
 }

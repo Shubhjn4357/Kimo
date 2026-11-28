@@ -28,8 +28,11 @@ data class ExportRenderProfile(
     val resolution: ExportResolution = ExportResolution.FHD_1080P,
     val fps: Int = 30,
     val bitrateTier: ExportBitrateTier = ExportBitrateTier.HIGH,
+    val customVideoBitrateMbps: Float? = null,
+    val audioBitrateKbps: Int = 192,
     val burnInSubtitles: Boolean = true,
-    val includeCleanedAudio: Boolean = true
+    val includeCleanedAudio: Boolean = true,
+    val autoSaveToGallery: Boolean = true
 )
 
 data class DeviceCodecProfile(
@@ -187,7 +190,8 @@ object DeviceCodecProber {
         codec = ExportVideoCodec.H264,
         resolution = ExportResolution.FHD_1080P,
         fps = 30,
-        bitrateTier = ExportBitrateTier.STANDARD
+        bitrateTier = ExportBitrateTier.STANDARD,
+        customVideoBitrateMbps = null
     )
 
     fun computeTargetBitrateBps(
@@ -195,8 +199,15 @@ object DeviceCodecProber {
         height: Int,
         fps: Int,
         codec: ExportVideoCodec,
-        tier: ExportBitrateTier
+        tier: ExportBitrateTier,
+        customBitrateMbps: Float? = null
     ): Int {
+        if (customBitrateMbps != null && customBitrateMbps.isFinite()) {
+            return (customBitrateMbps.toDouble() * 1_000_000.0)
+                .roundToLong()
+                .coerceIn(2_000_000L, 48_000_000L)
+                .toInt()
+        }
         val pixels = width.coerceAtLeast(320).toDouble() * height.coerceAtLeast(320).toDouble()
         val fhdPixels = 1920.0 * 1080.0
         val pixelScale = (pixels / fhdPixels).coerceIn(0.35, 4.0)
@@ -216,11 +227,12 @@ object DeviceCodecProber {
         fps: Int,
         codec: ExportVideoCodec,
         tier: ExportBitrateTier,
-        audioBitrateBps: Int = DEFAULT_AUDIO_BITRATE_BPS
+        audioBitrateBps: Int = DEFAULT_AUDIO_BITRATE_BPS,
+        customBitrateMbps: Float? = null
     ): Long {
         val seconds = (durationUs.coerceAtLeast(500_000L) / 1_000_000.0)
-        val videoBps = computeTargetBitrateBps(width, height, fps, codec, tier)
-        val totalBytesPerSecond = (videoBps + audioBitrateBps) / 8.0
+        val videoBps = computeTargetBitrateBps(width, height, fps, codec, tier, customBitrateMbps)
+        val totalBytesPerSecond = (videoBps + audioBitrateBps.coerceIn(64_000, 384_000)) / 8.0
         // Include ~3% MP4 muxer overhead
         return (seconds * totalBytesPerSecond * 1.03).roundToLong().coerceAtLeast(64_000L)
     }

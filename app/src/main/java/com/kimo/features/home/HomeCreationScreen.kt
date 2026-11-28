@@ -5,8 +5,11 @@ import android.content.Intent
 import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -16,7 +19,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -35,13 +37,10 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Videocam
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -58,7 +57,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -72,10 +70,13 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.kimo.R
 import com.kimo.core.database.AppSettings
+import com.kimo.core.database.ModelRegistryEntity
 import com.kimo.core.database.ProjectEntity
 import com.kimo.core.model.AspectRatioPreset
 import com.kimo.core.model.CreationMode
 import com.kimo.core.model.ExportResolution
+import com.kimo.core.model.LocalModelSpec
+import com.kimo.core.model.ModelInstallStatus
 import com.kimo.design.components.StudioAlertDialog
 import com.kimo.design.components.StudioDottedCanvasBox
 import com.kimo.design.components.StudioDropdownPill
@@ -87,16 +88,19 @@ import com.kimo.design.components.StudioSurfaceCard
 import com.kimo.design.tokens.KimoHaptics
 import com.kimo.design.tokens.KimoSpacing
 
-private enum class StudioEnginePreset(val label: String, val presetId: String?, val autoNoiseClean: Boolean) {
-    OFFLINE_12("1.2 Studio Offline", null, true),
-    CINEMA_MOTION("Cinema Motion", "preset_ken_burns_story", true),
-    SPEECH_PRO("Speech Clean Pro", "preset_doc_interview", true)
-}
+private data class HomeModelChoice(
+    val id: String,
+    val displayLabel: String,
+    val badge: String,
+    val isInstalled: Boolean
+)
 
 @Composable
 fun HomeCreationScreen(
     settings: AppSettings,
     recentProjects: List<ProjectEntity>,
+    modelCatalog: List<LocalModelSpec>,
+    modelStates: List<ModelRegistryEntity>,
     stagedMediaCount: Int,
     onOpenBulkUpload: () -> Unit,
     onCreateProject: (
@@ -115,6 +119,7 @@ fun HomeCreationScreen(
     val view = LocalView.current
     val context = LocalContext.current
 
+    // Reference Screen 2 strictly exposes 2 top creation modes: Image | Make a Video
     var selectedMode by rememberSaveable { mutableStateOf(CreationMode.VIDEO_EDIT) }
     var promptNotes by rememberSaveable { mutableStateOf("") }
     var selectedAspect by rememberSaveable(settings.defaultAspectRatio) {
@@ -126,8 +131,44 @@ fun HomeCreationScreen(
     var noiseCleanEnabled by rememberSaveable(settings.defaultNoiseCleanEnabled) {
         mutableStateOf(settings.defaultNoiseCleanEnabled)
     }
-    var selectedEngine by remember { mutableStateOf(StudioEnginePreset.OFFLINE_12) }
-    var showEngineDropdown by remember { mutableStateOf(false) }
+
+    // Populate real models directly from the app's ModelRegistry catalog + live install status
+    val modelChoices = remember(modelCatalog, modelStates) {
+        val statusById = modelStates.associateBy { it.id }
+        val catalogItems = modelCatalog.map { spec ->
+            val installed = statusById[spec.id]?.installStatus == ModelInstallStatus.INSTALLED.name
+            val compactName = spec.name.substringBefore("(").trim()
+            val badge = if (installed) "Installed" else spec.version
+            HomeModelChoice(
+                id = spec.id,
+                displayLabel = "$compactName ($badge)",
+                badge = badge,
+                isInstalled = installed
+            )
+        }
+        if (catalogItems.isNotEmpty()) {
+            catalogItems
+        } else {
+            listOf(
+                HomeModelChoice(
+                    id = "local_offline_engine",
+                    displayLabel = "On-Device Local Engine",
+                    badge = "Offline",
+                    isInstalled = true
+                )
+            )
+        }
+    }
+
+    var selectedModelId by rememberSaveable(modelChoices) {
+        mutableStateOf(
+            modelChoices.firstOrNull { it.isInstalled }?.id ?: modelChoices.first().id
+        )
+    }
+    val selectedModel = remember(modelChoices, selectedModelId) {
+        modelChoices.firstOrNull { it.id == selectedModelId } ?: modelChoices.first()
+    }
+    var showModelDropdown by remember { mutableStateOf(false) }
     var showVoiceFallbackDialog by remember { mutableStateOf(false) }
     var voiceDraftInput by rememberSaveable { mutableStateOf("") }
 
@@ -145,6 +186,7 @@ fun HomeCreationScreen(
         }
     }
 
+    // Reference Screen 2 format options with proportional preview boxes
     val formatOptions = listOf(
         AspectRatioPreset.PORTRAIT_9_16,
         AspectRatioPreset.PORTRAIT_3_4,
@@ -181,42 +223,34 @@ fun HomeCreationScreen(
 
             Spacer(modifier = Modifier.height(KimoSpacing.md))
 
-            // Mode segmented capsule matching Screen 2 ("Image | ✓ Make a Video | Multi-Clip")
+            // Reference Screen 2: strictly 2 mode options ("Image | ✓ Make a Video")
             val modeOptions = listOf(
                 CreationMode.IMAGE_MOTION,
-                CreationMode.VIDEO_EDIT,
-                CreationMode.MULTI_CLIP
+                CreationMode.VIDEO_EDIT
             )
             val imageShortLabel = stringResource(R.string.home_mode_image_short)
             val videoModeLabel = stringResource(R.string.home_mode_video)
-            val multiClipLabel = stringResource(R.string.home_mode_multiclip)
             StudioSegmentedCapsule(
                 items = modeOptions,
-                selectedItem = selectedMode,
-                labelFor = { mode ->
-                    when (mode) {
-                        CreationMode.IMAGE_MOTION -> imageShortLabel
-                        CreationMode.VIDEO_EDIT -> videoModeLabel
-                        CreationMode.MULTI_CLIP -> multiClipLabel
-                        else -> mode.name
-                    }
+                selectedItem = if (selectedMode == CreationMode.IMAGE_MOTION) {
+                    CreationMode.IMAGE_MOTION
+                } else {
+                    CreationMode.VIDEO_EDIT
                 },
-                weightFor = { if (it == CreationMode.VIDEO_EDIT) 1.25f else 1f },
+                labelFor = { mode ->
+                    if (mode == CreationMode.IMAGE_MOTION) imageShortLabel else videoModeLabel
+                },
+                weightFor = { if (it == CreationMode.VIDEO_EDIT) 1.15f else 1f },
                 onSelect = { selectedMode = it },
                 hapticsEnabled = settings.hapticsEnabled,
                 testTagFor = { mode ->
-                    when (mode) {
-                        CreationMode.IMAGE_MOTION -> "home_mode_image_motion"
-                        CreationMode.VIDEO_EDIT -> "home_mode_video"
-                        CreationMode.MULTI_CLIP -> "home_mode_multiclip"
-                        else -> "home_mode_${mode.name.lowercase()}"
-                    }
+                    if (mode == CreationMode.IMAGE_MOTION) "home_mode_image_motion" else "home_mode_video"
                 }
             )
 
             Spacer(modifier = Modifier.height(KimoSpacing.md))
 
-            // Dark studio container housing the Light Dotted Script Canvas + (+), Mic, and Model Pill
+            // Dark studio container housing the Light Dotted Script Canvas + (+), Mic, and Real Model Pill
             StudioSurfaceCard(modifier = Modifier.fillMaxWidth()) {
                 StudioDottedCanvasBox {
                     OutlinedTextField(
@@ -249,7 +283,7 @@ fun HomeCreationScreen(
 
                 Spacer(modifier = Modifier.height(KimoSpacing.sm))
 
-                // Bottom row inside card: (+) Bulk Media, (Mic) Voice Script, and (1.2 Studio Offline v) dropdown
+                // Bottom row inside card: (+) Upload Media, (Mic) Voice Script, and real Model Catalog Dropdown
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -320,16 +354,15 @@ fun HomeCreationScreen(
                     }
 
                     StudioDropdownPill(
-                        items = StudioEnginePreset.entries,
-                        selectedItem = selectedEngine,
-                        labelFor = { it.label },
-                        expanded = showEngineDropdown,
-                        onExpandedChange = { showEngineDropdown = it },
-                        onSelect = { preset ->
-                            selectedEngine = preset
-                            noiseCleanEnabled = preset.autoNoiseClean
+                        items = modelChoices,
+                        selectedItem = selectedModel,
+                        labelFor = { it.displayLabel },
+                        expanded = showModelDropdown,
+                        onExpandedChange = { showModelDropdown = it },
+                        onSelect = { choice ->
+                            selectedModelId = choice.id
                         },
-                        contentDescription = "Choose studio engine preset",
+                        contentDescription = "Choose active studio AI model",
                         hapticsEnabled = settings.hapticsEnabled,
                         testTag = "home_engine_selector"
                     )
@@ -353,7 +386,7 @@ fun HomeCreationScreen(
                         testTag = "home_noise_clean_toggle"
                     )
                     StudioSelectableChip(
-                        label = if (stagedMediaCount > 0) "$stagedMediaCount Media Ready" else "Bulk Upload",
+                        label = if (stagedMediaCount > 0) "$stagedMediaCount Media Ready" else "Upload Media",
                         selected = stagedMediaCount > 0,
                         leadingIcon = Icons.Default.PhotoLibrary,
                         onClick = onOpenBulkUpload,
@@ -365,15 +398,26 @@ fun HomeCreationScreen(
 
             Spacer(modifier = Modifier.height(KimoSpacing.md))
 
-            // Format Aspect Ratio Row (visual boxes matching Screen 2)
-            Text(
-                text = stringResource(R.string.home_format_label),
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onBackground
-            )
+            // Reference Screen 2: Format Aspect Ratio Row with dynamically proportioned preview boxes
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = stringResource(R.string.home_format_label),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Text(
+                    text = "${selectedAspect.width}×${selectedAspect.height}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
             Spacer(modifier = Modifier.height(KimoSpacing.xs))
             LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(KimoSpacing.xs),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 contentPadding = PaddingValues(end = KimoSpacing.xs)
             ) {
                 items(formatOptions, key = { it.name }) { preset ->
@@ -412,7 +456,10 @@ fun HomeCreationScreen(
             // Bottom Full-Width Gradient Pill CTA — strictly disabled until at least 1 media file is uploaded
             val canCreateVideo = stagedMediaCount > 0
             val ctaLabel = when {
-                stagedMediaCount > 0 -> "Create Video ($stagedMediaCount ${if (stagedMediaCount == 1) "file" else "files"})"
+                stagedMediaCount > 0 && selectedMode == CreationMode.IMAGE_MOTION ->
+                    "Create Image Motion ($stagedMediaCount ${if (stagedMediaCount == 1) "file" else "files"})"
+                stagedMediaCount > 0 ->
+                    "Create Video ($stagedMediaCount ${if (stagedMediaCount == 1) "file" else "files"})"
                 selectedMode == CreationMode.IMAGE_MOTION -> stringResource(R.string.home_cta_create_image)
                 else -> stringResource(R.string.home_cta_create_video)
             }
@@ -430,7 +477,7 @@ fun HomeCreationScreen(
                         selectedAspect,
                         selectedResolution,
                         noiseCleanEnabled,
-                        selectedEngine.presetId
+                        null
                     )
                 },
                 hapticsEnabled = settings.hapticsEnabled,
@@ -514,7 +561,7 @@ fun HomeCreationScreen(
                     }
                 }
             }
-            Spacer(modifier = Modifier.height(KimoSpacing.md))
+            Spacer(modifier = Modifier.height(104.dp))
         }
     }
 
@@ -546,78 +593,92 @@ fun HomeCreationScreen(
     }
 }
 
-
+/**
+ * Reference-style dynamic proportional aspect-ratio preview tile:
+ * both the card width and inner preview rectangle scale genuinely to the aspect ratio
+ * (tall skinny 9:16, vertical 3:4, square 1:1, wide 4:3, widescreen 16:9).
+ */
 @Composable
 private fun AspectPresetTile(
     preset: AspectRatioPreset,
     selected: Boolean,
     onClick: () -> Unit
 ) {
+    val ratio = (preset.width.toFloat() / preset.height.toFloat().coerceAtLeast(1f))
+        .coerceIn(0.45f, 1.9f)
+
+    // Compute true proportional inner frame inside a 52dp x 46dp preview stage
+    val maxPreviewW = 54f
+    val maxPreviewH = 44f
+    val (previewW, previewH) = if (ratio >= 1f) {
+        val w = maxPreviewW
+        val h = (w / ratio).coerceIn(20f, maxPreviewH)
+        w to h
+    } else {
+        val h = maxPreviewH
+        val w = (h * ratio).coerceIn(18f, maxPreviewW)
+        w to h
+    }
+    // Dynamic outer card width adapts cleanly to the aspect box just like the reference image
+    val targetCardWidth = (previewW + 30f).coerceIn(66f, 94f).dp
+    val animatedCardWidth by animateDpAsState(
+        targetValue = targetCardWidth,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "aspect_card_w"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
+        label = "aspect_border"
+    )
+
     Surface(
         onClick = onClick,
-        shape = MaterialTheme.shapes.medium,
+        shape = RoundedCornerShape(16.dp),
         color = if (selected) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surface,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
-        ),
+        border = BorderStroke(width = if (selected) 1.4.dp else 1.dp, color = borderColor),
         modifier = Modifier
-            .width(78.dp)
-            .height(84.dp)
+            .width(animatedCardWidth)
+            .height(90.dp)
             .testTag("home_aspect_${preset.label}")
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(KimoSpacing.xs),
+                .padding(horizontal = 8.dp, vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            val boxW = when (preset) {
-                AspectRatioPreset.PORTRAIT_9_16 -> 16.dp
-                AspectRatioPreset.PORTRAIT_3_4 -> 20.dp
-                AspectRatioPreset.SQUARE_1_1 -> 24.dp
-                AspectRatioPreset.LANDSCAPE_4_3 -> 30.dp
-                AspectRatioPreset.LANDSCAPE_16_9 -> 34.dp
-                AspectRatioPreset.SOCIAL_4_5 -> 20.dp
-                AspectRatioPreset.CUSTOM -> 22.dp
-            }
-            val boxH = when (preset) {
-                AspectRatioPreset.PORTRAIT_9_16 -> 30.dp
-                AspectRatioPreset.PORTRAIT_3_4 -> 26.dp
-                AspectRatioPreset.SQUARE_1_1 -> 24.dp
-                AspectRatioPreset.LANDSCAPE_4_3 -> 22.dp
-                AspectRatioPreset.LANDSCAPE_16_9 -> 20.dp
-                AspectRatioPreset.SOCIAL_4_5 -> 25.dp
-                AspectRatioPreset.CUSTOM -> 28.dp
-            }
             Box(
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
                 contentAlignment = Alignment.Center
             ) {
                 Box(
                     modifier = Modifier
-                        .size(width = boxW, height = boxH)
-                        .clip(RoundedCornerShape(5.dp))
+                        .size(width = previewW.dp, height = previewH.dp)
+                        .clip(RoundedCornerShape(6.dp))
                         .background(
-                            if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
-                            else MaterialTheme.colorScheme.surfaceVariant
+                            if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)
+                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
                         ),
                     contentAlignment = Alignment.Center
                 ) {
                     if (selected) {
                         Icon(
                             imageVector = Icons.Default.CheckCircle,
-                            contentDescription = null,
+                            contentDescription = "Selected ${preset.label}",
                             tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(15.dp)
+                            modifier = Modifier.size(16.dp)
                         )
                     }
                 }
             }
             Text(
                 text = preset.label,
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                ),
                 color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 softWrap = false

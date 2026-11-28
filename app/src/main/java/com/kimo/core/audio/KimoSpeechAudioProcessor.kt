@@ -24,8 +24,14 @@ class KimoSpeechAudioProcessor(
     private var scratchBuffer = FloatArray(0)
 
     override fun onConfigure(inputAudioFormat: AudioFormat): AudioFormat {
-        if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT) {
-            throw UnhandledAudioFormatException(inputAudioFormat)
+        // Gracefully pass through non-16-bit PCM (e.g., ENCODING_PCM_FLOAT used by Media3 AudioMixer)
+        // instead of throwing UnhandledAudioFormatException on the playback/export thread.
+        if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT ||
+            inputAudioFormat.sampleRate <= 0 ||
+            inputAudioFormat.channelCount <= 0
+        ) {
+            dsp = null
+            return AudioFormat.NOT_SET
         }
         val shouldProcess = (spec.noiseCleanEnabled && !bypassNoiseClean) ||
             spec.muted ||
@@ -51,6 +57,14 @@ class KimoSpeechAudioProcessor(
         val remaining = inputBuffer.remaining()
         if (remaining <= 0) return
 
+        val activeDsp = dsp
+        if (activeDsp == null) {
+            val out = replaceOutputBuffer(remaining)
+            out.put(inputBuffer)
+            out.flip()
+            return
+        }
+
         val sampleCount = remaining / 2
         if (sampleCount <= 0) {
             inputBuffer.position(inputBuffer.limit())
@@ -63,8 +77,11 @@ class KimoSpeechAudioProcessor(
         for (i in 0 until sampleCount) {
             scratchBuffer[i] = inputBuffer.short / 32768f
         }
+        if (inputBuffer.hasRemaining()) {
+            inputBuffer.position(inputBuffer.limit())
+        }
 
-        dsp?.processInterleavedInPlace(scratchBuffer, sampleCount)
+        activeDsp.processInterleavedInPlace(scratchBuffer, sampleCount)
 
         val outputBuffer = replaceOutputBuffer(sampleCount * 2)
         for (i in 0 until sampleCount) {

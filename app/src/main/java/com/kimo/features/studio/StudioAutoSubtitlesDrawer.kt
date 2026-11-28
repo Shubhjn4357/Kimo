@@ -42,7 +42,9 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -54,7 +56,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.delay
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.SpanStyle
@@ -929,19 +933,33 @@ private fun SubtitleStylePreviewCard(
         sampleCue ?: SubtitleCue(
             id = "preview",
             startUs = 0L,
-            endUs = 2_000_000L,
+            endUs = 2_400_000L,
             originalText = "Create your story offline",
             translatedText = "ऑफ़लाइन अपनी कहानी बनाएं"
         )
     }
-    val frame = remember(previewCue, style, displayMode) {
-        SubtitleStyleEngine.evaluateRenderFrame(
-            cue = previewCue,
-            playheadUs = previewCue.startUs + ((previewCue.endUs - previewCue.startUs) / 2L),
-            style = style,
-            displayMode = displayMode
-        )
+    val cueDurationUs = remember(previewCue) {
+        (previewCue.endUs - previewCue.startUs).coerceIn(1_200_000L, 4_000_000L)
     }
+
+    // Continuous 30fps live animated playhead cycling through Karaoke word highlights, Fade Pop, and Slide Up
+    var liveOffsetUs by remember(previewCue.id, style.animationStyle) { mutableLongStateOf(0L) }
+    LaunchedEffect(previewCue.id, style.animationStyle, cueDurationUs) {
+        val loopCycleUs = cueDurationUs + 450_000L
+        var elapsedUs = 0L
+        while (true) {
+            liveOffsetUs = elapsedUs.coerceAtMost(cueDurationUs)
+            delay(33L)
+            elapsedUs = (elapsedUs + 33_000L) % loopCycleUs
+        }
+    }
+
+    val frame = SubtitleStyleEngine.evaluateRenderFrame(
+        cue = previewCue,
+        playheadUs = previewCue.startUs + liveOffsetUs,
+        style = style,
+        displayMode = displayMode
+    )
     val fontFamily = remember(style.fontKey) { SubtitleStyleEngine.resolveComposeFontFamily(style.fontKey) }
     val accentColor = Color(style.accentColorHex)
     val textColor = Color(style.textColorHex)
@@ -951,76 +969,176 @@ private fun SubtitleStylePreviewCard(
     } else {
         null
     }
+    val placement = SubtitleStyleEngine.resolvePlacement(style.verticalPosition)
 
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .height(92.dp)
-            .clip(MaterialTheme.shapes.medium)
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(
-                        KimoPalette.StudioVoid,
-                        KimoPalette.StudioSurfaceElevated,
-                        KimoPalette.StudioVoid
+            .testTag("subtitle_live_preview_card"),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        // Live preview metadata strip (Animation + Font + Brand/Accent Swatch + Placement)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(KimoPalette.SuccessMint)
+                )
+                Text(
+                    text = "LIVE PREVIEW • ${style.animationStyle.label} • ${placement.name.lowercase().replaceFirstChar { it.uppercase() }}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = KimoPalette.IceCyan
+                )
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(12.dp)
+                        .clip(CircleShape)
+                        .background(textColor)
+                        .border(1.dp, Color.White.copy(alpha = 0.4f), CircleShape)
+                )
+                Box(
+                    modifier = Modifier
+                        .size(12.dp)
+                        .clip(CircleShape)
+                        .background(accentColor)
+                        .border(1.dp, Color.White.copy(alpha = 0.4f), CircleShape)
+                )
+                Box(
+                    modifier = Modifier
+                        .size(12.dp)
+                        .clip(CircleShape)
+                        .background(Color(style.backgroundColorHex))
+                        .border(1.dp, Color.White.copy(alpha = 0.4f), CircleShape)
+                )
+            }
+        }
+
+        // Styled video frame backdrop with animated live subtitle overlay
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(126.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(
+                    Brush.linearGradient(
+                        colors = listOf(
+                            KimoPalette.StudioVoid,
+                            accentColor.copy(alpha = 0.22f),
+                            KimoPalette.StudioSurfaceElevated,
+                            KimoPalette.StudioVoid
+                        )
                     )
                 )
-            )
-            .padding(horizontal = KimoSpacing.sm, vertical = KimoSpacing.xs),
-        contentAlignment = when (SubtitleStyleEngine.resolvePlacement(style.verticalPosition)) {
-            SubtitleVerticalPlacement.TOP -> Alignment.TopCenter
-            SubtitleVerticalPlacement.MIDDLE -> Alignment.Center
-            SubtitleVerticalPlacement.BOTTOM -> Alignment.BottomCenter
-        }
-    ) {
-        Surface(
-            shape = RoundedCornerShape(10.dp),
-            color = pillBg,
-            border = if (style.templateId == "neon_glow" || style.templateId == "brand_kit") {
-                BorderStroke(1.2.dp, accentColor.copy(alpha = 0.75f))
-            } else {
-                null
-            }
+                .border(1.dp, accentColor.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
+                .padding(horizontal = KimoSpacing.sm, vertical = 10.dp)
         ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+            // Subtle video-frame safe margin indicator & progress tick
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.5f))
+                    .padding(horizontal = 7.dp, vertical = 2.dp)
             ) {
-                val annotatedPrimary = buildAnnotatedString {
-                    frame.primaryWords.forEachIndexed { idx, word ->
-                        if (idx > 0) append(' ')
-                        val isActive = idx == frame.activeWordIndex
-                        withStyle(
-                            SpanStyle(
-                                color = if (isActive) accentColor else textColor,
-                                fontWeight = if (isActive) FontWeight.ExtraBold else FontWeight.SemiBold
-                            )
-                        ) {
-                            append(word)
+                Text(
+                    text = "${style.fontKey.uppercase()} • ${style.fontSizeSp.toInt()}sp",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.85f)
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.5f))
+                    .padding(horizontal = 7.dp, vertical = 2.dp)
+            ) {
+                Text(
+                    text = displayMode.label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = accentColor
+                )
+            }
+
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = pillBg,
+                border = if (style.templateId == "neon_glow" || style.templateId == "brand_kit") {
+                    BorderStroke(1.2.dp, accentColor.copy(alpha = 0.8f))
+                } else {
+                    BorderStroke(0.6.dp, Color.White.copy(alpha = 0.16f))
+                },
+                modifier = Modifier
+                    .align(
+                        when (placement) {
+                            SubtitleVerticalPlacement.TOP -> Alignment.TopCenter
+                            SubtitleVerticalPlacement.MIDDLE -> Alignment.Center
+                            SubtitleVerticalPlacement.BOTTOM -> Alignment.BottomCenter
+                        }
+                    )
+                    .padding(top = if (placement == SubtitleVerticalPlacement.TOP) 18.dp else 0.dp)
+                    .graphicsLayer {
+                        alpha = frame.alpha
+                        scaleX = frame.scale
+                        scaleY = frame.scale
+                        translationY = frame.translateYFraction * 96f
+                    }
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    val annotatedPrimary = buildAnnotatedString {
+                        frame.primaryWords.forEachIndexed { idx, word ->
+                            if (idx > 0) append(' ')
+                            val isActive = idx == frame.activeWordIndex
+                            withStyle(
+                                SpanStyle(
+                                    color = if (isActive) accentColor else textColor,
+                                    fontWeight = if (isActive) FontWeight.ExtraBold else FontWeight.SemiBold
+                                )
+                            ) {
+                                append(word)
+                            }
                         }
                     }
-                }
-                Text(
-                    text = annotatedPrimary,
-                    fontFamily = fontFamily,
-                    fontSize = (style.fontSizeSp * 0.90f).coerceIn(11f, 22f).sp,
-                    textAlign = TextAlign.Center,
-                    style = MaterialTheme.typography.bodyMedium.copy(shadow = shadow),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (!frame.secondaryLine.isNullOrBlank()) {
                     Text(
-                        text = frame.secondaryLine,
+                        text = annotatedPrimary,
                         fontFamily = fontFamily,
-                        fontSize = (style.fontSizeSp * 0.72f).coerceIn(10f, 18f).sp,
-                        fontWeight = FontWeight.Medium,
-                        color = accentColor,
+                        fontSize = (style.fontSizeSp * 0.90f).coerceIn(11f, 22f).sp,
                         textAlign = TextAlign.Center,
-                        style = MaterialTheme.typography.bodySmall.copy(shadow = shadow),
-                        maxLines = 1,
+                        style = MaterialTheme.typography.bodyMedium.copy(shadow = shadow),
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
+                    if (!frame.secondaryLine.isNullOrBlank()) {
+                        Text(
+                            text = frame.secondaryLine,
+                            fontFamily = fontFamily,
+                            fontSize = (style.fontSizeSp * 0.72f).coerceIn(10f, 18f).sp,
+                            fontWeight = FontWeight.Medium,
+                            color = accentColor,
+                            textAlign = TextAlign.Center,
+                            style = MaterialTheme.typography.bodySmall.copy(shadow = shadow),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }
