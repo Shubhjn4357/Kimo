@@ -1,10 +1,13 @@
 package com.kimo.features.home
 
+import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -186,6 +189,34 @@ fun HomeCreationScreen(
         }
     }
 
+    fun launchVoiceScriptCapture() {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak your video script or scene idea")
+        }
+        if (intent.resolveActivity(context.packageManager) != null) {
+            runCatching { speechLauncher.launch(intent) }
+                .onFailure {
+                    voiceDraftInput = ""
+                    showVoiceFallbackDialog = true
+                }
+        } else {
+            voiceDraftInput = ""
+            showVoiceFallbackDialog = true
+        }
+    }
+
+    val recordAudioPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            launchVoiceScriptCapture()
+        } else {
+            voiceDraftInput = ""
+            showVoiceFallbackDialog = true
+        }
+    }
+
     // Reference Screen 2 format options with proportional preview boxes
     val formatOptions = listOf(
         AspectRatioPreset.PORTRAIT_9_16,
@@ -331,19 +362,14 @@ fun HomeCreationScreen(
                             contentDescription = stringResource(R.string.home_voice_script_cd),
                             onClick = {
                                 KimoHaptics.performSnapTick(view, settings.hapticsEnabled)
-                                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                                    putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak your video script or scene idea")
-                                }
-                                if (intent.resolveActivity(context.packageManager) != null) {
-                                    runCatching { speechLauncher.launch(intent) }
-                                        .onFailure {
-                                            voiceDraftInput = ""
-                                            showVoiceFallbackDialog = true
-                                        }
+                                val hasMicPermission = ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.RECORD_AUDIO
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (hasMicPermission) {
+                                    launchVoiceScriptCapture()
                                 } else {
-                                    voiceDraftInput = ""
-                                    showVoiceFallbackDialog = true
+                                    recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                                 }
                             },
                             containerColor = MaterialTheme.colorScheme.surfaceVariant,

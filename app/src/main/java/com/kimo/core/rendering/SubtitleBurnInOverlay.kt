@@ -70,12 +70,21 @@ class SubtitleBurnInOverlay(
             ?.let { file -> runCatching { BitmapFactory.decodeFile(file.absolutePath) }.getOrNull() }
     }
 
+    private val overlayScale: Float = run {
+        val maxEdge = maxOf(targetWidth, targetHeight).coerceAtLeast(320)
+        if (maxEdge > 960) 960f / maxEdge.toFloat() else 1f
+    }
+    private val renderWidth: Int = (targetWidth * overlayScale).roundToInt().coerceAtLeast(320)
+    private val renderHeight: Int = (targetHeight * overlayScale).roundToInt().coerceAtLeast(320)
+
     private val frameBitmap: Bitmap = Bitmap.createBitmap(
-        targetWidth.coerceAtLeast(320),
-        targetHeight.coerceAtLeast(320),
+        renderWidth,
+        renderHeight,
         Bitmap.Config.ARGB_8888
     )
-    private val canvas = Canvas(frameBitmap)
+    private val canvas = Canvas(frameBitmap).apply {
+        scale(overlayScale, overlayScale)
+    }
     private var lastFrameSignature: String? = null
 
     private val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -264,7 +273,7 @@ class SubtitleBurnInOverlay(
             canvas.drawRoundRect(pillRect, radius, radius, pillPaint)
         }
 
-        if (style.templateId == "neon_glow" || style.templateId == "brand_kit") {
+        if (style.templateId == "brand_kit") {
             val accentRgb = style.accentColorHex.toInt()
             borderPaint.color = Color.argb((alphaInt * 0.72f).roundToInt(), Color.red(accentRgb), Color.green(accentRgb), Color.blue(accentRgb))
             borderPaint.strokeWidth = (primarySizePx * 0.08f).coerceAtLeast(2f)
@@ -273,14 +282,26 @@ class SubtitleBurnInOverlay(
 
         val textRgb = style.textColorHex.toInt()
         val accentRgb = style.accentColorHex.toInt()
+        val strokeRgb = style.strokeColorHex.toInt()
+        val glowRgb = style.glowColorHex.toInt()
         var cursorY = -pillH / 2f + padY - primaryFm.ascent
 
-        // Draw Primary Lines with per-word karaoke accent highlight
+        // Draw Primary Lines with per-word karaoke accent, rounded word box pill (Hormozi), stroke & glow
         textPaint.textSize = primarySizePx
         strokePaint.typeface = boldTypeface
         strokePaint.textSize = primarySizePx
         strokePaint.strokeWidth = (primarySizePx * 0.14f).coerceAtLeast(3f)
-        strokePaint.color = Color.argb(alphaInt, 8, 10, 14)
+        strokePaint.color = Color.argb(alphaInt, Color.red(strokeRgb), Color.green(strokeRgb), Color.blue(strokeRgb))
+        if (style.glowEnabled) {
+            textPaint.setShadowLayer(
+                (primarySizePx * 0.36f).coerceAtLeast(6f),
+                0f,
+                0f,
+                Color.argb(alphaInt, Color.red(glowRgb), Color.green(glowRgb), Color.blue(glowRgb))
+            )
+        } else {
+            textPaint.clearShadowLayer()
+        }
 
         val spaceW = textPaint.measureText(" ")
         wrappedPrimaryLines.forEach { lineWords ->
@@ -288,14 +309,28 @@ class SubtitleBurnInOverlay(
             val lineW = textPaint.measureText(lineText)
             var cursorX = -lineW / 2f
             lineWords.forEachIndexed { idxInLine, (globalWordIdx, word) ->
+                val wordW = textPaint.measureText(word)
                 val isHighlighted = globalWordIdx == frame.activeWordIndex
-                val wordColor = if (isHighlighted) accentRgb else textRgb
+                val boxColor = style.wordHighlightBoxColorHex
+                if (isHighlighted && boxColor != null) {
+                    val boxRgb = boxColor.toInt()
+                    pillPaint.color = Color.argb(alphaInt, Color.red(boxRgb), Color.green(boxRgb), Color.blue(boxRgb))
+                    val hPad = primarySizePx * 0.22f
+                    val wordBox = RectF(
+                        cursorX - hPad,
+                        cursorY + primaryFm.ascent - primarySizePx * 0.06f,
+                        cursorX + wordW + hPad,
+                        cursorY + primaryFm.descent + primarySizePx * 0.08f
+                    )
+                    canvas.drawRoundRect(wordBox, primarySizePx * 0.24f, primarySizePx * 0.24f, pillPaint)
+                }
+                val wordColor = if (isHighlighted && boxColor == null) accentRgb else textRgb
                 textPaint.color = Color.argb(alphaInt, Color.red(wordColor), Color.green(wordColor), Color.blue(wordColor))
                 if (style.strokeEnabled) {
                     canvas.drawText(word, cursorX, cursorY, strokePaint)
                 }
                 canvas.drawText(word, cursorX, cursorY, textPaint)
-                cursorX += textPaint.measureText(word)
+                cursorX += wordW
                 if (idxInLine < lineWords.lastIndex) cursorX += spaceW
             }
             cursorY += primaryLineHeight
@@ -320,6 +355,7 @@ class SubtitleBurnInOverlay(
                 cursorY += secondaryLineHeight
             }
         }
+        textPaint.clearShadowLayer()
 
         canvas.restore()
     }

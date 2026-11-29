@@ -149,6 +149,18 @@ class MediaImportEngine(private val context: Context) {
     suspend fun inspectUriForStaging(uri: Uri): StagedMediaItem? = withContext(Dispatchers.IO) {
         runCatching {
             takePersistableReadPermission(uri)
+            if (uri.scheme == "content" || uri.scheme == "file") {
+                val stream = try {
+                    context.contentResolver.openInputStream(uri)
+                } catch (err: Exception) {
+                    Log.w(TAG, "Cannot open stream for URI: $uri", err)
+                    null
+                }
+                if (stream == null) {
+                    return@runCatching null
+                }
+                stream.close()
+            }
             val mime = runCatching { context.contentResolver.getType(uri).orEmpty() }.getOrDefault("")
             val (name, size) = queryNameAndSize(uri)
             var mediaType = classifyMediaType(mime, name)
@@ -350,6 +362,7 @@ class MediaImportEngine(private val context: Context) {
                         if (read <= 0) break
                         total += read
                         if (total > MAX_LOCAL_MEDIA_COPY_BYTES) {
+                            tmpFile.delete()
                             return@runCatching null
                         }
                         output.write(buffer, 0, read)
@@ -694,6 +707,7 @@ class MediaImportEngine(private val context: Context) {
 
     companion object {
         private const val TAG = "KimoMediaImport"
+        private const val MAX_LOCAL_MEDIA_COPY_BYTES = 300L * 1024L * 1024L
         const val DEFAULT_IMAGE_AUTO_DURATION_US = 3_500_000L
         const val DEFAULT_IMAGE_MANUAL_DURATION_US = 4_000_000L
         const val DEFAULT_FALLBACK_VIDEO_DURATION_US = 5_000_000L

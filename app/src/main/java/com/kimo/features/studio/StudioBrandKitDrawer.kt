@@ -102,6 +102,16 @@ fun StudioBrandKitDrawer(
         }
     }
 
+    val logoFallbackLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null) {
+            onImportBrandLogo(uri, currentDraftKit()) { updated ->
+                logoAssetPath = updated.logoAssetId
+            }
+        }
+    }
+
     StudioBottomDrawer(onDismiss = onDismiss) {
         Column(
             modifier = Modifier
@@ -187,9 +197,13 @@ fun StudioBrandKitDrawer(
                     text = if (logoFile != null) "Change Logo" else "Pick Logo",
                     leadingIcon = Icons.Default.AddPhotoAlternate,
                     onClick = {
-                        logoPickerLauncher.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                        )
+                        runCatching {
+                            logoPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        }.onFailure {
+                            runCatching { logoFallbackLauncher.launch("image/*") }
+                        }
                     },
                     hapticsEnabled = hapticsEnabled,
                     testTag = "brand_kit_pick_logo"

@@ -73,22 +73,70 @@ jobs:
         run: |
           if [ -z "$RELEASE_KEYSTORE_BASE64" ] || [ -z "$RELEASE_STORE_PASSWORD" ] || [ -z "$RELEASE_KEY_PASSWORD" ]; then
             echo "::error::Missing persistent release signing secrets (RELEASE_KEYSTORE_BASE64, RELEASE_STORE_PASSWORD, RELEASE_KEY_PASSWORD)."
-            echo "To keep a consistent signing fingerprint across every release without committing private keys into git:"
-            echo "  1) Generate one persistent upload keystore locally:"
-            echo "     keytool -genkeypair -v -keystore my-upload-key.jks -storetype PKCS12 -keyalg RSA -keysize 2048 -validity 10000 -alias upload"
-            echo "  2) Base64-encode it: base64 -w 0 my-upload-key.jks"
-            echo "  3) Add RELEASE_KEYSTORE_BASE64, RELEASE_STORE_PASSWORD, and RELEASE_KEY_PASSWORD under GitHub -> Settings -> Secrets and variables -> Actions."
+            echo "Add RELEASE_KEYSTORE_BASE64, RELEASE_STORE_PASSWORD, and RELEASE_KEY_PASSWORD under GitHub -> Settings -> Secrets and variables -> Actions."
             exit 1
           fi
 
           KEYSTORE_FILE="${RUNNER_TEMP}/my-upload-key.jks"
-          printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '\n\r ' | base64 --decode > "$KEYSTORE_FILE"
+          # Clean whitespace, newlines, optional surrounding quotes, and URL-safe base64 characters
+          CLEAN_B64=$(printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '\n\r\t "' | tr -d "'" | tr '_-' '/+')
+          MOD=$((${#CLEAN_B64} % 4))
+          if [ "$MOD" -eq 2 ]; then
+            CLEAN_B64="${CLEAN_B64}=="
+          elif [ "$MOD" -eq 3 ]; then
+            CLEAN_B64="${CLEAN_B64}="
+          fi
+
+          set +e
+          printf '%s' "$CLEAN_B64" | base64 --decode > "$KEYSTORE_FILE" 2>"${RUNNER_TEMP}/b64.err"
+          B64_STATUS=$?
+          set -e
+          if [ "$B64_STATUS" -ne 0 ] || [ ! -s "$KEYSTORE_FILE" ]; then
+            echo "::error::RELEASE_KEYSTORE_BASE64 is not valid base64 (status=$B64_STATUS). Re-encode with 'base64 -w 0 my-upload-key.jks' and paste without extra text."
+            cat "${RUNNER_TEMP}/b64.err" || true
+            exit 1
+          fi
           chmod 600 "$KEYSTORE_FILE"
 
-          SHA256_FP=$(keytool -list -v -keystore "$KEYSTORE_FILE" -storepass "$RELEASE_STORE_PASSWORD" -alias upload 2>/dev/null \
-            | awk '/SHA256:/ {print $2; exit}')
+          # Verify keystore password & inspect aliases first without masking stderr
+          set +e
+          KEYSTORE_LIST=$(keytool -J-Duser.language=en -list -keystore "$KEYSTORE_FILE" -storepass "$RELEASE_STORE_PASSWORD" 2>&1)
+          LIST_STATUS=$?
+          set -e
+          if [ "$LIST_STATUS" -ne 0 ]; then
+            echo "::error::Could not open decoded keystore with RELEASE_STORE_PASSWORD (exit=$LIST_STATUS). Check RELEASE_STORE_PASSWORD and that RELEASE_KEYSTORE_BASE64 encodes a PKCS12/JKS keystore."
+            printf '%s\n' "$KEYSTORE_LIST"
+            exit 1
+          fi
+
+          set +e
+          ALIAS_INFO=$(keytool -J-Duser.language=en -list -v -keystore "$KEYSTORE_FILE" -storepass "$RELEASE_STORE_PASSWORD" -alias upload 2>&1)
+          ALIAS_STATUS=$?
+          set -e
+          if [ "$ALIAS_STATUS" -ne 0 ]; then
+            echo "::error::Keystore opened, but alias 'upload' was not found. Keystore contents:"
+            printf '%s\n' "$KEYSTORE_LIST" | grep -E 'Keystore type|Entry|Alias' || printf '%s\n' "$KEYSTORE_LIST"
+            exit 1
+          fi
+
+          # Avoid 'exit' inside awk to prevent SIGPIPE under pipefail
+          SHA256_FP=$(printf '%s\n' "$ALIAS_INFO" | awk '/SHA256:/ && !found {print $2; found=1}')
           if [ -z "$SHA256_FP" ]; then
-            echo "::error::Failed to verify alias 'upload' inside RELEASE_KEYSTORE_BASE64. Ensure keyAlias is 'upload' and RELEASE_STORE_PASSWORD is correct."
+            SHA256_FP=$(printf '%s\n' "$ALIAS_INFO" | awk -F'SHA-256:' '/SHA-256:/ && !found {gsub(/^[ \t]+/, "", $2); print $2; found=1}')
+          fi
+          if [ -z "$SHA256_FP" ]; then
+            echo "::error::Alias 'upload' exists, but SHA256 fingerprint could not be extracted from keytool output."
+            exit 1
+          fi
+
+          # Verify RELEASE_KEY_PASSWORD works for alias 'upload' via dry keypasswd check
+          set +e
+          KEY_CHECK=$(keytool -J-Duser.language=en -keypasswd -keystore "$KEYSTORE_FILE" -storepass "$RELEASE_STORE_PASSWORD" -alias upload -keypass "$RELEASE_KEY_PASSWORD" -new "$RELEASE_KEY_PASSWORD" 2>&1)
+          KEY_STATUS=$?
+          set -e
+          if [ "$KEY_STATUS" -ne 0 ] && ! printf '%s' "$KEY_CHECK" | grep -qi "Warning"; then
+            echo "::error::RELEASE_KEY_PASSWORD failed verification for alias 'upload'. Ensure RELEASE_KEY_PASSWORD matches the key password set when generating the keystore."
+            printf '%s\n' "$KEY_CHECK"
             exit 1
           fi
 
@@ -99,6 +147,7 @@ jobs:
       - name: Run pure-JVM unit tests
         run: |
           gradle :app:testDebugUnitTest \
+            --tests com.kimo.M12SubtitlesAudioAndModelPromptUnitTest \
             --tests com.kimo.M11UploadAndQaUnitTest \
             --tests com.kimo.M10ExportPipelineUnitTest \
             --tests com.kimo.StudioEditorUxUnitTest \

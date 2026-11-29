@@ -9,6 +9,7 @@ import android.os.Environment
 import android.provider.MediaStore
 import androidx.annotation.OptIn
 import androidx.core.content.FileProvider
+import androidx.media3.common.C
 import androidx.media3.common.Effect
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
@@ -23,6 +24,7 @@ import androidx.media3.transformer.Transformer
 import androidx.media3.transformer.VideoEncoderSettings
 import com.kimo.core.model.EditorProject
 import com.kimo.core.model.ExportResolution
+import com.kimo.core.playback.CompositionPreviewSpec
 import com.kimo.core.playback.StudioCompositionFactory
 import com.kimo.core.rendering.SubtitleBurnInOverlay
 import com.kimo.core.translation.SubtitleDisplayMode
@@ -44,7 +46,7 @@ sealed interface ExportState {
         val progressPercent: Int,
         val elapsedMs: Long,
         val estimatedRemainingMs: Long? = null,
-        val stageLabel: String = "Rendering MP4 locally…",
+        val stageLabel: String = "Preparing your video…",
         val fallbackNotice: String? = null
     ) : ExportState
     data class Completed(
@@ -78,6 +80,8 @@ class BasicMediaExporter(private val context: Context) {
 
     private var activeTransformer: Transformer? = null
     private var progressJob: Job? = null
+    @Volatile
+    private var userCancelled = false
 
     fun startExport(
         project: EditorProject,
@@ -91,29 +95,72 @@ class BasicMediaExporter(private val context: Context) {
         )
     ) {
         if (_exportState.value is ExportState.Exporting) return
+        userCancelled = false
+
+        val unreadable = findUnreadableAssets(project, missingAssetIds)
+        if (unreadable.isNotEmpty()) {
+            _exportState.value = ExportState.Failed(
+                message = "One or more clips can't be read anymore (${unreadable.first().displayName}). Tap Relink to choose the file again.",
+                canRetryWithSafeFallback = false
+            )
+            return
+        }
 
         val (effectiveProfile, fallbackNotice) = DeviceCodecProber.resolveSafeProfile(
             requested = profile,
             capabilities = deviceCapabilities
         )
+        runExportAttempt(
+            project = project,
+            missingAssetIds = missingAssetIds,
+            scope = scope,
+            subtitleDisplayMode = subtitleDisplayMode,
+            effectiveProfile = effectiveProfile,
+            fallbackNotice = fallbackNotice,
+            attempt = 1,
+            forceDefaultBitrate = false,
+            forceBurnInDisabled = false,
+            toneMapHdrToSdr = true
+        )
+    }
+
+    private fun runExportAttempt(
+        project: EditorProject,
+        missingAssetIds: Set<String>,
+        scope: CoroutineScope,
+        subtitleDisplayMode: SubtitleDisplayMode,
+        effectiveProfile: ExportRenderProfile,
+        fallbackNotice: String?,
+        attempt: Int,
+        forceDefaultBitrate: Boolean,
+        forceBurnInDisabled: Boolean,
+        toneMapHdrToSdr: Boolean
+    ) {
+        if (userCancelled) return
         val projectForExport = project.copy(
             targetResolution = effectiveProfile.resolution,
             frameRateNumerator = effectiveProfile.fps,
-            subtitleStyle = project.subtitleStyle.copy(burnInOnExport = effectiveProfile.burnInSubtitles)
+            subtitleStyle = project.subtitleStyle.copy(
+                burnInOnExport = effectiveProfile.burnInSubtitles && !forceBurnInDisabled
+            )
         )
 
-        val (targetW, targetH) = resolveExportDimensions(projectForExport)
-        val composition = buildExportComposition(
+        val rawDims = resolveExportDimensions(projectForExport)
+        val targetW = if (attempt >= 2) alignTo16(rawDims.first) else rawDims.first
+        val targetH = if (attempt >= 2) alignTo16(rawDims.second) else rawDims.second
+
+        val spec = buildExportComposition(
             project = projectForExport,
             missingAssetIds = missingAssetIds,
             subtitleDisplayMode = subtitleDisplayMode,
             targetW = targetW,
             targetH = targetH,
-            bypassNoiseClean = !effectiveProfile.includeCleanedAudio
+            bypassNoiseClean = !effectiveProfile.includeCleanedAudio || attempt >= 3,
+            toneMapHdrToSdr = toneMapHdrToSdr
         )
-        if (composition == null) {
+        if (spec == null) {
             _exportState.value = ExportState.Failed(
-                message = "Add at least one available video, photo, or audio clip before exporting.",
+                message = "Add at least one video, photo, or audio clip before saving.",
                 canRetryWithSafeFallback = false
             )
             return
@@ -128,7 +175,7 @@ class BasicMediaExporter(private val context: Context) {
             customBitrateMbps = effectiveProfile.customVideoBitrateMbps
         )
 
-        val safeName = project.name.replace(Regex("[^A-Za-z0-9_-]"), "_").ifBlank { "kimo_export" }
+        val safeName = project.name.replace(Regex("[^A-Za-z0-9_-]"), "_").ifBlank { "kimo_video" }
         val outputFile = File(exportsDir, "${safeName}_${System.currentTimeMillis()}.mp4")
         val startedAtMs = System.currentTimeMillis()
         val expectedDurationMs = (project.durationUs / 1000L).coerceAtLeast(500L)
@@ -137,28 +184,31 @@ class BasicMediaExporter(private val context: Context) {
             progressPercent = 0,
             elapsedMs = 0L,
             estimatedRemainingMs = null,
-            stageLabel = "Initializing ${effectiveProfile.codec.shortLabel} encoder…",
+            stageLabel = if (attempt == 1) "Preparing your video…" else "Retrying in safe mode…",
             fallbackNotice = fallbackNotice
         )
 
-        val encoderFactory = DefaultEncoderFactory.Builder(context)
-            .setRequestedVideoEncoderSettings(
+        val encoderFactoryBuilder = DefaultEncoderFactory.Builder(context)
+            .setEnableFallback(true)
+        if (!forceDefaultBitrate) {
+            encoderFactoryBuilder.setRequestedVideoEncoderSettings(
                 VideoEncoderSettings.Builder()
                     .setBitrate(targetBitrateBps)
                     .build()
             )
-            .setEnableFallback(true)
-            .build()
+        }
+        val encoderFactory = encoderFactoryBuilder.build()
 
-        val canOfferSafeFallback = effectiveProfile.codec != ExportVideoCodec.H264 ||
-            effectiveProfile.resolution == ExportResolution.UHD_4K ||
-            effectiveProfile.fps > 30 ||
-            effectiveProfile.bitrateTier == ExportBitrateTier.MASTER
-
-        val transformer = Transformer.Builder(context)
+        val transformerBuilder = Transformer.Builder(context)
             .setEncoderFactory(encoderFactory)
             .setVideoMimeType(effectiveProfile.codec.mimeType)
-            .setAudioMimeType(MimeTypes.AUDIO_AAC)
+            .setMaxDelayBetweenMuxerSamplesMs(C.TIME_UNSET)
+
+        if (spec.hasAudioSequence) {
+            transformerBuilder.setAudioMimeType(MimeTypes.AUDIO_AAC)
+        }
+
+        val transformer = transformerBuilder
             .addListener(object : Transformer.Listener {
                 override fun onCompleted(composition: Composition, exportResult: ExportResult) {
                     progressJob?.cancel()
@@ -167,7 +217,7 @@ class BasicMediaExporter(private val context: Context) {
                         progressPercent = 99,
                         elapsedMs = System.currentTimeMillis() - startedAtMs,
                         estimatedRemainingMs = 0L,
-                        stageLabel = "Verifying MP4 audio & video streams…",
+                        stageLabel = "Finalizing video file…",
                         fallbackNotice = fallbackNotice
                     )
                     scope.launch {
@@ -182,7 +232,7 @@ class BasicMediaExporter(private val context: Context) {
                                     progressPercent = 99,
                                     elapsedMs = System.currentTimeMillis() - startedAtMs,
                                     estimatedRemainingMs = 0L,
-                                    stageLabel = "Saving MP4 to Movies/Kimo Editor…",
+                                    stageLabel = "Saving to Gallery…",
                                     fallbackNotice = fallbackNotice
                                 )
                                 saveExportToGallery(outputFile.absolutePath, safeName) != null
@@ -199,10 +249,14 @@ class BasicMediaExporter(private val context: Context) {
                             )
                         } else {
                             runCatching { if (outputFile.exists()) outputFile.delete() }
-                            _exportState.value = ExportState.Failed(
-                                message = verified.warningMessage
-                                    ?: "Export completed but failed post-render stream verification.",
-                                canRetryWithSafeFallback = canOfferSafeFallback
+                            handleFailureOrAutoRetry(
+                                reason = verified.warningMessage ?: "Saved file had no readable video frames.",
+                                attempt = attempt,
+                                project = project,
+                                missingAssetIds = missingAssetIds,
+                                scope = scope,
+                                subtitleDisplayMode = subtitleDisplayMode,
+                                effectiveProfile = effectiveProfile
                             )
                         }
                     }
@@ -216,9 +270,14 @@ class BasicMediaExporter(private val context: Context) {
                     progressJob?.cancel()
                     activeTransformer = null
                     runCatching { if (outputFile.exists()) outputFile.delete() }
-                    _exportState.value = ExportState.Failed(
-                        message = exportException.message ?: "Export failed during Media3 encoding.",
-                        canRetryWithSafeFallback = canOfferSafeFallback
+                    handleFailureOrAutoRetry(
+                        reason = friendlyExportError(exportException),
+                        attempt = attempt,
+                        project = project,
+                        missingAssetIds = missingAssetIds,
+                        scope = scope,
+                        subtitleDisplayMode = subtitleDisplayMode,
+                        effectiveProfile = effectiveProfile
                     )
                 }
             })
@@ -227,12 +286,18 @@ class BasicMediaExporter(private val context: Context) {
         activeTransformer = transformer
 
         runCatching {
-            transformer.start(composition, outputFile.absolutePath)
+            transformer.start(spec.composition, outputFile.absolutePath)
         }.onFailure { err ->
             activeTransformer = null
-            _exportState.value = ExportState.Failed(
-                message = err.message ?: "Unable to start Media3 Transformer.",
-                canRetryWithSafeFallback = canOfferSafeFallback
+            runCatching { if (outputFile.exists()) outputFile.delete() }
+            handleFailureOrAutoRetry(
+                reason = err.message ?: "Unable to start video saving on this device.",
+                attempt = attempt,
+                project = project,
+                missingAssetIds = missingAssetIds,
+                scope = scope,
+                subtitleDisplayMode = subtitleDisplayMode,
+                effectiveProfile = effectiveProfile
             )
             return
         }
@@ -254,9 +319,9 @@ class BasicMediaExporter(private val context: Context) {
                     null
                 }
                 val stage = when {
-                    pct < 15 -> "Compositing multi-track timeline…"
-                    pct < 85 -> "Encoding ${effectiveProfile.codec.shortLabel} & cleaned AAC audio…"
-                    else -> "Muxing final MP4 container…"
+                    pct < 15 -> "Preparing your clips…"
+                    pct < 85 -> "Creating your video…"
+                    else -> "Almost done, saving…"
                 }
                 _exportState.value = ExportState.Exporting(
                     progressPercent = pct,
@@ -270,7 +335,100 @@ class BasicMediaExporter(private val context: Context) {
         }
     }
 
+    private fun handleFailureOrAutoRetry(
+        reason: String,
+        attempt: Int,
+        project: EditorProject,
+        missingAssetIds: Set<String>,
+        scope: CoroutineScope,
+        subtitleDisplayMode: SubtitleDisplayMode,
+        effectiveProfile: ExportRenderProfile
+    ) {
+        if (userCancelled) return
+        if (attempt == 1) {
+            // Automatically retry with universal 720p H.264 compatibility settings before showing any error
+            val safe = DeviceCodecProber.safeFallbackProfile(effectiveProfile).copy(
+                resolution = ExportResolution.HD_720P,
+                fps = 30
+            )
+            scope.launch(Dispatchers.Main) {
+                runExportAttempt(
+                    project = project,
+                    missingAssetIds = missingAssetIds,
+                    scope = scope,
+                    subtitleDisplayMode = subtitleDisplayMode,
+                    effectiveProfile = safe,
+                    fallbackNotice = "Switched to 720p compatibility mode for your device",
+                    attempt = 2,
+                    forceDefaultBitrate = true,
+                    forceBurnInDisabled = false,
+                    toneMapHdrToSdr = true
+                )
+            }
+            return
+        }
+        if (attempt == 2) {
+            // Second compatibility retry: disable GPU overlay/HDR tone-map if the device GL driver failed on overlay/HDR
+            val safe = DeviceCodecProber.safeFallbackProfile(effectiveProfile).copy(
+                resolution = ExportResolution.HD_720P,
+                fps = 30,
+                burnInSubtitles = false
+            )
+            scope.launch(Dispatchers.Main) {
+                runExportAttempt(
+                    project = project,
+                    missingAssetIds = missingAssetIds,
+                    scope = scope,
+                    subtitleDisplayMode = subtitleDisplayMode,
+                    effectiveProfile = safe,
+                    fallbackNotice = "Exporting without overlay effects for device compatibility",
+                    attempt = 3,
+                    forceDefaultBitrate = true,
+                    forceBurnInDisabled = true,
+                    toneMapHdrToSdr = false
+                )
+            }
+            return
+        }
+        _exportState.value = ExportState.Failed(
+            message = reason,
+            canRetryWithSafeFallback = true
+        )
+    }
+
+    private fun findUnreadableAssets(
+        project: EditorProject,
+        missingAssetIds: Set<String>
+    ) = project.assets.filter { asset ->
+        if (asset.id in missingAssetIds) return@filter false
+        val local = asset.localPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
+        if (local != null) return@filter false
+        val canOpen = runCatching {
+            context.contentResolver.openAssetFileDescriptor(Uri.parse(asset.uri), "r")?.use { true } ?: false
+        }.getOrDefault(false)
+        !canOpen
+    }
+
+    private fun friendlyExportError(e: ExportException): String {
+        return when (e.errorCode) {
+            ExportException.ERROR_CODE_ENCODER_INIT_FAILED,
+            ExportException.ERROR_CODE_ENCODING_FORMAT_UNSUPPORTED ->
+                "Your device couldn't encode at this resolution or format. Try 720p Standard quality."
+            ExportException.ERROR_CODE_DECODER_INIT_FAILED,
+            ExportException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED ->
+                "One of your video clips uses a format your device couldn't decode."
+            ExportException.ERROR_CODE_IO_FILE_NOT_FOUND,
+            ExportException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE,
+            ExportException.ERROR_CODE_IO_UNSPECIFIED ->
+                "Couldn't read a source file or write to storage. Check free space and re-import the clip."
+            ExportException.ERROR_CODE_MUXING_FAILED ->
+                "Couldn't finish saving the MP4 file. Try Standard 720p quality."
+            else -> "Couldn't save video (${e.errorCodeName.lowercase().replace('_', ' ')}). Try 720p Standard quality."
+        }
+    }
+
     fun cancelExport() {
+        userCancelled = true
         progressJob?.cancel()
         runCatching { activeTransformer?.cancel() }
         activeTransformer = null
@@ -338,8 +496,9 @@ class BasicMediaExporter(private val context: Context) {
         subtitleDisplayMode: SubtitleDisplayMode,
         targetW: Int,
         targetH: Int,
-        bypassNoiseClean: Boolean
-    ): Composition? {
+        bypassNoiseClean: Boolean,
+        toneMapHdrToSdr: Boolean
+    ): CompositionPreviewSpec? {
         val compositionVideoEffects = mutableListOf<Effect>(
             Presentation.createForWidthAndHeight(
                 targetW,
@@ -362,8 +521,16 @@ class BasicMediaExporter(private val context: Context) {
             targetWidth = targetW,
             targetHeight = targetH,
             compositionEffects = Effects(emptyList(), compositionVideoEffects),
-            bypassNoiseClean = bypassNoiseClean
-        )?.composition
+            bypassNoiseClean = bypassNoiseClean,
+            context = context,
+            applyClipPresentation = false,
+            toneMapHdrToSdr = toneMapHdrToSdr
+        )
+    }
+
+    private fun alignTo16(dim: Int): Int {
+        val rounded = ((dim + 8) / 16) * 16
+        return rounded.coerceAtLeast(320)
     }
 
     companion object {

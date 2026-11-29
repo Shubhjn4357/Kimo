@@ -62,7 +62,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
+import com.kimo.core.model.BrandKitSpec
+import com.kimo.core.model.SubtitleCue
+import com.kimo.core.subtitles.SubtitleStyleEngine
+import com.kimo.core.subtitles.SubtitleTemplatePreset
+import com.kimo.core.translation.SubtitleDisplayMode
+import com.kimo.features.studio.KimoAnimatedSubtitleOverlay
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -525,20 +530,52 @@ private fun AnimatedTemplatePreview(
         ),
         label = "tpl_phase_${preset.id}"
     )
-    val pulse by transition.animateFloat(
-        initialValue = 0.96f,
-        targetValue = 1.07f,
+    val breath by transition.animateFloat(
+        initialValue = 0.98f,
+        targetValue = 1.04f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1900, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = 2400, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
-        label = "tpl_pulse_${preset.id}"
+        label = "tpl_breath_${preset.id}"
     )
 
     val aspectRatio = (preset.defaultAspect.width.toFloat() / preset.defaultAspect.height.toFloat().coerceAtLeast(1f))
         .coerceIn(0.56f, 1.78f)
-    val activeWordIndex = ((phase * style.captionWords.size).toInt())
-        .coerceIn(0, (style.captionWords.size - 1).coerceAtLeast(0))
+    val matchedSubtitlePreset = remember(preset.id) {
+        when (preset.id) {
+            "preset_brand_reveal" -> SubtitleTemplatePreset.BRAND_KIT
+            "preset_ken_burns_story" -> SubtitleTemplatePreset.MINIMAL
+            "preset_product_hero" -> SubtitleTemplatePreset.HORMOZI
+            "preset_bilingual_reel" -> SubtitleTemplatePreset.DEVANAGARI_CLEAN
+            "preset_doc_interview" -> SubtitleTemplatePreset.PODCAST
+            else -> SubtitleTemplatePreset.TIKTOK
+        }
+    }
+    val demoSubSpec = remember(matchedSubtitlePreset, style) {
+        SubtitleStyleEngine.presetSpec(
+            preset = matchedSubtitlePreset,
+            brandKit = BrandKitSpec(primaryColorHex = 0xFF00BF49),
+            preserveBurnIn = true
+        )
+    }
+    val demoCue = remember(preset.id, style) {
+        SubtitleCue(
+            id = "tpl_cue_${preset.id}",
+            startUs = 0L,
+            endUs = 3_600_000L,
+            originalText = style.captionWords.joinToString(" "),
+            translatedText = style.secondaryCaption,
+            sourceLanguage = "en",
+            targetLanguage = if (style.secondaryCaption != null) "hi" else null
+        )
+    }
+    val subFrame = SubtitleStyleEngine.evaluateRenderFrame(
+        cue = demoCue,
+        playheadUs = (phase * 3_600_000f).toLong().coerceIn(0L, 3_599_999L),
+        style = demoSubSpec,
+        displayMode = if (style.secondaryCaption != null) SubtitleDisplayMode.BILINGUAL else SubtitleDisplayMode.ORIGINAL
+    )
 
     Box(
         modifier = modifier
@@ -546,265 +583,145 @@ private fun AnimatedTemplatePreview(
             .background(
                 Brush.linearGradient(
                     colors = listOf(
-                        KimoPalette.StudioVoid,
-                        style.bgTint,
-                        KimoPalette.StudioCharcoal
+                        Color(0xFF090C14),
+                        style.bgTint.copy(alpha = 0.72f),
+                        Color(0xFF0C101A)
                     )
                 )
             )
-            .border(1.dp, style.primary.copy(alpha = 0.28f), RoundedCornerShape(18.dp))
-            .padding(8.dp)
+            .padding(horizontal = 10.dp, vertical = 8.dp)
     ) {
-        // Centered Proportional Format Preview Viewport (shows actual 9:16, 1:1, 16:9, 4:5 frame!)
+        // Centered Proportional Format Preview Viewport (shows actual 9:16, 16:9, 1:1, 3:4 frame cleanly)
         Box(
             modifier = Modifier
                 .align(Alignment.Center)
                 .fillMaxHeight()
                 .aspectRatio(aspectRatio, matchHeightConstraintsFirst = true)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(14.dp))
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
                             style.bgTint,
-                            KimoPalette.StudioVoid
+                            Color(0xFF07090F)
                         )
                     )
                 )
-                .border(1.2.dp, style.primary.copy(alpha = 0.65f), RoundedCornerShape(12.dp))
+                .border(1.dp, style.primary.copy(alpha = 0.42f), RoundedCornerShape(14.dp))
         ) {
-            // Animated media asset / camera motion layer inside the proportional viewport
+            // Smooth atmospheric ambient bokeh & light sweep (no blocky rectangle strokes)
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val w = size.width
                 val h = size.height
-                when (preset.id) {
-                    "preset_brand_reveal" -> {
-                        val scale = 0.85f + 0.22f * abs(sin(phase * PI)).toFloat()
-                        val radius = minOf(w, h) * 0.22f * scale
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(style.primary.copy(alpha = 0.45f), Color.Transparent),
-                                center = Offset(w * 0.5f, h * 0.42f),
-                                radius = radius * 2.2f
-                            ),
-                            center = Offset(w * 0.5f, h * 0.42f),
-                            radius = radius * 2.2f
-                        )
-                        drawRoundRect(
-                            color = style.primary,
-                            topLeft = Offset(w * 0.5f - radius, h * 0.42f - radius),
-                            size = Size(radius * 2f, radius * 2f),
-                            cornerRadius = CornerRadius(14f, 14f),
-                            style = Stroke(width = 3f)
-                        )
-                    }
-                    "preset_ken_burns_story" -> {
-                        val panX = (phase - 0.5f) * w * 0.16f
-                        val panY = (0.5f - phase) * h * 0.10f
-                        drawRoundRect(
-                            color = style.primary.copy(alpha = 0.24f),
-                            topLeft = Offset(w * 0.14f + panX, h * 0.16f + panY),
-                            size = Size(w * 0.72f, h * 0.56f),
-                            cornerRadius = CornerRadius(12f, 12f)
-                        )
-                        drawRoundRect(
-                            color = style.accent.copy(alpha = 0.75f),
-                            topLeft = Offset(w * 0.14f + panX, h * 0.16f + panY),
-                            size = Size(w * 0.72f, h * 0.56f),
-                            cornerRadius = CornerRadius(12f, 12f),
-                            style = Stroke(width = 2.2f)
-                        )
-                    }
-                    "preset_product_hero" -> {
-                        val sweepX = phase * w * 1.25f
-                        drawCircle(
-                            color = style.primary.copy(alpha = 0.30f),
-                            radius = minOf(w, h) * 0.34f * pulse,
-                            center = Offset(w * 0.5f, h * 0.46f)
-                        )
+                val driftX = (sin(phase * 2.0 * PI) * w * 0.14).toFloat()
+                val driftY = (kotlin.math.cos(phase * 2.0 * PI) * h * 0.10).toFloat()
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(style.primary.copy(alpha = 0.34f), Color.Transparent),
+                        center = Offset(w * 0.46f + driftX, h * 0.38f + driftY),
+                        radius = maxOf(w, h) * 0.62f
+                    ),
+                    center = Offset(w * 0.46f + driftX, h * 0.38f + driftY),
+                    radius = maxOf(w, h) * 0.62f
+                )
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(style.accent.copy(alpha = 0.22f), Color.Transparent),
+                        center = Offset(w * 0.62f - driftX * 0.7f, h * 0.60f - driftY * 0.6f),
+                        radius = maxOf(w, h) * 0.48f
+                    ),
+                    center = Offset(w * 0.62f - driftX * 0.7f, h * 0.60f - driftY * 0.6f),
+                    radius = maxOf(w, h) * 0.48f
+                )
+
+                if (preset.id == "preset_bilingual_reel" || preset.id == "preset_doc_interview") {
+                    val bars = 14
+                    val step = w / (bars + 3)
+                    for (i in 0 until bars) {
+                        val env = 0.35f + 0.65f * abs(sin(phase * 2.0 * PI + i * 0.42)).toFloat()
+                        val barH = h * 0.16f * env
+                        val x = step * (i + 1.5f)
                         drawLine(
-                            brush = Brush.linearGradient(listOf(Color.Transparent, style.accent, Color.Transparent)),
-                            start = Offset(sweepX - 30f, 0f),
-                            end = Offset(sweepX + 30f, h),
-                            strokeWidth = 5f
-                        )
-                    }
-                    "preset_bilingual_reel", "preset_doc_interview" -> {
-                        val bars = 12
-                        val step = w / (bars + 2)
-                        for (i in 0 until bars) {
-                            val amp = 0.25f + 0.65f * abs(sin(phase * 2 * PI + i * 0.55)).toFloat()
-                            val barH = h * 0.34f * amp
-                            drawRoundRect(
-                                color = if (i % 2 == 0) style.primary else style.accent,
-                                topLeft = Offset(step * (i + 1.2f), h * 0.44f - barH / 2f),
-                                size = Size(step * 0.48f, barH),
-                                cornerRadius = CornerRadius(3f, 3f)
-                            )
-                        }
-                    }
-                    else -> {
-                        val bounce = abs(sin(phase * 2 * PI)).toFloat()
-                        drawRoundRect(
-                            color = style.accent.copy(alpha = 0.30f),
-                            topLeft = Offset(w * 0.14f, h * (0.24f - 0.06f * bounce)),
-                            size = Size(w * 0.72f, h * 0.42f),
-                            cornerRadius = CornerRadius(12f, 12f)
+                            color = style.primary.copy(alpha = 0.55f),
+                            start = Offset(x, h * 0.64f - barH / 2f),
+                            end = Offset(x, h * 0.64f + barH / 2f),
+                            strokeWidth = 2.6f,
+                            cap = androidx.compose.ui.graphics.StrokeCap.Round
                         )
                     }
                 }
             }
 
-            // Brand Watermark Badge (Top-End inside viewport)
-            Box(
+            // Smooth Kinetic Headline
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(4.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(style.primary.copy(alpha = 0.22f))
-                    .border(0.6.dp, style.primary.copy(alpha = 0.6f), RoundedCornerShape(4.dp))
-                    .padding(horizontal = 4.dp, vertical = 1.dp)
+                    .align(Alignment.Center)
+                    .padding(bottom = 24.dp, start = 6.dp, end = 6.dp)
+                    .graphicsLayer {
+                        scaleX = breath
+                        scaleY = breath
+                        translationY = (sin(phase * 2.0 * PI) * 4.0).toFloat()
+                    }
             ) {
                 Text(
-                    text = style.logoTag,
-                    fontSize = 7.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = style.primary,
+                    text = style.headline,
+                    fontFamily = if (preset.id == "preset_bilingual_reel") NotoDevanagariFontFamily else null,
+                    fontSize = if (isLarge) 14.sp else 10.5.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = Color.White,
+                    letterSpacing = 0.6.sp,
                     maxLines = 1,
-                    softWrap = false
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
 
-            // Animated Headline Overlay (Center)
-            Text(
-                text = style.headline,
-                fontFamily = if (preset.id == "preset_bilingual_reel") NotoDevanagariFontFamily else null,
-                fontSize = if (isLarge) 13.sp else 10.sp,
-                fontWeight = FontWeight.ExtraBold,
-                color = KimoPalette.TextPrimary,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .graphicsLayer {
-                        scaleX = pulse
-                        scaleY = pulse
-                    }
-                    .padding(horizontal = 4.dp)
-            )
-
-            // Live Animated Karaoke Subtitle Strip (Bottom of viewport)
-            Surface(
-                shape = RoundedCornerShape(6.dp),
-                color = Color.Black.copy(alpha = 0.72f),
-                border = BorderStroke(0.6.dp, style.accent.copy(alpha = 0.55f)),
+            // Real animated subtitle overlay matching the template's style
+            KimoAnimatedSubtitleOverlay(
+                frame = subFrame,
+                style = demoSubSpec,
+                fontScaleFactor = if (isLarge) 0.62f else 0.44f,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(horizontal = 4.dp, vertical = 5.dp)
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
-                ) {
-                    val karaokeText = buildAnnotatedString {
-                        style.captionWords.forEachIndexed { idx, w ->
-                            if (idx > 0) append(' ')
-                            withStyle(
-                                SpanStyle(
-                                    color = if (idx == activeWordIndex) style.accent else Color.White,
-                                    fontWeight = if (idx == activeWordIndex) FontWeight.ExtraBold else FontWeight.Medium
-                                )
-                            ) {
-                                append(w)
-                            }
-                        }
-                    }
-                    Text(
-                        text = karaokeText,
-                        fontSize = if (isLarge) 9.sp else 7.5.sp,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (!style.secondaryCaption.isNullOrBlank()) {
-                        Text(
-                            text = style.secondaryCaption,
-                            fontFamily = NotoDevanagariFontFamily,
-                            fontSize = if (isLarge) 8.sp else 6.5.sp,
-                            color = style.primary,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
+                    .padding(horizontal = 4.dp, vertical = 8.dp)
+            )
+
+            // Sleek 2dp playhead progress hairline
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth(phase.coerceIn(0.05f, 1f))
+                    .height(2.dp)
+                    .background(style.primary.copy(alpha = 0.88f))
+            )
         }
 
-        // Top-Start Category + Format Badge
+        // Single minimal format badge in top-start
         Surface(
             shape = CircleShape,
-            color = KimoPalette.StudioVoid.copy(alpha = 0.84f),
-            border = BorderStroke(1.dp, style.primary.copy(alpha = 0.42f)),
+            color = Color.Black.copy(alpha = 0.58f),
             modifier = Modifier.align(Alignment.TopStart)
         ) {
             Text(
-                text = "${preset.category} • ${preset.defaultAspect.label}",
+                text = "${preset.defaultAspect.label} • ${preset.defaultDurationSec}s",
                 style = MaterialTheme.typography.labelSmall,
-                color = style.primary,
+                color = Color.White.copy(alpha = 0.90f),
                 maxLines = 1,
                 softWrap = false,
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
             )
         }
 
-        // Top-End Brand Palette Swatch Dots
-        Surface(
-            shape = CircleShape,
-            color = KimoPalette.StudioVoid.copy(alpha = 0.80f),
-            modifier = Modifier.align(Alignment.TopEnd)
+        // Compact palette dots in top-end
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = 4.dp, end = 2.dp)
         ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(9.dp)
-                        .clip(CircleShape)
-                        .background(style.primary)
-                )
-                Box(
-                    modifier = Modifier
-                        .size(9.dp)
-                        .clip(CircleShape)
-                        .background(style.accent)
-                )
-                Box(
-                    modifier = Modifier
-                        .size(9.dp)
-                        .clip(CircleShape)
-                        .background(style.bgTint)
-                        .border(0.7.dp, Color.White.copy(alpha = 0.5f), CircleShape)
-                )
-            }
-        }
-
-        // Bottom-Start Duration + Audio Spec Chip
-        Surface(
-            shape = CircleShape,
-            color = KimoPalette.StudioVoid.copy(alpha = 0.78f),
-            modifier = Modifier.align(Alignment.BottomStart)
-        ) {
-            Text(
-                text = "${preset.defaultDurationSec}s • DSP",
-                fontSize = 9.sp,
-                color = KimoPalette.TextSecondary,
-                maxLines = 1,
-                softWrap = false,
-                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-            )
+            Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(style.primary))
+            Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(style.accent))
         }
     }
 }

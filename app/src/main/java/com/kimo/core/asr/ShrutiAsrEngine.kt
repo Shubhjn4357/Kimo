@@ -13,6 +13,7 @@ import com.kimo.core.database.AiCacheDao
 import com.kimo.core.database.AiCacheEntity
 import com.kimo.core.model.EditorClip
 import com.kimo.core.model.EditorProject
+import com.kimo.core.model.LocalModelSpec
 import com.kimo.core.model.MediaAsset
 import com.kimo.core.model.SubtitleCue
 import com.kimo.core.model.TrackType
@@ -62,6 +63,10 @@ data class AsrTranscriptionResult(
 sealed interface AsrUiState {
     data object Idle : AsrUiState
     data class Transcribing(val message: String) : AsrUiState
+    data class ModelRequired(
+        val requiredModels: List<LocalModelSpec>,
+        val message: String
+    ) : AsrUiState
     data class Ready(val result: AsrTranscriptionResult) : AsrUiState
     data class Error(val message: String) : AsrUiState
 }
@@ -326,9 +331,13 @@ class LocalShrutiAsrEngine(
 
         val notice = when {
             !shrutiModelInstalled && scriptNotes.isBlank() && speechWindows.isNotEmpty() ->
-                "Detected ${speechWindows.size} speech segments offline. Download Shruti ASR in AI Models or add script notes for full word-level text."
+                "Detected ${speechWindows.size} speech windows, but the Shruti offline ASR model is not downloaded yet. Download a Shruti model or enter script notes."
+            !shrutiModelInstalled && scriptNotes.isBlank() ->
+                "Shruti offline speech model is required to transcribe speech automatically."
             !shrutiModelInstalled && scriptNotes.isNotBlank() ->
                 "Aligned your script notes across ${speechWindows.size.coerceAtLeast(cues.size)} offline speech timing windows."
+            shrutiModelInstalled && scriptNotes.isBlank() && cues.isEmpty() ->
+                "No creator script lines provided; enter a voiceover script or switch to Gemini Assist for audio transcription."
             else -> null
         }
 
@@ -341,17 +350,19 @@ class LocalShrutiAsrEngine(
             speechSegmentsDetected = speechWindows.size
         )
 
-        runCatching {
-            aiCacheDao.upsert(
-                AiCacheEntity(
-                    cacheKey = cacheKey,
-                    assetId = assetKey,
-                    modelId = if (shrutiModelInstalled) "shruti_asr_hi_en" else "kimo_vad_offline",
-                    modelVersion = "1.0",
-                    payloadJson = json.encodeToString(result),
-                    createdAt = System.currentTimeMillis()
+        if (cues.isNotEmpty() || shrutiModelInstalled) {
+            runCatching {
+                aiCacheDao.upsert(
+                    AiCacheEntity(
+                        cacheKey = cacheKey,
+                        assetId = assetKey,
+                        modelId = if (shrutiModelInstalled) "shruti_asr_hi_en" else "kimo_vad_offline",
+                        modelVersion = "1.0",
+                        payloadJson = json.encodeToString(result),
+                        createdAt = System.currentTimeMillis()
+                    )
                 )
-            )
+            }
         }
         result
     }
@@ -369,15 +380,13 @@ class LocalShrutiAsrEngine(
         ): List<SubtitleCue> {
             val langCode = if (language == AsrLanguage.AUTO) "en" else language.code
             val phrases = splitScriptIntoCaptionLines(scriptNotes)
+            // Never fabricate fake placeholder captions when no script/transcript text is available.
+            if (phrases.isEmpty()) return emptyList()
             val safeDurationUs = totalDurationUs.coerceAtLeast(2_000_000L)
 
             if (speechWindows.isNotEmpty()) {
                 return speechWindows.mapIndexed { idx, seg ->
-                    val text = when {
-                        phrases.isNotEmpty() && idx < phrases.size -> phrases[idx]
-                        phrases.isNotEmpty() -> phrases[idx % phrases.size]
-                        else -> defaultSpeechCuePlaceholder(idx + 1, language)
-                    }
+                    val text = if (idx < phrases.size) phrases[idx] else phrases[idx % phrases.size]
                     SubtitleCue(
                         id = "cue_${UUID.randomUUID().toString().take(8)}",
                         startUs = seg.startUs,
@@ -389,17 +398,9 @@ class LocalShrutiAsrEngine(
             }
 
             // No speech windows (e.g., image-motion reel or muted B-roll): pace script lines evenly
-            val effectiveLines = if (phrases.isNotEmpty()) {
-                phrases
-            } else {
-                listOf(
-                    defaultSpeechCuePlaceholder(1, language),
-                    defaultSpeechCuePlaceholder(2, language)
-                )
-            }
-            val slotUs = (safeDurationUs / effectiveLines.size.coerceAtLeast(1))
+            val slotUs = (safeDurationUs / phrases.size.coerceAtLeast(1))
                 .coerceIn(1_200_000L, 4_000_000L)
-            return effectiveLines.mapIndexed { idx, line ->
+            return phrases.mapIndexed { idx, line ->
                 val startUs = (idx * slotUs).coerceAtMost((safeDurationUs - 500_000L).coerceAtLeast(0L))
                 val endUs = (startUs + slotUs - 120_000L)
                     .coerceIn(startUs + 450_000L, safeDurationUs)
@@ -436,15 +437,6 @@ class LocalShrutiAsrEngine(
                 }
             }
             return chunks
-        }
-
-        private fun defaultSpeechCuePlaceholder(index: Int, language: AsrLanguage): String {
-            return when (language) {
-                AsrLanguage.HINDI -> "संवाद कैप्शन $index (टैप करके संपादित करें)"
-                AsrLanguage.HINGLISH -> "Dialogue line $index (tap to edit)"
-                AsrLanguage.SPANISH -> "Subtítulo $index (toca para editar)"
-                else -> "Speech segment $index (tap to edit)"
-            }
         }
     }
 }

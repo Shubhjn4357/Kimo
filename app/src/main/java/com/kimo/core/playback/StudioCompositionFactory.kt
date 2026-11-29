@@ -1,5 +1,8 @@
 package com.kimo.core.playback
 
+import android.content.Context
+import android.media.MediaExtractor
+import android.media.MediaFormat
 import android.net.Uri
 import android.util.Log
 import androidx.annotation.OptIn
@@ -20,6 +23,7 @@ import com.kimo.core.model.TrackType
 import com.kimo.core.rendering.StudioEffectBuilder
 import com.kimo.core.timeline.TimelineEngine
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 data class TimelinePlaybackSnapshot(
     val totalDurationUs: Long,
@@ -33,11 +37,13 @@ data class TimelinePlaybackSnapshot(
 data class CompositionPreviewSpec(
     val composition: Composition,
     val usesMultipleVideoSequences: Boolean,
-    val isImageOnlyVisual: Boolean = false
+    val isImageOnlyVisual: Boolean = false,
+    val hasAudioSequence: Boolean = false
 )
 
 object StudioCompositionFactory {
     private const val TAG = "KimoCompositionFactory"
+    private val audioPresenceCache = ConcurrentHashMap<String, Boolean>()
 
     fun resolveTimelineSnapshot(
         project: EditorProject,
@@ -86,20 +92,22 @@ object StudioCompositionFactory {
     fun buildPreviewCompositionSpec(
         project: EditorProject,
         missingAssetIds: Set<String>,
-        bypassNoiseClean: Boolean = false
+        bypassNoiseClean: Boolean = false,
+        context: Context? = null
     ): CompositionPreviewSpec? {
         return buildSynchronizedComposition(
             project = project,
             missingAssetIds = missingAssetIds,
             targetWidth = null,
             targetHeight = null,
-            bypassNoiseClean = bypassNoiseClean
+            bypassNoiseClean = bypassNoiseClean,
+            context = context
         )
     }
 
     /**
      * Builds a synchronized multi-track Media3 Composition supporting:
-     * - Primary VIDEO / IMAGE sequence (with safe video-only trackTypes for image-only tracks & explicit MIME types)
+     * - Primary VIDEO / IMAGE sequence (only requesting TRACK_TYPE_AUDIO when video files actually contain audio)
      * - Parallel OVERLAY / IMAGE visual sequence composited via VideoCompositorSettings
      * - Parallel AUDIO and VOICEOVER sequences (with gap alignment, ducking & DSP)
      */
@@ -110,7 +118,10 @@ object StudioCompositionFactory {
         targetWidth: Int?,
         targetHeight: Int?,
         compositionEffects: Effects? = null,
-        bypassNoiseClean: Boolean = false
+        bypassNoiseClean: Boolean = false,
+        context: Context? = null,
+        applyClipPresentation: Boolean = true,
+        toneMapHdrToSdr: Boolean = true
     ): CompositionPreviewSpec? = runCatching {
         val assetMap = project.assets.associateBy { it.id }
         val fps = project.frameRateNumerator.coerceIn(24, 60)
@@ -119,6 +130,7 @@ object StudioCompositionFactory {
         val visualClipSequences = mutableListOf<List<EditorClip>>()
         var hasAnyVideoClip = false
         var hasAnyImageClip = false
+        var hasAnyAudioSequence = false
 
         val voiceoverClips = project.tracks
             .filter { it.type == TrackType.VOICEOVER && !it.muted }
@@ -127,11 +139,13 @@ object StudioCompositionFactory {
             .sortedBy { it.timelineStartUs }
         val hasActiveVoiceover = voiceoverClips.isNotEmpty()
 
-        // Build base VIDEO track first, followed by each dynamic stacked OVERLAY / IMAGE track
         val baseVideoTracks = project.tracks.filter { it.type == TrackType.VIDEO && it.visible }
         val stackedOverlayTracks = project.tracks.filter {
             (it.type == TrackType.OVERLAY || it.type == TrackType.IMAGE) && it.visible
         }
+
+        val clipPresentationW = if (applyClipPresentation) targetWidth else null
+        val clipPresentationH = if (applyClipPresentation) targetHeight else null
 
         baseVideoTracks.forEach { track ->
             val clips = track.clips
@@ -143,9 +157,15 @@ object StudioCompositionFactory {
                 if (trackHasVideo) hasAnyVideoClip = true
                 if (trackHasImage) hasAnyImageClip = true
 
-                // Only declare TRACK_TYPE_AUDIO when the sequence actually contains video clips (not image-only!).
-                // Declaring TRACK_TYPE_AUDIO on an image-only sequence causes Media3 CompositionPlayer crashes.
-                val trackTypes = if (!track.muted && trackHasVideo) {
+                // Verify whether at least one video clip on this track actually has an audio stream.
+                // Declaring TRACK_TYPE_AUDIO on silent/image-only sequences causes Media3 Transformer failures.
+                val trackHasRealAudio = !track.muted && clips.any { clip ->
+                    val asset = assetMap[clip.assetId] ?: return@any false
+                    asset.mediaType == MediaType.VIDEO && assetHasAudioStream(context, asset)
+                }
+
+                val trackTypes = if (trackHasRealAudio) {
+                    hasAnyAudioSequence = true
                     setOf(C.TRACK_TYPE_VIDEO, C.TRACK_TYPE_AUDIO)
                 } else {
                     setOf(C.TRACK_TYPE_VIDEO)
@@ -155,11 +175,12 @@ object StudioCompositionFactory {
                         clips = clips,
                         assetMap = assetMap,
                         trackTypes = trackTypes,
-                        targetWidth = targetWidth,
-                        targetHeight = targetHeight,
+                        targetWidth = clipPresentationW,
+                        targetHeight = clipPresentationH,
                         fps = fps,
                         duckingGain = 1.0f,
-                        bypassNoiseClean = bypassNoiseClean
+                        bypassNoiseClean = bypassNoiseClean,
+                        context = context
                     )
                 )
                 visualClipSequences.add(clips)
@@ -181,11 +202,12 @@ object StudioCompositionFactory {
                         clips = clips,
                         assetMap = assetMap,
                         trackTypes = setOf(C.TRACK_TYPE_VIDEO),
-                        targetWidth = targetWidth,
-                        targetHeight = targetHeight,
+                        targetWidth = clipPresentationW,
+                        targetHeight = clipPresentationH,
                         fps = fps,
                         duckingGain = 1.0f,
-                        bypassNoiseClean = bypassNoiseClean
+                        bypassNoiseClean = bypassNoiseClean,
+                        context = context
                     )
                 )
                 visualClipSequences.add(clips)
@@ -195,9 +217,13 @@ object StudioCompositionFactory {
         val audioTracks = project.tracks.filter { it.type == TrackType.AUDIO && !it.muted }
         audioTracks.forEach { track ->
             val clips = track.clips
-                .filter { clip -> assetMap[clip.assetId]?.let { it.id !in missingAssetIds } == true }
+                .filter { clip ->
+                    val asset = assetMap[clip.assetId]
+                    asset != null && asset.id !in missingAssetIds && assetHasAudioStream(context, asset)
+                }
                 .sortedBy { it.timelineStartUs }
             if (clips.isNotEmpty()) {
+                hasAnyAudioSequence = true
                 sequences.add(
                     buildGapAlignedSequence(
                         clips = clips,
@@ -207,13 +233,15 @@ object StudioCompositionFactory {
                         targetHeight = null,
                         fps = fps,
                         duckingGain = if (hasActiveVoiceover) 0.55f else 1.0f,
-                        bypassNoiseClean = bypassNoiseClean
+                        bypassNoiseClean = bypassNoiseClean,
+                        context = context
                     )
                 )
             }
         }
 
         if (voiceoverClips.isNotEmpty()) {
+            hasAnyAudioSequence = true
             sequences.add(
                 buildGapAlignedSequence(
                     clips = voiceoverClips,
@@ -223,7 +251,8 @@ object StudioCompositionFactory {
                     targetHeight = null,
                     fps = fps,
                     duckingGain = 1.0f,
-                    bypassNoiseClean = bypassNoiseClean
+                    bypassNoiseClean = bypassNoiseClean,
+                    context = context
                 )
             )
         }
@@ -231,6 +260,9 @@ object StudioCompositionFactory {
         if (sequences.isEmpty()) return@runCatching null
 
         val compositionBuilder = Composition.Builder(sequences)
+        if (toneMapHdrToSdr) {
+            compositionBuilder.setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL)
+        }
         if (compositionEffects != null) {
             compositionBuilder.setEffects(compositionEffects)
         }
@@ -247,11 +279,45 @@ object StudioCompositionFactory {
         CompositionPreviewSpec(
             composition = compositionBuilder.build(),
             usesMultipleVideoSequences = usesMultipleVideo,
-            isImageOnlyVisual = hasAnyImageClip && !hasAnyVideoClip
+            isImageOnlyVisual = hasAnyImageClip && !hasAnyVideoClip,
+            hasAudioSequence = hasAnyAudioSequence
         )
     }.onFailure { err ->
         Log.e(TAG, "Failed to build Media3 Composition", err)
     }.getOrNull()
+
+    private fun assetHasAudioStream(context: Context?, asset: MediaAsset): Boolean {
+        if (asset.mediaType == MediaType.IMAGE) return false
+        if (asset.mediaType == MediaType.AUDIO) return true
+        if (context == null) return true
+        val cacheKey = asset.localPath ?: asset.uri
+        audioPresenceCache[cacheKey]?.let { return it }
+
+        val detected = runCatching {
+            val extractor = MediaExtractor()
+            try {
+                val localFile = asset.localPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
+                if (localFile != null) {
+                    extractor.setDataSource(localFile.absolutePath)
+                } else {
+                    extractor.setDataSource(context, Uri.parse(asset.uri), null)
+                }
+                var hasAudio = false
+                for (i in 0 until extractor.trackCount) {
+                    val mime = extractor.getTrackFormat(i).getString(MediaFormat.KEY_MIME).orEmpty()
+                    if (mime.startsWith("audio/")) {
+                        hasAudio = true
+                        break
+                    }
+                }
+                hasAudio
+            } finally {
+                runCatching { extractor.release() }
+            }
+        }.getOrDefault(true)
+        audioPresenceCache[cacheKey] = detected
+        return detected
+    }
 
     @OptIn(UnstableApi::class)
     private fun buildGapAlignedSequence(
@@ -262,7 +328,8 @@ object StudioCompositionFactory {
         targetHeight: Int?,
         fps: Int,
         duckingGain: Float,
-        bypassNoiseClean: Boolean
+        bypassNoiseClean: Boolean,
+        context: Context?
     ): EditedMediaItemSequence {
         val builder = EditedMediaItemSequence.Builder(trackTypes)
         var cursorUs = 0L
@@ -278,7 +345,7 @@ object StudioCompositionFactory {
                 targetWidth = targetWidth,
                 targetHeight = targetHeight,
                 fps = fps,
-                includeAudioDsp = C.TRACK_TYPE_AUDIO in trackTypes,
+                includeAudioDsp = C.TRACK_TYPE_AUDIO in trackTypes && assetHasAudioStream(context, asset),
                 duckingGain = duckingGain,
                 bypassNoiseClean = bypassNoiseClean
             )
@@ -309,13 +376,21 @@ object StudioCompositionFactory {
             emptyList()
         }
         val audioProcessors = if (includeAudioDsp && asset.mediaType != MediaType.IMAGE) {
-            listOf(
-                KimoSpeechAudioProcessor(
-                    spec = clip.audioEnhancement,
-                    duckingGain = duckingGain,
-                    bypassNoiseClean = bypassNoiseClean
-                )
+            val processors = mutableListOf<androidx.media3.common.audio.AudioProcessor>()
+            val effectivePitch = clip.audioEnhancement.pitchFactor.coerceIn(0.5f, 2.0f)
+            val effectiveSpeed = clip.speed.coerceIn(0.5f, 2.0f)
+            if (kotlin.math.abs(effectivePitch - 1.0f) > 0.01f || kotlin.math.abs(effectiveSpeed - 1.0f) > 0.01f) {
+                processors += androidx.media3.common.audio.SonicAudioProcessor().apply {
+                    setPitch(effectivePitch)
+                    setSpeed(effectiveSpeed)
+                }
+            }
+            processors += KimoSpeechAudioProcessor(
+                spec = clip.audioEnhancement,
+                duckingGain = duckingGain,
+                bypassNoiseClean = bypassNoiseClean
             )
+            processors
         } else {
             emptyList()
         }
@@ -348,7 +423,7 @@ object StudioCompositionFactory {
                     )
                     .build()
                 EditedMediaItem.Builder(mediaItem)
-                    .setDurationUs((asset.durationUs ?: clipDurationUs).coerceAtLeast(clipDurationUs))
+                    .setRemoveAudio(!includeAudioDsp)
                     .setEffects(Effects(audioProcessors, videoEffects))
                     .build()
             }
@@ -365,7 +440,7 @@ object StudioCompositionFactory {
                     )
                     .build()
                 EditedMediaItem.Builder(mediaItem)
-                    .setDurationUs((asset.durationUs ?: clipDurationUs).coerceAtLeast(clipDurationUs))
+                    .setRemoveVideo(true)
                     .setEffects(Effects(audioProcessors, emptyList()))
                     .build()
             }

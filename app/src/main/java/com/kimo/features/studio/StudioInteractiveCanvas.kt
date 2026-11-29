@@ -34,7 +34,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.OpenWith
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.RotateRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -74,6 +75,7 @@ import androidx.compose.ui.unit.sp
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.compose.PlayerSurface
+import androidx.media3.ui.compose.SURFACE_TYPE_TEXTURE_VIEW
 import coil.compose.AsyncImage
 import com.kimo.core.model.EditorClip
 import com.kimo.core.model.EditorProject
@@ -119,6 +121,8 @@ fun StudioInteractiveCanvas(
     onUpdateTransform: (TransformSpec, Boolean) -> Unit,
     onResetTransform: () -> Unit,
     onDeleteAsset: (trackId: String, clipId: String) -> Unit,
+    isFullscreen: Boolean = false,
+    onToggleFullscreen: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
@@ -255,20 +259,12 @@ fun StudioInteractiveCanvas(
         )
 
         Surface(
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(if (isFullscreen) 12.dp else 22.dp),
             color = KimoPalette.StudioVoid,
-            border = BorderStroke(
-                width = 1.dp,
-                color = if (isVisualSelection) {
-                    MaterialTheme.colorScheme.primary.copy(alpha = 0.58f)
-                } else {
-                    MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)
-                }
-            ),
             modifier = Modifier
                 .width(animatedCanvasW)
                 .height(animatedCanvasH)
-                .clip(RoundedCornerShape(24.dp))
+                .clip(RoundedCornerShape(if (isFullscreen) 12.dp else 22.dp))
                 .testTag("studio_interactive_canvas")
         ) {
             BoxWithConstraints(
@@ -391,6 +387,7 @@ fun StudioInteractiveCanvas(
                     if (hasPlayableComposition && player != null && !baseIsImage) {
                         PlayerSurface(
                             player = player,
+                            surfaceType = SURFACE_TYPE_TEXTURE_VIEW,
                             modifier = Modifier
                                 .fillMaxSize()
                                 .then(baseBlurModifier)
@@ -460,10 +457,16 @@ fun StudioInteractiveCanvas(
                                 alpha = t.opacity.coerceIn(0.05f, 1f)
                             }
                             .clip(RoundedCornerShape(10.dp))
-                            .border(
-                                width = if (isThisSelected) 2.dp else 0.8.dp,
-                                color = if (isThisSelected) KimoPalette.IceCyan else Color.White.copy(alpha = 0.25f),
-                                shape = RoundedCornerShape(10.dp)
+                            .then(
+                                if (isThisSelected) {
+                                    Modifier.border(
+                                        width = 1.8.dp,
+                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+                                        shape = RoundedCornerShape(10.dp)
+                                    )
+                                } else {
+                                    Modifier
+                                }
                             )
                             .then(
                                 if (!isThisSelected) {
@@ -523,11 +526,11 @@ fun StudioInteractiveCanvas(
                     val isSelectedText = textLayer.clip.id == selectedClipId
                     Surface(
                         shape = MaterialTheme.shapes.small,
-                        color = KimoPalette.StudioVoid.copy(alpha = 0.72f),
+                        color = KimoPalette.StudioVoid.copy(alpha = 0.68f),
                         border = if (isSelectedText) {
-                            BorderStroke(1.8.dp, KimoPalette.IceCyan)
+                            BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.88f))
                         } else {
-                            BorderStroke(0.8.dp, Color.White.copy(alpha = 0.22f))
+                            null
                         },
                         modifier = Modifier
                             .align(Alignment.Center)
@@ -561,13 +564,12 @@ fun StudioInteractiveCanvas(
                     }
                 }
 
-                // 5. Interactive Live Styled Subtitle Overlay (tap to select Subtitle track)
+                // 5. Interactive Live Styled Subtitle Overlay (matches classic presets & MP4 export cleanly)
                 if (activeSubtitleCue != null) {
                     val subtitleTrack = project.tracks.firstOrNull { it.type == TrackType.SUBTITLE }
                     val matchingSubClip = subtitleTrack?.clips?.firstOrNull {
                         playheadUs in it.timelineStartUs..(it.timelineStartUs + TimelineEngine.clipDurationUs(it))
                     } ?: subtitleTrack?.clips?.firstOrNull()
-                    val isSubSelected = selectedTrackId != null && selectedTrackId == subtitleTrack?.id
 
                     val style = project.subtitleStyle
                     val frame = SubtitleStyleEngine.evaluateRenderFrame(
@@ -576,93 +578,37 @@ fun StudioInteractiveCanvas(
                         style = style,
                         displayMode = subtitleDisplayMode
                     )
-                    val fontFamily = remember(style.fontKey) {
-                        SubtitleStyleEngine.resolveComposeFontFamily(style.fontKey)
-                    }
-                    val accentColor = Color(style.accentColorHex)
-                    val textColor = Color(style.textColorHex)
-                    val pillBg = Color(style.backgroundColorHex)
-                        .copy(alpha = style.backgroundAlpha.coerceIn(0f, 1f))
-                    val strokeShadow = if (style.strokeEnabled) {
-                        Shadow(color = Color.Black, offset = Offset(0f, 2f), blurRadius = 6f)
-                    } else null
                     val placementAlign = when (SubtitleStyleEngine.resolvePlacement(style.verticalPosition)) {
                         SubtitleVerticalPlacement.TOP -> Alignment.TopCenter
                         SubtitleVerticalPlacement.MIDDLE -> Alignment.Center
                         SubtitleVerticalPlacement.BOTTOM -> Alignment.BottomCenter
                     }
-                    val annotatedPrimary = buildAnnotatedString {
-                        frame.primaryWords.forEachIndexed { idx, word ->
-                            if (idx > 0) append(' ')
-                            val isActive = idx == frame.activeWordIndex
-                            withStyle(
-                                SpanStyle(
-                                    color = if (isActive) accentColor else textColor,
-                                    fontWeight = if (isActive) FontWeight.ExtraBold else FontWeight.SemiBold
-                                )
-                            ) {
-                                append(word)
-                            }
-                        }
-                    }
 
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = pillBg,
-                        border = BorderStroke(
-                            width = if (isSubSelected) 1.8.dp else 1.dp,
-                            color = if (isSubSelected) KimoPalette.IceCyan else accentColor.copy(alpha = 0.55f)
-                        ),
+                    KimoAnimatedSubtitleOverlay(
+                        frame = frame,
+                        style = style,
+                        fontScaleFactor = 0.86f,
+                        onClick = {
+                            if (subtitleTrack != null && matchingSubClip != null) {
+                                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                onSelectClip(subtitleTrack.id, matchingSubClip.id)
+                            }
+                        },
                         modifier = Modifier
                             .align(placementAlign)
                             .padding(horizontal = KimoSpacing.md, vertical = KimoSpacing.md)
                             .graphicsLayer {
-                                alpha = frame.alpha
-                                scaleX = frame.scale
-                                scaleY = frame.scale
                                 translationY = frame.translateYFraction * canvasHeightPx
                             }
-                            .clickable {
-                                if (subtitleTrack != null && matchingSubClip != null) {
-                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                    onSelectClip(subtitleTrack.id, matchingSubClip.id)
-                                }
-                            }
                             .testTag("studio_live_subtitle_overlay")
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                        ) {
-                            Text(
-                                text = annotatedPrimary,
-                                fontFamily = fontFamily,
-                                fontSize = (style.fontSizeSp * 0.85f).coerceIn(11f, 22f).sp,
-                                textAlign = TextAlign.Center,
-                                style = MaterialTheme.typography.bodyMedium.copy(shadow = strokeShadow),
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            if (!frame.secondaryLine.isNullOrBlank()) {
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    text = frame.secondaryLine,
-                                    fontFamily = fontFamily,
-                                    fontSize = (style.fontSizeSp * 0.72f).coerceIn(10f, 18f).sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = accentColor,
-                                    textAlign = TextAlign.Center,
-                                    style = MaterialTheme.typography.bodySmall.copy(shadow = strokeShadow),
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
+                    )
                 }
 
-                // 6. Interactive Selection Bounding Box + 4 Corner Expand/Shrink Handles + Quick Delete/Rotate Pill
-                if (isVisualSelection && selectedLayer != null) {
+                // 6. Interactive Selection Bounding Box (only for secondary layers or active transform, never resting outline on base video)
+                if (isVisualSelection &&
+                    selectedLayer != null &&
+                    (selectedLayer.trackType != TrackType.VIDEO || isTransforming)
+                ) {
                     val activeT = effectiveTransformFor(selectedLayer)
                     val baseFractionW = when (selectedLayer.trackType) {
                         TrackType.VIDEO -> 0.82f
@@ -800,128 +746,122 @@ fun StudioInteractiveCanvas(
                         )
                     }
 
-                    // Compact Floating Canvas Control Pill (Asset Name + Scale% + Rotate + Fit + Delete + Done)
-                    Surface(
-                        shape = CircleShape,
-                        color = KimoPalette.StudioVoid.copy(alpha = 0.86f),
-                        border = BorderStroke(1.dp, KimoPalette.IceCyan.copy(alpha = 0.55f)),
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .padding(top = 6.dp, start = 8.dp, end = 8.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    // Compact icon-only floating controls ONLY for overlay/text/image layers (never filename / 100% badge)
+                    if (selectedLayer.trackType != TrackType.VIDEO) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.86f),
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(top = 8.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.OpenWith,
-                                contentDescription = null,
-                                tint = KimoPalette.IceCyan,
-                                modifier = Modifier.size(13.dp)
-                            )
-                            Text(
-                                text = "${selectedLayer.clip.label.take(12)} • ${(activeT.scaleX * 100).roundToInt()}%",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = KimoPalette.TextPrimary,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Surface(
-                                onClick = {
-                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                    onBeginTransformEdit()
-                                    val nextRot = (activeT.rotationDegrees + 15f) % 360f
-                                    liveTransform = activeT.copy(rotationDegrees = nextRot)
-                                    onUpdateTransform(liveTransform, true)
-                                },
-                                shape = CircleShape,
-                                color = Color.White.copy(alpha = 0.12f),
-                                modifier = Modifier.testTag("canvas_rotate_selected_asset")
+                            Row(
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.RotateRight,
-                                    contentDescription = "Rotate asset",
-                                    tint = KimoPalette.TextPrimary,
-                                    modifier = Modifier
-                                        .padding(4.dp)
-                                        .size(14.dp)
-                                )
-                            }
-                            Surface(
-                                onClick = {
-                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                    onResetTransform()
-                                },
-                                shape = CircleShape,
-                                color = Color.White.copy(alpha = 0.12f),
-                                modifier = Modifier.testTag("canvas_reset_transform_badge")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.CenterFocusStrong,
-                                    contentDescription = "Fit asset",
-                                    tint = KimoPalette.IceCyan,
-                                    modifier = Modifier
-                                        .padding(4.dp)
-                                        .size(14.dp)
-                                )
-                            }
-                            Surface(
-                                onClick = {
-                                    KimoHaptics.performPrimaryAction(view, hapticsEnabled)
-                                    onDeleteAsset(selectedLayer.trackId, selectedLayer.clip.id)
-                                },
-                                shape = CircleShape,
-                                color = KimoPalette.ErrorCoral.copy(alpha = 0.24f),
-                                modifier = Modifier.testTag("canvas_delete_selected_asset")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.DeleteOutline,
-                                    contentDescription = "Delete selected asset",
-                                    tint = KimoPalette.ErrorCoral,
-                                    modifier = Modifier
-                                        .padding(4.dp)
-                                        .size(14.dp)
-                                )
-                            }
-                            Surface(
-                                onClick = {
-                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                    onSelectClip(null, null)
-                                },
-                                shape = CircleShape,
-                                color = Color.White.copy(alpha = 0.12f),
-                                modifier = Modifier.testTag("canvas_deselect_asset")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Close,
-                                    contentDescription = "Deselect asset",
-                                    tint = KimoPalette.TextSecondary,
-                                    modifier = Modifier
-                                        .padding(4.dp)
-                                        .size(14.dp)
-                                )
+                                Surface(
+                                    onClick = {
+                                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                        onBeginTransformEdit()
+                                        val nextRot = (activeT.rotationDegrees + 15f) % 360f
+                                        liveTransform = activeT.copy(rotationDegrees = nextRot)
+                                        onUpdateTransform(liveTransform, true)
+                                    },
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                    modifier = Modifier.testTag("canvas_rotate_selected_asset")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.RotateRight,
+                                        contentDescription = "Rotate asset",
+                                        tint = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier
+                                            .padding(5.dp)
+                                            .size(14.dp)
+                                    )
+                                }
+                                Surface(
+                                    onClick = {
+                                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                        onResetTransform()
+                                    },
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                    modifier = Modifier.testTag("canvas_reset_transform_badge")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.CenterFocusStrong,
+                                        contentDescription = "Fit asset",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier
+                                            .padding(5.dp)
+                                            .size(14.dp)
+                                    )
+                                }
+                                Surface(
+                                    onClick = {
+                                        KimoHaptics.performPrimaryAction(view, hapticsEnabled)
+                                        onDeleteAsset(selectedLayer.trackId, selectedLayer.clip.id)
+                                    },
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.errorContainer,
+                                    modifier = Modifier.testTag("canvas_delete_selected_asset")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.DeleteOutline,
+                                        contentDescription = "Delete selected asset",
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier
+                                            .padding(5.dp)
+                                            .size(14.dp)
+                                    )
+                                }
+                                Surface(
+                                    onClick = {
+                                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                        onSelectClip(null, null)
+                                    },
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                    modifier = Modifier.testTag("canvas_deselect_asset")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Deselect asset",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier
+                                            .padding(5.dp)
+                                            .size(14.dp)
+                                    )
+                                }
                             }
                         }
                     }
-                } else if (activeAsset != null) {
-                    // Subtle top-start clip indicator pill when nothing is actively selected
+                }
+
+                // Clean Fullscreen Preview toggle button in bottom-end corner
+                if (onToggleFullscreen != null) {
                     Surface(
+                        onClick = {
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            onToggleFullscreen()
+                        },
                         shape = CircleShape,
-                        color = KimoPalette.StudioVoid.copy(alpha = 0.65f),
+                        color = KimoPalette.StudioVoid.copy(alpha = 0.68f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
                         modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(6.dp)
+                            .align(Alignment.BottomEnd)
+                            .padding(10.dp)
+                            .testTag("canvas_fullscreen_button")
                     ) {
-                        Text(
-                            text = "${activeAsset.displayName} • Tap to edit",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = KimoPalette.TextSecondary,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        Icon(
+                            imageVector = if (isFullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+                            contentDescription = if (isFullscreen) "Exit fullscreen preview" else "Fullscreen preview",
+                            tint = Color.White,
+                            modifier = Modifier
+                                .padding(7.dp)
+                                .size(18.dp)
                         )
                     }
                 }

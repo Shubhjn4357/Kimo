@@ -256,7 +256,9 @@ class OfflineTtsVoiceoverEngine(private val context: Context) {
             scriptText: String,
             result: VoiceoverGenerationResult,
             startUs: Long,
-            autoDuckBackground: Boolean = true
+            autoDuckBackground: Boolean = true,
+            pitchFactor: Float = 1.0f,
+            voiceProfile: com.kimo.core.model.VoiceCharacterPreset = com.kimo.core.model.VoiceCharacterPreset.NATURAL
         ): EditorProject {
             val assetId = "vo_asset_${UUID.randomUUID().toString().take(8)}"
             val label = scriptText.trim().take(28).ifBlank { "Offline Voiceover" }
@@ -278,7 +280,9 @@ class OfflineTtsVoiceoverEngine(private val context: Context) {
                 audioEnhancement = AudioEnhancementSpec(
                     noiseCleanEnabled = true,
                     preset = NoiseCleanPreset.STUDIO_SPEECH,
-                    volume = 1.0f
+                    volume = 1.0f,
+                    pitchFactor = pitchFactor.coerceIn(0.65f, 1.50f),
+                    voiceProfile = voiceProfile
                 )
             )
 

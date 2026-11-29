@@ -9,13 +9,25 @@ import coil.memory.MemoryCache
 import java.io.File
 import java.io.PrintWriter
 import java.io.StringWriter
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 class KimoApplication : Application(), ImageLoaderFactory {
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val container: KimoContainer by lazy { KimoContainer(this) }
 
     override fun onCreate() {
         super.onCreate()
         installCrashLogger()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        appScope.launch {
+            runCatching { container.modelLifecycleManager.onTrimMemory(level) }
+        }
     }
 
     override fun newImageLoader(): ImageLoader {

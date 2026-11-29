@@ -1,6 +1,7 @@
 package com.kimo.core.database
 
 import android.content.Context
+import android.os.Build
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -28,10 +29,13 @@ enum class AccentPalette(val label: String) {
     PRO_AMBER("Slate & Cyan")
 }
 
+private val defaultDynamicColorSupported: Boolean
+    get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+
 data class AppSettings(
     val onboardingCompleted: Boolean = false,
-    val themeMode: ThemeMode = ThemeMode.DARK,
-    val dynamicColorEnabled: Boolean = false,
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val dynamicColorEnabled: Boolean = defaultDynamicColorSupported,
     val accentPalette: AccentPalette = AccentPalette.ICE_MINT,
     val defaultAspectRatio: AspectRatioPreset = AspectRatioPreset.PORTRAIT_9_16,
     val defaultResolution: ExportResolution = ExportResolution.FHD_1080P,
@@ -67,8 +71,8 @@ class SettingsRepository(private val context: Context) {
     val settingsFlow: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
         AppSettings(
             onboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false,
-            themeMode = prefs[Keys.THEME_MODE]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() } ?: ThemeMode.DARK,
-            dynamicColorEnabled = prefs[Keys.DYNAMIC_COLOR] ?: false,
+            themeMode = prefs[Keys.THEME_MODE]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() } ?: ThemeMode.SYSTEM,
+            dynamicColorEnabled = prefs[Keys.DYNAMIC_COLOR] ?: defaultDynamicColorSupported,
             accentPalette = prefs[Keys.ACCENT_PALETTE]?.let { runCatching { AccentPalette.valueOf(it) }.getOrNull() } ?: AccentPalette.ICE_MINT,
             defaultAspectRatio = prefs[Keys.DEFAULT_ASPECT]?.let { runCatching { AspectRatioPreset.valueOf(it) }.getOrNull() } ?: AspectRatioPreset.PORTRAIT_9_16,
             defaultResolution = prefs[Keys.DEFAULT_RESOLUTION]?.let { runCatching { ExportResolution.valueOf(it) }.getOrNull() } ?: ExportResolution.FHD_1080P,

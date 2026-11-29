@@ -1,6 +1,5 @@
 package com.kimo.design.components
 
-import android.os.Build
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -15,6 +14,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,15 +26,22 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -44,7 +51,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -62,9 +68,12 @@ data class FloatingGlassNavItem(
 )
 
 /**
- * Floating pill-shaped glassmorphism bottom navigation bar powered by Android's
- * system dynamic color scheme (Material You on Android 12+) with a spring-animated
- * sliding pill indicator for the active tab.
+ * Compact frosted dynamic-color floating bottom navigation bar:
+ * - Primary pill houses the 2 core workspace tabs (Create & Projects) with a spring-animated active capsule.
+ * - Adjacent circular frosted More button opens secondary destinations (Templates, AI Models, Settings).
+ *
+ * Uses MaterialTheme.colorScheme directly so Android 12+ Material You dynamic wallpaper colors,
+ * Light/Dark mode, and user Settings accent palettes stay synchronized automatically.
  */
 @Composable
 fun FloatingGlassBottomNavBar(
@@ -72,107 +81,103 @@ fun FloatingGlassBottomNavBar(
     selectedIndex: Int,
     hapticsEnabled: Boolean,
     onSelectIndex: (Int) -> Unit,
+    moreItems: List<FloatingGlassNavItem> = emptyList(),
+    selectedMoreId: String? = null,
+    onSelectMoreItem: (FloatingGlassNavItem) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     if (items.isEmpty()) return
 
-    val context = LocalContext.current
     val view = LocalView.current
-    val fallbackScheme = MaterialTheme.colorScheme
-    val isDarkSurface = fallbackScheme.background.luminance() < 0.5f
+    val scheme = MaterialTheme.colorScheme
+    val isDarkSurface = scheme.background.luminance() < 0.5f
 
-    // Use live Android system dynamic theme colors on Android 12+ (API 31+), with seamless fallback
-    val dynamicScheme = remember(context, isDarkSurface, fallbackScheme) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            runCatching {
-                if (isDarkSurface) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-            }.getOrDefault(fallbackScheme)
-        } else {
-            fallbackScheme
-        }
-    }
+    val hasSelectedPrimary = selectedIndex in items.indices
+    val safePillIndex = selectedIndex.coerceIn(0, items.lastIndex)
+    val isMoreSelected = !hasSelectedPrimary && selectedMoreId != null
 
-    val safeSelectedIndex = selectedIndex.coerceIn(0, items.lastIndex)
-
-    // Layered glassmorphism colors derived from the system dynamic color palette
-    val glassBaseColor = if (isDarkSurface) {
-        dynamicScheme.surfaceContainerHigh.copy(alpha = 0.78f)
+    // Subtle frosted translucent backdrop derived from active MaterialTheme dynamic ColorScheme
+    val frostSurfaceColor = if (isDarkSurface) {
+        scheme.surfaceContainerHigh.copy(alpha = 0.86f)
     } else {
-        dynamicScheme.surfaceContainerLowest.copy(alpha = 0.84f)
+        scheme.surfaceContainerLowest.copy(alpha = 0.90f)
     }
-    val glassGradientBrush = Brush.verticalGradient(
+    val frostBrush = Brush.verticalGradient(
         colors = if (isDarkSurface) {
             listOf(
-                dynamicScheme.primary.copy(alpha = 0.16f),
-                glassBaseColor,
-                dynamicScheme.surfaceContainerHighest.copy(alpha = 0.86f)
-            )
-        } else {
-            listOf(
-                Color.White.copy(alpha = 0.90f),
-                dynamicScheme.surfaceContainerHigh.copy(alpha = 0.78f),
-                dynamicScheme.primaryContainer.copy(alpha = 0.45f)
-            )
-        }
-    )
-    val glassBorderBrush = Brush.linearGradient(
-        colors = if (isDarkSurface) {
-            listOf(
-                Color.White.copy(alpha = 0.28f),
-                dynamicScheme.primary.copy(alpha = 0.42f),
-                dynamicScheme.tertiary.copy(alpha = 0.22f),
-                Color.White.copy(alpha = 0.10f)
+                scheme.surfaceContainerHighest.copy(alpha = 0.84f),
+                frostSurfaceColor,
+                scheme.primaryContainer.copy(alpha = 0.16f)
             )
         } else {
             listOf(
                 Color.White.copy(alpha = 0.92f),
-                dynamicScheme.primary.copy(alpha = 0.35f),
-                dynamicScheme.outline.copy(alpha = 0.24f)
+                frostSurfaceColor,
+                scheme.primaryContainer.copy(alpha = 0.24f)
             )
         }
     )
+    val frostBorderBrush = Brush.linearGradient(
+        colors = if (isDarkSurface) {
+            listOf(
+                Color.White.copy(alpha = 0.20f),
+                scheme.outlineVariant.copy(alpha = 0.50f),
+                scheme.primary.copy(alpha = 0.26f)
+            )
+        } else {
+            listOf(
+                Color.White.copy(alpha = 0.95f),
+                scheme.outlineVariant.copy(alpha = 0.55f),
+                scheme.primary.copy(alpha = 0.22f)
+            )
+        }
+    )
+    val activePillAlpha by animateFloatAsState(
+        targetValue = if (hasSelectedPrimary) 1f else 0f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "active_pill_alpha"
+    )
     val activePillBrush = Brush.horizontalGradient(
         colors = listOf(
-            dynamicScheme.primary,
-            dynamicScheme.tertiary.copy(alpha = 0.92f)
-        )
-    )
-    val activePillRim = Brush.verticalGradient(
-        colors = listOf(
-            Color.White.copy(alpha = 0.42f),
-            Color.White.copy(alpha = 0.08f)
+            scheme.primary,
+            scheme.primary.copy(alpha = 0.90f)
         )
     )
 
-    Box(
+    var moreMenuExpanded by remember { mutableStateOf(false) }
+
+    Row(
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        contentAlignment = Alignment.Center
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
     ) {
+        // Compact 2-item Frosted Pill (Create + Projects)
         Box(
             modifier = Modifier
-                .widthIn(max = 520.dp)
+                .widthIn(max = 264.dp)
+                .weight(1f, fill = false)
                 .fillMaxWidth()
-                .height(66.dp)
+                .height(58.dp)
                 .shadow(
-                    elevation = 18.dp,
+                    elevation = 14.dp,
                     shape = CircleShape,
-                    ambientColor = dynamicScheme.primary.copy(alpha = 0.45f),
-                    spotColor = dynamicScheme.primary.copy(alpha = 0.45f)
+                    ambientColor = scheme.primary.copy(alpha = 0.24f),
+                    spotColor = scheme.primary.copy(alpha = 0.24f)
                 )
                 .clip(CircleShape)
-                .background(glassBaseColor)
-                .background(glassGradientBrush)
-                .border(width = 1.2.dp, brush = glassBorderBrush, shape = CircleShape)
-                .padding(5.dp)
+                .background(frostSurfaceColor)
+                .background(frostBrush)
+                .border(width = 1.dp, brush = frostBorderBrush, shape = CircleShape)
+                .padding(4.dp)
                 .testTag("floating_glass_bottom_nav")
         ) {
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val slotWidth = maxWidth / items.size
                 val animatedPillOffset by animateDpAsState(
-                    targetValue = slotWidth * safeSelectedIndex,
+                    targetValue = slotWidth * safePillIndex,
                     animationSpec = spring(
                         dampingRatio = Spring.DampingRatioLowBouncy,
                         stiffness = Spring.StiffnessMediumLow
@@ -180,22 +185,22 @@ fun FloatingGlassBottomNavBar(
                     label = "active_nav_pill_offset"
                 )
 
-                // Spring-animated sliding active pill behind the selected tab
+                // Spring-animated sliding frosted pill indicator when Create or Projects is active
                 Box(
                     modifier = Modifier
                         .offset(x = animatedPillOffset)
                         .width(slotWidth)
                         .fillMaxHeight()
-                        .padding(horizontal = 1.dp, vertical = 1.dp)
+                        .padding(1.dp)
+                        .graphicsLayer { alpha = activePillAlpha }
                         .shadow(
-                            elevation = 8.dp,
+                            elevation = if (hasSelectedPrimary) 6.dp else 0.dp,
                             shape = CircleShape,
-                            ambientColor = dynamicScheme.primary.copy(alpha = 0.55f),
-                            spotColor = dynamicScheme.primary.copy(alpha = 0.55f)
+                            ambientColor = scheme.primary.copy(alpha = 0.35f),
+                            spotColor = scheme.primary.copy(alpha = 0.35f)
                         )
                         .clip(CircleShape)
                         .background(activePillBrush)
-                        .border(width = 0.9.dp, brush = activePillRim, shape = CircleShape)
                         .testTag("floating_glass_active_pill")
                 )
 
@@ -204,18 +209,18 @@ fun FloatingGlassBottomNavBar(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     items.forEachIndexed { index, item ->
-                        val isSelected = index == safeSelectedIndex
+                        val isSelected = hasSelectedPrimary && index == safePillIndex
                         val contentColor by animateColorAsState(
                             targetValue = if (isSelected) {
-                                dynamicScheme.onPrimary
+                                scheme.onPrimary
                             } else {
-                                dynamicScheme.onSurfaceVariant.copy(alpha = 0.86f)
+                                scheme.onSurfaceVariant
                             },
                             animationSpec = spring(stiffness = Spring.StiffnessMedium),
                             label = "nav_item_color_$index"
                         )
                         val iconScale by animateFloatAsState(
-                            targetValue = if (isSelected) 1.12f else 0.96f,
+                            targetValue = if (isSelected) 1.08f else 0.96f,
                             animationSpec = spring(
                                 dampingRatio = Spring.DampingRatioMediumBouncy,
                                 stiffness = Spring.StiffnessMedium
@@ -223,7 +228,7 @@ fun FloatingGlassBottomNavBar(
                             label = "nav_item_scale_$index"
                         )
 
-                        Column(
+                        Row(
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight()
@@ -232,7 +237,7 @@ fun FloatingGlassBottomNavBar(
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = ripple(
                                         bounded = true,
-                                        color = dynamicScheme.primary
+                                        color = scheme.primary
                                     ),
                                     onClick = {
                                         KimoHaptics.performSnapTick(view, hapticsEnabled)
@@ -240,15 +245,15 @@ fun FloatingGlassBottomNavBar(
                                     }
                                 )
                                 .testTag(item.testTag),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
+                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
                                 imageVector = if (isSelected) item.selectedIcon else item.unselectedIcon,
                                 contentDescription = item.label,
                                 tint = contentColor,
                                 modifier = Modifier
-                                    .size(22.dp)
+                                    .size(20.dp)
                                     .graphicsLayer {
                                         scaleX = iconScale
                                         scaleY = iconScale
@@ -257,14 +262,125 @@ fun FloatingGlassBottomNavBar(
                             Text(
                                 text = item.label,
                                 color = contentColor,
-                                fontSize = 10.sp,
-                                lineHeight = 12.sp,
+                                fontSize = 12.sp,
+                                lineHeight = 14.sp,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                 maxLines = 1,
                                 softWrap = false,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
+                    }
+                }
+            }
+        }
+
+        if (moreItems.isNotEmpty()) {
+            Spacer(modifier = Modifier.width(10.dp))
+
+            // Adjacent circular frosted More button opening Templates, AI Models & Settings
+            Box {
+                val moreContainerTint by animateColorAsState(
+                    targetValue = if (isMoreSelected || moreMenuExpanded) {
+                        scheme.primary
+                    } else {
+                        frostSurfaceColor
+                    },
+                    animationSpec = spring(stiffness = Spring.StiffnessMedium),
+                    label = "more_btn_bg"
+                )
+                val moreIconTint by animateColorAsState(
+                    targetValue = if (isMoreSelected || moreMenuExpanded) {
+                        scheme.onPrimary
+                    } else {
+                        scheme.onSurfaceVariant
+                    },
+                    animationSpec = spring(stiffness = Spring.StiffnessMedium),
+                    label = "more_btn_fg"
+                )
+
+                Surface(
+                    onClick = {
+                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                        moreMenuExpanded = true
+                    },
+                    shape = CircleShape,
+                    color = moreContainerTint,
+                    modifier = Modifier
+                        .size(58.dp)
+                        .shadow(
+                            elevation = 14.dp,
+                            shape = CircleShape,
+                            ambientColor = scheme.primary.copy(alpha = 0.24f),
+                            spotColor = scheme.primary.copy(alpha = 0.24f)
+                        )
+                        .border(width = 1.dp, brush = frostBorderBrush, shape = CircleShape)
+                        .testTag("nav_more_button")
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .then(
+                                if (!isMoreSelected && !moreMenuExpanded) {
+                                    Modifier.background(frostBrush)
+                                } else {
+                                    Modifier
+                                }
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.MoreHoriz,
+                            contentDescription = "More destinations",
+                            tint = moreIconTint,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                }
+
+                DropdownMenu(
+                    expanded = moreMenuExpanded,
+                    onDismissRequest = { moreMenuExpanded = false },
+                    shape = RoundedCornerShape(20.dp),
+                    containerColor = scheme.surfaceContainerHigh,
+                    modifier = Modifier.testTag("nav_more_dropdown_menu")
+                ) {
+                    moreItems.forEach { moreItem ->
+                        val active = moreItem.id == selectedMoreId
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = moreItem.label,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (active) scheme.primary else scheme.onSurface
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = if (active) moreItem.selectedIcon else moreItem.unselectedIcon,
+                                    contentDescription = null,
+                                    tint = if (active) scheme.primary else scheme.onSurfaceVariant
+                                )
+                            },
+                            trailingIcon = if (active) {
+                                {
+                                    Icon(
+                                        imageVector = Icons.Default.Check,
+                                        contentDescription = "Active",
+                                        tint = scheme.primary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            } else {
+                                null
+                            },
+                            onClick = {
+                                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                moreMenuExpanded = false
+                                onSelectMoreItem(moreItem)
+                            },
+                            modifier = Modifier.testTag(moreItem.testTag)
+                        )
                     }
                 }
             }

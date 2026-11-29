@@ -122,6 +122,21 @@ data class EffectSpec(
 )
 
 @Serializable
+enum class VoiceCharacterPreset(
+    val label: String,
+    val pitchBias: Float,
+    val lowShelfDb: Float,
+    val midPresenceDb: Float,
+    val highAirDb: Float
+) {
+    NATURAL("Natural", 1.00f, 0f, 0f, 0f),
+    WARM_PODCAST("Warm Podcast", 0.96f, 3.5f, 2.0f, -0.5f),
+    CRISP_BROADCAST("Crisp Broadcast", 1.02f, -1.5f, 4.0f, 2.5f),
+    DEEP_CINEMA("Deep Voice", 0.86f, 4.5f, 1.5f, -1.5f),
+    BRIGHT_CREATOR("Bright Creator", 1.08f, -2.0f, 3.0f, 3.5f)
+}
+
+@Serializable
 data class AudioEnhancementSpec(
     val noiseCleanEnabled: Boolean = true,
     val preset: NoiseCleanPreset = NoiseCleanPreset.STUDIO_SPEECH,
@@ -132,7 +147,9 @@ data class AudioEnhancementSpec(
     val volume: Float = 1.0f,
     val fadeInUs: Long = 0L,
     val fadeOutUs: Long = 0L,
-    val muted: Boolean = false
+    val muted: Boolean = false,
+    val pitchFactor: Float = 1.0f,
+    val voiceProfile: VoiceCharacterPreset = VoiceCharacterPreset.NATURAL
 )
 
 @Serializable
@@ -145,17 +162,22 @@ enum class SubtitleAnimationStyle(val label: String) {
 
 @Serializable
 data class SubtitleStyleSpec(
-    val templateId: String = "minimal_studio",
+    val templateId: String = "default",
     val fontKey: String = "noto_devanagari",
     val fontSizeSp: Float = 16f,
     val textColorHex: Long = 0xFFF4F7FB,
     val accentColorHex: Long = 0xFFA8F0D8,
-    val backgroundColorHex: Long = 0xFF0B0D12,
-    val backgroundAlpha: Float = 0.80f,
-    val strokeEnabled: Boolean = false,
+    val backgroundColorHex: Long = 0xFF000000,
+    val backgroundAlpha: Float = 0.0f,
+    val strokeEnabled: Boolean = true,
     val verticalPosition: Float = 0.86f,
     val animationStyle: SubtitleAnimationStyle = SubtitleAnimationStyle.KARAOKE_WORD,
-    val burnInOnExport: Boolean = true
+    val burnInOnExport: Boolean = true,
+    val uppercase: Boolean = false,
+    val strokeColorHex: Long = 0xFF000000,
+    val wordHighlightBoxColorHex: Long? = null,
+    val glowEnabled: Boolean = false,
+    val glowColorHex: Long = 0xFF002A6B
 )
 
 @Serializable

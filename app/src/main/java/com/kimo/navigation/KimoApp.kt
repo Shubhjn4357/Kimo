@@ -59,6 +59,7 @@ import com.kimo.core.model.MotionTemplatePreset
 import com.kimo.features.MainViewModel
 import com.kimo.features.home.HomeCreationScreen
 import com.kimo.features.models.ModelsScreen
+import com.kimo.features.models.OnDemandModelDownloadSheet
 import com.kimo.features.onboarding.ModelSetupScreen
 import com.kimo.features.onboarding.OnboardingScreen
 import com.kimo.features.projects.ProjectsScreen
@@ -130,6 +131,9 @@ private val TOP_LEVEL_ITEMS = listOf(
     )
 )
 
+private val PRIMARY_NAV_ITEMS = TOP_LEVEL_ITEMS.take(2) // Create & Projects
+private val MORE_NAV_ITEMS = TOP_LEVEL_ITEMS.drop(2) // Templates, AI Models & Settings
+
 @Composable
 fun KimoApp(viewModel: MainViewModel) {
     val settingsLoaded by viewModel.settingsLoaded.collectAsStateWithLifecycle()
@@ -166,6 +170,7 @@ fun KimoApp(viewModel: MainViewModel) {
     val subtitleDisplayMode by viewModel.subtitleDisplayMode.collectAsStateWithLifecycle()
     val translationState by viewModel.translationUiState.collectAsStateWithLifecycle()
     val voiceoverState by viewModel.voiceoverUiState.collectAsStateWithLifecycle()
+    val onDemandModelPrompt by viewModel.onDemandModelPrompt.collectAsStateWithLifecycle()
 
     var showBulkUploadSheet by remember { mutableStateOf(false) }
     var uploadTargetContext by remember { mutableStateOf<UploadTargetContext>(UploadTargetContext.HomeNewProject) }
@@ -515,6 +520,10 @@ fun KimoApp(viewModel: MainViewModel) {
                             onResetExportState = viewModel::resetExportState,
                             onSaveExportToGallery = viewModel::saveLastExportToGallery,
                             onBuildShareIntent = viewModel::buildShareExportIntent,
+                            shrutiModelInstalled = viewModel.hasAnyAsrModelInstalled(),
+                            translationModelInstalled = viewModel.hasTranslationModelInstalled(),
+                            onOpenAsrModelDownload = viewModel::openOnDemandModelPromptForAsr,
+                            onOpenTranslationModelDownload = viewModel::openOnDemandModelPromptForTranslation,
                             onDismissNotification = viewModel::dismissStudioNotification
                         )
                     }
@@ -522,12 +531,24 @@ fun KimoApp(viewModel: MainViewModel) {
             }
         }
 
-        // Floating pill-shaped glassmorphism bottom navigation bar with system dynamic colors & spring active pill
+        // Compact frosted dynamic-color bottom bar (Create + Projects) + adjacent More circular menu
         if (showTopLevelChrome && !useNavigationRail) {
-            val activeTabIndex = TOP_LEVEL_ITEMS.indexOfFirst { item ->
+            val activePrimaryIndex = PRIMARY_NAV_ITEMS.indexOfFirst { item ->
                 currentDestination?.hasRoute(item.route::class) == true
-            }.coerceAtLeast(0)
-            val navItems = TOP_LEVEL_ITEMS.map { item ->
+            }
+            val activeMoreItem = MORE_NAV_ITEMS.firstOrNull { item ->
+                currentDestination?.hasRoute(item.route::class) == true
+            }
+            val primaryNavItems = PRIMARY_NAV_ITEMS.map { item ->
+                FloatingGlassNavItem(
+                    id = item.testTag,
+                    label = stringResource(item.labelRes),
+                    selectedIcon = item.selectedIcon,
+                    unselectedIcon = item.unselectedIcon,
+                    testTag = item.testTag
+                )
+            }
+            val moreNavItems = MORE_NAV_ITEMS.map { item ->
                 FloatingGlassNavItem(
                     id = item.testTag,
                     label = stringResource(item.labelRes),
@@ -537,12 +558,12 @@ fun KimoApp(viewModel: MainViewModel) {
                 )
             }
 
-            // Subtle bottom fade vignette so scrolling cards glide smoothly under the glass pill
+            // Subtle bottom fade vignette so scrolling cards glide cleanly under the frosted bar
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .height(104.dp)
+                    .height(96.dp)
                     .background(
                         Brush.verticalGradient(
                             colors = listOf(
@@ -554,11 +575,18 @@ fun KimoApp(viewModel: MainViewModel) {
             )
 
             FloatingGlassBottomNavBar(
-                items = navItems,
-                selectedIndex = activeTabIndex,
+                items = primaryNavItems,
+                selectedIndex = activePrimaryIndex,
                 hapticsEnabled = settings.hapticsEnabled,
                 onSelectIndex = { idx ->
-                    TOP_LEVEL_ITEMS.getOrNull(idx)?.let { navigateTopLevel(it.route) }
+                    PRIMARY_NAV_ITEMS.getOrNull(idx)?.let { navigateTopLevel(it.route) }
+                },
+                moreItems = moreNavItems,
+                selectedMoreId = activeMoreItem?.testTag,
+                onSelectMoreItem = { navItem ->
+                    MORE_NAV_ITEMS.firstOrNull { it.testTag == navItem.id }?.let { target ->
+                        navigateTopLevel(target.route)
+                    }
                 },
                 modifier = Modifier.align(Alignment.BottomCenter)
             )
@@ -627,6 +655,21 @@ fun KimoApp(viewModel: MainViewModel) {
                             }
                         }
                     }
+                }
+            )
+        }
+
+        val activePrompt = onDemandModelPrompt
+        if (activePrompt != null) {
+            OnDemandModelDownloadSheet(
+                prompt = activePrompt,
+                modelStates = modelStates,
+                modelDownloads = modelDownloads,
+                onDownloadModel = viewModel::downloadModel,
+                onCancelDownload = viewModel::cancelModelDownload,
+                onDismiss = viewModel::dismissOnDemandModelPrompt,
+                onOpenModelsLibrary = {
+                    navigateTopLevel(ModelsRoute)
                 }
             )
         }

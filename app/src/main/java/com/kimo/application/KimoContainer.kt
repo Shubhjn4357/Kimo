@@ -11,7 +11,12 @@ import com.kimo.core.asr.LocalShrutiAsrEngine
 import com.kimo.core.audio.OfflineTtsVoiceoverEngine
 import com.kimo.core.database.KimoDatabase
 import com.kimo.core.database.SettingsRepository
+import com.kimo.core.dispatchers.DefaultDispatcherProvider
+import com.kimo.core.dispatchers.DispatcherProvider
 import com.kimo.core.export.BasicMediaExporter
+import com.kimo.core.filesystem.AppPrivateStorageLayout
+import com.kimo.core.logging.AndroidKimoLogger
+import com.kimo.core.logging.KimoLogger
 import com.kimo.core.media.MediaImportEngine
 import com.kimo.core.storage.BrandKitRepository
 import com.kimo.core.storage.ModelRegistryRepository
@@ -22,6 +27,9 @@ import com.kimo.core.translation.LocalOfflineSubtitleTranslator
 
 class KimoContainer(context: Context) {
     private val appContext = context.applicationContext
+    val dispatchers: DispatcherProvider by lazy { DefaultDispatcherProvider() }
+    val logger: KimoLogger by lazy { AndroidKimoLogger() }
+    val storageLayout: AppPrivateStorageLayout by lazy { AppPrivateStorageLayout(appContext) }
     val database: KimoDatabase by lazy { KimoDatabase.getInstance(appContext) }
     val settingsRepository: SettingsRepository by lazy { SettingsRepository(appContext) }
     val projectRepository: ProjectRepository by lazy {
@@ -81,5 +89,98 @@ class KimoContainer(context: Context) {
     }
     val offlineTtsVoiceoverEngine: OfflineTtsVoiceoverEngine by lazy {
         OfflineTtsVoiceoverEngine(appContext)
+    }
+    val mediaSessionRepository: com.kimo.domain.repository.MediaSessionRepository by lazy {
+        com.kimo.data.repositories.MediaSessionRepositoryImpl(
+            sessionDao = database.clipSessionDao(),
+            assetDao = database.mediaAssetDao()
+        )
+    }
+    val androidMediaProbeEngine: com.kimo.engine.mediaprobe.AndroidMediaProbeEngine by lazy {
+        com.kimo.engine.mediaprobe.AndroidMediaProbeEngine(
+            context = appContext,
+            storageLayout = storageLayout,
+            dispatchers = dispatchers
+        )
+    }
+    val multiVideoImportCoordinator: com.kimo.feature.clipstudio.MultiVideoImportCoordinator by lazy {
+        com.kimo.feature.clipstudio.MultiVideoImportCoordinator(
+            context = appContext,
+            mediaSessionRepository = mediaSessionRepository,
+            probeEngine = androidMediaProbeEngine,
+            dispatchers = dispatchers
+        )
+    }
+    val sceneDetectionEngine: com.kimo.engine.SceneDetectionEngine by lazy {
+        com.kimo.engine.scenedetection.AdaptiveSceneDetector(appContext, dispatchers)
+    }
+    val audioAnalysisEngine: com.kimo.engine.AudioAnalysisEngine by lazy {
+        com.kimo.engine.audioanalysis.LocalAudioIntelligenceEngine(appContext, dispatchers)
+    }
+    val unifiedSpeechTranscriptionEngine: com.kimo.engine.SpeechTranscriptionEngine by lazy {
+        com.kimo.engine.transcription.UnifiedSpeechTranscriptionEngine(
+            localShrutiAsrEngine = localShrutiAsrEngine,
+            isShrutiInstalled = {
+                modelRegistryRepository.catalog.any { spec ->
+                    spec.category == com.kimo.core.model.ModelCategory.SPEECH_TO_TEXT &&
+                        modelDownloadManager.getInstalledModelFile(spec) != null
+                }
+            }
+        )
+    }
+    val visionIntelligenceEngine: com.kimo.engine.VisionIntelligenceEngine by lazy {
+        com.kimo.engine.vision.LocalVisionIntelligenceEngine(
+            context = appContext,
+            dispatchers = dispatchers,
+            isMiragePackReady = {
+                modelRegistryRepository.catalog
+                    .firstOrNull { it.id == "mirage_v1" }
+                    ?.let { modelDownloadManager.getInstalledModelFile(it) != null } == true
+            }
+        )
+    }
+    val temporalTracker: com.kimo.engine.TemporalTracker by lazy {
+        com.kimo.engine.facetracking.TemporalObjectTracker()
+    }
+    val localMediaIntelligenceOrchestrator: com.kimo.engine.analysis.LocalMediaIntelligenceOrchestrator by lazy {
+        com.kimo.engine.analysis.LocalMediaIntelligenceOrchestrator(
+            probeEngine = androidMediaProbeEngine,
+            audioEngine = audioAnalysisEngine,
+            sceneEngine = sceneDetectionEngine,
+            speechEngine = unifiedSpeechTranscriptionEngine,
+            visionEngine = visionIntelligenceEngine,
+            temporalTracker = temporalTracker
+        )
+    }
+    val transcriptSegmentationEngine: com.kimo.engine.TranscriptSegmentationEngine by lazy {
+        com.kimo.engine.semanticanalysis.TextTilingSegmenter()
+    }
+    val clipCandidateGenerator: com.kimo.engine.ClipCandidateGeneratorPort by lazy {
+        com.kimo.engine.clipping.ClipCandidateGenerator()
+    }
+    val clipScoringEngine: com.kimo.engine.ClipScoringEnginePort by lazy {
+        com.kimo.engine.clipranking.ClipScoringEngine()
+    }
+    val modelMarketplaceRepository: com.kimo.data.modelcatalog.ModelMarketplaceRepositoryImpl by lazy {
+        com.kimo.data.modelcatalog.ModelMarketplaceRepositoryImpl(
+            context = appContext,
+            modelRegistryDao = database.modelRegistryDao(),
+            aiCacheDao = database.aiCacheDao(),
+            storageLayout = storageLayout
+        )
+    }
+    val modelLifecycleManager: com.kimo.data.modeldownload.ModelLifecycleManager by lazy {
+        com.kimo.data.modeldownload.ModelLifecycleManager(
+            marketplaceRepository = modelMarketplaceRepository,
+            availableMemoryMbProvider = { modelMarketplaceRepository.probeDeviceCapabilityProfile().availableRamMb }
+        )
+    }
+    val modelDownloadCoordinator: com.kimo.data.modeldownload.ModelDownloadCoordinator by lazy {
+        com.kimo.data.modeldownload.ModelDownloadCoordinator(
+            context = appContext,
+            marketplaceRepository = modelMarketplaceRepository,
+            lifecycleManager = modelLifecycleManager,
+            storageLayout = storageLayout
+        )
     }
 }

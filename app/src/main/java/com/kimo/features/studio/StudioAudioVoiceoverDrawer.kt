@@ -47,6 +47,7 @@ import com.kimo.core.audio.VoiceoverUiState
 import com.kimo.core.model.AudioEnhancementSpec
 import com.kimo.core.model.NoiseCleanPreset
 import com.kimo.core.model.TrackType
+import com.kimo.core.model.VoiceCharacterPreset
 import com.kimo.design.components.StudioBorderlessButton
 import com.kimo.design.components.StudioBottomDrawer
 import com.kimo.design.components.StudioExpressiveButtonGroup
@@ -79,7 +80,7 @@ fun StudioAudioVoiceoverDrawer(
     onToggleAbCompareBypass: (Boolean) -> Unit,
     onToggleTrackMute: (String) -> Unit,
     onUpdateTrackVolume: (String, Float) -> Unit,
-    onGenerateVoiceover: (String, VoiceoverLanguage, Float, Float, Boolean) -> Unit,
+    onGenerateVoiceover: (String, VoiceoverLanguage, Float, Float, Boolean, VoiceCharacterPreset) -> Unit,
     onDismiss: () -> Unit
 ) {
     var activeTab by rememberSaveable { mutableStateOf(AudioStudioTab.NOISE_CLEAN) }
@@ -91,6 +92,7 @@ fun StudioAudioVoiceoverDrawer(
     var selectedLanguage by rememberSaveable { mutableStateOf(VoiceoverLanguage.ENGLISH) }
     var speechRate by rememberSaveable { mutableFloatStateOf(1.0f) }
     var voicePitch by rememberSaveable { mutableFloatStateOf(1.0f) }
+    var voiceoverProfile by rememberSaveable { mutableStateOf(VoiceCharacterPreset.NATURAL) }
     var autoDuckMusic by rememberSaveable { mutableStateOf(true) }
 
     val waveformPreview = remember(
@@ -300,7 +302,53 @@ fun StudioAudioVoiceoverDrawer(
                             },
                             testTag = "audio_clarity_slider"
                         )
+                        DspSliderRow(
+                            label = "Voice Pitch",
+                            valueText = String.format(Locale.US, "%.2fx", audioSpec.pitchFactor),
+                            value = audioSpec.pitchFactor.coerceIn(0.65f, 1.45f),
+                            valueRange = 0.65f..1.45f,
+                            onValueChange = { p ->
+                                onUpdateAudioSpec(audioSpec.copy(pitchFactor = p))
+                            },
+                            testTag = "audio_pitch_slider"
+                        )
+                        if (kotlin.math.abs(audioSpec.pitchFactor - 1.0f) > 0.02f) {
+                            StudioBorderlessButton(
+                                text = "Reset Pitch (1.00x)",
+                                onClick = {
+                                    onUpdateAudioSpec(
+                                        audioSpec.copy(
+                                            pitchFactor = 1.0f,
+                                            voiceProfile = VoiceCharacterPreset.NATURAL
+                                        )
+                                    )
+                                },
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "audio_reset_pitch_button"
+                            )
+                        }
                     }
+
+                    Text(
+                        text = "Voice Character & Tone EQ",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    StudioExpressiveButtonGroup(
+                        items = VoiceCharacterPreset.entries,
+                        selectedItem = audioSpec.voiceProfile,
+                        labelFor = { it.label },
+                        onSelect = { profile ->
+                            onUpdateAudioSpec(
+                                audioSpec.copy(
+                                    voiceProfile = profile,
+                                    pitchFactor = profile.pitchBias
+                                )
+                            )
+                        },
+                        hapticsEnabled = hapticsEnabled,
+                        testTagPrefix = "audio_voice_profile"
+                    )
 
                     // Multi-Track Audio Mixer backed by MultiTrackTimelineUiState
                     Text(
@@ -393,6 +441,23 @@ fun StudioAudioVoiceoverDrawer(
                         testTagPrefix = "voiceover_lang"
                     )
 
+                    Text(
+                        text = "Voice Character",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    StudioExpressiveButtonGroup(
+                        items = VoiceCharacterPreset.entries,
+                        selectedItem = voiceoverProfile,
+                        labelFor = { it.label },
+                        onSelect = { preset ->
+                            voiceoverProfile = preset
+                            voicePitch = preset.pitchBias
+                        },
+                        hapticsEnabled = hapticsEnabled,
+                        testTagPrefix = "voiceover_character"
+                    )
+
                     StudioSurfaceCard(modifier = Modifier.fillMaxWidth()) {
                         DspSliderRow(
                             label = "Speech Speed",
@@ -406,7 +471,7 @@ fun StudioAudioVoiceoverDrawer(
                             label = "Voice Pitch",
                             valueText = String.format(Locale.US, "%.2fx", voicePitch),
                             value = voicePitch,
-                            valueRange = 0.8f..1.25f,
+                            valueRange = 0.65f..1.45f,
                             onValueChange = { voicePitch = it },
                             testTag = "voiceover_pitch_slider"
                         )
@@ -432,7 +497,8 @@ fun StudioAudioVoiceoverDrawer(
                                 selectedLanguage,
                                 speechRate,
                                 voicePitch,
-                                autoDuckMusic
+                                autoDuckMusic,
+                                voiceoverProfile
                             )
                         },
                         hapticsEnabled = hapticsEnabled,

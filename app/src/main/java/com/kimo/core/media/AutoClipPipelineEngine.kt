@@ -127,7 +127,7 @@ object AutoClipPipelineEngine {
 
         // Apply crisp Karaoke Reel caption preset so auto-generated subtitles look studio-ready immediately
         val styledCaptions = SubtitleStyleEngine.presetSpec(
-            preset = SubtitleTemplatePreset.KARAOKE_REEL,
+            preset = SubtitleTemplatePreset.TIKTOK,
             brandKit = updated.brandKit,
             preserveBurnIn = true
         )

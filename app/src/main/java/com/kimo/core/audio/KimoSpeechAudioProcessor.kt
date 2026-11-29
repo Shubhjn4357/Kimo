@@ -3,52 +3,79 @@ package com.kimo.core.audio
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor.AudioFormat
-import androidx.media3.common.audio.AudioProcessor.UnhandledAudioFormatException
 import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.util.UnstableApi
 import com.kimo.core.model.AudioEnhancementSpec
+import com.kimo.core.model.VoiceCharacterPreset
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.math.abs
 
 /**
  * Shared Media3 AudioProcessor executing SpeechNoiseCleanDsp identically across
- * ExoPlayer/CompositionPlayer live preview and Media3 Transformer MP4 export.
+ * ExoPlayer live preview and Media3 Transformer MP4 export.
+ *
+ * Supports both C.ENCODING_PCM_16BIT and C.ENCODING_PCM_FLOAT and allows lock-free live
+ * parameter updates so toggling Noise Clean / A-B Compare / Voice Presets takes effect immediately.
  */
 @OptIn(UnstableApi::class)
 class KimoSpeechAudioProcessor(
-    private val spec: AudioEnhancementSpec,
-    private val duckingGain: Float = 1.0f,
-    private val bypassNoiseClean: Boolean = false
+    spec: AudioEnhancementSpec,
+    duckingGain: Float = 1.0f,
+    bypassNoiseClean: Boolean = false,
+    private val alwaysActivateFormat: Boolean = false
 ) : BaseAudioProcessor() {
 
+    private data class LiveProcessorConfig(
+        val spec: AudioEnhancementSpec,
+        val duckingGain: Float,
+        val bypassNoiseClean: Boolean
+    )
+
+    @Volatile
+    private var liveConfig = LiveProcessorConfig(spec, duckingGain, bypassNoiseClean)
+
+    @Volatile
+    private var appliedConfig = liveConfig
+
     private var dsp: SpeechNoiseCleanDsp? = null
+    private var activeEncoding: Int = C.ENCODING_INVALID
     private var scratchBuffer = FloatArray(0)
 
+    fun updateConfig(
+        spec: AudioEnhancementSpec,
+        duckingGain: Float = 1.0f,
+        bypassNoiseClean: Boolean = false
+    ) {
+        liveConfig = LiveProcessorConfig(spec, duckingGain, bypassNoiseClean)
+    }
+
     override fun onConfigure(inputAudioFormat: AudioFormat): AudioFormat {
-        // Gracefully pass through non-16-bit PCM (e.g., ENCODING_PCM_FLOAT used by Media3 AudioMixer)
-        // instead of throwing UnhandledAudioFormatException on the playback/export thread.
-        if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT ||
+        val encoding = inputAudioFormat.encoding
+        if ((encoding != C.ENCODING_PCM_16BIT && encoding != C.ENCODING_PCM_FLOAT) ||
             inputAudioFormat.sampleRate <= 0 ||
             inputAudioFormat.channelCount <= 0
         ) {
             dsp = null
+            activeEncoding = C.ENCODING_INVALID
             return AudioFormat.NOT_SET
         }
-        val shouldProcess = (spec.noiseCleanEnabled && !bypassNoiseClean) ||
-            spec.muted ||
-            kotlin.math.abs(spec.volume - 1.0f) > 0.01f ||
-            kotlin.math.abs(duckingGain - 1.0f) > 0.01f
 
-        if (!shouldProcess) {
+        val cfg = liveConfig
+        appliedConfig = cfg
+        if (!alwaysActivateFormat && !shouldProcess(cfg)) {
             dsp = null
+            activeEncoding = C.ENCODING_INVALID
             return AudioFormat.NOT_SET
         }
 
+        activeEncoding = encoding
         dsp = SpeechNoiseCleanDsp(
             sampleRateHz = inputAudioFormat.sampleRate,
             channelCount = inputAudioFormat.channelCount,
-            spec = spec,
-            duckingMultiplier = duckingGain,
-            bypassNoiseClean = bypassNoiseClean
+            spec = cfg.spec,
+            duckingMultiplier = cfg.duckingGain,
+            bypassNoiseClean = cfg.bypassNoiseClean
         )
         return inputAudioFormat
     }
@@ -57,6 +84,7 @@ class KimoSpeechAudioProcessor(
         val remaining = inputBuffer.remaining()
         if (remaining <= 0) return
 
+        val cfg = liveConfig
         val activeDsp = dsp
         if (activeDsp == null) {
             val out = replaceOutputBuffer(remaining)
@@ -65,7 +93,25 @@ class KimoSpeechAudioProcessor(
             return
         }
 
-        val sampleCount = remaining / 2
+        if (cfg != appliedConfig) {
+            appliedConfig = cfg
+            activeDsp.updateSpec(
+                newSpec = cfg.spec,
+                duckingGain = cfg.duckingGain,
+                bypass = cfg.bypassNoiseClean
+            )
+        }
+
+        // Fast passthrough when user bypassed noise clean, using NATURAL voice, and volume=1.0
+        if (!shouldProcess(cfg)) {
+            val out = replaceOutputBuffer(remaining)
+            out.put(inputBuffer)
+            out.flip()
+            return
+        }
+
+        val bytesPerSample = if (activeEncoding == C.ENCODING_PCM_FLOAT) 4 else 2
+        val sampleCount = remaining / bytesPerSample
         if (sampleCount <= 0) {
             inputBuffer.position(inputBuffer.limit())
             return
@@ -74,8 +120,16 @@ class KimoSpeechAudioProcessor(
         if (scratchBuffer.size < sampleCount) {
             scratchBuffer = FloatArray(sampleCount)
         }
-        for (i in 0 until sampleCount) {
-            scratchBuffer[i] = inputBuffer.short / 32768f
+
+        inputBuffer.order(ByteOrder.LITTLE_ENDIAN)
+        if (activeEncoding == C.ENCODING_PCM_FLOAT) {
+            for (i in 0 until sampleCount) {
+                scratchBuffer[i] = inputBuffer.float
+            }
+        } else {
+            for (i in 0 until sampleCount) {
+                scratchBuffer[i] = inputBuffer.short / 32768f
+            }
         }
         if (inputBuffer.hasRemaining()) {
             inputBuffer.position(inputBuffer.limit())
@@ -83,12 +137,19 @@ class KimoSpeechAudioProcessor(
 
         activeDsp.processInterleavedInPlace(scratchBuffer, sampleCount)
 
-        val outputBuffer = replaceOutputBuffer(sampleCount * 2)
-        for (i in 0 until sampleCount) {
-            val pcm = (scratchBuffer[i] * 32767f).toInt()
-                .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
-                .toShort()
-            outputBuffer.putShort(pcm)
+        val outputBuffer = replaceOutputBuffer(sampleCount * bytesPerSample)
+        outputBuffer.order(ByteOrder.LITTLE_ENDIAN)
+        if (activeEncoding == C.ENCODING_PCM_FLOAT) {
+            for (i in 0 until sampleCount) {
+                outputBuffer.putFloat(scratchBuffer[i])
+            }
+        } else {
+            for (i in 0 until sampleCount) {
+                val pcm = (scratchBuffer[i] * 32767f).toInt()
+                    .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                    .toShort()
+                outputBuffer.putShort(pcm)
+            }
         }
         outputBuffer.flip()
     }
@@ -100,6 +161,17 @@ class KimoSpeechAudioProcessor(
     override fun onReset() {
         dsp?.reset()
         dsp = null
+        activeEncoding = C.ENCODING_INVALID
         scratchBuffer = FloatArray(0)
+    }
+
+    private fun shouldProcess(cfg: LiveProcessorConfig): Boolean {
+        val spec = cfg.spec
+        val hasVoiceEq = !cfg.bypassNoiseClean && spec.voiceProfile != VoiceCharacterPreset.NATURAL
+        return (spec.noiseCleanEnabled && !cfg.bypassNoiseClean) ||
+            hasVoiceEq ||
+            spec.muted ||
+            abs(spec.volume - 1.0f) > 0.01f ||
+            abs(cfg.duckingGain - 1.0f) > 0.01f
     }
 }

@@ -13,11 +13,14 @@ import com.kimo.design.tokens.PlusJakartaFontFamily
 import com.kimo.design.tokens.SpaceGroteskFontFamily
 
 enum class SubtitleTemplatePreset(val id: String, val label: String) {
-    MINIMAL_STUDIO("minimal_studio", "Studio Pill"),
-    KARAOKE_REEL("karaoke_reel", "Karaoke Pop"),
-    NEON_GLOW("neon_glow", "Neon Cinema"),
+    DEFAULT("default", "Default"),
+    HORMOZI("hormozi", "Hormozi"),
+    MRBEAST("mrbeast", "MrBeast"),
+    MINIMAL("minimal", "Minimal"),
+    TIKTOK("tiktok", "TikTok"),
+    NEON("neon", "Neon"),
+    PODCAST("podcast", "Podcast"),
     DEVANAGARI_CLEAN("devanagari_clean", "Devanagari"),
-    EDITORIAL_LOWER("editorial_lower", "Editorial"),
     BRAND_KIT("brand_kit", "Brand Kit")
 }
 
@@ -49,41 +52,122 @@ object SubtitleStyleEngine {
         preserveBurnIn: Boolean = true
     ): SubtitleStyleSpec {
         return when (preset) {
-            SubtitleTemplatePreset.MINIMAL_STUDIO -> SubtitleStyleSpec(
+            SubtitleTemplatePreset.DEFAULT -> SubtitleStyleSpec(
+                templateId = preset.id,
+                fontKey = "plus_jakarta",
+                fontSizeSp = 17f,
+                textColorHex = 0xFFFFFFFF,
+                accentColorHex = 0xFFFFFFFF,
+                backgroundColorHex = 0xFF000000,
+                backgroundAlpha = 0.0f,
+                strokeEnabled = true,
+                strokeColorHex = 0xFF000000,
+                uppercase = false,
+                wordHighlightBoxColorHex = null,
+                glowEnabled = false,
+                verticalPosition = SubtitleVerticalPlacement.BOTTOM.normalizedY,
+                animationStyle = SubtitleAnimationStyle.FADE_POP,
+                burnInOnExport = preserveBurnIn
+            )
+            SubtitleTemplatePreset.HORMOZI -> SubtitleStyleSpec(
+                templateId = preset.id,
+                fontKey = "space_grotesk",
+                fontSizeSp = 21f,
+                textColorHex = 0xFFFFFFFF,
+                accentColorHex = 0xFFFFFFFF,
+                backgroundColorHex = 0xFF000000,
+                backgroundAlpha = 0.0f,
+                strokeEnabled = true,
+                strokeColorHex = 0xFF000000,
+                uppercase = true,
+                wordHighlightBoxColorHex = 0xFF00BF49,
+                glowEnabled = false,
+                verticalPosition = 0.78f,
+                animationStyle = SubtitleAnimationStyle.KARAOKE_WORD,
+                burnInOnExport = preserveBurnIn
+            )
+            SubtitleTemplatePreset.MRBEAST -> SubtitleStyleSpec(
+                templateId = preset.id,
+                fontKey = "space_grotesk",
+                fontSizeSp = 22f,
+                textColorHex = 0xFFFFFFFF,
+                accentColorHex = 0xFFFFCA28,
+                backgroundColorHex = 0xFF000000,
+                backgroundAlpha = 0.0f,
+                strokeEnabled = true,
+                strokeColorHex = 0xFF000000,
+                uppercase = true,
+                wordHighlightBoxColorHex = null,
+                glowEnabled = false,
+                verticalPosition = 0.76f,
+                animationStyle = SubtitleAnimationStyle.KARAOKE_WORD,
+                burnInOnExport = preserveBurnIn
+            )
+            SubtitleTemplatePreset.MINIMAL -> SubtitleStyleSpec(
                 templateId = preset.id,
                 fontKey = "plus_jakarta",
                 fontSizeSp = 16f,
                 textColorHex = 0xFFF4F7FB,
                 accentColorHex = 0xFFA8F0D8,
-                backgroundColorHex = 0xFF0B0D12,
-                backgroundAlpha = 0.80f,
+                backgroundColorHex = 0xFF000000,
+                backgroundAlpha = 0.50f,
                 strokeEnabled = false,
+                strokeColorHex = 0xFF000000,
+                uppercase = false,
+                wordHighlightBoxColorHex = null,
+                glowEnabled = false,
                 verticalPosition = SubtitleVerticalPlacement.BOTTOM.normalizedY,
                 animationStyle = SubtitleAnimationStyle.FADE_POP,
                 burnInOnExport = preserveBurnIn
             )
-            SubtitleTemplatePreset.KARAOKE_REEL -> SubtitleStyleSpec(
+            SubtitleTemplatePreset.TIKTOK -> SubtitleStyleSpec(
                 templateId = preset.id,
                 fontKey = "space_grotesk",
-                fontSizeSp = 20f,
-                textColorHex = 0xFFF4F7FB,
-                accentColorHex = 0xFFBCE3FA,
-                backgroundColorHex = 0xFF0B0D12,
-                backgroundAlpha = 0.72f,
+                fontSizeSp = 19f,
+                textColorHex = 0xFFFFFFFF,
+                accentColorHex = 0xFF25F4EE,
+                backgroundColorHex = 0xFF000000,
+                backgroundAlpha = 0.0f,
                 strokeEnabled = true,
+                strokeColorHex = 0xFF000000,
+                uppercase = false,
+                wordHighlightBoxColorHex = null,
+                glowEnabled = false,
                 verticalPosition = 0.78f,
                 animationStyle = SubtitleAnimationStyle.KARAOKE_WORD,
                 burnInOnExport = preserveBurnIn
             )
-            SubtitleTemplatePreset.NEON_GLOW -> SubtitleStyleSpec(
+            SubtitleTemplatePreset.NEON -> SubtitleStyleSpec(
                 templateId = preset.id,
                 fontKey = "space_grotesk",
-                fontSizeSp = 18f,
-                textColorHex = 0xFFBCE3FA,
-                accentColorHex = 0xFFA8F0D8,
-                backgroundColorHex = 0xFF101520,
-                backgroundAlpha = 0.86f,
+                fontSizeSp = 19f,
+                textColorHex = 0xFFEAF7FF,
+                accentColorHex = 0xFF7CE8FF,
+                backgroundColorHex = 0xFF002A6B,
+                backgroundAlpha = 0.16f,
                 strokeEnabled = true,
+                strokeColorHex = 0xFF002A6B,
+                uppercase = false,
+                wordHighlightBoxColorHex = null,
+                glowEnabled = true,
+                glowColorHex = 0xFF38BDF8,
+                verticalPosition = SubtitleVerticalPlacement.BOTTOM.normalizedY,
+                animationStyle = SubtitleAnimationStyle.KARAOKE_WORD,
+                burnInOnExport = preserveBurnIn
+            )
+            SubtitleTemplatePreset.PODCAST -> SubtitleStyleSpec(
+                templateId = preset.id,
+                fontKey = "plus_jakarta",
+                fontSizeSp = 16.5f,
+                textColorHex = 0xFFF8FAFC,
+                accentColorHex = 0xFF93C5FD,
+                backgroundColorHex = 0xFF1A1A1A,
+                backgroundAlpha = 0.80f,
+                strokeEnabled = true,
+                strokeColorHex = 0xFF1A1A1A,
+                uppercase = false,
+                wordHighlightBoxColorHex = null,
+                glowEnabled = false,
                 verticalPosition = SubtitleVerticalPlacement.BOTTOM.normalizedY,
                 animationStyle = SubtitleAnimationStyle.SLIDE_UP,
                 burnInOnExport = preserveBurnIn
@@ -95,23 +179,14 @@ object SubtitleStyleEngine {
                 textColorHex = 0xFFF4F7FB,
                 accentColorHex = 0xFFFFCA6A,
                 backgroundColorHex = 0xFF0B0D12,
-                backgroundAlpha = 0.84f,
+                backgroundAlpha = 0.78f,
                 strokeEnabled = false,
+                strokeColorHex = 0xFF000000,
+                uppercase = false,
+                wordHighlightBoxColorHex = null,
+                glowEnabled = false,
                 verticalPosition = SubtitleVerticalPlacement.BOTTOM.normalizedY,
                 animationStyle = SubtitleAnimationStyle.KARAOKE_WORD,
-                burnInOnExport = preserveBurnIn
-            )
-            SubtitleTemplatePreset.EDITORIAL_LOWER -> SubtitleStyleSpec(
-                templateId = preset.id,
-                fontKey = "jetbrains_mono",
-                fontSizeSp = 15f,
-                textColorHex = 0xFFF4F7FB,
-                accentColorHex = 0xFFFFCA6A,
-                backgroundColorHex = 0xFF0B0D12,
-                backgroundAlpha = 0.25f,
-                strokeEnabled = true,
-                verticalPosition = SubtitleVerticalPlacement.BOTTOM.normalizedY,
-                animationStyle = SubtitleAnimationStyle.NONE,
                 burnInOnExport = preserveBurnIn
             )
             SubtitleTemplatePreset.BRAND_KIT -> SubtitleStyleSpec(
@@ -123,6 +198,10 @@ object SubtitleStyleEngine {
                 backgroundColorHex = 0xFF0B0D12,
                 backgroundAlpha = 0.82f,
                 strokeEnabled = false,
+                strokeColorHex = 0xFF000000,
+                uppercase = false,
+                wordHighlightBoxColorHex = null,
+                glowEnabled = false,
                 verticalPosition = SubtitleVerticalPlacement.BOTTOM.normalizedY,
                 animationStyle = SubtitleAnimationStyle.KARAOKE_WORD,
                 burnInOnExport = preserveBurnIn
@@ -131,8 +210,14 @@ object SubtitleStyleEngine {
     }
 
     fun resolveTemplatePreset(templateId: String): SubtitleTemplatePreset {
-        return SubtitleTemplatePreset.entries.firstOrNull { it.id == templateId }
-            ?: SubtitleTemplatePreset.MINIMAL_STUDIO
+        return when (templateId) {
+            "minimal_studio" -> SubtitleTemplatePreset.MINIMAL
+            "karaoke_reel" -> SubtitleTemplatePreset.TIKTOK
+            "neon_glow" -> SubtitleTemplatePreset.NEON
+            "editorial_lower" -> SubtitleTemplatePreset.DEFAULT
+            else -> SubtitleTemplatePreset.entries.firstOrNull { it.id == templateId }
+                ?: SubtitleTemplatePreset.DEFAULT
+        }
     }
 
     fun resolvePlacement(verticalPosition: Float): SubtitleVerticalPlacement {
@@ -158,17 +243,18 @@ object SubtitleStyleEngine {
         val original = cue.originalText.trim()
         val translated = cue.translatedText?.trim().orEmpty()
 
-        val primaryLine = when (displayMode) {
+        val rawPrimary = when (displayMode) {
             SubtitleDisplayMode.ORIGINAL -> original
             SubtitleDisplayMode.TRANSLATED -> translated.ifEmpty { original }
             SubtitleDisplayMode.BILINGUAL -> original
         }
+        val primaryLine = if (style.uppercase) rawPrimary.uppercase() else rawPrimary
         val secondaryLine = if (
             displayMode == SubtitleDisplayMode.BILINGUAL &&
             translated.isNotEmpty() &&
             !translated.equals(original, ignoreCase = true)
         ) {
-            translated
+            if (style.uppercase) translated.uppercase() else translated
         } else {
             null
         }

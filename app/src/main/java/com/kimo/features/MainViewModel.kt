@@ -43,6 +43,7 @@ import com.kimo.core.model.KeyframeProperty
 import com.kimo.core.model.LocalModelSpec
 import com.kimo.core.model.MediaAsset
 import com.kimo.core.model.MediaType
+import com.kimo.core.model.ModelCategory
 import com.kimo.core.model.ModelInstallStatus
 import com.kimo.core.model.MotionTemplatePreset
 import com.kimo.core.model.NoiseCleanPreset
@@ -50,6 +51,7 @@ import com.kimo.core.model.SubtitleCue
 import com.kimo.core.model.SubtitleStyleSpec
 import com.kimo.core.model.TrackType
 import com.kimo.core.model.TransformSpec
+import com.kimo.core.model.VoiceCharacterPreset
 import com.kimo.core.motion.MotionPresetEngine
 import com.kimo.core.motion.MotionPresetId
 import com.kimo.core.motion.VisualEffectPresetId
@@ -89,6 +91,17 @@ sealed interface ProjectLoadState {
 data class StudioNotificationMessage(
     val message: String,
     val type: StudioNotificationType = StudioNotificationType.INFO
+)
+
+data class OnDemandModelPrompt(
+    val title: String,
+    val description: String,
+    val requiredModels: List<LocalModelSpec>,
+    val continueLabel: String = "Continue",
+    val allowContinueWithoutModel: Boolean = false,
+    val skipActionLabel: String? = null,
+    val onContinue: () -> Unit,
+    val onContinueWithoutModel: (() -> Unit)? = null
 )
 
 class MainViewModel(
@@ -169,6 +182,9 @@ class MainViewModel(
 
     // M5 Model Downloader & Hybrid AI Analysis State
     val modelDownloads: StateFlow<Map<String, ModelDownloadProgress>> = container.modelDownloadManager.downloads
+
+    private val _onDemandModelPrompt = MutableStateFlow<OnDemandModelPrompt?>(null)
+    val onDemandModelPrompt: StateFlow<OnDemandModelPrompt?> = _onDemandModelPrompt.asStateFlow()
 
     private val _modelStorageBytes = MutableStateFlow(0L)
     val modelStorageBytes: StateFlow<Long> = _modelStorageBytes.asStateFlow()
@@ -262,6 +278,11 @@ class MainViewModel(
     }
 
     fun loadProject(projectId: String) {
+        val currentReady = (_activeProjectState.value as? ProjectLoadState.Ready)?.project
+        if (currentReady?.id == projectId) {
+            refreshAssetsAndThumbnails(currentReady)
+            return
+        }
         viewModelScope.launch {
             _activeProjectState.value = ProjectLoadState.Loading
             val loaded = container.projectRepository.loadProject(projectId)
@@ -342,7 +363,16 @@ class MainViewModel(
                         }
                     }.awaitAll().filterNotNull()
                 }
-                appendStagedItems(inspected)
+                if (inspected.isEmpty()) {
+                    _uploadProcessingState.value = UploadProcessingState.Error(
+                        "Unable to access the selected file(s). Please grant access in the file picker or try 'Browse audio & files'."
+                    )
+                } else {
+                    if (_uploadProcessingState.value !is UploadProcessingState.Processing) {
+                        _uploadProcessingState.value = UploadProcessingState.Idle
+                    }
+                    appendStagedItems(inspected)
+                }
             } finally {
                 _isImportingMedia.value = false
             }
@@ -493,30 +523,29 @@ class MainViewModel(
             noiseCleanPreset = noiseCleanPreset
         )
 
-        // 3) Auto-generate offline editable subtitles onto the SUBTITLE track
-        onStageUpdate(
-            "Generating offline subtitles…",
-            "Aligning speech windows & caption cues",
-            0.78f
-        )
         val asrAsset = importedAssets.firstOrNull { it.mediaType == MediaType.VIDEO || it.mediaType == MediaType.AUDIO }
             ?: importedAssets.firstOrNull()
-        val shrutiInstalled = modelStates.value.any {
-            it.id == "shruti_asr_v1" && it.installStatus == ModelInstallStatus.INSTALLED.name
-        }
-        val subtitleResult = runCatching {
-            container.hybridAsrEngine.generateSubtitles(
-                asset = asrAsset,
-                mode = AsrEngineMode.LOCAL_OFFLINE,
-                language = _asrLanguage.value,
-                scriptNotes = enriched.notes,
-                totalDurationUs = enriched.durationUs.coerceAtLeast(3_000_000L),
-                shrutiModelInstalled = shrutiInstalled,
-                forceRefresh = false
+        val shrutiInstalled = hasAnyAsrModelInstalled()
+        if (shrutiInstalled || enriched.notes.isNotBlank()) {
+            onStageUpdate(
+                "Generating offline subtitles…",
+                "Aligning speech windows & caption cues",
+                0.78f
             )
-        }.getOrNull()
-        if (subtitleResult != null && subtitleResult.cues.isNotEmpty()) {
-            enriched = SubtitleFormatter.syncSubtitlesToProject(enriched, subtitleResult.cues)
+            val subtitleResult = runCatching {
+                container.hybridAsrEngine.generateSubtitles(
+                    asset = asrAsset,
+                    mode = AsrEngineMode.LOCAL_OFFLINE,
+                    language = _asrLanguage.value,
+                    scriptNotes = enriched.notes,
+                    totalDurationUs = enriched.durationUs.coerceAtLeast(3_000_000L),
+                    shrutiModelInstalled = shrutiInstalled,
+                    forceRefresh = false
+                )
+            }.getOrNull()
+            if (subtitleResult != null && subtitleResult.cues.isNotEmpty()) {
+                enriched = SubtitleFormatter.syncSubtitlesToProject(enriched, subtitleResult.cues)
+            }
         }
 
         return enriched
@@ -530,10 +559,53 @@ class MainViewModel(
         resolution: ExportResolution,
         autoEditMode: Boolean,
         presetId: String? = null,
+        bypassModelPrompt: Boolean = false,
         onCreated: (String) -> Unit
     ) {
         val items = _stagedMedia.value
         if (items.isEmpty()) return
+        if (autoEditMode &&
+            !bypassModelPrompt &&
+            notes.isBlank() &&
+            items.any { it.mediaType != MediaType.IMAGE } &&
+            !hasAnyAsrModelInstalled()
+        ) {
+            _onDemandModelPrompt.value = OnDemandModelPrompt(
+                title = "Download Speech Model for Subtitles",
+                description = "Clip Video needs a Shruti offline ASR model to generate real speech subtitles without fabricating placeholders.",
+                requiredModels = resolveAsrModelsForLanguage(_asrLanguage.value),
+                continueLabel = "Continue Clip Video",
+                allowContinueWithoutModel = true,
+                skipActionLabel = "Clip Without Subtitles",
+                onContinue = {
+                    createProjectFromStagedMedia(
+                        name = name,
+                        notes = notes,
+                        creationMode = creationMode,
+                        aspectRatio = aspectRatio,
+                        resolution = resolution,
+                        autoEditMode = true,
+                        presetId = presetId,
+                        bypassModelPrompt = true,
+                        onCreated = onCreated
+                    )
+                },
+                onContinueWithoutModel = {
+                    createProjectFromStagedMedia(
+                        name = name,
+                        notes = notes,
+                        creationMode = creationMode,
+                        aspectRatio = aspectRatio,
+                        resolution = resolution,
+                        autoEditMode = true,
+                        presetId = presetId,
+                        bypassModelPrompt = true,
+                        onCreated = onCreated
+                    )
+                }
+            )
+            return
+        }
         activeUploadJob?.cancel()
         activeUploadJob = viewModelScope.launch {
             _isImportingMedia.value = true
@@ -648,12 +720,49 @@ class MainViewModel(
         targetTrackId: String? = null,
         stackAsNewLayer: Boolean = false,
         insertAtUs: Long? = null,
+        bypassModelPrompt: Boolean = false,
         onDone: () -> Unit = {}
     ) {
         val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
         val items = _stagedMedia.value
         if (items.isEmpty()) {
             onDone()
+            return
+        }
+        if (autoEditMode &&
+            !bypassModelPrompt &&
+            current.notes.isBlank() &&
+            items.any { it.mediaType != MediaType.IMAGE } &&
+            !hasAnyAsrModelInstalled()
+        ) {
+            _onDemandModelPrompt.value = OnDemandModelPrompt(
+                title = "Download Speech Model for Subtitles",
+                description = "Auto-Clip needs a Shruti offline ASR model to transcribe speech into captions without placeholder lines.",
+                requiredModels = resolveAsrModelsForLanguage(_asrLanguage.value),
+                continueLabel = "Continue Clip Video",
+                allowContinueWithoutModel = true,
+                skipActionLabel = "Clip Without Subtitles",
+                onContinue = {
+                    importStagedIntoActiveProject(
+                        autoEditMode = true,
+                        targetTrackId = targetTrackId,
+                        stackAsNewLayer = stackAsNewLayer,
+                        insertAtUs = insertAtUs,
+                        bypassModelPrompt = true,
+                        onDone = onDone
+                    )
+                },
+                onContinueWithoutModel = {
+                    importStagedIntoActiveProject(
+                        autoEditMode = true,
+                        targetTrackId = targetTrackId,
+                        stackAsNewLayer = stackAsNewLayer,
+                        insertAtUs = insertAtUs,
+                        bypassModelPrompt = true,
+                        onDone = onDone
+                    )
+                }
+            )
             return
         }
         activeUploadJob?.cancel()
@@ -1520,6 +1629,66 @@ class MainViewModel(
         }
     }
 
+    fun isModelInstalled(modelId: String): Boolean {
+        return modelStates.value.any {
+            it.id == modelId && it.installStatus == ModelInstallStatus.INSTALLED.name
+        }
+    }
+
+    fun hasAnyAsrModelInstalled(): Boolean {
+        val asrIds = modelCatalog.filter { it.category == ModelCategory.SPEECH_TO_TEXT }.map { it.id }.toSet()
+        return modelStates.value.any {
+            it.id in asrIds && it.installStatus == ModelInstallStatus.INSTALLED.name
+        }
+    }
+
+    fun hasTranslationModelInstalled(): Boolean {
+        val trIds = modelCatalog.filter { it.category == ModelCategory.TRANSLATION }.map { it.id }.toSet()
+        return modelStates.value.any {
+            it.id in trIds && it.installStatus == ModelInstallStatus.INSTALLED.name
+        }
+    }
+
+    fun resolveAsrModelsForLanguage(language: AsrLanguage): List<LocalModelSpec> {
+        val allAsr = modelCatalog.filter { it.category == ModelCategory.SPEECH_TO_TEXT }
+        val preferred = when (language) {
+            AsrLanguage.TAMIL -> allAsr.filter { it.id == "shruti_ta" || it.id == "shruti_hi_en" }
+            AsrLanguage.BENGALI -> allAsr.filter { it.id == "shruti_bn" || it.id == "shruti_hi_en" }
+            AsrLanguage.HINDI, AsrLanguage.HINGLISH, AsrLanguage.ENGLISH, AsrLanguage.AUTO ->
+                allAsr.filter { it.id == "shruti_hi_en" } + allAsr.filter { it.id != "shruti_hi_en" }
+            else -> allAsr
+        }
+        return preferred.distinctBy { it.id }
+    }
+
+    fun openOnDemandModelPromptForAsr() {
+        val lang = _asrLanguage.value
+        _onDemandModelPrompt.value = OnDemandModelPrompt(
+            title = "Download Shruti Speech Model",
+            description = "Choose a Shruti offline speech-to-text pack for ${lang.label} so Kimo can transcribe real spoken words into subtitles.",
+            requiredModels = resolveAsrModelsForLanguage(lang),
+            continueLabel = "Generate Subtitles",
+            allowContinueWithoutModel = false,
+            onContinue = { generateAutoSubtitles(forceRefresh = true) }
+        )
+    }
+
+    fun openOnDemandModelPromptForTranslation() {
+        val translationModels = modelCatalog.filter { it.category == ModelCategory.TRANSLATION }
+        _onDemandModelPrompt.value = OnDemandModelPrompt(
+            title = "Download Offline Translation Pack",
+            description = "Download OPUS-MT English ↔ Hindi for private offline subtitle translation.",
+            requiredModels = translationModels,
+            continueLabel = "Translate Subtitles",
+            allowContinueWithoutModel = false,
+            onContinue = { translateProjectSubtitles(forceRefresh = true) }
+        )
+    }
+
+    fun dismissOnDemandModelPrompt() {
+        _onDemandModelPrompt.value = null
+    }
+
     fun verifyModel(spec: LocalModelSpec) {
         viewModelScope.launch {
             val (ok, message) = container.modelDownloadManager.verifyInstalledModel(spec)
@@ -1564,9 +1733,7 @@ class MainViewModel(
         }
 
         val mode = _aiAnalysisMode.value
-        val mirageInstalled = modelStates.value.any {
-            it.id == "mirage_vision_lite" && it.installStatus == com.kimo.core.model.ModelInstallStatus.INSTALLED.name
-        }
+        val mirageInstalled = isModelInstalled("mirage_v1")
 
         viewModelScope.launch {
             _aiAnalysisState.value = AiAnalysisUiState.Analyzing(
@@ -1766,9 +1933,23 @@ class MainViewModel(
 
         val mode = _asrMode.value
         val language = _asrLanguage.value
-        val shrutiInstalled = modelStates.value.any {
-            it.id.contains("shruti", ignoreCase = true) &&
-                it.installStatus == ModelInstallStatus.INSTALLED.name
+        val shrutiInstalled = hasAnyAsrModelInstalled()
+        if (mode == AsrEngineMode.LOCAL_OFFLINE && !shrutiInstalled && current.notes.isBlank()) {
+            val required = resolveAsrModelsForLanguage(language)
+            val msg = "Shruti offline ASR model is not downloaded. Download a speech pack to transcribe real captions."
+            _asrUiState.value = AsrUiState.ModelRequired(
+                requiredModels = required,
+                message = msg
+            )
+            _onDemandModelPrompt.value = OnDemandModelPrompt(
+                title = "Download Shruti Speech Model",
+                description = msg,
+                requiredModels = required,
+                continueLabel = "Generate Subtitles",
+                allowContinueWithoutModel = false,
+                onContinue = { generateAutoSubtitles(forceRefresh = true) }
+            )
+            return
         }
         val projectDuration = TimelineEngine.computeProjectDurationUs(current)
             .coerceAtLeast(targetAsset?.durationUs ?: 5_000_000L)
@@ -1799,8 +1980,12 @@ class MainViewModel(
                 container.projectRepository.saveProject(updated)
                 _asrUiState.value = AsrUiState.Ready(result)
                 showStudioNotification(
-                    message = "Added ${result.cues.size} subtitle cues to timeline.",
-                    type = StudioNotificationType.SUCCESS
+                    message = if (result.cues.isEmpty()) {
+                        result.notice ?: "No caption lines found. Add script notes or switch to Gemini Assist."
+                    } else {
+                        "Added ${result.cues.size} subtitle cues to timeline."
+                    },
+                    type = if (result.cues.isEmpty()) StudioNotificationType.INFO else StudioNotificationType.SUCCESS
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -1916,8 +2101,10 @@ class MainViewModel(
 
         val mode = _translationMode.value
         val targetLanguage = _targetTranslationLanguage.value
-        val nmtPackInstalled = modelStates.value.any {
-            (it.id.contains("nllb", ignoreCase = true) || it.id.contains("translate", ignoreCase = true)) &&
+        val nmtPackInstalled = hasTranslationModelInstalled() || modelStates.value.any {
+            (it.id.contains("opus_mt", ignoreCase = true) ||
+                it.id.contains("nllb", ignoreCase = true) ||
+                it.id.contains("translate", ignoreCase = true)) &&
                 it.installStatus == ModelInstallStatus.INSTALLED.name
         }
 
@@ -2048,7 +2235,9 @@ class MainViewModel(
                             suppressionStrength = spec.suppressionStrength.coerceIn(0f, 1f),
                             voiceIsolationLevel = spec.voiceIsolationLevel.coerceIn(0f, 1f),
                             voiceClarityBoost = spec.voiceClarityBoost.coerceIn(0f, 1f),
-                            loudnessTargetLufs = spec.loudnessTargetLufs.coerceIn(-24f, -10f)
+                            loudnessTargetLufs = spec.loudnessTargetLufs.coerceIn(-24f, -10f),
+                            pitchFactor = spec.pitchFactor.coerceIn(0.65f, 1.45f),
+                            voiceProfile = spec.voiceProfile
                         )
                     )
                 }
@@ -2090,7 +2279,8 @@ class MainViewModel(
         speechRate: Float,
         pitch: Float,
         startUs: Long,
-        autoDuckBackground: Boolean
+        autoDuckBackground: Boolean,
+        voiceProfile: VoiceCharacterPreset = VoiceCharacterPreset.NATURAL
     ) {
         val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project
         if (current == null) {
@@ -2124,7 +2314,9 @@ class MainViewModel(
                     scriptText = scriptText,
                     result = result,
                     startUs = startUs,
-                    autoDuckBackground = autoDuckBackground
+                    autoDuckBackground = autoDuckBackground,
+                    pitchFactor = pitch,
+                    voiceProfile = voiceProfile
                 )
                 commandStack.pushBeforeEdit(latest)
                 syncUndoRedoFlags()

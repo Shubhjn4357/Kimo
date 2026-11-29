@@ -687,20 +687,20 @@ private fun LiveExportGenerationPreviewCard(
     videoBitrateMbps: Float
 ) {
     val transition = rememberInfiniteTransition(label = "export_live_preview")
-    val scanProgress by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
+    val sheenProgress by transition.animateFloat(
+        initialValue = -0.35f,
+        targetValue = 1.35f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1900, easing = LinearEasing),
+            animation = tween(durationMillis = 2200, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Restart
         ),
-        label = "export_scanline"
+        label = "export_sheen"
     )
     val zoomPulse by transition.animateFloat(
         initialValue = 1.0f,
-        targetValue = 1.06f,
+        targetValue = 1.055f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2200, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = 2600, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "export_zoom_pulse"
@@ -710,8 +710,18 @@ private fun LiveExportGenerationPreviewCard(
         .coerceIn(0.56f, 1.8f)
     val totalFrames = ((project.durationUs / 1_000_000.0) * profile.fps).roundToInt().coerceAtLeast(1)
     val renderedFrames = ((exportState.progressPercent / 100.0) * totalFrames).roundToInt().coerceIn(0, totalFrames)
-    val elapsedText = AutoClipPipelineEngine.formatTimelapseMs(exportState.elapsedMs)
-    val etaText = AutoClipPipelineEngine.formatEtaMs(exportState.estimatedRemainingMs)
+    val elapsedSec = (exportState.elapsedMs / 1000L).coerceAtLeast(0L)
+    val elapsedText = String.format("%d:%02d", elapsedSec / 60L, elapsedSec % 60L)
+    val etaText = exportState.estimatedRemainingMs?.let { remMs ->
+        val remSec = (remMs / 1000L).coerceAtLeast(1L)
+        "~${remSec}s left"
+    } ?: "Estimating…"
+    val activeSubCue = remember(project.subtitles, exportState.progressPercent) {
+        if (project.subtitles.isEmpty()) null else {
+            val targetUs = ((exportState.progressPercent / 100.0) * project.durationUs).toLong()
+            project.subtitles.firstOrNull { targetUs in it.startUs..it.endUs } ?: project.subtitles.first()
+        }
+    }
 
     StudioSurfaceCard(
         modifier = Modifier
@@ -722,14 +732,14 @@ private fun LiveExportGenerationPreviewCard(
             modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Animated Live Video-Generating Viewport
+            // Smooth Studio Live Render Viewport
             Box(
                 modifier = Modifier
                     .widthIn(max = 260.dp)
-                    .heightIn(max = 210.dp)
+                    .heightIn(max = 216.dp)
                     .aspectRatio(aspectRatio)
                     .clip(RoundedCornerShape(18.dp))
-                    .background(KimoPalette.StudioVoid),
+                    .background(Color(0xFF0A0D14)),
                 contentAlignment = Alignment.Center
             ) {
                 if (leadPreviewModel != null) {
@@ -749,102 +759,77 @@ private fun LiveExportGenerationPreviewCard(
                         modifier = Modifier
                             .fillMaxSize()
                             .background(
-                                Brush.linearGradient(
+                                Brush.radialGradient(
                                     listOf(
-                                        KimoPalette.StudioVoid,
-                                        KimoPalette.StudioSurfaceElevated,
-                                        KimoPalette.StudioCharcoal
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.24f),
+                                        Color(0xFF0B0E16)
                                     )
                                 )
                             )
                     )
                 }
 
-                // Glowing render scanline + cinema corner viewfinder brackets
+                // Soft diagonal glass sheen sweep (replaces blocky laser scanline + corner brackets)
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val w = size.width
                     val h = size.height
-                    val scanY = scanProgress * h
+                    val cx = sheenProgress * w
                     drawRect(
-                        brush = Brush.verticalGradient(
+                        brush = Brush.linearGradient(
                             colors = listOf(
                                 Color.Transparent,
-                                KimoPalette.IceCyan.copy(alpha = 0.28f),
-                                KimoPalette.MintGlow.copy(alpha = 0.72f),
+                                Color.White.copy(alpha = 0.14f),
                                 Color.Transparent
                             ),
-                            startY = (scanY - 46f).coerceAtLeast(0f),
-                            endY = (scanY + 26f).coerceAtMost(h)
+                            start = Offset(cx - w * 0.25f, 0f),
+                            end = Offset(cx + w * 0.25f, h)
                         )
                     )
-                    drawLine(
-                        color = KimoPalette.IceCyan,
-                        start = Offset(0f, scanY),
-                        end = Offset(w, scanY),
-                        strokeWidth = 3f
-                    )
-
-                    val bracket = 22f
-                    val pad = 12f
-                    val stroke = 3.5f
-                    val bColor = KimoPalette.MintGlow.copy(alpha = 0.9f)
-                    // Top-left
-                    drawLine(bColor, Offset(pad, pad), Offset(pad + bracket, pad), stroke, StrokeCap.Round)
-                    drawLine(bColor, Offset(pad, pad), Offset(pad, pad + bracket), stroke, StrokeCap.Round)
-                    // Top-right
-                    drawLine(bColor, Offset(w - pad, pad), Offset(w - pad - bracket, pad), stroke, StrokeCap.Round)
-                    drawLine(bColor, Offset(w - pad, pad), Offset(w - pad, pad + bracket), stroke, StrokeCap.Round)
-                    // Bottom-left
-                    drawLine(bColor, Offset(pad, h - pad), Offset(pad + bracket, h - pad), stroke, StrokeCap.Round)
-                    drawLine(bColor, Offset(pad, h - pad), Offset(pad, h - pad - bracket), stroke, StrokeCap.Round)
-                    // Bottom-right
-                    drawLine(bColor, Offset(w - pad, h - pad), Offset(w - pad - bracket, h - pad), stroke, StrokeCap.Round)
-                    drawLine(bColor, Offset(w - pad, h - pad), Offset(w - pad, h - pad - bracket), stroke, StrokeCap.Round)
                 }
 
-                // Live Generating Badge (Top-Start)
+                // Live subtitle preview inside generating frame
+                if (activeSubCue != null && project.subtitleStyle.burnInOnExport) {
+                    val targetUs = ((exportState.progressPercent / 100.0) * project.durationUs).toLong()
+                        .coerceIn(activeSubCue.startUs, activeSubCue.endUs)
+                    val frame = com.kimo.core.subtitles.SubtitleStyleEngine.evaluateRenderFrame(
+                        cue = activeSubCue,
+                        playheadUs = targetUs,
+                        style = project.subtitleStyle,
+                        displayMode = com.kimo.core.translation.SubtitleDisplayMode.ORIGINAL
+                    )
+                    KimoAnimatedSubtitleOverlay(
+                        frame = frame,
+                        style = project.subtitleStyle,
+                        fontScaleFactor = 0.62f,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(horizontal = 8.dp, vertical = 12.dp)
+                    )
+                }
+
+                // Clean frosted progress chip + bottom hairline progress
                 Surface(
                     shape = CircleShape,
-                    color = KimoPalette.StudioVoid.copy(alpha = 0.84f),
-                    border = BorderStroke(1.dp, KimoPalette.IceCyan.copy(alpha = 0.55f)),
+                    color = Color.Black.copy(alpha = 0.62f),
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(8.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.AutoAwesome,
-                            contentDescription = null,
-                            tint = KimoPalette.IceCyan,
-                            modifier = Modifier.size(12.dp)
-                        )
-                        Text(
-                            text = "RENDERING ${exportState.progressPercent}%",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = KimoPalette.TextPrimary
-                        )
-                    }
-                }
-
-                // Animated Frame Counter (Bottom-Center)
-                Surface(
-                    shape = CircleShape,
-                    color = KimoPalette.StudioVoid.copy(alpha = 0.82f),
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = 8.dp)
-                ) {
                     Text(
-                        text = "Frame $renderedFrames / $totalFrames",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = KimoPalette.MintGlow,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                        text = "${exportState.progressPercent}% • $renderedFrames/$totalFrames",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                     )
                 }
+
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth((exportState.progressPercent / 100f).coerceIn(0.03f, 1f))
+                        .height(3.dp)
+                        .background(MaterialTheme.colorScheme.primary)
+                )
             }
 
             Spacer(modifier = Modifier.height(KimoSpacing.md))

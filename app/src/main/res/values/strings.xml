@@ -155,4 +155,15 @@
     <string name="studio_audio_mixer_subtitle">Offline speech noise-cleaning DSP, A/B live compare, multi-track mixer, and on-device TTS voiceover.</string>
     <string name="studio_audio_ab_compare">A/B Compare (Listen Raw)</string>
     <string name="studio_voiceover_generate_cta">Generate Offline Voiceover</string>
+
+    <!-- Offline AI Clip Studio & Model Marketplace -->
+    <string name="nav_clip_studio">Clip Studio</string>
+    <string name="model_download_channel_name">Offline Model Downloads</string>
+    <string name="model_download_channel_desc">Resumable downloads and SHA-256 verification for optional offline AI model weights.</string>
+    <string name="model_download_cancel">Cancel</string>
+    <string name="clip_studio_title">AI Clip Studio</string>
+    <string name="clip_studio_subtitle">Import multiple videos, detect top moments completely offline, build montages, and refine in Timeline.</string>
+    <string name="clip_studio_import_cta">Add Videos</string>
+    <string name="clip_studio_analyze_cta">Analyze All Offline</string>
+    <string name="clip_studio_montage_cta">Build Montage</string>
 </resources>

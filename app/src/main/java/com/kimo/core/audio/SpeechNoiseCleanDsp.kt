@@ -51,7 +51,7 @@ class SpeechNoiseCleanDsp(
     private val gateAttackAlpha: Float
     private val gateReleaseAlpha: Float
 
-    // Stage 3: Vocal Presence Peaking Biquad Filter (~2.8 kHz) per channel
+    // Stage 3a: Vocal Presence Peaking Biquad Filter (~2.8 kHz) per channel
     private var b0 = 1f
     private var b1 = 0f
     private var b2 = 0f
@@ -59,6 +59,24 @@ class SpeechNoiseCleanDsp(
     private var a2 = 0f
     private val eqZ1 = FloatArray(safeChannels)
     private val eqZ2 = FloatArray(safeChannels)
+
+    // Stage 3b: Low Warmth Shelf (~185 Hz) for Voice Character customization
+    private var lowB0 = 1f
+    private var lowB1 = 0f
+    private var lowB2 = 0f
+    private var lowA1 = 0f
+    private var lowA2 = 0f
+    private val lowZ1 = FloatArray(safeChannels)
+    private val lowZ2 = FloatArray(safeChannels)
+
+    // Stage 3c: High Air Shelf (~6.2 kHz) for Voice Character customization
+    private var highB0 = 1f
+    private var highB1 = 0f
+    private var highB2 = 0f
+    private var highA1 = 0f
+    private var highA2 = 0f
+    private val highZ1 = FloatArray(safeChannels)
+    private val highZ2 = FloatArray(safeChannels)
 
     // Stage 5: Smooth Adaptive Loudness Gain Tracker
     private var loudnessGain = 1.0f
@@ -70,7 +88,7 @@ class SpeechNoiseCleanDsp(
         envAlpha = (1f / (0.012f * safeSampleRate)).coerceIn(0.0005f, 0.05f)
         gateAttackAlpha = (1f / (0.006f * safeSampleRate)).coerceIn(0.002f, 0.15f)
         gateReleaseAlpha = (1f / (0.045f * safeSampleRate)).coerceIn(0.0005f, 0.04f)
-        recomputePresenceEq()
+        recomputeAllEq()
     }
 
     fun updateSpec(
@@ -81,7 +99,7 @@ class SpeechNoiseCleanDsp(
         spec = newSpec
         duckingMultiplier = duckingGain.coerceIn(0.15f, 1.0f)
         bypassNoiseClean = bypass
-        recomputePresenceEq()
+        recomputeAllEq()
     }
 
     fun reset() {
@@ -89,6 +107,10 @@ class SpeechNoiseCleanDsp(
         hpfPrevOut.fill(0f)
         eqZ1.fill(0f)
         eqZ2.fill(0f)
+        lowZ1.fill(0f)
+        lowZ2.fill(0f)
+        highZ1.fill(0f)
+        highZ2.fill(0f)
         noiseFloorInitialized = false
         noiseFloorRms = 0.0045f
         speechEnvelope = 0f
@@ -96,26 +118,67 @@ class SpeechNoiseCleanDsp(
         loudnessGain = 1f
     }
 
-    private fun recomputePresenceEq() {
-        val gainDb = (spec.voiceClarityBoost.coerceIn(0f, 1f) * 4.5f)
-        if (gainDb <= 0.05f) {
+    private fun recomputeAllEq() {
+        // Presence peaking (~2.8 kHz) combines user clarity boost + voice profile mid presence
+        val gainDb = (spec.voiceClarityBoost.coerceIn(0f, 1f) * 4.5f) + spec.voiceProfile.midPresenceDb
+        if (abs(gainDb) <= 0.05f) {
             b0 = 1f; b1 = 0f; b2 = 0f; a1 = 0f; a2 = 0f
-            return
-        }
-        val fc = 2800f.coerceAtMost(safeSampleRate * 0.42f)
-        val q = 1.15f
-        val a = 10.0.pow(gainDb / 40.0).toFloat()
-        val omega = 2f * PI.toFloat() * fc / safeSampleRate
-        val sinW = sin(omega)
-        val cosW = cos(omega)
-        val alpha = sinW / (2f * q)
+        } else {
+            val fc = 2800f.coerceAtMost(safeSampleRate * 0.42f)
+            val q = 1.15f
+            val a = 10.0.pow(gainDb / 40.0).toFloat()
+            val omega = 2f * PI.toFloat() * fc / safeSampleRate
+            val sinW = sin(omega)
+            val cosW = cos(omega)
+            val alpha = sinW / (2f * q)
 
-        val a0 = 1f + alpha / a
-        b0 = (1f + alpha * a) / a0
-        b1 = (-2f * cosW) / a0
-        b2 = (1f - alpha * a) / a0
-        a1 = (-2f * cosW) / a0
-        a2 = (1f - alpha / a) / a0
+            val a0 = 1f + alpha / a
+            b0 = (1f + alpha * a) / a0
+            b1 = (-2f * cosW) / a0
+            b2 = (1f - alpha * a) / a0
+            a1 = (-2f * cosW) / a0
+            a2 = (1f - alpha / a) / a0
+        }
+
+        // Low warmth shelf (~185 Hz)
+        val lowDb = spec.voiceProfile.lowShelfDb
+        if (abs(lowDb) <= 0.05f) {
+            lowB0 = 1f; lowB1 = 0f; lowB2 = 0f; lowA1 = 0f; lowA2 = 0f
+        } else {
+            val fc = 185f.coerceAtMost(safeSampleRate * 0.25f)
+            val a = 10.0.pow(lowDb / 40.0).toFloat()
+            val omega = 2f * PI.toFloat() * fc / safeSampleRate
+            val sinW = sin(omega)
+            val cosW = cos(omega)
+            val beta = sqrt(a.toDouble()).toFloat() * 1.414f * sinW * 0.5f
+
+            val a0 = (a + 1f) + (a - 1f) * cosW + 2f * beta
+            lowB0 = (a * ((a + 1f) - (a - 1f) * cosW + 2f * beta)) / a0
+            lowB1 = (2f * a * ((a - 1f) - (a + 1f) * cosW)) / a0
+            lowB2 = (a * ((a + 1f) - (a - 1f) * cosW - 2f * beta)) / a0
+            lowA1 = (-2f * ((a - 1f) + (a + 1f) * cosW)) / a0
+            lowA2 = ((a + 1f) + (a - 1f) * cosW - 2f * beta) / a0
+        }
+
+        // High air shelf (~6.2 kHz)
+        val highDb = spec.voiceProfile.highAirDb
+        if (abs(highDb) <= 0.05f) {
+            highB0 = 1f; highB1 = 0f; highB2 = 0f; highA1 = 0f; highA2 = 0f
+        } else {
+            val fc = 6200f.coerceAtMost(safeSampleRate * 0.42f)
+            val a = 10.0.pow(highDb / 40.0).toFloat()
+            val omega = 2f * PI.toFloat() * fc / safeSampleRate
+            val sinW = sin(omega)
+            val cosW = cos(omega)
+            val beta = sqrt(a.toDouble()).toFloat() * 1.414f * sinW * 0.5f
+
+            val a0 = (a + 1f) - (a - 1f) * cosW + 2f * beta
+            highB0 = (a * ((a + 1f) + (a - 1f) * cosW + 2f * beta)) / a0
+            highB1 = (-2f * a * ((a - 1f) + (a + 1f) * cosW)) / a0
+            highB2 = (a * ((a + 1f) + (a - 1f) * cosW - 2f * beta)) / a0
+            highA1 = (2f * ((a - 1f) - (a + 1f) * cosW)) / a0
+            highA2 = ((a + 1f) - (a - 1f) * cosW - 2f * beta) / a0
+        }
     }
 
     /**
@@ -132,6 +195,7 @@ class SpeechNoiseCleanDsp(
         val muted = spec.muted
         val outputVolume = spec.volume.coerceIn(0f, 2f) * duckingMultiplier
         val runClean = spec.noiseCleanEnabled && !bypassNoiseClean
+        val applyVoiceEq = !bypassNoiseClean && (runClean || spec.voiceProfile != com.kimo.core.model.VoiceCharacterPreset.NATURAL)
 
         if (muted || outputVolume <= 0.0001f) {
             for (i in 0 until count) buffer[i] = 0f
@@ -213,13 +277,29 @@ class SpeechNoiseCleanDsp(
                 if (runClean) {
                     // Apply VAD gate
                     s *= gateGain
+                }
 
-                    // Stage 3: Vocal Presence Biquad EQ
+                if (applyVoiceEq) {
+                    // Stage 3b: Low Warmth Shelf (~185 Hz)
+                    val lOut = lowB0 * s + lowZ1[ch]
+                    lowZ1[ch] = lowB1 * s - lowA1 * lOut + lowZ2[ch]
+                    lowZ2[ch] = lowB2 * s - lowA2 * lOut
+                    s = lOut
+
+                    // Stage 3a: Vocal Presence Biquad EQ (~2.8 kHz)
                     val eqOut = b0 * s + eqZ1[ch]
                     eqZ1[ch] = b1 * s - a1 * eqOut + eqZ2[ch]
                     eqZ2[ch] = b2 * s - a2 * eqOut
                     s = eqOut
 
+                    // Stage 3c: High Air Shelf (~6.2 kHz)
+                    val hOut = highB0 * s + highZ1[ch]
+                    highZ1[ch] = highB1 * s - highA1 * hOut + highZ2[ch]
+                    highZ2[ch] = highB2 * s - highA2 * hOut
+                    s = hOut
+                }
+
+                if (runClean) {
                     // Stage 4: Soft-knee speech compressor + LUFS makeup gain
                     val compIn = s * loudnessGain
                     val absIn = abs(compIn)
