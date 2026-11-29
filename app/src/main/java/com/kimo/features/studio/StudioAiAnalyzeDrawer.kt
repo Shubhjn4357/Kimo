@@ -118,8 +118,8 @@ fun StudioAiAnalyzeDrawer(
                 selectedItem = mode,
                 labelFor = { item ->
                     when (item) {
-                        AiAnalysisMode.LOCAL_OFFLINE -> "Local Offline AI"
-                        AiAnalysisMode.GEMINI_WITH_LOCAL_FALLBACK -> "Gemini Assist"
+                        AiAnalysisMode.LOCAL_OFFLINE -> "On-Device (Offline)"
+                        AiAnalysisMode.GEMINI_WITH_LOCAL_FALLBACK -> "Cloud AI (Online)"
                     }
                 },
                 onSelect = onModeChange,
@@ -131,7 +131,7 @@ fun StudioAiAnalyzeDrawer(
                 AiAnalysisUiState.Idle -> {
                     StudioSurfaceCard(modifier = Modifier.fillMaxWidth()) {
                         Text(
-                            text = "Detect primary subject framing, lighting exposure, OpenMotion preset suggestions, and highlight cut timestamps.",
+                            text = "Automatically find the main subject, suggest smooth camera motion, and highlight the best cut points.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

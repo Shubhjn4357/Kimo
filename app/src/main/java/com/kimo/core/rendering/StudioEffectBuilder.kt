@@ -105,6 +105,30 @@ object StudioEffectBuilder {
                     effects.add(RgbFilter.createGrayscaleFilter())
                     effects.add(Contrast(0.22f * intensity))
                 }
+                "golden_hour" -> {
+                    effects.add(
+                        RgbAdjustment.Builder()
+                            .setRedScale(1f + 0.18f * intensity)
+                            .setGreenScale(1f + 0.08f * intensity)
+                            .setBlueScale((1f - 0.18f * intensity).coerceAtLeast(0.55f))
+                            .build()
+                    )
+                    effects.add(Contrast(0.12f * intensity))
+                }
+                "teal_orange" -> {
+                    effects.add(
+                        RgbAdjustment.Builder()
+                            .setRedScale(1f + 0.14f * intensity)
+                            .setGreenScale(1f + 0.03f * intensity)
+                            .setBlueScale(1f + 0.16f * intensity)
+                            .build()
+                    )
+                    effects.add(Contrast(0.18f * intensity))
+                }
+                "clean_studio" -> {
+                    effects.add(Brightness(0.05f * intensity))
+                    effects.add(Contrast(0.10f * intensity))
+                }
                 "ken_burns_auto" -> {
                     effects.add(Contrast(0.08f * intensity))
                 }
@@ -126,7 +150,8 @@ object StudioEffectBuilder {
 
     /**
      * Builds a synchronized Media3 VideoCompositorSettings evaluating per-track clip opacity
-     * (and overlay PiP defaults) at any presentationTimeUs across parallel visual sequences.
+     * (including transition fades/dissolves and overlay PiP defaults) at any presentationTimeUs
+     * across parallel visual sequences.
      */
     fun buildVideoCompositorSettings(
         sequenceClipsByInputId: List<List<EditorClip>>,
@@ -148,15 +173,17 @@ object StudioEffectBuilder {
                     presentationTimeUs in clip.timelineStartUs until end
                 }
                 val alpha = if (activeClip != null) {
-                    MotionCurveEvaluator.evaluateTransformAt(
+                    val durUs = TimelineEngine.clipDurationUs(activeClip)
+                    MotionCurveEvaluator.evaluateEffectiveOpacityAt(
                         clip = activeClip,
-                        localTimeOffsetUs = (presentationTimeUs - activeClip.timelineStartUs).coerceAtLeast(0L)
-                    ).opacity.coerceIn(0f, 1f)
+                        localTimeOffsetUs = (presentationTimeUs - activeClip.timelineStartUs).coerceAtLeast(0L),
+                        clipDurationUs = durUs
+                    )
                 } else {
                     if (inputId == 0) 1f else 0f
                 }
 
-                // Secondary overlay tracks default to a clean 65% PiP frame if unscaled
+                // Secondary overlay tracks default to a clean 50% PiP frame if unscaled
                 val builder = StaticOverlaySettings.Builder()
                     .setAlphaScale(alpha)
                 if (inputId > 0 && activeClip != null && activeClip.transform.scaleX == 1f && activeClip.keyframes.isEmpty()) {

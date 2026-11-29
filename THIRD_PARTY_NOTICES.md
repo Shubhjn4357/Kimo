@@ -44,9 +44,10 @@ Kimo Editor uses the following open-source libraries, fonts, and clean-room arch
 - **Noto Sans Devanagari** — SIL Open Font License 1.1 (`OFL-1.1`)
 
 ## Clean-Room Architecture & DSP References
-- **OpenMotion-inspired keyframe solver:** Clean-room pure-Kotlin implementation of cubic-bezier Newton-Raphson interpolation and analytical damped harmonic spring curves (`MotionCurveEvaluator.kt`).
-- **Offline Speech Noise Clean DSP (`SpeechNoiseCleanDsp.kt`):** Clean-room pure-Kotlin implementation of biquad high-pass filtering, symmetric-envelope adaptive VAD noise gating, vocal presence peaking EQ, soft-knee compression, tanh brickwall limiting, and LUFS normalization.
-- **Offline Vision/ASR/Translation Pipelines:** Pure-Kotlin on-device fallbacks (`LocalMediaAnalyzer`, `LocalShrutiAsrEngine`, `LocalOfflineSubtitleTranslator`) with zero bundled GPL/proprietary native binaries.
+- **OpenMotion-inspired keyframe solver:** Clean-room pure-Kotlin implementation of cubic-bezier Newton-Raphson interpolation, analytical damped harmonic spring curves, transition fades, and speed ramps (`MotionCurveEvaluator.kt`).
+- **Offline Speech Noise Clean DSP (`SpeechNoiseCleanDsp.kt`):** Clean-room pure-Kotlin implementation of biquad high-pass filtering, symmetric-envelope adaptive VAD noise gating, vocal presence peaking EQ, soft-knee compression, tanh brickwall limiting, pitch/voice character shaping, and LUFS normalization.
+- **Offline Multi-Video Intelligence, TextTiling, Clip Scoring, Auto-Reframe & Prompt Planner:** Clean-room pure-Kotlin implementations (`AdaptiveSceneDetector`, `LocalAudioIntelligenceEngine`, `LocalVisionIntelligenceEngine`, `TemporalObjectTracker`, `TextTilingSegmenter`, `ClipCandidateGenerator`, `ClipDeduplicator`, `ClipScoringEngine`, `MultiVideoRankerAndMontageBuilder`, `AutoReframeEngine`, `PromptToEditPlanner`) containing **zero** Python code, **zero** AGPL code, and **zero** noncommercial dependencies.
+- **Optional Downloadable On-Device Model Weights:** Explicitly user-consented, SHA-256 verified data-only weights (`Apache-2.0` / `MIT` open weights) stored privately inside app storage without dynamic executable code loading.
 
 ## Testing Libraries (Test Scope Only)
 - **JUnit 4** — Eclipse Public License 1.0

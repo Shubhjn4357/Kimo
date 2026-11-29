@@ -196,6 +196,67 @@ object SubtitleFormatter {
         return parsed.sortedBy { it.startUs }
     }
 
+    fun parseVtt(vttContent: String, sourceLanguage: String = "en"): List<SubtitleCue> {
+        val cleaned = vttContent
+            .replace("\uFEFF", "")
+            .replace("\r\n", "\n")
+            .trim()
+        val blocks = cleaned.split(Regex("\\n\\s*\\n"))
+        val parsed = mutableListOf<SubtitleCue>()
+        val timeRegex = Regex(
+            """(?:(\d{2}):)?(\d{2}):(\d{2})\.(\d{3})\s*-->\s*(?:(\d{2}):)?(\d{2}):(\d{2})\.(\d{3})"""
+        )
+        val tagRegex = Regex("<[^>]+>")
+
+        blocks.forEachIndexed { idx, block ->
+            val lines = block.lines().map { it.trim() }.filter { it.isNotEmpty() }
+            if (lines.isEmpty()) return@forEachIndexed
+            val firstUpper = lines.first().uppercase(Locale.US)
+            if (firstUpper.startsWith("WEBVTT") || firstUpper.startsWith("NOTE") || firstUpper.startsWith("STYLE")) {
+                return@forEachIndexed
+            }
+            val timeLineIndex = lines.indexOfFirst { timeRegex.containsMatchIn(it) }
+            if (timeLineIndex < 0) return@forEachIndexed
+            val match = timeRegex.find(lines[timeLineIndex]) ?: return@forEachIndexed
+            val startH = match.groupValues[1].toLongOrNull() ?: 0L
+            val startM = match.groupValues[2].toLong()
+            val startS = match.groupValues[3].toLong()
+            val startMs = match.groupValues[4].toLong()
+            val endH = match.groupValues[5].toLongOrNull() ?: 0L
+            val endM = match.groupValues[6].toLong()
+            val endS = match.groupValues[7].toLong()
+            val endMs = match.groupValues[8].toLong()
+
+            val startUs = hmsMsToUs(startH, startM, startS, startMs)
+            val endUs = hmsMsToUs(endH, endM, endS, endMs)
+            val body = lines.drop(timeLineIndex + 1)
+                .joinToString("\n") { it.replace(tagRegex, "").trim() }
+                .trim()
+            if (body.isNotEmpty() && endUs > startUs) {
+                parsed.add(
+                    SubtitleCue(
+                        id = "sub_vtt_${idx + 1}",
+                        startUs = startUs,
+                        endUs = endUs,
+                        originalText = body,
+                        sourceLanguage = sourceLanguage
+                    )
+                )
+            }
+        }
+        return parsed.sortedBy { it.startUs }
+    }
+
+    fun parseSubtitleFile(content: String, sourceLanguage: String = "en"): List<SubtitleCue> {
+        val trimmed = content.trimStart('\uFEFF', ' ', '\n', '\r', '\t')
+        return if (trimmed.startsWith("WEBVTT", ignoreCase = true)) {
+            parseVtt(trimmed, sourceLanguage)
+        } else {
+            val srt = parseSrt(trimmed, sourceLanguage)
+            if (srt.isNotEmpty()) srt else parseVtt(trimmed, sourceLanguage)
+        }
+    }
+
     fun formatSrtTimestamp(us: Long): String {
         val totalMs = (us.coerceAtLeast(0L)) / 1000L
         val hours = totalMs / 3_600_000L

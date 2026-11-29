@@ -40,11 +40,41 @@ data class SubtitleRenderFrame(
     val translateYFraction: Float
 )
 
+data class SubtitleSafeZone(
+    val minY: Float,
+    val maxY: Float,
+    val horizontalInsetFraction: Float
+)
+
 /**
  * Shared pure-Kotlin subtitle preset, typography, and microsecond-accurate animation evaluator
  * used identically by both Compose live preview and Media3 Transformer MP4 burn-in export.
  */
 object SubtitleStyleEngine {
+
+    fun safeZoneFor(aspectRatio: com.kimo.core.model.AspectRatioPreset): SubtitleSafeZone {
+        return when (aspectRatio) {
+            com.kimo.core.model.AspectRatioPreset.PORTRAIT_9_16 ->
+                SubtitleSafeZone(minY = 0.14f, maxY = 0.82f, horizontalInsetFraction = 0.08f)
+            com.kimo.core.model.AspectRatioPreset.SOCIAL_4_5,
+            com.kimo.core.model.AspectRatioPreset.PORTRAIT_3_4 ->
+                SubtitleSafeZone(minY = 0.12f, maxY = 0.86f, horizontalInsetFraction = 0.07f)
+            com.kimo.core.model.AspectRatioPreset.SQUARE_1_1 ->
+                SubtitleSafeZone(minY = 0.10f, maxY = 0.88f, horizontalInsetFraction = 0.06f)
+            com.kimo.core.model.AspectRatioPreset.LANDSCAPE_16_9,
+            com.kimo.core.model.AspectRatioPreset.LANDSCAPE_4_3,
+            com.kimo.core.model.AspectRatioPreset.CUSTOM ->
+                SubtitleSafeZone(minY = 0.10f, maxY = 0.90f, horizontalInsetFraction = 0.08f)
+        }
+    }
+
+    fun clampToSafeZone(
+        verticalPosition: Float,
+        aspectRatio: com.kimo.core.model.AspectRatioPreset
+    ): Float {
+        val zone = safeZoneFor(aspectRatio)
+        return verticalPosition.coerceIn(zone.minY, zone.maxY)
+    }
 
     fun presetSpec(
         preset: SubtitleTemplatePreset,

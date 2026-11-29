@@ -24,4 +24,7 @@ data object ModelsRoute
 data object SettingsRoute
 
 @Serializable
+data object ClipStudioRoute
+
+@Serializable
 data class StudioRoute(val projectId: String)

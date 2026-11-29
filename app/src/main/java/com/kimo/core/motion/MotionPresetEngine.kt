@@ -72,7 +72,7 @@ object MotionPresetEngine {
             MotionPresetId.SPRING_POP -> listOf(
                 kf(0L, KeyframeProperty.SCALE, 0.72f, spring),
                 kf((dur * 0.45f).toLong().coerceAtLeast(300_000L), KeyframeProperty.SCALE, 1.0f, spring),
-                kf(0L, KeyframeProperty.OPACITY, 0f, easeOut),
+                kf(0L, KeyframeProperty.OPACITY, 0.40f, easeOut),
                 kf((dur * 0.25f).toLong().coerceAtLeast(200_000L), KeyframeProperty.OPACITY, 1f, easeOut)
             )
             MotionPresetId.TILT_FLOAT -> listOf(
@@ -87,6 +87,26 @@ object MotionPresetEngine {
                 kf(dur, KeyframeProperty.SCALE, 1.0f, spring)
             )
             MotionPresetId.NONE -> emptyList()
+        }
+    }
+
+    fun detectAppliedPreset(keyframes: List<Keyframe>): MotionPresetId {
+        if (keyframes.isEmpty()) return MotionPresetId.NONE
+        val scaleKfs = keyframes.filter { it.property == KeyframeProperty.SCALE }.sortedBy { it.timeOffsetUs }
+        val txKfs = keyframes.filter { it.property == KeyframeProperty.TRANSLATE_X }.sortedBy { it.timeOffsetUs }
+        val tyKfs = keyframes.filter { it.property == KeyframeProperty.TRANSLATE_Y }.sortedBy { it.timeOffsetUs }
+        val rotKfs = keyframes.filter { it.property == KeyframeProperty.ROTATION }.sortedBy { it.timeOffsetUs }
+        val opacityKfs = keyframes.filter { it.property == KeyframeProperty.OPACITY }.sortedBy { it.timeOffsetUs }
+
+        return when {
+            opacityKfs.size >= 2 && scaleKfs.firstOrNull()?.value?.let { it < 0.9f } == true -> MotionPresetId.SPRING_POP
+            rotKfs.size >= 3 -> MotionPresetId.TILT_FLOAT
+            scaleKfs.size >= 3 && txKfs.isEmpty() -> MotionPresetId.PULSE_SPOTLIGHT
+            txKfs.size >= 2 && tyKfs.size >= 2 -> MotionPresetId.KEN_BURNS
+            txKfs.size >= 2 && tyKfs.isEmpty() -> MotionPresetId.PAN_LEFT
+            scaleKfs.size == 2 && (scaleKfs.last().value > scaleKfs.first().value + 0.05f) -> MotionPresetId.ZOOM_IN_FOCUS
+            scaleKfs.size == 2 && (scaleKfs.first().value > scaleKfs.last().value + 0.05f) -> MotionPresetId.ZOOM_OUT_REVEAL
+            else -> MotionPresetId.KEN_BURNS
         }
     }
 

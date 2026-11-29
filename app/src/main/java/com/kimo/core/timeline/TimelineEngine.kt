@@ -583,7 +583,25 @@ object TimelineEngine {
             if (t.id != trackId) t
             else t.copy(
                 clips = t.clips.map { c ->
-                    if (c.id == clipId) c.copy(transform = transform) else c
+                    if (c.id != clipId) c
+                    else {
+                        val dx = transform.translateX - c.transform.translateX
+                        val dy = transform.translateY - c.transform.translateY
+                        val shiftedKeyframes = if (c.keyframes.isNotEmpty() && (abs(dx) > 0.0001f || abs(dy) > 0.0001f)) {
+                            c.keyframes.map { kf ->
+                                when (kf.property) {
+                                    com.kimo.core.model.KeyframeProperty.TRANSLATE_X ->
+                                        kf.copy(value = (kf.value + dx).coerceIn(-0.95f, 0.95f))
+                                    com.kimo.core.model.KeyframeProperty.TRANSLATE_Y ->
+                                        kf.copy(value = (kf.value + dy).coerceIn(-0.95f, 0.95f))
+                                    else -> kf
+                                }
+                            }
+                        } else {
+                            c.keyframes
+                        }
+                        c.copy(transform = transform, keyframes = shiftedKeyframes)
+                    }
                 }
             )
         }

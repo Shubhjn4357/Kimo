@@ -169,6 +169,13 @@ class MainViewModel(
     private val _selectedClipId = MutableStateFlow<String?>(null)
     val selectedClipId: StateFlow<String?> = _selectedClipId.asStateFlow()
 
+    @Volatile
+    private var studioPlayheadUs: Long = 0L
+
+    fun updateStudioPlayheadUs(playheadUs: Long) {
+        studioPlayheadUs = playheadUs.coerceAtLeast(0L)
+    }
+
     private val _timelineZoom = MutableStateFlow(1f)
     val timelineZoom: StateFlow<Float> = _timelineZoom.asStateFlow()
 
@@ -1245,10 +1252,50 @@ class MainViewModel(
 
     // --- M4 OpenMotion Keyframes, GL Effects & Brand Kit ---
 
+    private fun resolveTargetVisualClip(
+        project: EditorProject,
+        playheadUs: Long = studioPlayheadUs
+    ): Pair<String, String>? {
+        val visualTypes = setOf(TrackType.VIDEO, TrackType.IMAGE, TrackType.OVERLAY, TrackType.TEXT)
+        val selTrackId = _selectedTrackId.value
+        val selClipId = _selectedClipId.value
+        if (selTrackId != null && selClipId != null) {
+            val selTrack = project.tracks.firstOrNull { it.id == selTrackId && it.type in visualTypes }
+            val selClip = selTrack?.clips?.firstOrNull { it.id == selClipId }
+            if (selTrack != null && selClip != null) {
+                return selTrack.id to selClip.id
+            }
+        }
+        // Prefer the topmost visible visual clip active at playhead
+        val priorityOrder = listOf(TrackType.VIDEO, TrackType.OVERLAY, TrackType.IMAGE, TrackType.TEXT)
+        for (type in priorityOrder) {
+            project.tracks.filter { it.type == type && it.visible }.forEach { track ->
+                val active = track.clips.firstOrNull { clip ->
+                    val end = clip.timelineStartUs + TimelineEngine.clipDurationUs(clip)
+                    playheadUs in clip.timelineStartUs..end
+                }
+                if (active != null) {
+                    _selectedTrackId.value = track.id
+                    _selectedClipId.value = active.id
+                    return track.id to active.id
+                }
+            }
+        }
+        // Fallback to first visual clip anywhere in project
+        val firstTrack = project.tracks.firstOrNull { it.type in visualTypes && it.clips.isNotEmpty() }
+            ?: return null
+        val firstClip = firstTrack.clips.firstOrNull() ?: return null
+        _selectedTrackId.value = firstTrack.id
+        _selectedClipId.value = firstClip.id
+        return firstTrack.id to firstClip.id
+    }
+
     fun applyMotionPresetToSelectedClip(presetId: MotionPresetId) {
         val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        val trackId = _selectedTrackId.value ?: return
-        val clipId = _selectedClipId.value ?: return
+        val (trackId, clipId) = resolveTargetVisualClip(current) ?: run {
+            showStudioNotification("Add a video, photo, or text clip first.", StudioNotificationType.WARNING)
+            return
+        }
         val track = current.tracks.firstOrNull { it.id == trackId } ?: return
         if (track.locked) {
             showStudioNotification("${track.name} is locked.", StudioNotificationType.WARNING)
@@ -1261,7 +1308,7 @@ class MainViewModel(
             _activeProjectState.value = ProjectLoadState.Ready(updated)
             viewModelScope.launch { container.projectRepository.saveProject(updated) }
             showStudioNotification(
-                message = if (presetId == MotionPresetId.NONE) "Cleared clip keyframes." else "Applied ${presetId.label} motion.",
+                message = if (presetId == MotionPresetId.NONE) "Cleared motion from clip." else "Applied ${presetId.label} motion.",
                 type = StudioNotificationType.SUCCESS
             )
         }
@@ -1274,8 +1321,7 @@ class MainViewModel(
         easing: EasingSpec
     ) {
         val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        val trackId = _selectedTrackId.value ?: return
-        val clipId = _selectedClipId.value ?: return
+        val (trackId, clipId) = resolveTargetVisualClip(current, playheadUs) ?: return
         val track = current.tracks.firstOrNull { it.id == trackId } ?: return
         if (track.locked) {
             showStudioNotification("${track.name} is locked.", StudioNotificationType.WARNING)
@@ -1295,42 +1341,42 @@ class MainViewModel(
             syncUndoRedoFlags()
             _activeProjectState.value = ProjectLoadState.Ready(updated)
             viewModelScope.launch { container.projectRepository.saveProject(updated) }
-            showStudioNotification("Saved ${property.name.lowercase()} keyframe.", StudioNotificationType.SUCCESS)
+            showStudioNotification("Saved ${property.name.lowercase()} motion point.", StudioNotificationType.SUCCESS)
         }
     }
 
     fun removeKeyframesNearPlayhead(playheadUs: Long) {
         val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        val trackId = _selectedTrackId.value ?: return
-        val clipId = _selectedClipId.value ?: return
+        val (trackId, clipId) = resolveTargetVisualClip(current, playheadUs) ?: return
         val updated = MotionPresetEngine.removeKeyframesNearPlayhead(current, trackId, clipId, playheadUs)
         if (updated != current) {
             commandStack.pushBeforeEdit(current)
             syncUndoRedoFlags()
             _activeProjectState.value = ProjectLoadState.Ready(updated)
             viewModelScope.launch { container.projectRepository.saveProject(updated) }
-            showStudioNotification("Removed keyframe near playhead.", StudioNotificationType.INFO)
+            showStudioNotification("Removed motion point.", StudioNotificationType.INFO)
         }
     }
 
     fun updateSelectedClipEasingCurve(easing: EasingSpec, label: String) {
         val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        val trackId = _selectedTrackId.value ?: return
-        val clipId = _selectedClipId.value ?: return
+        val (trackId, clipId) = resolveTargetVisualClip(current) ?: return
         val updated = MotionPresetEngine.updateAllKeyframesEasing(current, trackId, clipId, easing)
         if (updated != current) {
             commandStack.pushBeforeEdit(current)
             syncUndoRedoFlags()
             _activeProjectState.value = ProjectLoadState.Ready(updated)
             viewModelScope.launch { container.projectRepository.saveProject(updated) }
-            showStudioNotification("Curve set to $label.", StudioNotificationType.INFO)
+            showStudioNotification("Motion feel set to $label.", StudioNotificationType.INFO)
         }
     }
 
     fun toggleVisualEffectOnSelectedClip(preset: VisualEffectPresetId) {
         val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        val trackId = _selectedTrackId.value ?: return
-        val clipId = _selectedClipId.value ?: return
+        val (trackId, clipId) = resolveTargetVisualClip(current) ?: run {
+            showStudioNotification("Add a video or photo clip first.", StudioNotificationType.WARNING)
+            return
+        }
         val track = current.tracks.firstOrNull { it.id == trackId } ?: return
         if (track.locked) {
             showStudioNotification("${track.name} is locked.", StudioNotificationType.WARNING)
@@ -1342,13 +1388,20 @@ class MainViewModel(
             syncUndoRedoFlags()
             _activeProjectState.value = ProjectLoadState.Ready(updated)
             viewModelScope.launch { container.projectRepository.saveProject(updated) }
+            val appliedNow = updated.tracks
+                .firstOrNull { it.id == trackId }
+                ?.clips?.firstOrNull { it.id == clipId }
+                ?.effects?.any { it.effectType == preset.effectType && it.enabled } == true
+            showStudioNotification(
+                message = if (appliedNow) "Applied ${preset.label} filter." else "Removed ${preset.label} filter.",
+                type = StudioNotificationType.INFO
+            )
         }
     }
 
     fun updateVisualEffectIntensity(effectType: String, intensity: Float) {
         val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        val trackId = _selectedTrackId.value ?: return
-        val clipId = _selectedClipId.value ?: return
+        val (trackId, clipId) = resolveTargetVisualClip(current) ?: return
         val updated = MotionPresetEngine.updateEffectIntensity(current, trackId, clipId, effectType, intensity)
         if (updated != current) {
             _activeProjectState.value = ProjectLoadState.Ready(updated)
@@ -2023,6 +2076,23 @@ class MainViewModel(
         showStudioNotification("Subtitle cue added.", StudioNotificationType.SUCCESS)
     }
 
+    fun importSubtitleCues(imported: List<SubtitleCue>) {
+        if (imported.isEmpty()) return
+        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
+        val subtitleTrack = current.tracks.firstOrNull { it.type == TrackType.SUBTITLE }
+        if (subtitleTrack?.locked == true) {
+            showStudioNotification("Subtitle track is locked.", StudioNotificationType.WARNING)
+            return
+        }
+        val merged = (current.subtitles + imported).sortedBy { it.startUs }
+        val updated = SubtitleFormatter.syncSubtitlesToProject(current, merged)
+        commandStack.pushBeforeEdit(current)
+        syncUndoRedoFlags()
+        _activeProjectState.value = ProjectLoadState.Ready(updated)
+        viewModelScope.launch { container.projectRepository.saveProject(updated) }
+        showStudioNotification("Imported ${imported.size} captions.", StudioNotificationType.SUCCESS)
+    }
+
     fun updateSubtitleCue(cueId: String, newText: String, startUs: Long, endUs: Long) {
         val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
         val subtitleTrack = current.tracks.firstOrNull { it.type == TrackType.SUBTITLE }
@@ -2350,7 +2420,19 @@ class MainViewModel(
     fun setHapticsEnabled(enabled: Boolean) = viewModelScope.launch { container.settingsRepository.setHapticsEnabled(enabled) }
     fun setReducedMotion(enabled: Boolean) = viewModelScope.launch { container.settingsRepository.setReducedMotion(enabled) }
     fun setWifiOnlyDownloads(enabled: Boolean) = viewModelScope.launch { container.settingsRepository.setWifiOnlyDownloads(enabled) }
+    val kimoContainer: KimoContainer get() = container
+
     fun setInferenceThreads(threads: Int) = viewModelScope.launch { container.settingsRepository.setInferenceThreads(threads) }
+    fun setCacheLimitMb(limitMb: Int) = viewModelScope.launch {
+        container.settingsRepository.setCacheLimitMb(limitMb)
+        container.storageLayout.evictCachesDownTo(limitMb.toLong() * 1024L * 1024L)
+    }
+    fun currentCacheUsageMb(): Long = container.storageLayout.calculateEvictableCacheBytes() / (1024L * 1024L)
+    fun clearTemporaryCache(onCleared: (Long) -> Unit = {}) = viewModelScope.launch {
+        val freedBytes = container.storageLayout.evictCachesDownTo(0L)
+        onCleared(freedBytes / (1024L * 1024L))
+        showStudioNotification("Temporary cache cleared. Your videos and projects are untouched.", StudioNotificationType.SUCCESS)
+    }
 
     companion object {
         fun factory(container: KimoContainer): ViewModelProvider.Factory =

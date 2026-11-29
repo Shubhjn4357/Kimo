@@ -46,7 +46,8 @@ data class AppSettings(
     val hapticsEnabled: Boolean = true,
     val reducedMotion: Boolean = false,
     val wifiOnlyDownloads: Boolean = true,
-    val inferenceThreads: Int = 2
+    val inferenceThreads: Int = 2,
+    val cacheLimitMb: Int = 512
 )
 
 class SettingsRepository(private val context: Context) {
@@ -66,6 +67,7 @@ class SettingsRepository(private val context: Context) {
         val REDUCED_MOTION = booleanPreferencesKey("reduced_motion")
         val WIFI_ONLY = booleanPreferencesKey("wifi_only")
         val INFERENCE_THREADS = intPreferencesKey("inference_threads")
+        val CACHE_LIMIT_MB = intPreferencesKey("cache_limit_mb")
     }
 
     val settingsFlow: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
@@ -83,7 +85,8 @@ class SettingsRepository(private val context: Context) {
             hapticsEnabled = prefs[Keys.HAPTICS] ?: true,
             reducedMotion = prefs[Keys.REDUCED_MOTION] ?: false,
             wifiOnlyDownloads = prefs[Keys.WIFI_ONLY] ?: true,
-            inferenceThreads = (prefs[Keys.INFERENCE_THREADS] ?: 2).coerceIn(1, 4)
+            inferenceThreads = (prefs[Keys.INFERENCE_THREADS] ?: 2).coerceIn(1, 4),
+            cacheLimitMb = (prefs[Keys.CACHE_LIMIT_MB] ?: 512).coerceIn(128, 4096)
         )
     }
 
@@ -141,5 +144,9 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setInferenceThreads(threads: Int) {
         context.settingsDataStore.edit { it[Keys.INFERENCE_THREADS] = threads.coerceIn(1, 4) }
+    }
+
+    suspend fun setCacheLimitMb(limitMb: Int) {
+        context.settingsDataStore.edit { it[Keys.CACHE_LIMIT_MB] = limitMb.coerceIn(128, 4096) }
     }
 }

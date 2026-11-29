@@ -12,11 +12,13 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddCircle
 import androidx.compose.material.icons.filled.AutoAwesomeMotion
+import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.AddCircleOutline
 import androidx.compose.material.icons.outlined.AutoAwesomeMotion
+import androidx.compose.material.icons.outlined.ContentCut
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Settings
@@ -66,6 +68,8 @@ import com.kimo.features.projects.ProjectsScreen
 import com.kimo.features.settings.SettingsScreen
 import com.kimo.design.components.FloatingGlassBottomNavBar
 import com.kimo.design.components.FloatingGlassNavItem
+import com.kimo.feature.clipstudio.ClipStudioScreen
+import com.kimo.feature.clipstudio.ClipStudioViewModel
 import com.kimo.features.studio.StudioShellScreen
 import com.kimo.features.templates.TemplatesScreen
 import com.kimo.features.upload.BulkMediaUploadSheet
@@ -109,6 +113,13 @@ private val TOP_LEVEL_ITEMS = listOf(
         testTag = "nav_tab_projects"
     ),
     TopLevelNavItem(
+        route = ClipStudioRoute,
+        labelRes = R.string.nav_clip_studio,
+        selectedIcon = Icons.Filled.ContentCut,
+        unselectedIcon = Icons.Outlined.ContentCut,
+        testTag = "nav_tab_clip_studio"
+    ),
+    TopLevelNavItem(
         route = TemplatesRoute,
         labelRes = R.string.nav_templates,
         selectedIcon = Icons.Filled.AutoAwesomeMotion,
@@ -132,7 +143,7 @@ private val TOP_LEVEL_ITEMS = listOf(
 )
 
 private val PRIMARY_NAV_ITEMS = TOP_LEVEL_ITEMS.take(2) // Create & Projects
-private val MORE_NAV_ITEMS = TOP_LEVEL_ITEMS.drop(2) // Templates, AI Models & Settings
+private val MORE_NAV_ITEMS = TOP_LEVEL_ITEMS.drop(2) // Smart Clips, Templates, AI Packs & Settings
 
 @Composable
 fun KimoApp(viewModel: MainViewModel) {
@@ -196,6 +207,7 @@ fun KimoApp(viewModel: MainViewModel) {
     val showTopLevelChrome = currentDestination?.let { dest ->
         dest.hasRoute<HomeRoute>() ||
             dest.hasRoute<ProjectsRoute>() ||
+            dest.hasRoute<ClipStudioRoute>() ||
             dest.hasRoute<TemplatesRoute>() ||
             dest.hasRoute<ModelsRoute>() ||
             dest.hasRoute<SettingsRoute>()
@@ -396,7 +408,22 @@ fun KimoApp(viewModel: MainViewModel) {
                         )
                     }
 
+                    composable<ClipStudioRoute> {
+                        val clipStudioViewModel: ClipStudioViewModel = androidx.lifecycle.viewmodel.compose.viewModel(
+                            factory = ClipStudioViewModel.factory(viewModel.kimoContainer)
+                        )
+                        ClipStudioScreen(
+                            viewModel = clipStudioViewModel,
+                            hapticsEnabled = settings.hapticsEnabled,
+                            onOpenMontageProject = { projectId ->
+                                navController.navigate(StudioRoute(projectId))
+                            },
+                            modifier = Modifier.statusBarsPadding()
+                        )
+                    }
+
                     composable<SettingsRoute> {
+                        var cacheUsageMb by remember { mutableStateOf(viewModel.currentCacheUsageMb()) }
                         SettingsScreen(
                             settings = settings,
                             onThemeModeChange = viewModel::setThemeMode,
@@ -412,6 +439,14 @@ fun KimoApp(viewModel: MainViewModel) {
                             onReducedMotionChange = viewModel::setReducedMotion,
                             onWifiOnlyChange = viewModel::setWifiOnlyDownloads,
                             onInferenceThreadsChange = viewModel::setInferenceThreads,
+                            cacheUsageMb = cacheUsageMb,
+                            onCacheLimitChange = { limit ->
+                                viewModel.setCacheLimitMb(limit)
+                                cacheUsageMb = viewModel.currentCacheUsageMb()
+                            },
+                            onClearTemporaryCache = {
+                                viewModel.clearTemporaryCache { cacheUsageMb = viewModel.currentCacheUsageMb() }
+                            },
                             modifier = Modifier.statusBarsPadding()
                         )
                     }
@@ -504,6 +539,7 @@ fun KimoApp(viewModel: MainViewModel) {
                             onSetAsrLanguage = viewModel::setAsrLanguage,
                             onGenerateSubtitles = viewModel::generateAutoSubtitles,
                             onAddManualSubtitleCue = viewModel::addManualSubtitleCue,
+                            onImportSubtitleCues = viewModel::importSubtitleCues,
                             onUpdateSubtitleCue = viewModel::updateSubtitleCue,
                             onDeleteSubtitleCue = viewModel::deleteSubtitleCue,
                             onSetTranslationMode = viewModel::setTranslationMode,
@@ -524,6 +560,7 @@ fun KimoApp(viewModel: MainViewModel) {
                             translationModelInstalled = viewModel.hasTranslationModelInstalled(),
                             onOpenAsrModelDownload = viewModel::openOnDemandModelPromptForAsr,
                             onOpenTranslationModelDownload = viewModel::openOnDemandModelPromptForTranslation,
+                            onPlayheadChanged = viewModel::updateStudioPlayheadUs,
                             onDismissNotification = viewModel::dismissStudioNotification
                         )
                     }

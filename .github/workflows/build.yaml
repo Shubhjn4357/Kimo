@@ -98,19 +98,51 @@ jobs:
           fi
           chmod 600 "$KEYSTORE_FILE"
 
-          # Verify keystore password & inspect aliases first without masking stderr
-          set +e
-          KEYSTORE_LIST=$(keytool -J-Duser.language=en -list -keystore "$KEYSTORE_FILE" -storepass "$RELEASE_STORE_PASSWORD" 2>&1)
-          LIST_STATUS=$?
-          set -e
-          if [ "$LIST_STATUS" -ne 0 ]; then
-            echo "::error::Could not open decoded keystore with RELEASE_STORE_PASSWORD (exit=$LIST_STATUS). Check RELEASE_STORE_PASSWORD and that RELEASE_KEYSTORE_BASE64 encodes a PKCS12/JKS keystore."
+          # Strip accidental CR/LF/whitespace/surrounding quotes from passwords if pasted from clipboard
+          strip_pass() {
+            printf '%s' "$1" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'$//"
+          }
+
+          CLEAN_STORE_PASS=$(strip_pass "$RELEASE_STORE_PASSWORD")
+          CLEAN_KEY_PASS=$(strip_pass "$RELEASE_KEY_PASSWORD")
+          echo "::add-mask::${CLEAN_STORE_PASS}"
+          echo "::add-mask::${CLEAN_KEY_PASS}"
+
+          # Verify keystore password: try raw password first, then trimmed password
+          VERIFIED_STORE_PASS=""
+          KEYSTORE_LIST=""
+          for CANDIDATE in "$RELEASE_STORE_PASSWORD" "$CLEAN_STORE_PASS"; do
+            [ -z "$CANDIDATE" ] && continue
+            set +e
+            OUT=$(keytool -J-Duser.language=en -list -keystore "$KEYSTORE_FILE" -storepass "$CANDIDATE" 2>&1)
+            ST=$?
+            set -e
+            if [ "$ST" -eq 0 ]; then
+              VERIFIED_STORE_PASS="$CANDIDATE"
+              KEYSTORE_LIST="$OUT"
+              break
+            else
+              KEYSTORE_LIST="$OUT"
+            fi
+          done
+
+          if [ -z "$VERIFIED_STORE_PASS" ]; then
+            # Helpful diagnostic if RELEASE_KEY_PASSWORD was accidentally swapped with RELEASE_STORE_PASSWORD
+            set +e
+            SWAP_CHECK=$(keytool -J-Duser.language=en -list -keystore "$KEYSTORE_FILE" -storepass "$CLEAN_KEY_PASS" 2>&1)
+            SWAP_ST=$?
+            set -e
+            if [ "$SWAP_ST" -eq 0 ]; then
+              echo "::error::RELEASE_STORE_PASSWORD did not match, but RELEASE_KEY_PASSWORD opened the keystore! Update RELEASE_STORE_PASSWORD to match your keystore password."
+              exit 1
+            fi
+            echo "::error::Could not open decoded keystore with RELEASE_STORE_PASSWORD. Make sure RELEASE_KEYSTORE_BASE64 and RELEASE_STORE_PASSWORD were generated from the SAME keystore without extra text."
             printf '%s\n' "$KEYSTORE_LIST"
             exit 1
           fi
 
           set +e
-          ALIAS_INFO=$(keytool -J-Duser.language=en -list -v -keystore "$KEYSTORE_FILE" -storepass "$RELEASE_STORE_PASSWORD" -alias upload 2>&1)
+          ALIAS_INFO=$(keytool -J-Duser.language=en -list -v -keystore "$KEYSTORE_FILE" -storepass "$VERIFIED_STORE_PASS" -alias upload 2>&1)
           ALIAS_STATUS=$?
           set -e
           if [ "$ALIAS_STATUS" -ne 0 ]; then
@@ -129,24 +161,46 @@ jobs:
             exit 1
           fi
 
-          # Verify RELEASE_KEY_PASSWORD works for alias 'upload' via dry keypasswd check
-          set +e
-          KEY_CHECK=$(keytool -J-Duser.language=en -keypasswd -keystore "$KEYSTORE_FILE" -storepass "$RELEASE_STORE_PASSWORD" -alias upload -keypass "$RELEASE_KEY_PASSWORD" -new "$RELEASE_KEY_PASSWORD" 2>&1)
-          KEY_STATUS=$?
-          set -e
-          if [ "$KEY_STATUS" -ne 0 ] && ! printf '%s' "$KEY_CHECK" | grep -qi "Warning"; then
-            echo "::error::RELEASE_KEY_PASSWORD failed verification for alias 'upload'. Ensure RELEASE_KEY_PASSWORD matches the key password set when generating the keystore."
-            printf '%s\n' "$KEY_CHECK"
-            exit 1
+          # For PKCS12 keystores on JDK 21, key password equals store password (never mutate $KEYSTORE_FILE with -keypasswd)
+          IS_PKCS12=$(printf '%s\n' "$KEYSTORE_LIST" | grep -qi "PKCS12" && echo "yes" || echo "no")
+          VERIFIED_KEY_PASS="$CLEAN_KEY_PASS"
+          if [ "$IS_PKCS12" = "yes" ]; then
+            VERIFIED_KEY_PASS="$VERIFIED_STORE_PASS"
+          else
+            # Non-destructive verification on a temporary copy for legacy JKS keystores
+            cp "$KEYSTORE_FILE" "${RUNNER_TEMP}/keycheck.jks"
+            set +e
+            KEY_CHECK=$(keytool -J-Duser.language=en -keypasswd -keystore "${RUNNER_TEMP}/keycheck.jks" -storepass "$VERIFIED_STORE_PASS" -alias upload -keypass "$CLEAN_KEY_PASS" -new "$CLEAN_KEY_PASS" 2>&1)
+            KEY_STATUS=$?
+            set -e
+            rm -f "${RUNNER_TEMP}/keycheck.jks"
+            if [ "$KEY_STATUS" -ne 0 ] && ! printf '%s' "$KEY_CHECK" | grep -qi "Warning"; then
+              echo "::error::RELEASE_KEY_PASSWORD failed verification for alias 'upload'. Ensure RELEASE_KEY_PASSWORD matches the key password."
+              printf '%s\n' "$KEY_CHECK"
+              exit 1
+            fi
           fi
 
+          # Export verified signing values securely via GITHUB_ENV & GITHUB_OUTPUT
+          echo "::add-mask::${VERIFIED_STORE_PASS}"
+          echo "::add-mask::${VERIFIED_KEY_PASS}"
+          echo "STORE_PASSWORD=${VERIFIED_STORE_PASS}" >> "$GITHUB_ENV"
+          echo "KEY_PASSWORD=${VERIFIED_KEY_PASS}" >> "$GITHUB_ENV"
           echo "keystore_path=$KEYSTORE_FILE" >> "$GITHUB_OUTPUT"
           echo "sha256_fingerprint=$SHA256_FP" >> "$GITHUB_OUTPUT"
-          echo "Verified persistent signing key (alias: upload, SHA-256: $SHA256_FP)"
+          echo "Verified persistent signing key (alias: upload, type: $([ "$IS_PKCS12" = "yes" ] && echo PKCS12 || echo JKS), SHA-256: $SHA256_FP)"
 
       - name: Run pure-JVM unit tests
         run: |
           gradle :app:testDebugUnitTest \
+            --tests com.kimo.Phase2ArchitectureUnitTest \
+            --tests com.kimo.Phase3MultiVideoImportUnitTest \
+            --tests com.kimo.Phase4IntelligenceUnitTest \
+            --tests com.kimo.Phase5To7ClippingAndRankingUnitTest \
+            --tests com.kimo.Phase8To9ModelMarketplaceUnitTest \
+            --tests com.kimo.Phase11To14EnginesUnitTest \
+            --tests com.kimo.Phase15And17ResourceAndPersistenceUnitTest \
+            --tests com.kimo.Phase18ComprehensiveQaUnitTest \
             --tests com.kimo.M12SubtitlesAudioAndModelPromptUnitTest \
             --tests com.kimo.M11UploadAndQaUnitTest \
             --tests com.kimo.M10ExportPipelineUnitTest \
@@ -162,8 +216,6 @@ jobs:
       - name: Build signed arm64-v8a Release APK
         env:
           KEYSTORE_PATH: ${{ steps.keystore.outputs.keystore_path }}
-          STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: gradle :app:assembleRelease --no-daemon
 
       - name: Verify APK signature, ABI & package release artifact

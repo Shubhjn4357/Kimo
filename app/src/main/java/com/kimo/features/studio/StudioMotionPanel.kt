@@ -68,6 +68,7 @@ import com.kimo.core.model.EasingSpec
 import com.kimo.core.model.EditorClip
 import com.kimo.core.model.KeyframeProperty
 import com.kimo.core.motion.MotionCurveEvaluator
+import com.kimo.core.motion.MotionPresetEngine
 import com.kimo.core.motion.MotionPresetId
 import com.kimo.core.motion.NamedMotionCurve
 import com.kimo.core.motion.VisualEffectPresetId
@@ -108,11 +109,12 @@ fun StudioMotionPanel(
     modifier: Modifier = Modifier,
     previewModel: Any? = null,
     showMotionSection: Boolean = true,
-    showEffectsSection: Boolean = true
+    showEffectsSection: Boolean = true,
+    onPreviewMotionClip: ((Long) -> Unit)? = null
 ) {
     if (selectedClip == null) {
         Text(
-            text = "Select any video, image, or text clip on the timeline to animate OpenMotion keyframes and GL looks.",
+            text = "Tap any video, photo, or text clip to add motion or color filters.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = modifier
@@ -120,7 +122,10 @@ fun StudioMotionPanel(
         return
     }
 
-    var selectedPreset by remember(selectedClip.id) { mutableStateOf(MotionPresetId.KEN_BURNS) }
+    val detectedPreset = remember(selectedClip.id, selectedClip.keyframes) {
+        MotionPresetEngine.detectAppliedPreset(selectedClip.keyframes)
+    }
+    var selectedPreset by remember(selectedClip.id, detectedPreset) { mutableStateOf(detectedPreset) }
     var selectedPropertyChoice by remember(selectedClip.id) { mutableStateOf(KEYFRAME_PROPERTY_CHOICES.first()) }
     val initialCurve = remember(selectedClip.id, selectedClip.keyframes) {
         val clipEasing = selectedClip.keyframes.firstOrNull()?.easing
@@ -142,19 +147,19 @@ fun StudioMotionPanel(
         verticalArrangement = Arrangement.spacedBy(KimoSpacing.sm)
     ) {
         if (showMotionSection) {
-            // 1. One-tap OpenMotion Procedural Presets
+            // 1. One-tap Motion Presets
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Motion Presets",
+                    text = "Motion Style",
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = "${selectedClip.keyframes.size} keyframe(s)",
+                    text = if (selectedClip.keyframes.isEmpty()) "No motion" else "${selectedClip.keyframes.size} motion point(s)",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary,
                     maxLines = 1,
@@ -190,19 +195,22 @@ fun StudioMotionPanel(
                             KimoHaptics.performSnapTick(view, hapticsEnabled)
                             selectedPreset = preset
                             onApplyMotionPreset(preset)
+                            if (preset != MotionPresetId.NONE) {
+                                onPreviewMotionClip?.invoke(selectedClip.timelineStartUs)
+                            }
                         }
                     )
                 }
             }
 
-            // 2. Keyframe Target Property + Live Value Slider + Add/Remove at Playhead
+            // 2. Custom Animation Point Controls
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Keyframe Property",
+                    text = "Animate Property",
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurface
                 )
@@ -289,9 +297,9 @@ fun StudioMotionPanel(
                 )
             }
 
-            // 3. Easing Curve Selector + Animated Bezier/Spring Visualizer
+            // 3. Motion Smoothness Selector
             Text(
-                text = "Easing Curve",
+                text = "Motion Smoothness",
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurface
             )
@@ -364,7 +372,7 @@ fun StudioMotionPanel(
                     .firstOrNull { it.effectType == effect.effectType }
                     ?.label ?: effect.effectType
                 StudioSlider(
-                    label = "$presetName Intensity",
+                    label = "$presetName Strength",
                     valueText = "${(effect.intensity * 100).toInt()}%",
                     value = effect.intensity.coerceIn(0.05f, 1f),
                     valueRange = 0.05f..1f,

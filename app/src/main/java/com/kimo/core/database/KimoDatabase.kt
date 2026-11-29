@@ -13,9 +13,14 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ModelRegistryEntity::class,
         AiCacheEntity::class,
         ClipSessionEntity::class,
-        MediaAssetEntity::class
+        MediaAssetEntity::class,
+        AnalysisBundleEntity::class,
+        ClipCandidateEntity::class,
+        EditPlanEntity::class,
+        ExportHistoryEntity::class,
+        AnalysisCheckpointEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class KimoDatabase : RoomDatabase() {
@@ -24,6 +29,11 @@ abstract class KimoDatabase : RoomDatabase() {
     abstract fun aiCacheDao(): AiCacheDao
     abstract fun clipSessionDao(): ClipSessionDao
     abstract fun mediaAssetDao(): MediaAssetDao
+    abstract fun analysisBundleDao(): AnalysisBundleDao
+    abstract fun clipCandidateDao(): ClipCandidateDao
+    abstract fun editPlanDao(): EditPlanDao
+    abstract fun exportHistoryDao(): ExportHistoryDao
+    abstract fun analysisCheckpointDao(): AnalysisCheckpointDao
 
     companion object {
         @Volatile
@@ -83,6 +93,84 @@ abstract class KimoDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `analysis_bundles` (
+                        `assetId` TEXT NOT NULL,
+                        `sessionId` TEXT NOT NULL,
+                        `bundleJson` TEXT NOT NULL,
+                        `detailedModeUsed` INTEGER NOT NULL,
+                        `analyzedAtMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`assetId`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_analysis_bundles_sessionId` ON `analysis_bundles` (`sessionId`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `clip_candidates` (
+                        `id` TEXT NOT NULL,
+                        `sessionId` TEXT NOT NULL,
+                        `sourceAssetId` TEXT NOT NULL,
+                        `startTimeMs` INTEGER NOT NULL,
+                        `endTimeMs` INTEGER NOT NULL,
+                        `overallScore` REAL NOT NULL,
+                        `candidateJson` TEXT NOT NULL,
+                        `scoreJson` TEXT NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_clip_candidates_sessionId` ON `clip_candidates` (`sessionId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_clip_candidates_sourceAssetId` ON `clip_candidates` (`sourceAssetId`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `edit_plans` (
+                        `id` TEXT NOT NULL,
+                        `sessionId` TEXT NOT NULL,
+                        `planJson` TEXT NOT NULL,
+                        `createdAtMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_edit_plans_sessionId` ON `edit_plans` (`sessionId`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `export_history` (
+                        `id` TEXT NOT NULL,
+                        `projectId` TEXT NOT NULL,
+                        `projectName` TEXT NOT NULL,
+                        `outputUri` TEXT,
+                        `resolutionLabel` TEXT NOT NULL,
+                        `durationMs` INTEGER NOT NULL,
+                        `succeeded` INTEGER NOT NULL,
+                        `errorMessage` TEXT,
+                        `exportedAtMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `analysis_checkpoints` (
+                        `sessionId` TEXT NOT NULL,
+                        `assetId` TEXT NOT NULL,
+                        `lastCompletedStage` TEXT NOT NULL,
+                        `updatedAtMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`sessionId`, `assetId`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): KimoDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -90,7 +178,7 @@ abstract class KimoDatabase : RoomDatabase() {
                     KimoDatabase::class.java,
                     "kimo_editor.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }

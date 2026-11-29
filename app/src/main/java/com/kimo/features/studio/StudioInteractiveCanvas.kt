@@ -1,6 +1,11 @@
 package com.kimo.features.studio
 
+import android.graphics.ColorMatrix as AndroidColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.RenderEffect as AndroidRenderEffect
+import android.graphics.Shader
 import android.net.Uri
+import android.os.Build
 import androidx.annotation.OptIn
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -8,7 +13,6 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -56,7 +60,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.RenderEffect
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -189,26 +195,40 @@ fun StudioInteractiveCanvas(
         TrackType.TEXT
     )
 
-    // Smooth 60fps local transform override during active drag / pinch / corner resize
+    // Smooth 60fps local transform state: keep unsnapped rawTransform separate from snapped liveTransform
+    // so dragging across center (x=0 or y=0) never gets trapped on the center snap guide.
+    var rawTransform by remember(selectedClipId) {
+        mutableStateOf(selectedLayer?.clip?.transform ?: TransformSpec())
+    }
     var liveTransform by remember(selectedClipId) {
         mutableStateOf(selectedLayer?.clip?.transform ?: TransformSpec())
     }
-    var isTransforming by remember(selectedClipId) { mutableStateOf(false) }
+    var activeTransformClipId by remember { mutableStateOf<String?>(null) }
+    var isTransforming by remember { mutableStateOf(false) }
 
-    LaunchedEffect(selectedLayer?.clip?.transform, isTransforming) {
+    LaunchedEffect(selectedLayer?.clip?.id, selectedLayer?.clip?.transform, isTransforming) {
         if (!isTransforming && selectedLayer != null) {
+            rawTransform = selectedLayer.clip.transform
             liveTransform = selectedLayer.clip.transform
+            activeTransformClipId = selectedLayer.clip.id
         }
     }
 
     val latestSelectedLayer by rememberUpdatedState(selectedLayer)
+    val latestIsVisualSelection by rememberUpdatedState(isVisualSelection)
+    val latestRawTransform by rememberUpdatedState(rawTransform)
     val latestLiveTransform by rememberUpdatedState(liveTransform)
+    val latestPlayheadUs by rememberUpdatedState(playheadUs)
+    val latestOnSelectClip by rememberUpdatedState(onSelectClip)
+    val latestOnBeginTransformEdit by rememberUpdatedState(onBeginTransformEdit)
+    val latestOnUpdateTransform by rememberUpdatedState(onUpdateTransform)
+
     var showHorizontalGuide by remember { mutableStateOf(false) }
     var showVerticalGuide by remember { mutableStateOf(false) }
     var snapshotPushed by remember { mutableStateOf(false) }
 
     fun effectiveTransformFor(layer: CanvasLayerClip): TransformSpec {
-        if (layer.clip.id == selectedClipId && isTransforming) {
+        if (isTransforming && (layer.clip.id == activeTransformClipId || layer.clip.id == selectedClipId)) {
             return liveTransform
         }
         val localUs = (playheadUs - layer.clip.timelineStartUs).coerceAtLeast(0L)
@@ -216,6 +236,7 @@ fun StudioInteractiveCanvas(
     }
 
     fun applyGestureTransform(nextRaw: TransformSpec, saveNow: Boolean) {
+        rawTransform = nextRaw
         val snapResult = TimelineEngine.snapTransformToCanvasGuides(nextRaw)
         if ((snapResult.snappedHorizontalCenter && !showHorizontalGuide) ||
             (snapResult.snappedVerticalCenter && !showVerticalGuide)
@@ -225,7 +246,22 @@ fun StudioInteractiveCanvas(
         showHorizontalGuide = snapResult.snappedHorizontalCenter
         showVerticalGuide = snapResult.snappedVerticalCenter
         liveTransform = snapResult.transform
-        onUpdateTransform(snapResult.transform, saveNow)
+        latestOnUpdateTransform(snapResult.transform, saveNow)
+    }
+
+    fun beginLayerTransform(layer: CanvasLayerClip) {
+        if (!isTransforming || activeTransformClipId != layer.clip.id) {
+            val localUs = (latestPlayheadUs - layer.clip.timelineStartUs).coerceAtLeast(0L)
+            val evaluated = MotionCurveEvaluator.evaluateTransformAt(layer.clip, localUs)
+            rawTransform = evaluated
+            liveTransform = evaluated
+            activeTransformClipId = layer.clip.id
+        }
+        if (!snapshotPushed) {
+            latestOnBeginTransformEdit()
+            snapshotPushed = true
+        }
+        isTransforming = true
     }
 
     BoxWithConstraints(
@@ -271,13 +307,13 @@ fun StudioInteractiveCanvas(
                 modifier = Modifier
                     .fillMaxSize()
                     // Track pointer release to end active transform cleanly & persist
-                    .pointerInput(selectedClipId) {
+                    .pointerInput(Unit) {
                         awaitPointerEventScope {
                             while (true) {
                                 val event = awaitPointerEvent()
                                 if (event.changes.all { !it.pressed } && (isTransforming || snapshotPushed)) {
                                     if (isTransforming) {
-                                        onUpdateTransform(latestLiveTransform, true)
+                                        latestOnUpdateTransform(latestLiveTransform, true)
                                     }
                                     isTransforming = false
                                     snapshotPushed = false
@@ -287,52 +323,56 @@ fun StudioInteractiveCanvas(
                             }
                         }
                     }
-                    // Tap canvas background/base video to select base video (or clear if already selected & outside)
+                    // Tap canvas background/base video to select base video (or clear if already selected)
                     .pointerInput(baseVideoLayer?.clip?.id, selectedClipId) {
                         detectTapGestures(
                             onTap = {
                                 val base = baseVideoLayer
                                 if (base != null) {
                                     if (selectedClipId == base.clip.id) {
-                                        // Keep selected or allow tapping outside controls; tap selects base if none selected
-                                        onSelectClip(null, null)
+                                        latestOnSelectClip(null, null)
                                     } else {
                                         KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                        onSelectClip(base.trackId, base.clip.id)
+                                        latestOnSelectClip(base.trackId, base.clip.id)
                                     }
                                 }
                             }
                         )
                     }
                     // Multi-touch Pan + Pinch Zoom + Rotate on currently selected visual asset
-                    .pointerInput(selectedClipId, isVisualSelection) {
-                        if (!isVisualSelection) return@pointerInput
+                    .pointerInput(Unit) {
                         detectTransformGestures { _, pan, zoom, rotation ->
-                            if (latestSelectedLayer == null) return@detectTransformGestures
-                            if (!snapshotPushed) {
-                                onBeginTransformEdit()
-                                snapshotPushed = true
-                            }
-                            isTransforming = true
+                            val targetLayer = latestSelectedLayer
+                            if (!latestIsVisualSelection || targetLayer == null) return@detectTransformGestures
+                            beginLayerTransform(targetLayer)
                             val wPx = size.width.toFloat().coerceAtLeast(1f)
                             val hPx = size.height.toFloat().coerceAtLeast(1f)
-                            val cur = latestLiveTransform
-                            val raw = cur.copy(
+                            val cur = latestRawTransform
+                            val nextRaw = cur.copy(
                                 translateX = (cur.translateX + pan.x / wPx).coerceIn(-0.95f, 0.95f),
                                 translateY = (cur.translateY + pan.y / hPx).coerceIn(-0.95f, 0.95f),
                                 scaleX = (cur.scaleX * zoom).coerceIn(0.25f, 3.0f),
                                 scaleY = (cur.scaleY * zoom).coerceIn(0.25f, 3.0f),
                                 rotationDegrees = (cur.rotationDegrees + rotation) % 360f
                             )
-                            applyGestureTransform(raw, saveNow = false)
+                            applyGestureTransform(nextRaw, saveNow = false)
                         }
                     }
             ) {
                 val canvasWidthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
                 val canvasHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
 
-                // 1. Base Video / Primary Media Layer with LIVE 60fps graphicsLayer transform
+                // 1. Base Video / Primary Media Layer with LIVE 60fps graphicsLayer transform + stacked visual filters
                 val baseTransform = baseVideoLayer?.let { effectiveTransformFor(it) } ?: TransformSpec()
+                val baseLocalUs = baseVideoLayer?.let { (playheadUs - it.clip.timelineStartUs).coerceAtLeast(0L) } ?: 0L
+                val baseKeyframedBlur = baseVideoLayer?.let { MotionCurveEvaluator.evaluateBlurAt(it.clip, baseLocalUs) } ?: 0f
+                val baseVisualLook = remember(baseVideoLayer?.clip?.effects, baseKeyframedBlur) {
+                    buildCanvasVisualLook(
+                        effects = baseVideoLayer?.clip?.effects.orEmpty(),
+                        extraBlurRadius = baseKeyframedBlur
+                    )
+                }
+
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -346,43 +386,11 @@ fun StudioInteractiveCanvas(
                         }
                 ) {
                     val baseIsImage = baseVideoLayer?.asset?.mediaType == MediaType.IMAGE
-                    val activeBaseEffect = baseVideoLayer?.clip?.effects?.lastOrNull { it.enabled }
-                    val baseColorFilter = remember(activeBaseEffect?.effectType, activeBaseEffect?.intensity) {
-                        val intensity = (activeBaseEffect?.intensity ?: 0.6f).coerceIn(0.1f, 1f)
-                        when (activeBaseEffect?.effectType) {
-                            "mono_noir" -> ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(1f - intensity) })
-                            "vivid_pop" -> ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(1f + 0.7f * intensity) })
-                            "cinema_contrast" -> {
-                                val c = 1f + 0.28f * intensity
-                                val o = -22f * intensity
-                                ColorFilter.colorMatrix(ColorMatrix(floatArrayOf(c, 0f, 0f, 0f, o, 0f, c, 0f, 0f, o, 0f, 0f, c, 0f, o, 0f, 0f, 0f, 1f, 0f)))
-                            }
-                            "warm_bloom" -> ColorFilter.colorMatrix(
-                                ColorMatrix(
-                                    floatArrayOf(
-                                        1f + 0.16f * intensity, 0f, 0f, 0f, 14f * intensity,
-                                        0f, 1f + 0.04f * intensity, 0f, 0f, 4f * intensity,
-                                        0f, 0f, 1f - 0.14f * intensity, 0f, -10f * intensity,
-                                        0f, 0f, 0f, 1f, 0f
-                                    )
-                                )
-                            )
-                            "cool_studio" -> ColorFilter.colorMatrix(
-                                ColorMatrix(
-                                    floatArrayOf(
-                                        1f - 0.14f * intensity, 0f, 0f, 0f, -8f * intensity,
-                                        0f, 1f + 0.03f * intensity, 0f, 0f, 4f * intensity,
-                                        0f, 0f, 1f + 0.20f * intensity, 0f, 16f * intensity,
-                                        0f, 0f, 0f, 1f, 0f
-                                    )
-                                )
-                            )
-                            else -> null
-                        }
+                    val blurModifier = if (baseVisualLook.renderEffect == null && baseVisualLook.blurDp > 0.2f) {
+                        Modifier.blur(baseVisualLook.blurDp.dp)
+                    } else {
+                        Modifier
                     }
-                    val baseBlurModifier = if (activeBaseEffect?.effectType == "soft_blur") {
-                        Modifier.blur((activeBaseEffect.intensity * 4f).coerceIn(1f, 5f).dp)
-                    } else Modifier
 
                     if (hasPlayableComposition && player != null && !baseIsImage) {
                         PlayerSurface(
@@ -390,7 +398,12 @@ fun StudioInteractiveCanvas(
                             surfaceType = SURFACE_TYPE_TEXTURE_VIEW,
                             modifier = Modifier
                                 .fillMaxSize()
-                                .then(baseBlurModifier)
+                                .graphicsLayer {
+                                    if (baseVisualLook.renderEffect != null) {
+                                        renderEffect = baseVisualLook.renderEffect
+                                    }
+                                }
+                                .then(blurModifier)
                         )
                     } else if (baseVideoLayer != null) {
                         // Direct high-res local image or fallback thumbnail with live 60fps graphicsLayer motion
@@ -409,39 +422,41 @@ fun StudioInteractiveCanvas(
                                 model = model,
                                 contentDescription = baseVideoLayer.clip.label,
                                 contentScale = ContentScale.Crop,
-                                colorFilter = baseColorFilter,
+                                colorFilter = baseVisualLook.composeColorFilter,
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .then(baseBlurModifier)
+                                    .then(blurModifier)
                             )
                         }
                     }
 
-                    // Live translucent color tint preview for video playback & effects
-                    val effectOverlayColor = when (activeBaseEffect?.effectType) {
-                        "warm_bloom" -> Color(0xFFFFA726).copy(alpha = 0.14f * activeBaseEffect.intensity)
-                        "cool_studio" -> Color(0xFF42A5F5).copy(alpha = 0.16f * activeBaseEffect.intensity)
-                        "cinema_contrast" -> Color(0xFF1A237E).copy(alpha = 0.12f * activeBaseEffect.intensity)
-                        "vivid_pop" -> Color(0xFFE040FB).copy(alpha = 0.08f * activeBaseEffect.intensity)
-                        else -> null
-                    }
-                    if (effectOverlayColor != null) {
+                    // Fallback tint veil for API < 31 TextureView playback where RenderEffect isn't available
+                    if (baseVisualLook.renderEffect == null && !baseIsImage && baseVisualLook.fallbackOverlayColor != null) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(effectOverlayColor)
+                                .background(baseVisualLook.fallbackOverlayColor)
                         )
                     }
                 }
 
-                // 2. Stacked Visual Overlay / Image Layers (directly tappable & transformable!)
+                // 2. Stacked Visual Overlay / Image Layers (direct drag anywhere across full canvas + live filters)
                 activeOverlayLayers.forEach { overlayLayer ->
                     val t = effectiveTransformFor(overlayLayer)
                     val isThisSelected = overlayLayer.clip.id == selectedClipId
+                    val overlayLocalUs = (playheadUs - overlayLayer.clip.timelineStartUs).coerceAtLeast(0L)
+                    val overlayKeyframedBlur = MotionCurveEvaluator.evaluateBlurAt(overlayLayer.clip, overlayLocalUs)
+                    val overlayLook = remember(overlayLayer.clip.effects, overlayKeyframedBlur) {
+                        buildCanvasVisualLook(
+                            effects = overlayLayer.clip.effects,
+                            extraBlurRadius = overlayKeyframedBlur
+                        )
+                    }
                     val thumbPath = thumbnailsByAssetId[overlayLayer.clip.assetId]?.firstOrNull()
                     val imageModel: Any? = overlayLayer.asset?.localPath?.let { File(it) }?.takeIf { it.exists() }
                         ?: thumbPath?.let { File(it) }?.takeIf { it.exists() }
                         ?: overlayLayer.asset?.uri?.let { Uri.parse(it) }
+                    val latestOverlayLayer by rememberUpdatedState(overlayLayer)
 
                     Box(
                         modifier = Modifier
@@ -455,6 +470,9 @@ fun StudioInteractiveCanvas(
                                 scaleY = t.scaleY * if (t.flipVertical) -1f else 1f
                                 rotationZ = t.rotationDegrees
                                 alpha = t.opacity.coerceIn(0.05f, 1f)
+                                if (overlayLook.renderEffect != null) {
+                                    renderEffect = overlayLook.renderEffect
+                                }
                             }
                             .clip(RoundedCornerShape(10.dp))
                             .then(
@@ -468,22 +486,47 @@ fun StudioInteractiveCanvas(
                                     Modifier
                                 }
                             )
-                            .then(
-                                if (!isThisSelected) {
-                                    Modifier.clickable {
+                            .pointerInput(overlayLayer.clip.id) {
+                                detectTapGestures(
+                                    onTap = {
+                                        val layer = latestOverlayLayer
                                         KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                        onSelectClip(overlayLayer.trackId, overlayLayer.clip.id)
+                                        latestOnSelectClip(layer.trackId, layer.clip.id)
                                     }
-                                } else Modifier
-                            )
+                                )
+                            }
+                            .pointerInput(overlayLayer.clip.id, canvasWidthPx, canvasHeightPx) {
+                                detectTransformGestures { _, pan, zoom, rotation ->
+                                    val layer = latestOverlayLayer
+                                    if (latestSelectedLayer?.clip?.id != layer.clip.id) {
+                                        latestOnSelectClip(layer.trackId, layer.clip.id)
+                                    }
+                                    beginLayerTransform(layer)
+                                    val cur = latestRawTransform
+                                    val nextRaw = cur.copy(
+                                        translateX = (cur.translateX + pan.x / canvasWidthPx).coerceIn(-0.95f, 0.95f),
+                                        translateY = (cur.translateY + pan.y / canvasHeightPx).coerceIn(-0.95f, 0.95f),
+                                        scaleX = (cur.scaleX * zoom).coerceIn(0.25f, 3.0f),
+                                        scaleY = (cur.scaleY * zoom).coerceIn(0.25f, 3.0f),
+                                        rotationDegrees = (cur.rotationDegrees + rotation) % 360f
+                                    )
+                                    applyGestureTransform(nextRaw, saveNow = false)
+                                }
+                            }
                             .testTag("canvas_overlay_${overlayLayer.clip.id}")
                     ) {
+                        val overlayBlurMod = if (overlayLook.renderEffect == null && overlayLook.blurDp > 0.2f) {
+                            Modifier.blur(overlayLook.blurDp.dp)
+                        } else Modifier
                         if (imageModel != null) {
                             AsyncImage(
                                 model = imageModel,
                                 contentDescription = overlayLayer.clip.label,
                                 contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
+                                colorFilter = if (overlayLook.renderEffect == null) overlayLook.composeColorFilter else null,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .then(overlayBlurMod)
                             )
                         } else {
                             Box(
@@ -520,10 +563,14 @@ fun StudioInteractiveCanvas(
                     )
                 }
 
-                // 4. Interactive Text Track Overlays (tap to select, drag/zoom/expand/shrink/delete)
+                // 4. Interactive Text Track Overlays (instant drag across 100% of canvas, pinch zoom, rotate)
                 activeTextLayers.forEach { textLayer ->
                     val t = effectiveTransformFor(textLayer)
                     val isSelectedText = textLayer.clip.id == selectedClipId
+                    val latestTextLayer by rememberUpdatedState(textLayer)
+                    val textLook = remember(textLayer.clip.effects) {
+                        buildCanvasVisualLook(effects = textLayer.clip.effects, extraBlurRadius = 0f)
+                    }
                     Surface(
                         shape = MaterialTheme.shapes.small,
                         color = KimoPalette.StudioVoid.copy(alpha = 0.68f),
@@ -541,15 +588,37 @@ fun StudioInteractiveCanvas(
                                 scaleY = t.scaleY
                                 rotationZ = t.rotationDegrees
                                 alpha = t.opacity.coerceIn(0.05f, 1f)
+                                if (textLook.renderEffect != null) {
+                                    renderEffect = textLook.renderEffect
+                                }
                             }
-                            .then(
-                                if (!isSelectedText) {
-                                    Modifier.clickable {
+                            .pointerInput(textLayer.clip.id) {
+                                detectTapGestures(
+                                    onTap = {
+                                        val layer = latestTextLayer
                                         KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                        onSelectClip(textLayer.trackId, textLayer.clip.id)
+                                        latestOnSelectClip(layer.trackId, layer.clip.id)
                                     }
-                                } else Modifier
-                            )
+                                )
+                            }
+                            .pointerInput(textLayer.clip.id, canvasWidthPx, canvasHeightPx) {
+                                detectTransformGestures { _, pan, zoom, rotation ->
+                                    val layer = latestTextLayer
+                                    if (latestSelectedLayer?.clip?.id != layer.clip.id) {
+                                        latestOnSelectClip(layer.trackId, layer.clip.id)
+                                    }
+                                    beginLayerTransform(layer)
+                                    val cur = latestRawTransform
+                                    val nextRaw = cur.copy(
+                                        translateX = (cur.translateX + pan.x / canvasWidthPx).coerceIn(-0.95f, 0.95f),
+                                        translateY = (cur.translateY + pan.y / canvasHeightPx).coerceIn(-0.95f, 0.95f),
+                                        scaleX = (cur.scaleX * zoom).coerceIn(0.25f, 3.0f),
+                                        scaleY = (cur.scaleY * zoom).coerceIn(0.25f, 3.0f),
+                                        rotationDegrees = (cur.rotationDegrees + rotation) % 360f
+                                    )
+                                    applyGestureTransform(nextRaw, saveNow = false)
+                                }
+                            }
                             .testTag("canvas_text_${textLayer.clip.id}")
                     ) {
                         Text(
@@ -654,20 +723,16 @@ fun StudioInteractiveCanvas(
                             dirY = -1f,
                             testTag = "canvas_resize_top_left",
                             onResizeStart = {
-                                if (!snapshotPushed) {
-                                    onBeginTransformEdit()
-                                    snapshotPushed = true
-                                }
-                                isTransforming = true
+                                beginLayerTransform(selectedLayer)
                                 KimoHaptics.performDragStart(view, hapticsEnabled)
                             },
                             onResizeDelta = { deltaScale ->
-                                val cur = latestLiveTransform
+                                val cur = latestRawTransform
                                 val nextScale = (cur.scaleX + deltaScale).coerceIn(0.25f, 3.0f)
                                 applyGestureTransform(cur.copy(scaleX = nextScale, scaleY = nextScale), saveNow = false)
                             },
                             onResizeEnd = {
-                                onUpdateTransform(latestLiveTransform, true)
+                                latestOnUpdateTransform(latestLiveTransform, true)
                                 isTransforming = false
                                 snapshotPushed = false
                             }
@@ -678,20 +743,16 @@ fun StudioInteractiveCanvas(
                             dirY = -1f,
                             testTag = "canvas_resize_top_right",
                             onResizeStart = {
-                                if (!snapshotPushed) {
-                                    onBeginTransformEdit()
-                                    snapshotPushed = true
-                                }
-                                isTransforming = true
+                                beginLayerTransform(selectedLayer)
                                 KimoHaptics.performDragStart(view, hapticsEnabled)
                             },
                             onResizeDelta = { deltaScale ->
-                                val cur = latestLiveTransform
+                                val cur = latestRawTransform
                                 val nextScale = (cur.scaleX + deltaScale).coerceIn(0.25f, 3.0f)
                                 applyGestureTransform(cur.copy(scaleX = nextScale, scaleY = nextScale), saveNow = false)
                             },
                             onResizeEnd = {
-                                onUpdateTransform(latestLiveTransform, true)
+                                latestOnUpdateTransform(latestLiveTransform, true)
                                 isTransforming = false
                                 snapshotPushed = false
                             }
@@ -702,20 +763,16 @@ fun StudioInteractiveCanvas(
                             dirY = 1f,
                             testTag = "canvas_resize_bottom_left",
                             onResizeStart = {
-                                if (!snapshotPushed) {
-                                    onBeginTransformEdit()
-                                    snapshotPushed = true
-                                }
-                                isTransforming = true
+                                beginLayerTransform(selectedLayer)
                                 KimoHaptics.performDragStart(view, hapticsEnabled)
                             },
                             onResizeDelta = { deltaScale ->
-                                val cur = latestLiveTransform
+                                val cur = latestRawTransform
                                 val nextScale = (cur.scaleX + deltaScale).coerceIn(0.25f, 3.0f)
                                 applyGestureTransform(cur.copy(scaleX = nextScale, scaleY = nextScale), saveNow = false)
                             },
                             onResizeEnd = {
-                                onUpdateTransform(latestLiveTransform, true)
+                                latestOnUpdateTransform(latestLiveTransform, true)
                                 isTransforming = false
                                 snapshotPushed = false
                             }
@@ -726,20 +783,16 @@ fun StudioInteractiveCanvas(
                             dirY = 1f,
                             testTag = "canvas_resize_bottom_right",
                             onResizeStart = {
-                                if (!snapshotPushed) {
-                                    onBeginTransformEdit()
-                                    snapshotPushed = true
-                                }
-                                isTransforming = true
+                                beginLayerTransform(selectedLayer)
                                 KimoHaptics.performDragStart(view, hapticsEnabled)
                             },
                             onResizeDelta = { deltaScale ->
-                                val cur = latestLiveTransform
+                                val cur = latestRawTransform
                                 val nextScale = (cur.scaleX + deltaScale).coerceIn(0.25f, 3.0f)
                                 applyGestureTransform(cur.copy(scaleX = nextScale, scaleY = nextScale), saveNow = false)
                             },
                             onResizeEnd = {
-                                onUpdateTransform(latestLiveTransform, true)
+                                latestOnUpdateTransform(latestLiveTransform, true)
                                 isTransforming = false
                                 snapshotPushed = false
                             }
@@ -765,8 +818,10 @@ fun StudioInteractiveCanvas(
                                         KimoHaptics.performSnapTick(view, hapticsEnabled)
                                         onBeginTransformEdit()
                                         val nextRot = (activeT.rotationDegrees + 15f) % 360f
-                                        liveTransform = activeT.copy(rotationDegrees = nextRot)
-                                        onUpdateTransform(liveTransform, true)
+                                        val rotated = activeT.copy(rotationDegrees = nextRot)
+                                        rawTransform = rotated
+                                        liveTransform = rotated
+                                        onUpdateTransform(rotated, true)
                                     },
                                     shape = CircleShape,
                                     color = MaterialTheme.colorScheme.surfaceContainerHighest,
@@ -927,4 +982,142 @@ private fun androidx.compose.foundation.layout.BoxScope.CanvasResizeHandle(
                 .border(1.5.dp, KimoPalette.StudioVoid, CircleShape)
         )
     }
+}
+
+private data class CanvasVisualLook(
+    val composeColorFilter: ColorFilter? = null,
+    val renderEffect: RenderEffect? = null,
+    val blurDp: Float = 0f,
+    val fallbackOverlayColor: Color? = null
+)
+
+/**
+ * Combines ALL enabled visual effects on a clip into a single stacked ColorMatrix + Blur
+ * and constructs an API 31+ RenderEffect so live TextureView video playback, images,
+ * and stacked overlays render real-time color grading and blur identically to export.
+ */
+private fun buildCanvasVisualLook(
+    effects: List<com.kimo.core.model.EffectSpec>,
+    extraBlurRadius: Float
+): CanvasVisualLook {
+    val enabled = effects.filter { it.enabled }
+    if (enabled.isEmpty() && extraBlurRadius <= 0.1f) return CanvasVisualLook()
+
+    val combined = AndroidColorMatrix()
+    var hasColorMatrix = false
+    var totalBlurDp = extraBlurRadius.coerceIn(0f, 10f)
+    var fallbackTint: Color? = null
+
+    enabled.forEach { spec ->
+        val intensity = spec.intensity.coerceIn(0.05f, 1f)
+        when (spec.effectType) {
+            "mono_noir" -> {
+                val sat = AndroidColorMatrix().apply { setSaturation((1f - intensity).coerceIn(0f, 1f)) }
+                val c = 1f + 0.18f * intensity
+                val o = -14f * intensity
+                val contrast = AndroidColorMatrix(
+                    floatArrayOf(
+                        c, 0f, 0f, 0f, o,
+                        0f, c, 0f, 0f, o,
+                        0f, 0f, c, 0f, o,
+                        0f, 0f, 0f, 1f, 0f
+                    )
+                )
+                combined.postConcat(sat)
+                combined.postConcat(contrast)
+                hasColorMatrix = true
+                fallbackTint = Color(0xFF1E222A).copy(alpha = 0.28f * intensity)
+            }
+            "vivid_pop" -> {
+                val sat = AndroidColorMatrix().apply { setSaturation(1f + 0.75f * intensity) }
+                val c = 1f + 0.12f * intensity
+                val o = -10f * intensity
+                val contrast = AndroidColorMatrix(
+                    floatArrayOf(
+                        c, 0f, 0f, 0f, o,
+                        0f, c, 0f, 0f, o,
+                        0f, 0f, c, 0f, o,
+                        0f, 0f, 0f, 1f, 0f
+                    )
+                )
+                combined.postConcat(sat)
+                combined.postConcat(contrast)
+                hasColorMatrix = true
+                fallbackTint = Color(0xFFE040FB).copy(alpha = 0.10f * intensity)
+            }
+            "cinema_contrast" -> {
+                val c = 1f + 0.30f * intensity
+                val o = -22f * intensity
+                val mat = AndroidColorMatrix(
+                    floatArrayOf(
+                        c, 0f, 0f, 0f, o,
+                        0f, c, 0f, 0f, o,
+                        0f, 0f, c * 1.04f, 0f, o,
+                        0f, 0f, 0f, 1f, 0f
+                    )
+                )
+                combined.postConcat(mat)
+                hasColorMatrix = true
+                fallbackTint = Color(0xFF1A237E).copy(alpha = 0.15f * intensity)
+            }
+            "warm_bloom" -> {
+                val mat = AndroidColorMatrix(
+                    floatArrayOf(
+                        1f + 0.20f * intensity, 0f, 0f, 0f, 16f * intensity,
+                        0f, 1f + 0.06f * intensity, 0f, 0f, 6f * intensity,
+                        0f, 0f, 1f - 0.16f * intensity, 0f, -12f * intensity,
+                        0f, 0f, 0f, 1f, 0f
+                    )
+                )
+                combined.postConcat(mat)
+                hasColorMatrix = true
+                fallbackTint = Color(0xFFFFA726).copy(alpha = 0.16f * intensity)
+            }
+            "cool_studio" -> {
+                val mat = AndroidColorMatrix(
+                    floatArrayOf(
+                        1f - 0.16f * intensity, 0f, 0f, 0f, -10f * intensity,
+                        0f, 1f + 0.05f * intensity, 0f, 0f, 5f * intensity,
+                        0f, 0f, 1f + 0.24f * intensity, 0f, 18f * intensity,
+                        0f, 0f, 0f, 1f, 0f
+                    )
+                )
+                combined.postConcat(mat)
+                hasColorMatrix = true
+                fallbackTint = Color(0xFF42A5F5).copy(alpha = 0.18f * intensity)
+            }
+            "soft_blur" -> {
+                totalBlurDp = (totalBlurDp + (1.5f + 5.5f * intensity)).coerceAtMost(12f)
+            }
+        }
+    }
+
+    val composeFilter = if (hasColorMatrix) {
+        ColorFilter.colorMatrix(ColorMatrix(combined.array.copyOf()))
+    } else null
+
+    val renderEffect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        var nativeEffect: AndroidRenderEffect? = null
+        if (hasColorMatrix) {
+            nativeEffect = AndroidRenderEffect.createColorFilterEffect(
+                ColorMatrixColorFilter(combined)
+            )
+        }
+        if (totalBlurDp > 0.2f) {
+            val radiusPx = (totalBlurDp * 2.5f).coerceIn(1f, 28f)
+            nativeEffect = if (nativeEffect != null) {
+                AndroidRenderEffect.createBlurEffect(radiusPx, radiusPx, nativeEffect, Shader.TileMode.CLAMP)
+            } else {
+                AndroidRenderEffect.createBlurEffect(radiusPx, radiusPx, Shader.TileMode.CLAMP)
+            }
+        }
+        nativeEffect?.asComposeRenderEffect()
+    } else null
+
+    return CanvasVisualLook(
+        composeColorFilter = composeFilter,
+        renderEffect = renderEffect,
+        blurDp = totalBlurDp,
+        fallbackOverlayColor = fallbackTint
+    )
 }

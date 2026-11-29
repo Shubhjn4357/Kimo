@@ -1,6 +1,7 @@
 package com.kimo.features.settings
 
 import android.os.Build
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -12,9 +13,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -26,6 +34,7 @@ import com.kimo.core.database.ThemeMode
 import com.kimo.core.model.AspectRatioPreset
 import com.kimo.core.model.ExportResolution
 import com.kimo.core.model.NoiseCleanPreset
+import com.kimo.design.components.StudioBorderlessButton
 import com.kimo.design.components.StudioExpressiveButtonGroup
 import com.kimo.design.components.StudioSettingSwitchRow
 import com.kimo.design.components.StudioSlider
@@ -48,8 +57,13 @@ fun SettingsScreen(
     onReducedMotionChange: (Boolean) -> Unit,
     onWifiOnlyChange: (Boolean) -> Unit,
     onInferenceThreadsChange: (Int) -> Unit,
+    cacheUsageMb: Long = 0L,
+    onCacheLimitChange: (Int) -> Unit = {},
+    onClearTemporaryCache: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    var showAdvancedPerformance by remember { mutableStateOf(false) }
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -87,11 +101,11 @@ fun SettingsScreen(
                 )
                 Spacer(modifier = Modifier.height(KimoSpacing.md))
                 StudioSettingSwitchRow(
-                    title = "Dynamic Material You",
+                    title = "Match phone wallpaper colors",
                     subtitle = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        "Adapt studio accents from your device wallpaper palette"
+                        "Use colors from your device theme automatically"
                     } else {
-                        "Available on Android 12+ devices"
+                        "Available on Android 12 or newer"
                     },
                     checked = settings.dynamicColorEnabled,
                     enabled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
@@ -156,24 +170,24 @@ fun SettingsScreen(
                 )
                 Spacer(modifier = Modifier.height(KimoSpacing.sm))
                 StudioSettingSwitchRow(
-                    title = "Timeline Magnetic Snap",
-                    subtitle = "Snap clips and playhead cleanly to boundaries",
+                    title = "Snap clips while dragging",
+                    subtitle = "Line up clips neatly with the playhead and edges",
                     checked = settings.timelineSnapEnabled,
                     hapticsEnabled = settings.hapticsEnabled,
                     onCheckedChange = onTimelineSnapChange,
                     testTag = "settings_snap_switch"
                 )
                 StudioSettingSwitchRow(
-                    title = "Tactile Haptics",
-                    subtitle = "Subtle tick feedback on trim, snap, and toggles",
+                    title = "Vibration feedback",
+                    subtitle = "Light tap feel when snapping or toggling tools",
                     checked = settings.hapticsEnabled,
                     hapticsEnabled = settings.hapticsEnabled,
                     onCheckedChange = onHapticsChange,
                     testTag = "settings_haptics_switch"
                 )
                 StudioSettingSwitchRow(
-                    title = "Reduced Motion UI",
-                    subtitle = "Minimize spring transitions across studio panels",
+                    title = "Simpler animations",
+                    subtitle = "Use gentler transitions across menus and drawers",
                     checked = settings.reducedMotion,
                     hapticsEnabled = settings.hapticsEnabled,
                     onCheckedChange = onReducedMotionChange,
@@ -190,8 +204,8 @@ fun SettingsScreen(
                 )
                 Spacer(modifier = Modifier.height(KimoSpacing.xs))
                 StudioSettingSwitchRow(
-                    title = "Auto Noise Clean by Default",
-                    subtitle = "Suppress loud background voices, wind, and room echo on new projects",
+                    title = "Clean background noise automatically",
+                    subtitle = "Reduce background chatter, wind, and echo on new projects",
                     checked = settings.defaultNoiseCleanEnabled,
                     hapticsEnabled = settings.hapticsEnabled,
                     onCheckedChange = onDefaultNoiseCleanChange,
@@ -217,25 +231,55 @@ fun SettingsScreen(
                 )
                 Spacer(modifier = Modifier.height(KimoSpacing.xs))
                 StudioSettingSwitchRow(
-                    title = "Download AI Packs on Wi-Fi Only",
-                    subtitle = "Prevent mobile data usage when fetching Mirage or Shruti packs",
+                    title = "Download packs on Wi-Fi only",
+                    subtitle = "Avoid mobile data when downloading offline caption or smart clip packs",
                     checked = settings.wifiOnlyDownloads,
                     hapticsEnabled = settings.hapticsEnabled,
                     onCheckedChange = onWifiOnlyChange,
                     testTag = "settings_wifi_only_switch"
                 )
-                Spacer(modifier = Modifier.height(KimoSpacing.sm))
-                StudioSlider(
-                    label = "Local AI Inference Threads",
-                    valueText = "${settings.inferenceThreads} threads",
-                    value = settings.inferenceThreads.toFloat(),
-                    onValueChange = { onInferenceThreadsChange(it.toInt().coerceIn(1, 4)) },
-                    valueRange = 1f..4f,
-                    testTag = "settings_threads_slider"
+                Spacer(modifier = Modifier.height(KimoSpacing.xs))
+                StudioBorderlessButton(
+                    text = if (showAdvancedPerformance) "Hide advanced performance" else "Advanced performance",
+                    leadingIcon = if (showAdvancedPerformance) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    onClick = { showAdvancedPerformance = !showAdvancedPerformance },
+                    hapticsEnabled = settings.hapticsEnabled,
+                    modifier = Modifier.fillMaxWidth(),
+                    testTag = "settings_advanced_toggle"
                 )
+                AnimatedVisibility(visible = showAdvancedPerformance) {
+                    Column(
+                        modifier = Modifier.padding(top = KimoSpacing.xs),
+                        verticalArrangement = Arrangement.spacedBy(KimoSpacing.xs)
+                    ) {
+                        StudioSlider(
+                            label = "Processing speed",
+                            valueText = "${settings.inferenceThreads} CPU cores",
+                            value = settings.inferenceThreads.toFloat(),
+                            onValueChange = { onInferenceThreadsChange(it.toInt().coerceIn(1, 4)) },
+                            valueRange = 1f..4f,
+                            testTag = "settings_threads_slider"
+                        )
+                        StudioSlider(
+                            label = "Temporary cache limit",
+                            valueText = "${settings.cacheLimitMb} MB (${cacheUsageMb} MB used)",
+                            value = settings.cacheLimitMb.toFloat(),
+                            onValueChange = { onCacheLimitChange(((it.toInt() / 64) * 64).coerceIn(128, 4096)) },
+                            valueRange = 128f..2048f,
+                            testTag = "settings_cache_limit_slider"
+                        )
+                        StudioBorderlessButton(
+                            text = "Clear Temporary Cache (Keeps Your Videos Safe)",
+                            onClick = onClearTemporaryCache,
+                            hapticsEnabled = settings.hapticsEnabled,
+                            modifier = Modifier.fillMaxWidth(),
+                            testTag = "settings_clear_cache_button"
+                        )
+                    }
+                }
                 Spacer(modifier = Modifier.height(KimoSpacing.xs))
                 Text(
-                    text = "All editing, speech noise cleaning, and local AI models stay on-device. Optional Gemini assist runs only when explicitly triggered online and falls back automatically offline.",
+                    text = "Your videos, captions, and downloaded packs stay privately on your phone. Cloud features only run if you turn them on.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

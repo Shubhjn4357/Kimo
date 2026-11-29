@@ -64,8 +64,8 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 private enum class AudioStudioTab(val label: String) {
-    NOISE_CLEAN("Noise Clean & Mix"),
-    VOICEOVER("Offline Voiceover")
+    NOISE_CLEAN("Clean Audio"),
+    VOICEOVER("Voiceover")
 }
 
 @Composable
@@ -162,7 +162,7 @@ fun StudioAudioVoiceoverDrawer(
             when (activeTab) {
                 AudioStudioTab.NOISE_CLEAN -> {
                     StudioSettingSwitchRow(
-                        title = "Auto Noise Clean & Speech Isolation",
+                        title = "Reduce background noise",
                         leadingIcon = Icons.Default.GraphicEq,
                         leadingIconTint = KimoPalette.MintGlow,
                         checked = audioSpec.noiseCleanEnabled,
@@ -211,20 +211,20 @@ fun StudioAudioVoiceoverDrawer(
                         ) {
                             Text(
                                 text = if (timelineState.audioCompareBypass) {
-                                    "Monitoring Raw Audio (Bypass)"
+                                    "Listening to original sound"
                                 } else if (audioSpec.noiseCleanEnabled) {
-                                    "Cleaned Speech Profile"
+                                    "Cleaned voice sound"
                                 } else {
-                                    "Noise Clean Off"
+                                    "Noise reduction off"
                                 },
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
                                 text = if (audioSpec.noiseCleanEnabled && !timelineState.audioCompareBypass) {
-                                    String.format(Locale.US, "+%.1f dB SNR", waveformPreview.estimatedNoiseReductionDb)
+                                    String.format(Locale.US, "-%.1f dB noise", waveformPreview.estimatedNoiseReductionDb)
                                 } else {
-                                    "0.0 dB"
+                                    "Off"
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (audioSpec.noiseCleanEnabled && !timelineState.audioCompareBypass) {

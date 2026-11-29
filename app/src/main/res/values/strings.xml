@@ -5,7 +5,7 @@
     <string name="nav_create">Create</string>
     <string name="nav_projects">Projects</string>
     <string name="nav_templates">Templates</string>
-    <string name="nav_models">AI Models</string>
+    <string name="nav_models">AI Packs</string>
     <string name="nav_settings">Settings</string>
     <string name="cd_back">Navigate back</string>
 
@@ -13,14 +13,14 @@
     <string name="onboarding_title_prefix">Let\'s Create\nYour </string>
     <string name="onboarding_title_highlight">Story</string>
     <string name="onboarding_title_suffix">\nOffline.</string>
-    <string name="onboarding_subtitle">Multi-track video editing, OpenMotion keyframes, clean speech audio, and bilingual subtitles on your device.</string>
+    <string name="onboarding_subtitle">Edit videos, add smooth motion, clean background noise, and create captions right on your phone.</string>
     <string name="onboarding_cta_primary">Get Started</string>
-    <string name="onboarding_cta_secondary">Explore Offline Models</string>
+    <string name="onboarding_cta_secondary">Browse Offline Packs</string>
     <string name="cd_onboarding_hero">Kimo Editor 3D motion studio character illustration</string>
 
     <!-- Model Setup -->
-    <string name="model_setup_title">Offline AI Toolkit</string>
-    <string name="model_setup_subtitle">Kimo Editor works completely offline. Download AI weights only when you need smart subject detection, speech subtitles, or translation.</string>
+    <string name="model_setup_title">Offline AI Packs</string>
+    <string name="model_setup_subtitle">Kimo Editor works offline. Download optional packs only when you want auto captions, translation, or smart highlights.</string>
     <string name="model_setup_continue">Continue to Studio</string>
     <string name="model_setup_skip">Skip for Now</string>
 
@@ -33,7 +33,7 @@
     <string name="home_mode_multiclip">Multi-Clip</string>
     <string name="home_prompt_hint">Project title, script notes, or voiceover idea…</string>
     <string name="home_engine_offline">Offline Studio Engine</string>
-    <string name="home_noise_clean_chip">Auto Noise Clean</string>
+    <string name="home_noise_clean_chip">Clean Audio</string>
     <string name="home_format_label">Format</string>
     <string name="home_quality_label">Quality</string>
     <string name="home_cta_create">Create Project</string>
@@ -46,50 +46,50 @@
     <string name="projects_search_hint">Search projects…</string>
     <string name="projects_new_project">New Project</string>
     <string name="projects_empty_title">Your studio is ready</string>
-    <string name="projects_empty_body">Create a video, image-motion reel, or template project. Everything stays stored locally on your device.</string>
+    <string name="projects_empty_body">Create a video, photo reel, or template project. Everything stays saved privately on your phone.</string>
     <string name="projects_action_open">Open</string>
     <string name="projects_action_rename">Rename</string>
     <string name="projects_action_duplicate">Duplicate</string>
     <string name="projects_action_delete">Delete</string>
     <string name="projects_delete_title">Delete project?</string>
-    <string name="projects_delete_body">This permanently removes the local project timeline and cached metadata.</string>
+    <string name="projects_delete_body">This permanently removes the saved project timeline from this device.</string>
     <string name="action_cancel">Cancel</string>
     <string name="action_save">Save</string>
     <string name="action_confirm_delete">Delete</string>
 
     <!-- Templates -->
     <string name="templates_title">Motion Templates</string>
-    <string name="templates_subtitle">Start with an editable OpenMotion-inspired preset or brand kit.</string>
-    <string name="templates_use_preset">Use Preset</string>
+    <string name="templates_subtitle">Start with a ready-made motion style or your brand kit.</string>
+    <string name="templates_use_preset">Use Style</string>
 
     <!-- Models Catalog -->
-    <string name="models_title">Offline AI Models</string>
-    <string name="models_subtitle">Optional on-demand weights stored privately on-device with resumable downloads and SHA-256 verification.</string>
+    <string name="models_title">Offline AI Packs</string>
+    <string name="models_subtitle">Optional packs stored privately on your phone for offline captions, translation, and smart clip detection.</string>
 
     <!-- Settings -->
-    <string name="settings_title">Studio Settings</string>
-    <string name="settings_section_theme">Appearance &amp; Theme</string>
-    <string name="settings_section_editor">Editor Defaults</string>
-    <string name="settings_section_audio">Auto Noise Clean &amp; Audio</string>
-    <string name="settings_section_ai">Offline AI &amp; Privacy</string>
+    <string name="settings_title">Settings</string>
+    <string name="settings_section_theme">Appearance &amp; Colors</string>
+    <string name="settings_section_editor">Editing Defaults</string>
+    <string name="settings_section_audio">Audio &amp; Noise Cleanup</string>
+    <string name="settings_section_ai">Offline Packs &amp; Privacy</string>
 
     <!-- Studio Shell & Preview -->
-    <string name="studio_export">Export</string>
-    <string name="studio_m1_badge">M1 Project Shell</string>
-    <string name="studio_m2_badge">M2 Live Preview</string>
-    <string name="studio_import_media">Import Media</string>
+    <string name="studio_export">Save</string>
+    <string name="studio_m1_badge">Project Shell</string>
+    <string name="studio_m2_badge">Live Preview</string>
+    <string name="studio_import_media">Add Media</string>
     <string name="studio_missing_media_title">Some media files are unavailable</string>
     <string name="studio_relink">Relink</string>
 
     <!-- Bulk Upload & Storage Picker -->
-    <string name="upload_sheet_title">Bulk Media Upload</string>
-    <string name="upload_sheet_subtitle">Zero-permission Photo Picker &amp; on-demand Storage Folder access. Stage images, videos, and audio for Auto Edit or Manual Edit.</string>
-    <string name="upload_gallery_bulk">Gallery Bulk Pick</string>
+    <string name="upload_sheet_title">Add Photos &amp; Videos</string>
+    <string name="upload_sheet_subtitle">Pick videos, photos, or audio from your gallery or device folders for Auto Edit or Manual Edit.</string>
+    <string name="upload_gallery_bulk">Gallery Pick</string>
     <string name="upload_files_multi">Device Files</string>
-    <string name="upload_folder_ondemand">Storage Folder</string>
+    <string name="upload_folder_ondemand">Folder</string>
     <string name="upload_action_auto_edit">Auto Edit</string>
     <string name="upload_action_manual_edit">Manual Edit</string>
-    <string name="home_upload_media_cta">Upload Media</string>
+    <string name="home_upload_media_cta">Add Media</string>
 
     <!-- M3 Editor, Expressive Controls & Basic Export -->
     <string name="studio_undo">Undo</string>
@@ -98,19 +98,19 @@
     <string name="studio_duplicate">Duplicate</string>
     <string name="studio_delete">Delete</string>
     <string name="studio_add_text">Add Text</string>
-    <string name="studio_export_title">Export Studio MP4</string>
-    <string name="studio_export_start">Start MP4 Export</string>
-    <string name="studio_export_cancel">Cancel Export</string>
-    <string name="studio_export_share">Share MP4</string>
+    <string name="studio_export_title">Save Video</string>
+    <string name="studio_export_start">Save Video</string>
+    <string name="studio_export_cancel">Cancel</string>
+    <string name="studio_export_share">Share Video</string>
     <string name="studio_export_save_gallery">Save to Gallery</string>
     <string name="templates_preview_label">Live Motion Preview</string>
-    <string name="templates_details_heading">Motion &amp; Studio Spec</string>
+    <string name="templates_details_heading">Style Details</string>
 
     <!-- M4 Motion Engine & Brand Kit -->
-    <string name="studio_motion_keyframes">Motion &amp; Keyframes</string>
-    <string name="studio_effects_title">GL Looks &amp; Shaders</string>
+    <string name="studio_motion_keyframes">Motion</string>
+    <string name="studio_effects_title">Filters &amp; Color</string>
     <string name="studio_brand_kit">Brand Kit</string>
-    <string name="studio_add_keyframe">+ Keyframe</string>
+    <string name="studio_add_keyframe">+ Motion Point</string>
     <string name="studio_brand_apply">Apply Brand Kit</string>
 
     <!-- Reference-Aligned Create Hub & Studio Dock -->
@@ -124,46 +124,46 @@
     <string name="home_model_speech_pro">Speech Clean Pro</string>
     <string name="studio_tool_motion">Motion</string>
     <string name="studio_tool_cut">Edit</string>
-    <string name="studio_tool_looks">Looks</string>
+    <string name="studio_tool_looks">Filters</string>
     <string name="studio_tool_audio">Audio</string>
     <string name="studio_tool_layers">Layers</string>
     <string name="studio_tool_format">Format</string>
 
     <!-- M5 AI Smart Analyze & Clipping -->
-    <string name="studio_ai_analyze_title">AI Smart Analyze</string>
-    <string name="studio_ai_analyze_subtitle">Run 100% offline subject &amp; scene detection or optional Gemini Assist with automatic local fallback.</string>
-    <string name="studio_ai_run_cta">Analyze Active Clip</string>
-    <string name="studio_ai_apply_framing">Apply Smart Framing &amp; Motion</string>
-    <string name="studio_ai_smart_cuts">Smart Highlight Cuts</string>
+    <string name="studio_ai_analyze_title">Smart Auto Edit</string>
+    <string name="studio_ai_analyze_subtitle">Find the main subject, suggest smooth motion, and spot the best moments — offline or with Cloud AI.</string>
+    <string name="studio_ai_run_cta">Scan Current Clip</string>
+    <string name="studio_ai_apply_framing">Auto-Frame &amp; Add Motion</string>
+    <string name="studio_ai_smart_cuts">Suggested Cuts</string>
 
     <!-- M6 Shruti ASR & Auto Subtitles -->
-    <string name="studio_subtitles_title">Auto Subtitles</string>
-    <string name="studio_subtitles_subtitle">Generate Hindi, Hinglish, or English timeline captions offline with Shruti VAD or optional Gemini Assist.</string>
-    <string name="studio_subtitles_generate">Auto Subtitles</string>
+    <string name="studio_subtitles_title">Auto Captions</string>
+    <string name="studio_subtitles_subtitle">Create Hindi, Hinglish, or English captions automatically on your phone.</string>
+    <string name="studio_subtitles_generate">Auto Captions</string>
 
     <!-- M7 Offline Translation & Bilingual Captions -->
-    <string name="studio_translate_cta">Translate All Cues</string>
-    <string name="studio_bilingual_display_label">Canvas &amp; Export Mode</string>
+    <string name="studio_translate_cta">Translate Captions</string>
+    <string name="studio_bilingual_display_label">Caption Display Mode</string>
 
     <!-- M8 Subtitle Studio, Styling & Burn-in -->
-    <string name="studio_subtitles_burn_in_label">Burn-in Subtitles on MP4 Export</string>
-    <string name="studio_subtitles_stroke_label">High-Contrast Outline Stroke</string>
-    <string name="studio_subtitles_export_vtt">Export .VTT</string>
+    <string name="studio_subtitles_burn_in_label">Show Captions on Saved Video</string>
+    <string name="studio_subtitles_stroke_label">Text Outline</string>
+    <string name="studio_subtitles_export_vtt">Save .VTT</string>
 
     <!-- M9 Auto Noise Clean DSP, Mixer & Offline TTS Voiceover -->
-    <string name="studio_audio_mixer_title">Audio &amp; Voiceover Studio</string>
-    <string name="studio_audio_mixer_subtitle">Offline speech noise-cleaning DSP, A/B live compare, multi-track mixer, and on-device TTS voiceover.</string>
-    <string name="studio_audio_ab_compare">A/B Compare (Listen Raw)</string>
-    <string name="studio_voiceover_generate_cta">Generate Offline Voiceover</string>
+    <string name="studio_audio_mixer_title">Audio &amp; Voiceover</string>
+    <string name="studio_audio_mixer_subtitle">Clean background noise, balance volume, adjust voice tone, or add an offline voiceover.</string>
+    <string name="studio_audio_ab_compare">Hear Original Audio</string>
+    <string name="studio_voiceover_generate_cta">Create Voiceover</string>
 
     <!-- Offline AI Clip Studio & Model Marketplace -->
     <string name="nav_clip_studio">Clip Studio</string>
-    <string name="model_download_channel_name">Offline Model Downloads</string>
-    <string name="model_download_channel_desc">Resumable downloads and SHA-256 verification for optional offline AI model weights.</string>
+    <string name="model_download_channel_name">Offline Pack Downloads</string>
+    <string name="model_download_channel_desc">Downloads and checks optional offline AI packs on your device.</string>
     <string name="model_download_cancel">Cancel</string>
-    <string name="clip_studio_title">AI Clip Studio</string>
-    <string name="clip_studio_subtitle">Import multiple videos, detect top moments completely offline, build montages, and refine in Timeline.</string>
+    <string name="clip_studio_title">Smart Clip Studio</string>
+    <string name="clip_studio_subtitle">Pick multiple videos, find the best moments offline, build a highlight reel, and fine-tune in the editor.</string>
     <string name="clip_studio_import_cta">Add Videos</string>
-    <string name="clip_studio_analyze_cta">Analyze All Offline</string>
-    <string name="clip_studio_montage_cta">Build Montage</string>
+    <string name="clip_studio_analyze_cta">Find Best Moments</string>
+    <string name="clip_studio_montage_cta">Create Highlight Reel</string>
 </resources>

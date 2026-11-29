@@ -254,6 +254,7 @@ fun StudioShellScreen(
     onSetAsrLanguage: (AsrLanguage) -> Unit,
     onGenerateSubtitles: (Boolean) -> Unit,
     onAddManualSubtitleCue: (Long, Long, String) -> Unit,
+    onImportSubtitleCues: (List<com.kimo.core.model.SubtitleCue>) -> Unit = {},
     onUpdateSubtitleCue: (String, String, Long, Long) -> Unit,
     onDeleteSubtitleCue: (String) -> Unit,
     onSetTranslationMode: (TranslationEngineMode) -> Unit,
@@ -274,6 +275,7 @@ fun StudioShellScreen(
     translationModelInstalled: Boolean = false,
     onOpenAsrModelDownload: () -> Unit = {},
     onOpenTranslationModelDownload: () -> Unit = {},
+    onPlayheadChanged: (Long) -> Unit = {},
     onDismissNotification: () -> Unit
 ) {
     val view = LocalView.current
@@ -519,12 +521,58 @@ fun StudioShellScreen(
                 }
 
                 LaunchedEffect(playheadUs, isPlaying, project.subtitles) {
+                    onPlayheadChanged(playheadUs)
                     timelineViewModel.updatePlaybackPosition(playheadUs, project.subtitles)
                     timelineViewModel.setPlaying(isPlaying)
                 }
 
                 val assetMap = remember(project.assets) { project.assets.associateBy { it.id } }
-                val previewSlices = remember(project.tracks, assetMap, missingAssetIds) {
+
+                // Structural playlist signature: ignores non-structural edits (text drag, filters,
+                // keyframes, subtitles) so ExoPlayer NEVER resets/re-buffers during editing.
+                val previewPlaylistSignature = remember(project.tracks, assetMap, missingAssetIds) {
+                    val baseVideoClips = project.tracks
+                        .filter { it.type == TrackType.VIDEO && it.visible }
+                        .flatMap { it.clips }
+                        .filter { clip ->
+                            val asset = assetMap[clip.assetId]
+                            asset != null && asset.id !in missingAssetIds && asset.mediaType == MediaType.VIDEO
+                        }
+                        .sortedBy { it.timelineStartUs }
+
+                    val sourceClips = if (baseVideoClips.isNotEmpty()) {
+                        baseVideoClips
+                    } else {
+                        project.tracks
+                            .filter { (it.type == TrackType.AUDIO || it.type == TrackType.VOICEOVER) && !it.muted }
+                            .flatMap { it.clips }
+                            .filter { clip ->
+                                val asset = assetMap[clip.assetId]
+                                asset != null && asset.id !in missingAssetIds &&
+                                    (asset.mediaType == MediaType.AUDIO || asset.mediaType == MediaType.VIDEO)
+                            }
+                            .sortedBy { it.timelineStartUs }
+                    }
+
+                    sourceClips.mapNotNull { clip ->
+                        val asset = assetMap[clip.assetId] ?: return@mapNotNull null
+                        val localFile = asset.localPath?.let(::File)?.takeIf { it.exists() && it.length() > 0L }
+                        val uriStr = localFile?.let { Uri.fromFile(it).toString() } ?: asset.uri
+                        if (uriStr.isBlank()) return@mapNotNull null
+                        listOf(
+                            clip.id,
+                            asset.id,
+                            uriStr,
+                            clip.sourceStartUs.toString(),
+                            clip.sourceEndUs.toString(),
+                            clip.timelineStartUs.toString(),
+                            clip.speed.toString(),
+                            asset.mediaType.name
+                        ).joinToString("|")
+                    }
+                }
+
+                val previewSlices = remember(previewPlaylistSignature) {
                     val baseVideoClips = project.tracks
                         .filter { it.type == TrackType.VIDEO && it.visible }
                         .flatMap { it.clips }
@@ -577,7 +625,7 @@ fun StudioShellScreen(
                 val hasVideoSlices = remember(previewSlices) {
                     previewSlices.any { it.mediaType == MediaType.VIDEO }
                 }
-                val isVisualTimelinePureVideo = remember(project.tracks, assetMap, hasVideoSlices) {
+                val isVisualTimelinePureVideo = remember(previewPlaylistSignature, hasVideoSlices) {
                     hasVideoSlices && project.tracks
                         .filter { it.type == TrackType.VIDEO && it.visible }
                         .flatMap { it.clips }
@@ -621,7 +669,7 @@ fun StudioShellScreen(
                     else project.subtitles.firstOrNull { cue -> playheadUs in cue.startUs..cue.endUs }
                 }
 
-                var playerErrorOccurred by remember(project.id, previewSlices) { mutableStateOf(false) }
+                var playerErrorOccurred by remember(project.id, previewPlaylistSignature) { mutableStateOf(false) }
 
                 val player = remember(project.id, previewSlices.isNotEmpty()) {
                     if (previewSlices.isEmpty()) return@remember null
@@ -643,18 +691,18 @@ fun StudioShellScreen(
                     }.getOrNull()
                 }
 
-                DisposableEffect(player, lifecycleOwner, isVisualTimelinePureVideo) {
+                DisposableEffect(player, lifecycleOwner, isVisualTimelinePureVideo, previewSlices.size) {
                     val listener = object : Player.Listener {
-                        override fun onIsPlayingChanged(playing: Boolean) {
-                            if (isVisualTimelinePureVideo) {
-                                isPlaying = playing
-                            }
-                        }
-
                         override fun onPlaybackStateChanged(playbackState: Int) {
                             if (playbackState == Player.STATE_ENDED && isVisualTimelinePureVideo) {
-                                isPlaying = false
-                                player?.pause()
+                                val atLastSlice = player == null ||
+                                    previewSlices.isEmpty() ||
+                                    player.currentMediaItemIndex >= previewSlices.lastIndex
+                                if (atLastSlice) {
+                                    isPlaying = false
+                                    player?.pause()
+                                    playheadUs = timelineSnapshot.totalDurationUs.coerceAtLeast(playheadUs)
+                                }
                             }
                         }
 
@@ -685,11 +733,22 @@ fun StudioShellScreen(
 
                 val hardwarePlayerActive = hasVideoSlices && player != null && !playerErrorOccurred
 
-                LaunchedEffect(player, previewSlices, playerErrorOccurred) {
+                // Only re-set media items when structural playlist signature actually changes,
+                // preserving the current playhead & play intent seamlessly.
+                LaunchedEffect(player, previewPlaylistSignature, playerErrorOccurred) {
                     if (player != null && previewSlices.isNotEmpty() && !playerErrorOccurred) {
                         runCatching {
-                            player.setMediaItems(previewSlices.map { it.mediaItem })
+                            val activeIdx = previewSlices.indexOfFirst { s ->
+                                playheadUs >= s.timelineStartUs && playheadUs < s.timelineStartUs + s.durationUs
+                            }.let { if (it >= 0) it else 0 }
+                            val activeSlice = previewSlices[activeIdx]
+                            val offsetMs = ((playheadUs - activeSlice.timelineStartUs) / 1000L)
+                                .coerceIn(0L, (activeSlice.durationUs / 1000L).coerceAtLeast(0L))
+                            player.setMediaItems(previewSlices.map { it.mediaItem }, activeIdx, offsetMs)
                             player.prepare()
+                            if (isPlaying) {
+                                player.play()
+                            }
                         }.onFailure { err ->
                             Log.e("KimoStudioPlayer", "Failed to prepare ExoPlayer", err)
                             playerErrorOccurred = true
@@ -722,15 +781,23 @@ fun StudioShellScreen(
                     }
                 }
 
-                // Dual playback clock: syncs with ExoPlayer for pure video timelines, or runs 60fps
-                // clock for images / audio / mixed timelines so motion and subtitles play smoothly.
-                LaunchedEffect(player, isPlaying, isVisualTimelinePureVideo, previewSlices, playerErrorOccurred, timelineSnapshot.totalDurationUs) {
+                // Dual playback clock: syncs cleanly with ExoPlayer for pure video timelines (surviving
+                // brief buffering without getting stuck), or runs smooth 60fps clock for mixed/image timelines.
+                LaunchedEffect(player, isPlaying, isVisualTimelinePureVideo, previewPlaylistSignature, playerErrorOccurred, timelineSnapshot.totalDurationUs) {
                     if (!isPlaying) {
-                        if (player?.isPlaying == true) runCatching { player.pause() }
+                        if (player?.playWhenReady == true || player?.isPlaying == true) {
+                            runCatching { player.pause() }
+                        }
                         return@LaunchedEffect
                     }
                     val totalUs = timelineSnapshot.totalDurationUs.coerceAtLeast(1_000_000L)
                     if (isVisualTimelinePureVideo && player != null && !playerErrorOccurred && previewSlices.isNotEmpty()) {
+                        if (player.playbackState == Player.STATE_ENDED) {
+                            runCatching { player.seekTo(0, 0L) }
+                        }
+                        if (!player.playWhenReady) {
+                            runCatching { player.play() }
+                        }
                         while (isPlaying && !playerErrorOccurred) {
                             val idx = player.currentMediaItemIndex.coerceIn(0, previewSlices.lastIndex)
                             val slice = previewSlices[idx]
@@ -741,6 +808,7 @@ fun StudioShellScreen(
                         }
                     } else {
                         var lastTickMs = System.currentTimeMillis()
+                        var lastSyncedSliceIdx = -1
                         while (isPlaying) {
                             if (player != null && !playerErrorOccurred && previewSlices.isNotEmpty()) {
                                 val sliceIdx = previewSlices.indexOfFirst { s ->
@@ -749,17 +817,21 @@ fun StudioShellScreen(
                                 if (sliceIdx >= 0) {
                                     val slice = previewSlices[sliceIdx]
                                     val targetOffsetMs = ((playheadUs - slice.timelineStartUs) / 1000L).coerceAtLeast(0L)
-                                    if (player.currentMediaItemIndex != sliceIdx) {
+                                    val driftMs = kotlin.math.abs(player.currentPosition - targetOffsetMs)
+                                    if (player.currentMediaItemIndex != sliceIdx || lastSyncedSliceIdx != sliceIdx) {
+                                        lastSyncedSliceIdx = sliceIdx
+                                        runCatching { player.seekTo(sliceIdx, targetOffsetMs) }
+                                    } else if (player.playbackState != Player.STATE_BUFFERING && driftMs > 650L) {
                                         runCatching { player.seekTo(sliceIdx, targetOffsetMs) }
                                     }
-                                    if (!player.isPlaying) {
-                                        runCatching {
-                                            player.seekTo(sliceIdx, targetOffsetMs)
-                                            player.play()
-                                        }
+                                    if (!player.playWhenReady) {
+                                        runCatching { player.play() }
                                     }
-                                } else if (player.isPlaying) {
-                                    runCatching { player.pause() }
+                                } else {
+                                    lastSyncedSliceIdx = -1
+                                    if (player.playWhenReady || player.isPlaying) {
+                                        runCatching { player.pause() }
+                                    }
                                 }
                             }
                             delay(24L)
@@ -797,9 +869,38 @@ fun StudioShellScreen(
                             val offsetMs = ((clamped - slice.timelineStartUs) / 1000L)
                                 .coerceIn(0L, (slice.durationUs / 1000L).coerceAtLeast(0L))
                             runCatching { player.seekTo(targetIdx, offsetMs) }
-                        } else if (player.isPlaying) {
+                        } else if (player.playWhenReady || player.isPlaying) {
                             runCatching { player.pause() }
                         }
+                    }
+                }
+
+                fun togglePlayPause() {
+                    KimoHaptics.performPrimaryAction(view, hapticsEnabled)
+                    if (isPlaying) {
+                        isPlaying = false
+                        runCatching { player?.pause() }
+                    } else {
+                        val totalUs = timelineSnapshot.totalDurationUs
+                        if ((totalUs > 0L && playheadUs >= totalUs - 60_000L) ||
+                            player?.playbackState == Player.STATE_ENDED
+                        ) {
+                            seekToUs(0L)
+                        }
+                        isPlaying = true
+                        if (isVisualTimelinePureVideo && hardwarePlayerActive && player != null) {
+                            runCatching { player.play() }
+                        }
+                    }
+                }
+
+                val effectiveVisualClip = remember(selectedClip, selectedTrackType, activePlayheadClip, project.tracks) {
+                    val visualTypes = setOf(TrackType.VIDEO, TrackType.IMAGE, TrackType.OVERLAY, TrackType.TEXT)
+                    if (selectedClip != null && selectedTrackType in visualTypes) {
+                        selectedClip
+                    } else {
+                        activePlayheadClip
+                            ?: project.tracks.firstOrNull { it.type in visualTypes && it.clips.isNotEmpty() }?.clips?.firstOrNull()
                     }
                 }
 
@@ -1030,29 +1131,7 @@ fun StudioShellScreen(
                                         testTag = "studio_prev_clip_button"
                                     )
                                     Surface(
-                                        onClick = {
-                                            KimoHaptics.performPrimaryAction(view, hapticsEnabled)
-                                            if (isVisualTimelinePureVideo && hardwarePlayerActive && player != null) {
-                                                if (isPlaying) {
-                                                    player.pause()
-                                                } else {
-                                                    if (playheadUs >= timelineSnapshot.totalDurationUs && timelineSnapshot.totalDurationUs > 0L) {
-                                                        seekToUs(0L)
-                                                    }
-                                                    player.play()
-                                                }
-                                            } else {
-                                                if (isPlaying) {
-                                                    isPlaying = false
-                                                    runCatching { player?.pause() }
-                                                } else {
-                                                    if (playheadUs >= timelineSnapshot.totalDurationUs && timelineSnapshot.totalDurationUs > 0L) {
-                                                        seekToUs(0L)
-                                                    }
-                                                    isPlaying = true
-                                                }
-                                            }
-                                        },
+                                        onClick = { togglePlayPause() },
                                         shape = CircleShape,
                                         color = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier
@@ -1405,7 +1484,7 @@ fun StudioShellScreen(
                                 }
                                 Spacer(modifier = Modifier.height(6.dp))
                                 StudioMotionPanel(
-                                    selectedClip = selectedClip,
+                                    selectedClip = effectiveVisualClip,
                                     playheadUs = playheadUs,
                                     hapticsEnabled = hapticsEnabled,
                                     onApplyMotionPreset = onApplyMotionPreset,
@@ -1420,7 +1499,16 @@ fun StudioShellScreen(
                                     onUpdateEffectIntensity = onUpdateVisualEffectIntensity,
                                     previewModel = selectedClipPreviewModel,
                                     showMotionSection = true,
-                                    showEffectsSection = false
+                                    showEffectsSection = false,
+                                    onPreviewMotionClip = { clipStartUs ->
+                                        seekToUs(clipStartUs)
+                                        if (!isPlaying) {
+                                            isPlaying = true
+                                            if (isVisualTimelinePureVideo && hardwarePlayerActive) {
+                                                runCatching { player?.play() }
+                                            }
+                                        }
+                                    }
                                 )
                             }
 
@@ -1535,7 +1623,7 @@ fun StudioShellScreen(
 
                             StudioToolOption.LOOKS -> {
                                 StudioMotionPanel(
-                                    selectedClip = selectedClip,
+                                    selectedClip = effectiveVisualClip,
                                     playheadUs = playheadUs,
                                     hapticsEnabled = hapticsEnabled,
                                     onApplyMotionPreset = onApplyMotionPreset,
@@ -2012,29 +2100,7 @@ fun StudioShellScreen(
                             subtitleDisplayMode = subtitleDisplayMode,
                             thumbnailsByAssetId = thumbnailsByAssetId,
                             hapticsEnabled = hapticsEnabled,
-                            onTogglePlayPause = {
-                                KimoHaptics.performPrimaryAction(view, hapticsEnabled)
-                                if (isVisualTimelinePureVideo && hardwarePlayerActive && player != null) {
-                                    if (isPlaying) {
-                                        player.pause()
-                                    } else {
-                                        if (playheadUs >= timelineSnapshot.totalDurationUs && timelineSnapshot.totalDurationUs > 0L) {
-                                            seekToUs(0L)
-                                        }
-                                        player.play()
-                                    }
-                                } else {
-                                    if (isPlaying) {
-                                        isPlaying = false
-                                        runCatching { player?.pause() }
-                                    } else {
-                                        if (playheadUs >= timelineSnapshot.totalDurationUs && timelineSnapshot.totalDurationUs > 0L) {
-                                            seekToUs(0L)
-                                        }
-                                        isPlaying = true
-                                    }
-                                }
-                            },
+                            onTogglePlayPause = { togglePlayPause() },
                             onPrevClip = {
                                 val clips = timelineSnapshot.orderedVisualClips
                                 val prevIdx = (timelineSnapshot.activeClipIndex - 1).coerceAtLeast(0)
@@ -2274,6 +2340,7 @@ fun StudioShellScreen(
                             showSubtitlesDrawer = false
                             onOpenTranslationModelDownload()
                         },
+                        onImportSubtitles = onImportSubtitleCues,
                         onDismiss = { showSubtitlesDrawer = false }
                     )
                 }

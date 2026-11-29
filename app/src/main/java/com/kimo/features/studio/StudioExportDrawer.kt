@@ -2,6 +2,7 @@ package com.kimo.features.studio
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -33,6 +34,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Movie
@@ -113,6 +116,7 @@ fun StudioExportDrawer(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    var showAdvancedOptions by remember { mutableStateOf(false) }
     var renderProfile by remember(project.id) {
         mutableStateOf(
             ExportRenderProfile(
@@ -281,36 +285,12 @@ fun StudioExportDrawer(
                 }
             }
 
-            // Full Custom Export Configuration Panel (Codec, Resolution, FPS, Quality, Custom Video Bitrate Mbps, Audio Bitrate, DSP, Burn-In, Auto-Save)
+            // Clean Default Export Options + Collapsible Advanced Settings
             if (!isExporting && exportState !is ExportState.Completed) {
                 Spacer(modifier = Modifier.height(KimoSpacing.sm))
 
                 Text(
-                    text = "Codec & Container (MP4 + AAC)",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                StudioExpressiveButtonGroup(
-                    items = ExportVideoCodec.entries,
-                    selectedItem = renderProfile.codec,
-                    labelFor = { codec ->
-                        if (codec == ExportVideoCodec.HEVC && !deviceCapabilities.supportsHevc) {
-                            "HEVC (N/A)"
-                        } else {
-                            codec.shortLabel
-                        }
-                    },
-                    onSelect = { chosen ->
-                        renderProfile = renderProfile.copy(codec = chosen)
-                    },
-                    hapticsEnabled = hapticsEnabled,
-                    testTagPrefix = "export_codec"
-                )
-
-                Spacer(modifier = Modifier.height(KimoSpacing.sm))
-                Text(
-                    text = "Resolution",
+                    text = "Video Size",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -327,22 +307,10 @@ fun StudioExportDrawer(
                 )
 
                 Spacer(modifier = Modifier.height(KimoSpacing.sm))
-                val fpsOptions = listOf(24, 30, 60)
                 Text(
-                    text = "Frame Rate & Quality Preset",
+                    text = "Video Quality",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                StudioExpressiveButtonGroup(
-                    items = fpsOptions,
-                    selectedItem = if (renderProfile.fps in fpsOptions) renderProfile.fps else 30,
-                    labelFor = { "${it}fps" },
-                    onSelect = { chosenFps ->
-                        renderProfile = renderProfile.copy(fps = chosenFps)
-                    },
-                    hapticsEnabled = hapticsEnabled,
-                    testTagPrefix = "export_fps"
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 StudioExpressiveButtonGroup(
@@ -360,95 +328,9 @@ fun StudioExportDrawer(
                 )
 
                 Spacer(modifier = Modifier.height(KimoSpacing.sm))
-                // Custom Video Bitrate Slider (Mbps)
-                StudioSurfaceCard(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Tune,
-                                contentDescription = null,
-                                tint = KimoPalette.IceCyan,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = if (renderProfile.customVideoBitrateMbps == null) {
-                                    String.format("Video Bitrate • Auto (%.1f Mbps)", effectiveVideoBitrateMbps)
-                                } else {
-                                    String.format("Video Bitrate • Custom (%.1f Mbps)", effectiveVideoBitrateMbps)
-                                },
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                        if (renderProfile.customVideoBitrateMbps != null) {
-                            StudioBorderlessButton(
-                                text = "Auto",
-                                onClick = {
-                                    renderProfile = renderProfile.copy(customVideoBitrateMbps = null)
-                                },
-                                hapticsEnabled = hapticsEnabled,
-                                testTag = "export_bitrate_reset_auto"
-                            )
-                        }
-                    }
-                    Slider(
-                        value = effectiveVideoBitrateMbps.coerceIn(2f, 40f),
-                        onValueChange = { mbps ->
-                            val snapped = (mbps * 2f).roundToInt() / 2f
-                            renderProfile = renderProfile.copy(customVideoBitrateMbps = snapped)
-                        },
-                        valueRange = 2f..40f,
-                        colors = SliderDefaults.colors(
-                            thumbColor = MaterialTheme.colorScheme.primary,
-                            activeTrackColor = MaterialTheme.colorScheme.primary
-                        ),
-                        modifier = Modifier.testTag("export_custom_bitrate_slider")
-                    )
-
-                    Spacer(modifier = Modifier.height(4.dp))
-                    val audioBitrates = listOf(128, 192, 320)
-                    Text(
-                        text = "Audio Bitrate (AAC)",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    StudioExpressiveButtonGroup(
-                        items = audioBitrates,
-                        selectedItem = if (renderProfile.audioBitrateKbps in audioBitrates) {
-                            renderProfile.audioBitrateKbps
-                        } else {
-                            192
-                        },
-                        labelFor = { "${it} kbps" },
-                        onSelect = { kbps ->
-                            renderProfile = renderProfile.copy(audioBitrateKbps = kbps)
-                        },
-                        hapticsEnabled = hapticsEnabled,
-                        testTagPrefix = "export_audio_bitrate"
-                    )
-                }
-
-                if (capabilityNotice != null) {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = capabilityNotice,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = KimoPalette.WarningAmber
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(KimoSpacing.sm))
 
                 StudioSettingSwitchRow(
-                    title = "Auto Noise Clean Audio DSP",
+                    title = "Clean background noise",
                     leadingIcon = Icons.Default.GraphicEq,
                     leadingIconTint = KimoPalette.IceCyan,
                     checked = renderProfile.includeCleanedAudio,
@@ -462,7 +344,7 @@ fun StudioExportDrawer(
 
                 if (project.subtitles.isNotEmpty()) {
                     StudioSettingSwitchRow(
-                        title = "Burn-in ${subtitleDisplayMode.label} Subtitles (${project.subtitles.size} cues)",
+                        title = "Show captions on video (${project.subtitles.size})",
                         leadingIcon = Icons.Default.Subtitles,
                         leadingIconTint = KimoPalette.MintGlow,
                         checked = renderProfile.burnInSubtitles,
@@ -477,7 +359,7 @@ fun StudioExportDrawer(
                 }
 
                 StudioSettingSwitchRow(
-                    title = "Auto-save to Movies/Kimo Editor",
+                    title = "Save to phone gallery automatically",
                     leadingIcon = Icons.Default.SaveAlt,
                     leadingIconTint = KimoPalette.SuccessMint,
                     checked = renderProfile.autoSaveToGallery,
@@ -487,6 +369,148 @@ fun StudioExportDrawer(
                     hapticsEnabled = hapticsEnabled,
                     testTag = "export_drawer_auto_save_switch"
                 )
+
+                Spacer(modifier = Modifier.height(KimoSpacing.xs))
+                StudioBorderlessButton(
+                    text = if (showAdvancedOptions) "Hide advanced options" else "Advanced options",
+                    leadingIcon = if (showAdvancedOptions) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    onClick = { showAdvancedOptions = !showAdvancedOptions },
+                    hapticsEnabled = hapticsEnabled,
+                    modifier = Modifier.fillMaxWidth(),
+                    testTag = "export_advanced_toggle"
+                )
+
+                AnimatedVisibility(visible = showAdvancedOptions) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = KimoSpacing.xs),
+                        verticalArrangement = Arrangement.spacedBy(KimoSpacing.sm)
+                    ) {
+                        Text(
+                            text = "Video Format (MP4)",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        StudioExpressiveButtonGroup(
+                            items = ExportVideoCodec.entries,
+                            selectedItem = renderProfile.codec,
+                            labelFor = { codec ->
+                                if (codec == ExportVideoCodec.HEVC && !deviceCapabilities.supportsHevc) {
+                                    "HEVC (N/A)"
+                                } else {
+                                    codec.shortLabel
+                                }
+                            },
+                            onSelect = { chosen ->
+                                renderProfile = renderProfile.copy(codec = chosen)
+                            },
+                            hapticsEnabled = hapticsEnabled,
+                            testTagPrefix = "export_codec"
+                        )
+
+                        val fpsOptions = listOf(24, 30, 60)
+                        Text(
+                            text = "Smoothness (Frame Rate)",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        StudioExpressiveButtonGroup(
+                            items = fpsOptions,
+                            selectedItem = if (renderProfile.fps in fpsOptions) renderProfile.fps else 30,
+                            labelFor = { "${it}fps" },
+                            onSelect = { chosenFps ->
+                                renderProfile = renderProfile.copy(fps = chosenFps)
+                            },
+                            hapticsEnabled = hapticsEnabled,
+                            testTagPrefix = "export_fps"
+                        )
+
+                        StudioSurfaceCard(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Tune,
+                                        contentDescription = null,
+                                        tint = KimoPalette.IceCyan,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = if (renderProfile.customVideoBitrateMbps == null) {
+                                            String.format("Video Clarity • Auto (%.1f Mbps)", effectiveVideoBitrateMbps)
+                                        } else {
+                                            String.format("Video Clarity • Custom (%.1f Mbps)", effectiveVideoBitrateMbps)
+                                        },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                                if (renderProfile.customVideoBitrateMbps != null) {
+                                    StudioBorderlessButton(
+                                        text = "Auto",
+                                        onClick = {
+                                            renderProfile = renderProfile.copy(customVideoBitrateMbps = null)
+                                        },
+                                        hapticsEnabled = hapticsEnabled,
+                                        testTag = "export_bitrate_reset_auto"
+                                    )
+                                }
+                            }
+                            Slider(
+                                value = effectiveVideoBitrateMbps.coerceIn(2f, 40f),
+                                onValueChange = { mbps ->
+                                    val snapped = (mbps * 2f).roundToInt() / 2f
+                                    renderProfile = renderProfile.copy(customVideoBitrateMbps = snapped)
+                                },
+                                valueRange = 2f..40f,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = MaterialTheme.colorScheme.primary,
+                                    activeTrackColor = MaterialTheme.colorScheme.primary
+                                ),
+                                modifier = Modifier.testTag("export_custom_bitrate_slider")
+                            )
+
+                            Spacer(modifier = Modifier.height(4.dp))
+                            val audioBitrates = listOf(128, 192, 320)
+                            Text(
+                                text = "Sound Quality",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            StudioExpressiveButtonGroup(
+                                items = audioBitrates,
+                                selectedItem = if (renderProfile.audioBitrateKbps in audioBitrates) {
+                                    renderProfile.audioBitrateKbps
+                                } else {
+                                    192
+                                },
+                                labelFor = { "${it} kbps" },
+                                onSelect = { kbps ->
+                                    renderProfile = renderProfile.copy(audioBitrateKbps = kbps)
+                                },
+                                hapticsEnabled = hapticsEnabled,
+                                testTagPrefix = "export_audio_bitrate"
+                            )
+                        }
+                    }
+                }
+
+                if (capabilityNotice != null) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = capabilityNotice,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = KimoPalette.WarningAmber
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(KimoSpacing.md))
@@ -641,7 +665,7 @@ fun StudioExportDrawer(
                     Spacer(modifier = Modifier.height(KimoSpacing.md))
                     if (exportState.canRetryWithSafeFallback) {
                         StudioPrimaryPillButton(
-                            text = "Retry Safe 1080p H.264",
+                            text = "Try Safe Mode (Compatible 1080p)",
                             leadingIcon = Icons.Default.CheckCircle,
                             onClick = {
                                 val safe = DeviceCodecProber.safeFallbackProfile(renderProfile)
@@ -654,7 +678,7 @@ fun StudioExportDrawer(
                         )
                         Spacer(modifier = Modifier.height(KimoSpacing.xs))
                         StudioBorderlessButton(
-                            text = "Retry Current Settings",
+                            text = "Try Again",
                             onClick = { onStartExport(safePreviewProfile) },
                             hapticsEnabled = hapticsEnabled,
                             modifier = Modifier.fillMaxWidth(),
@@ -662,7 +686,7 @@ fun StudioExportDrawer(
                         )
                     } else {
                         StudioPrimaryPillButton(
-                            text = "Retry Export",
+                            text = "Try Again",
                             onClick = { onStartExport(safePreviewProfile) },
                             hapticsEnabled = hapticsEnabled,
                             modifier = Modifier.fillMaxWidth(),

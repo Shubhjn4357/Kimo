@@ -144,6 +144,7 @@ fun StudioAutoSubtitlesDrawer(
     translationModelInstalled: Boolean = false,
     onOpenAsrModelDownload: () -> Unit = {},
     onOpenTranslationModelDownload: () -> Unit = {},
+    onImportSubtitles: (List<SubtitleCue>) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -219,6 +220,26 @@ fun StudioAutoSubtitlesDrawer(
         }
     }
 
+    val importSubtitleLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            val imported = runCatching {
+                val raw = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                    .orEmpty()
+                SubtitleFormatter.parseSubtitleFile(
+                    content = raw,
+                    sourceLanguage = if (asrLanguage == AsrLanguage.AUTO) "en" else asrLanguage.code
+                )
+            }.getOrDefault(emptyList())
+            if (imported.isNotEmpty()) {
+                onImportSubtitles(imported)
+            } else {
+                onExportFeedback("No readable captions found in that file.", StudioNotificationType.WARNING)
+            }
+        }
+    }
+
     StudioBottomDrawer(onDismiss = onDismiss) {
         Column(
             modifier = Modifier
@@ -253,14 +274,21 @@ fun StudioAutoSubtitlesDrawer(
                 }
             }
 
-            if (subtitles.isNotEmpty()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                StudioBorderlessButton(
+                    text = "Import .SRT / .VTT",
+                    leadingIcon = Icons.Default.Add,
+                    onClick = { importSubtitleLauncher.launch(arrayOf("text/*", "application/x-subrip", "application/octet-stream")) },
+                    hapticsEnabled = hapticsEnabled,
+                    testTag = "subtitles_import_file_button"
+                )
+                if (subtitles.isNotEmpty()) {
                     StudioBorderlessButton(
                         text = "Export .SRT",
                         leadingIcon = Icons.Default.Download,

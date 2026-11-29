@@ -183,4 +183,22 @@ class KimoContainer(context: Context) {
             storageLayout = storageLayout
         )
     }
+    val autoReframeEngine: com.kimo.engine.autoreframe.AutoReframeEngine by lazy {
+        com.kimo.engine.autoreframe.AutoReframeEngine()
+    }
+    val promptToEditPlanner: com.kimo.engine.promptedit.PromptToEditPlanner by lazy {
+        com.kimo.engine.promptedit.PromptToEditPlanner()
+    }
+    val resourceCoordinator: com.kimo.core.resourcemanager.ResourceCoordinator by lazy {
+        com.kimo.core.resourcemanager.ResourceCoordinator.createAndroid(appContext)
+    }
+    val analysisRepository: com.kimo.data.repositories.AnalysisRepositoryImpl by lazy {
+        com.kimo.data.repositories.AnalysisRepositoryImpl(
+            bundleDao = database.analysisBundleDao(),
+            candidateDao = database.clipCandidateDao(),
+            editPlanDao = database.editPlanDao(),
+            exportHistoryDao = database.exportHistoryDao(),
+            checkpointDao = database.analysisCheckpointDao()
+        )
+    }
 }

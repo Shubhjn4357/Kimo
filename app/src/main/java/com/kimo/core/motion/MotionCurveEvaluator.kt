@@ -224,4 +224,65 @@ object MotionCurveEvaluator {
             x to evaluateEasing(easing, x)
         }
     }
+
+    /**
+     * Shared fade-in / fade-out / dissolve transition alpha multiplier used by both
+     * Compose preview and Media3 export compositor.
+     */
+    fun evaluateTransitionAlpha(
+        clip: EditorClip,
+        localTimeOffsetUs: Long,
+        clipDurationUs: Long
+    ): Float {
+        if (clipDurationUs <= 0L) return 1f
+        val t = localTimeOffsetUs.coerceIn(0L, clipDurationUs)
+        var alpha = 1f
+        val transitionSpec = clip.effects.firstOrNull {
+            it.enabled && (it.effectType == "transition_dissolve" || it.effectType == "transition_fade_black")
+        }
+        val fadeDurationUs = ((transitionSpec?.parameters?.get("durationSec") ?: 0f) * 1_000_000f)
+            .toLong()
+            .coerceIn(0L, clipDurationUs / 2L)
+        if (fadeDurationUs > 0L) {
+            if (t < fadeDurationUs) {
+                val p = (t.toFloat() / fadeDurationUs.toFloat()).coerceIn(0f, 1f)
+                alpha *= evaluateEasing(EasingSpec(EasingType.EASE_OUT), p)
+            }
+            val remaining = clipDurationUs - t
+            if (remaining < fadeDurationUs) {
+                val p = (remaining.toFloat() / fadeDurationUs.toFloat()).coerceIn(0f, 1f)
+                alpha *= evaluateEasing(EasingSpec(EasingType.EASE_OUT), p)
+            }
+        }
+        return alpha.coerceIn(0f, 1f)
+    }
+
+    fun evaluateEffectiveOpacityAt(
+        clip: EditorClip,
+        localTimeOffsetUs: Long,
+        clipDurationUs: Long
+    ): Float {
+        val baseAlpha = evaluateTransformAt(clip, localTimeOffsetUs).opacity
+        val transAlpha = evaluateTransitionAlpha(clip, localTimeOffsetUs, clipDurationUs)
+        return (baseAlpha * transAlpha).coerceIn(0f, 1f)
+    }
+
+    /**
+     * Maps a timeline offset inside a clip to source media offset using smooth speed ramp
+     * interpolation between [startSpeed] and [endSpeed].
+     */
+    fun mapSpeedRampOffsetUs(
+        localTimelineUs: Long,
+        clipTimelineDurationUs: Long,
+        startSpeed: Float,
+        endSpeed: Float
+    ): Long {
+        if (clipTimelineDurationUs <= 0L) return 0L
+        val t = (localTimelineUs.toFloat() / clipTimelineDurationUs.toFloat()).coerceIn(0f, 1f)
+        val s0 = startSpeed.coerceIn(0.25f, 4.0f)
+        val s1 = endSpeed.coerceIn(0.25f, 4.0f)
+        // Analytical integral of linear speed ramp s(u) = s0 + (s1 - s0)*u from 0..t
+        val integral = s0 * t + 0.5f * (s1 - s0) * t * t
+        return (integral * clipTimelineDurationUs).toLong().coerceAtLeast(0L)
+    }
 }

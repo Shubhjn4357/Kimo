@@ -69,7 +69,15 @@ fun ModelsScreen(
     val view = LocalView.current
     var selectedCategory by rememberSaveable { mutableStateOf<ModelCategory?>(null) }
     var inspectedSpec by remember { mutableStateOf<LocalModelSpec?>(null) }
+    var pendingDownloadSpec by remember { mutableStateOf<LocalModelSpec?>(null) }
     var pendingDeleteSpec by remember { mutableStateOf<LocalModelSpec?>(null) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val availableStorageMb = remember(pendingDownloadSpec) {
+        runCatching {
+            val stat = android.os.StatFs(context.filesDir.absolutePath)
+            stat.availableBytes / (1024L * 1024L)
+        }.getOrDefault(0L)
+    }
 
     val stateMap = remember(modelStates) { modelStates.associateBy { it.id } }
     val installedCount = remember(catalog, stateMap) {
@@ -144,12 +152,12 @@ fun ModelsScreen(
                         )
                         Column {
                             Text(
-                                text = "$installedCount of ${catalog.size} packs ready offline",
+                                text = "$installedCount of ${catalog.size} offline packs installed",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "App-private weights used: ${ModelDownloadManager.formatMb(storageUsedBytes)}",
+                                text = "Storage used: ${ModelDownloadManager.formatMb(storageUsedBytes)}",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -229,7 +237,7 @@ fun ModelsScreen(
                         status = status,
                         downloadProgress = modelDownloads[spec.id],
                         verifiedSha256 = entity?.verifiedSha256,
-                        onDownloadClick = { onDownloadModel(spec) },
+                        onDownloadClick = { pendingDownloadSpec = spec },
                         onCancelClick = { onCancelDownload(spec.id) },
                         onVerifyClick = { onVerifyModel(spec) },
                         onDeleteClick = { pendingDeleteSpec = spec },
@@ -274,6 +282,49 @@ fun ModelsScreen(
             Text(
                 text = "Weights are stored as data-only files in app-private storage (no executable code loading). Resumable HTTPS downloads respect your Wi-Fi Only setting.",
                 style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+
+    val downloadTarget = pendingDownloadSpec
+    if (downloadTarget != null) {
+        val baseMb = downloadTarget.approxSizeMb.toInt().coerceAtLeast(1)
+        val approxTotalMb = (baseMb * 1.15f).toInt().coerceAtLeast(baseMb + 8)
+        val hasEnoughSpace = availableStorageMb == 0L || availableStorageMb >= approxTotalMb
+        val networkNote = if (wifiOnlyDownloads) "Wi-Fi only (change anytime in Settings)" else "Wi-Fi or Mobile data"
+        StudioAlertDialog(
+            title = "Download ${downloadTarget.name}?",
+            body = "This offline pack is optional and runs privately on your phone after download.",
+            confirmLabel = if (hasEnoughSpace) "Download (~$baseMb MB)" else "Not Enough Space",
+            dismissLabel = stringResource(R.string.action_cancel),
+            onConfirm = {
+                if (hasEnoughSpace) {
+                    onDownloadModel(downloadTarget)
+                }
+                pendingDownloadSpec = null
+            },
+            onDismiss = { pendingDownloadSpec = null },
+            hapticsEnabled = hapticsEnabled
+        ) {
+            Text(
+                text = "Download size: ~$baseMb MB (up to ~$approxTotalMb MB with temporary unpack space)",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = "Free storage on phone: ${if (availableStorageMb > 0L) "$availableStorageMb MB" else "Checking…"}",
+                style = MaterialTheme.typography.bodySmall,
+                color = if (hasEnoughSpace) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+            )
+            Text(
+                text = "Network: $networkNote",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = "License: ${downloadTarget.licenseName} (${downloadTarget.provider}) • Data-only weights, verified with SHA-256.",
+                style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
