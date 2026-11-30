@@ -38,6 +38,8 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -112,6 +114,7 @@ fun ProjectsScreen(
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var sortMode by rememberSaveable { mutableStateOf(ProjectSortMode.RECENT) }
     var filterMode by rememberSaveable { mutableStateOf(ProjectFilterMode.ALL) }
+    var showFilters by rememberSaveable { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<ProjectEntity?>(null) }
     var renameText by rememberSaveable { mutableStateOf("") }
     var deleteTarget by remember { mutableStateOf<ProjectEntity?>(null) }
@@ -159,7 +162,7 @@ fun ProjectsScreen(
                 .widthIn(max = 920.dp)
                 .fillMaxSize()
         ) {
-            Spacer(modifier = Modifier.height(KimoSpacing.md))
+            Spacer(modifier = Modifier.height(KimoSpacing.sm))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -167,7 +170,8 @@ fun ProjectsScreen(
             ) {
                 Text(
                     text = stringResource(R.string.projects_title),
-                    style = MaterialTheme.typography.headlineLarge,
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onBackground
                 )
                 StudioSecondaryButton(
@@ -181,60 +185,83 @@ fun ProjectsScreen(
                 )
             }
 
-            Spacer(modifier = Modifier.height(KimoSpacing.sm))
-
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Default.Search,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                },
-                placeholder = { Text(stringResource(R.string.projects_search_hint)) },
-                singleLine = true,
-                shape = CircleShape,
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = MaterialTheme.colorScheme.surface,
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                    focusedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f),
-                    unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("projects_search_input")
-            )
-
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Filter + Sort controls
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                ProjectFilterMode.entries.forEach { mode ->
-                    FilterChip(
-                        selected = filterMode == mode,
-                        onClick = { filterMode = mode },
-                        label = { Text(mode.label, style = MaterialTheme.typography.labelSmall) }
-                    )
-                }
-                Spacer(modifier = Modifier.width(6.dp))
-                ProjectSortMode.entries.forEach { sMode ->
-                    FilterChip(
-                        selected = sortMode == sMode,
-                        onClick = { sortMode = sMode },
-                        label = { Text("Sort: ${sMode.label}", style = MaterialTheme.typography.labelSmall) }
-                    )
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    },
+                    placeholder = { Text(stringResource(R.string.projects_search_hint)) },
+                    singleLine = true,
+                    shape = CircleShape,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = MaterialTheme.colorScheme.surface,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                        focusedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f),
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("projects_search_input")
+                )
+                StudioIconButton(
+                    icon = Icons.Default.FilterList,
+                    contentDescription = if (showFilters) "Hide filters" else "Show filters",
+                    onClick = { showFilters = !showFilters },
+                    containerColor = if (showFilters || filterMode != ProjectFilterMode.ALL || sortMode != ProjectSortMode.RECENT) {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                    },
+                    tint = if (showFilters || filterMode != ProjectFilterMode.ALL || sortMode != ProjectSortMode.RECENT) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    hapticsEnabled = hapticsEnabled,
+                    testTag = "projects_filter_toggle"
+                )
+            }
+
+            AnimatedVisibility(visible = showFilters) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ProjectFilterMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = filterMode == mode,
+                            onClick = { filterMode = mode },
+                            label = { Text(mode.label, style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                    ProjectSortMode.entries.forEach { sMode ->
+                        FilterChip(
+                            selected = sortMode == sMode,
+                            onClick = { sortMode = sMode },
+                            label = { Text("Sort: ${sMode.label}", style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
                 }
             }
 
-            Spacer(modifier = Modifier.height(KimoSpacing.sm))
+            Spacer(modifier = Modifier.height(8.dp))
 
             if (filtered.isEmpty()) {
                 StudioSurfaceCard(modifier = Modifier.fillMaxWidth()) {

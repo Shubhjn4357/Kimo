@@ -704,15 +704,18 @@ fun StudioShellScreen(
                             ?: return@mapNotNull null
                         val startMs = (clip.sourceStartUs / 1000L).coerceAtLeast(0L)
                         val endMs = (clip.sourceEndUs / 1000L).coerceAtLeast(startMs + 250L)
-                        val mediaItem = MediaItem.Builder()
-                            .setUri(uri)
-                            .setClippingConfiguration(
+                        val assetDurationMs = ((asset.durationUs ?: 0L) / 1000L).coerceAtLeast(0L)
+                        val needsClipping = startMs > 40L || (assetDurationMs > 0L && endMs < assetDurationMs - 80L)
+                        val mediaItemBuilder = MediaItem.Builder().setUri(uri)
+                        if (needsClipping) {
+                            mediaItemBuilder.setClippingConfiguration(
                                 MediaItem.ClippingConfiguration.Builder()
                                     .setStartPositionMs(startMs)
                                     .setEndPositionMs(endMs)
                                     .build()
                             )
-                            .build()
+                        }
+                        val mediaItem = mediaItemBuilder.build()
                         PreviewPlaybackSlice(
                             clipId = clip.id,
                             assetId = asset.id,
@@ -771,28 +774,36 @@ fun StudioShellScreen(
                 }
 
                 var playerErrorOccurred by remember(project.id, previewPlaylistSignature) { mutableStateOf(false) }
+                var useStockPlayerFallback by remember(project.id, previewPlaylistSignature) { mutableStateOf(false) }
 
-                val player = remember(project.id, previewSlices.isNotEmpty(), deviceAudioTier) {
+                val player = remember(project.id, previewSlices.isNotEmpty(), deviceAudioTier, useStockPlayerFallback) {
                     if (previewSlices.isEmpty()) return@remember null
                     runCatching {
-                        val liveAudioChain = StudioAudioCleanupChainFactory.buildAudioCleanupChain(
-                            deepFilterProcessor = deepFilterAudioProcessor,
-                            downstreamProcessors = listOf(speechAudioProcessor)
-                        ).toTypedArray()
-                        val renderersFactory = object : DefaultRenderersFactory(context) {
-                            override fun buildAudioSink(
-                                context: Context,
-                                enableFloatOutput: Boolean,
-                                enableAudioTrackPlaybackParams: Boolean
-                            ): AudioSink {
-                                return DefaultAudioSink.Builder(context)
-                                    .setAudioProcessors(liveAudioChain)
-                                    .build()
-                            }
+                        val renderersFactory = if (useStockPlayerFallback) {
+                            DefaultRenderersFactory(context).setEnableDecoderFallback(true)
+                        } else {
+                            val liveAudioChain = StudioAudioCleanupChainFactory.buildAudioCleanupChain(
+                                deepFilterProcessor = deepFilterAudioProcessor,
+                                downstreamProcessors = listOf(speechAudioProcessor)
+                            ).toTypedArray()
+                            object : DefaultRenderersFactory(context) {
+                                override fun buildAudioSink(
+                                    context: Context,
+                                    enableFloatOutput: Boolean,
+                                    enableAudioTrackPlaybackParams: Boolean
+                                ): AudioSink {
+                                    return DefaultAudioSink.Builder(context)
+                                        .setAudioProcessors(liveAudioChain)
+                                        .build()
+                                }
+                            }.setEnableDecoderFallback(true)
                         }
                         ExoPlayer.Builder(context, renderersFactory)
                             .setLoadControl(DeviceAudioTierDetector.recommendedLoadControl(deviceAudioTier))
                             .build()
+                            .apply {
+                                videoScalingMode = androidx.media3.common.C.VIDEO_SCALING_MODE_SCALE_TO_FIT
+                            }
                     }.onFailure { err ->
                         Log.e("KimoStudioPlayer", "Failed to build ExoPlayer", err)
                     }.getOrNull()
@@ -814,10 +825,15 @@ fun StudioShellScreen(
                         }
 
                         override fun onPlayerError(error: PlaybackException) {
-                            Log.e("KimoStudioPlayer", "ExoPlayer playback error; falling back to canvas preview", error)
-                            playerErrorOccurred = true
-                            if (isVisualTimelinePureVideo) {
-                                isPlaying = false
+                            if (!useStockPlayerFallback) {
+                                Log.w("KimoStudioPlayer", "Custom audio ExoPlayer error; retrying with stock decoder fallback", error)
+                                useStockPlayerFallback = true
+                            } else {
+                                Log.e("KimoStudioPlayer", "ExoPlayer playback error; falling back to canvas preview", error)
+                                playerErrorOccurred = true
+                                if (isVisualTimelinePureVideo) {
+                                    isPlaying = false
+                                }
                             }
                         }
                     }
@@ -1331,60 +1347,79 @@ fun StudioShellScreen(
                                 .padding(horizontal = KimoSpacing.sm, vertical = 4.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            // 1. Flush Compact Studio Header (zero top whitespace gap)
+                            // 1. Sleek Instagram Edits-style Compact Studio Header
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(44.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                StudioIconButton(
-                                    icon = Icons.AutoMirrored.Filled.ArrowBack,
-                                    contentDescription = stringResource(R.string.cd_back),
-                                    onClick = onBack,
-                                    hapticsEnabled = hapticsEnabled,
-                                    testTag = "studio_back_button"
-                                )
-
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .padding(horizontal = 6.dp)
-                                        .clip(MaterialTheme.shapes.small)
-                                        .clickable {
-                                            renameInput = project.name
-                                            showRenameDialog = true
-                                        }
-                                        .padding(vertical = 2.dp)
-                                        .testTag("studio_rename_title_trigger")
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                    modifier = Modifier.weight(1f)
                                 ) {
-                                    Text(
-                                        text = project.name,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = MaterialTheme.colorScheme.onBackground,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                    StudioIconButton(
+                                        icon = Icons.AutoMirrored.Filled.ArrowBack,
+                                        contentDescription = stringResource(R.string.cd_back),
+                                        onClick = onBack,
+                                        containerColor = Color.Transparent,
+                                        hapticsEnabled = hapticsEnabled,
+                                        testTag = "studio_back_button"
                                     )
-                                    Text(
-                                        text = "${project.width}×${project.height} • ${project.frameRateNumerator}fps",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier
+                                            .weight(1f, fill = false)
+                                            .clip(MaterialTheme.shapes.small)
+                                            .clickable {
+                                                renameInput = project.name
+                                                showRenameDialog = true
+                                            }
+                                            .padding(horizontal = 4.dp, vertical = 4.dp)
+                                            .testTag("studio_rename_title_trigger")
+                                    ) {
+                                        Text(
+                                            text = project.name,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onBackground,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
 
-                                StudioPrimaryPillButton(
-                                    text = stringResource(R.string.studio_export),
-                                    onClick = {
-                                        player?.pause()
-                                        onResetExportState()
-                                        showExportDrawer = true
-                                    },
-                                    hapticsEnabled = hapticsEnabled,
-                                    modifier = Modifier.defaultMinSize(minHeight = 42.dp),
-                                    testTag = "studio_export_button"
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                                    ) {
+                                        Text(
+                                            text = project.targetResolution.label,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                                            maxLines = 1
+                                        )
+                                    }
+                                    StudioPrimaryPillButton(
+                                        text = stringResource(R.string.studio_export),
+                                        onClick = {
+                                            player?.pause()
+                                            onResetExportState()
+                                            showExportDrawer = true
+                                        },
+                                        hapticsEnabled = hapticsEnabled,
+                                        modifier = Modifier.defaultMinSize(minHeight = 36.dp),
+                                        testTag = "studio_export_button"
+                                    )
+                                }
                             }
 
                             // In-App Notification Banner
@@ -1582,47 +1617,76 @@ fun StudioShellScreen(
                                 }
 
                                 @Composable
-                                fun AudioFloatingToolbarIfSelected() {
-                                    if (selectedTrackType?.isAudioTrack == true &&
-                                        selectedClip != null
-                                    ) {
-                                        val audioKfState = MotionCurveEvaluator.evaluateKeyframeButtonState(
-                                            clip = selectedClip,
-                                            playheadUs = playheadUs
-                                        )
-                                        StudioCanvasFloatingToolbar(
-                                            trackType = selectedTrackType,
-                                            isTrackLocked = selectedTrack?.locked == true,
-                                            hasKeyframeAtPlayhead = audioKfState == com.kimo.core.model.KeyframeButtonState.KEYFRAME_AT_CURRENT_TIME,
-                                            keyframeButtonState = audioKfState,
-                                            hapticsEnabled = hapticsEnabled,
-                                            onActionKeyframe = { onToggleKeyframeAtPlayhead(playheadUs) },
-                                            onActionReplace = {
-                                                player?.pause()
-                                                soundReplaceTargetClipId = selectedClip.id
+                                fun SelectedClipTimelineToolbar() {
+                                    val clip = selectedClip ?: return
+                                    val trackType = selectedTrackType ?: return
+                                    val kfState = MotionCurveEvaluator.evaluateKeyframeButtonState(
+                                        clip = clip,
+                                        playheadUs = playheadUs
+                                    )
+                                    StudioCanvasFloatingToolbar(
+                                        trackType = trackType,
+                                        isTrackLocked = selectedTrack?.locked == true,
+                                        hasKeyframeAtPlayhead = kfState == com.kimo.core.model.KeyframeButtonState.KEYFRAME_AT_CURRENT_TIME,
+                                        keyframeButtonState = kfState,
+                                        selectedLabel = clip.label.ifBlank { StudioContextualTools.contextBadgeLabel(trackType) },
+                                        onDismissSelection = { onSelectClip(null, null) },
+                                        hapticsEnabled = hapticsEnabled,
+                                        onActionKeyframe = { onToggleKeyframeAtPlayhead(playheadUs) },
+                                        onActionReplace = {
+                                            player?.pause()
+                                            if (trackType.isAudioTrack) {
+                                                soundReplaceTargetClipId = clip.id
                                                 showSoundLibraryDrawer = true
-                                            },
-                                            onActionDuplicate = onDuplicateSelectedClip,
-                                            onActionToggleLock = {
-                                                selectedTrackId?.let(onToggleTrackLock)
-                                            },
-                                            onActionDelete = { showDeleteClipConfirm = true },
-                                            onActionMore = { activeTool = StudioToolOption.AUDIO },
-                                            onActionEditText = {},
-                                            onActionStyleText = {},
-                                            onActionAnimateLayer = {},
-                                            onActionPositionLayer = {},
-                                            onActionAudioVolume = { activeTool = StudioToolOption.AUDIO },
-                                            onActionAudioFade = { activeTool = StudioToolOption.AUDIO },
-                                            onActionAudioDenoise = {
+                                            } else {
+                                                showMediaLibraryDrawer = true
+                                            }
+                                        },
+                                        onActionDuplicate = onDuplicateSelectedClip,
+                                        onActionToggleLock = {
+                                            selectedTrackId?.let(onToggleTrackLock)
+                                        },
+                                        onActionDelete = {
+                                            if (trackType.isAudioTrack) {
+                                                showDeleteClipConfirm = true
+                                            } else {
+                                                selectedTrackId?.let { tid ->
+                                                    activeTool = null
+                                                    onDeleteClipById(tid, clip.id)
+                                                }
+                                            }
+                                        },
+                                        onActionMore = {
+                                            activeTool = if (trackType.isAudioTrack) StudioToolOption.AUDIO else StudioToolOption.TRANSFORM
+                                        },
+                                        onActionEditText = {
+                                            if (trackType == TrackType.SUBTITLE) {
+                                                activeTool = null
                                                 player?.pause()
-                                                audioDrawerInitialTab = AudioStudioTab.DENOISE
-                                                showAudioVoiceoverDrawer = true
-                                            },
-                                            onActionAudioSpeed = { activeTool = StudioToolOption.AUDIO },
-                                            modifier = Modifier.fillMaxWidth()
-                                        )
-                                    }
+                                                showSubtitlesDrawer = true
+                                            } else {
+                                                activeTool = StudioToolOption.EDIT_TEXT
+                                            }
+                                        },
+                                        onActionStyleText = {
+                                            activeTool = if (trackType == TrackType.SUBTITLE) {
+                                                StudioToolOption.SUBTITLES
+                                            } else {
+                                                StudioToolOption.LOOKS
+                                            }
+                                        },
+                                        onActionAnimateLayer = { activeTool = StudioToolOption.MOTION },
+                                        onActionPositionLayer = { activeTool = StudioToolOption.TRANSFORM },
+                                        onActionAudioVolume = { activeTool = StudioToolOption.AUDIO },
+                                        onActionAudioFade = { activeTool = StudioToolOption.AUDIO },
+                                        onActionAudioDenoise = {
+                                            player?.pause()
+                                            audioDrawerInitialTab = AudioStudioTab.DENOISE
+                                            showAudioVoiceoverDrawer = true
+                                        },
+                                        onActionAudioSpeed = { activeTool = StudioToolOption.AUDIO },
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
                                 }
 
                                 @Composable
@@ -1651,6 +1715,9 @@ fun StudioShellScreen(
                                         },
                                         onClearSelection = {
                                             onSelectClip(null, null)
+                                        },
+                                        selectionActionBar = {
+                                            SelectedClipTimelineToolbar()
                                         },
                                         onMoveClipAcrossTracks = { srcTrackId, clipId, dstTrackId, newStartUs, createStack ->
                                             onMoveClipAcrossTracks(srcTrackId, clipId, dstTrackId, newStartUs, createStack, playheadUs)
@@ -1695,10 +1762,10 @@ fun StudioShellScreen(
                                 }
 
                                 if (isWideWorkspace) {
-                                    // Tablet / Large foldable layout: top split (Canvas left, Audio/Status Inspector right) + full timeline below
+                                    // Tablet / Large foldable layout: top split (Canvas left, Compact Inspector right) + full timeline below
                                     Column(
                                         modifier = Modifier.fillMaxSize(),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
                                         Row(
                                             modifier = Modifier
@@ -1727,12 +1794,10 @@ fun StudioShellScreen(
                                                 Text(
                                                     text = selectedTrackType?.let {
                                                         "Track: ${StudioContextualTools.contextBadgeLabel(it)} • ${project.tracks.count { t -> t.clips.isNotEmpty() }} active layers"
-                                                    } ?: "${project.assets.size} media files • Tap any layer on the canvas or timeline to edit.",
+                                                    } ?: "${project.assets.size} media files • Tap a clip to select, tap again to unselect, hold to drag.",
                                                     style = MaterialTheme.typography.bodySmall,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
-                                                Spacer(modifier = Modifier.height(8.dp))
-                                                AudioFloatingToolbarIfSelected()
                                             }
                                         }
                                         TransportStripBlock()
@@ -1746,7 +1811,7 @@ fun StudioShellScreen(
                                     // Phone portrait adaptive split: responsive preview & timeline weights
                                     Column(
                                         modifier = Modifier.fillMaxSize(),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
                                         CanvasPreviewBlock(
                                             canvasModifier = Modifier
@@ -1755,7 +1820,6 @@ fun StudioShellScreen(
                                                 .heightIn(min = 128.dp)
                                         )
                                         TransportStripBlock()
-                                        AudioFloatingToolbarIfSelected()
                                         TimelineBlock(
                                             timelineModifier = Modifier
                                                 .fillMaxWidth()

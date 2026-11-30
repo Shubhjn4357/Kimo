@@ -10,8 +10,10 @@ import androidx.compose.ui.test.performClick
 import androidx.media3.common.util.UnstableApi
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.kimo.core.audio.DeepFilterAudioProcessor
 import com.kimo.core.audio.DeviceAudioTierDetector
 import com.kimo.core.audio.SoundLibraryCatalog
+import com.kimo.core.audio.StudioAudioCleanupChainFactory
 import com.kimo.core.database.KimoDatabase
 import com.kimo.core.media.LocalStickerGraphicPack
 import com.kimo.core.model.AspectRatioPreset
@@ -156,11 +158,14 @@ class Phase20RobolectricCujTest {
                 } else track
             }
         )
+        val thumbFile = File(context.cacheDir, "custom_thumb_test.png").apply {
+            writeBytes(byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A))
+        }
         repository.saveProject(updatedProject)
         repository.toggleFavorite(created.id)
         repository.updateProjectThumbnail(
             projectId = created.id,
-            thumbnailFilePath = "/tmp/custom_thumb.png",
+            thumbnailFilePath = thumbFile.absolutePath,
             isExportThumbnail = false
         )
 
@@ -173,7 +178,8 @@ class Phase20RobolectricCujTest {
 
         val entity = repository.observeProjects().first().first { it.id == created.id }
         assertTrue(entity.isFavorite)
-        assertEquals("/tmp/custom_thumb.png", entity.thumbnailUri)
+        assertEquals(android.net.Uri.fromFile(thumbFile).toString(), entity.thumbnailUri)
+        thumbFile.delete()
     }
 
     @Test
@@ -209,13 +215,18 @@ class Phase20RobolectricCujTest {
     fun `offline sticker PNG generator and sound library WAV synthesizer attach cleanly`() = runTest {
         val base = EditorProject(id = "p_assets", name = "Local Packs")
 
-        // 1. Offline transparent PNG sticker generation
+        // 1. Offline transparent PNG sticker generation (verify real PNG signature + RGBA color type 6)
         val firstSticker = LocalStickerGraphicPack.builtInGraphics.first()
         val (spec, pngFile) = LocalStickerGraphicPack.ensureGraphicPngFile(context, firstSticker.id)
         assertTrue(pngFile.exists() && pngFile.length() > 100L)
+        val bytes = pngFile.readBytes()
+        assertEquals(0x89.toByte(), bytes[0])
+        assertEquals('P'.code.toByte(), bytes[1])
+        assertEquals('N'.code.toByte(), bytes[2])
+        assertEquals('G'.code.toByte(), bytes[3])
+        assertEquals(6.toByte(), bytes[25]) // PNG IHDR color type 6 = Truecolor with Alpha (RGBA)
         val decoded = BitmapFactory.decodeFile(pngFile.absolutePath)
         assertNotNull(decoded)
-        assertTrue(decoded.hasAlpha())
 
         val (withSticker, _) = LocalStickerGraphicPack.attachGraphicToProject(
             context = context,
@@ -237,21 +248,24 @@ class Phase20RobolectricCujTest {
         )
         assertTrue(withSound.tracks.any { t -> t.clips.any { c -> c.label == sfx.name } })
 
-        // 3. DeviceAudioTierDetector & recommended LoadControl work cleanly
+        // 3. DeviceAudioTierDetector, recommended LoadControl & full 4-step DeepFilterNet chain work cleanly
         val tier = DeviceAudioTierDetector.detectTier(context)
         val loadControl = DeviceAudioTierDetector.recommendedLoadControl(tier)
         assertNotNull(loadControl)
+        val deepFilter = DeepFilterAudioProcessor(context = null, initialAttenuationLimitDb = 35f, initialEnabled = true)
+        val chain = StudioAudioCleanupChainFactory.buildAudioCleanupChain(deepFilterProcessor = deepFilter)
+        assertEquals(4, chain.size)
+        assertTrue(chain.last() === deepFilter)
     }
 
     @Test
-    fun `edit history and recovery draft dialogs render and invoke user actions`() {
+    fun `edit history dialog renders checkpoints and invokes jump action`() {
         val base = EditorProject(id = "p_dialog", name = "Dialog Project")
         val entries = listOf(
             EditHistoryEntry(index = 0, label = "Trim clip", timestampMs = 1_700_000_000_000L, snapshot = base),
             EditHistoryEntry(index = 1, label = "Add keyframe", timestampMs = 1_700_000_010_000L, snapshot = base)
         )
         var jumpedIndex = -1
-        var restoredClicked = false
 
         composeRule.setContent {
             KimoTheme {
@@ -268,6 +282,12 @@ class Phase20RobolectricCujTest {
         composeRule.onNodeWithText("Trim clip").assertIsDisplayed()
         composeRule.onNodeWithTag("history_entry_0").performClick()
         assertEquals(0, jumpedIndex)
+    }
+
+    @Test
+    fun `recovery draft dialog renders checkpoint details and invokes restore action`() {
+        val base = EditorProject(id = "p_dialog_rec", name = "Recovery Dialog Project")
+        var restoredClicked = false
 
         val draft = ProjectRecoveryDraft(
             projectId = base.id,

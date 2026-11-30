@@ -130,6 +130,8 @@ fun StudioCanvasFloatingToolbar(
     } else {
         KeyframeButtonState.NO_KEYFRAME
     },
+    selectedLabel: String? = null,
+    onDismissSelection: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
@@ -209,7 +211,7 @@ fun StudioCanvasFloatingToolbar(
             ),
             FloatingToolbarAction(
                 id = "animation",
-                label = "Animation",
+                label = "Animate",
                 icon = Icons.Default.Animation,
                 testTag = "floating_toolbar_text_animation",
                 onClick = onActionAnimateLayer
@@ -301,20 +303,50 @@ fun StudioCanvasFloatingToolbar(
     }
 
     Surface(
-        shape = RoundedCornerShape(24.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
-        tonalElevation = 6.dp,
-        shadowElevation = 10.dp,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.32f)),
-        modifier = modifier.testTag("studio_canvas_floating_toolbar")
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        tonalElevation = 2.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.24f)),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("studio_canvas_floating_toolbar")
     ) {
         Row(
             modifier = Modifier
+                .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
                 .padding(horizontal = 6.dp, vertical = 2.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            if (onDismissSelection != null) {
+                Surface(
+                    onClick = {
+                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                        onDismissSelection()
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("floating_toolbar_unselect")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = selectedLabel?.take(12)?.ifBlank { "Done" } ?: "Done",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
             actions.forEach { action ->
                 val tint = when {
                     action.isDestructive -> KimoDesign.colors.destructive
@@ -331,16 +363,16 @@ fun StudioCanvasFloatingToolbar(
                         KimoHaptics.performSnapTick(view, hapticsEnabled)
                         action.onClick()
                     },
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(10.dp),
                     color = bgColor,
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
                         .testTag(action.testTag)
                 ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
                     ) {
                         Box(contentAlignment = Alignment.TopEnd) {
                             Icon(
@@ -403,130 +435,24 @@ fun StudioTransportBar(
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
-    Column(
+    // Single-row compact Instagram Edits-style transport strip:
+    // LEFT: Play/Pause + Undo + Redo (tightly grouped, zero awkward gap!)
+    // CENTER: Crisp stacked 00:00 / 02:08 timecode
+    // RIGHT: Collapse Preview + Fullscreen + More menu
+    Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp)
+            .height(48.dp)
+            .padding(horizontal = 4.dp)
+            .testTag("studio_transport_bar"),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        // Readable timecode strip + optional quick collapse/fullscreen on compact screens
+        // LEFT: Play/Pause tightly paired with Undo & Redo
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 6.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = "${formatClockUs(playheadUs)} / ${formatClockUs(totalDurationUs)}",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                modifier = Modifier.testTag("studio_transport_timecode")
-            )
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Surface(
-                    onClick = {
-                        KimoHaptics.performSnapTick(view, hapticsEnabled)
-                        onTogglePreviewCollapsed()
-                    },
-                    shape = CircleShape,
-                    color = if (isPreviewCollapsed) {
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-                    } else {
-                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
-                    },
-                    modifier = Modifier.testTag("studio_toggle_preview_collapse_button")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                        horizontalArrangement = Arrangement.spacedBy(3.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = if (isPreviewCollapsed) Icons.Default.ExpandMore else Icons.Default.ExpandLess,
-                            contentDescription = if (isPreviewCollapsed) "Expand preview canvas" else "Focus timeline workspace",
-                            tint = if (isPreviewCollapsed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            text = if (isPreviewCollapsed) "Preview" else "Focus",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (isPreviewCollapsed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1
-                        )
-                    }
-                }
-                Surface(
-                    onClick = {
-                        KimoHaptics.performSnapTick(view, hapticsEnabled)
-                        onToggleFullscreen()
-                    },
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                    modifier = Modifier.testTag("canvas_fullscreen_button")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                        horizontalArrangement = Arrangement.spacedBy(3.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = if (isFullscreenPreview) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
-                            contentDescription = if (isFullscreenPreview) "Exit fullscreen preview" else "Fullscreen preview",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            text = if (isFullscreenPreview) "Exit" else "Full",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1
-                        )
-                    }
-                }
-            }
-        }
-
-        // Symmetrical 3-zone transport row:
-        // LEFT: Undo, Previous frame/clip | CENTER: Play/Pause (mathematically centered) | RIGHT: Next frame/clip, Redo, More
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp)
-                .testTag("studio_transport_bar"),
-            contentAlignment = Alignment.Center
-        ) {
-            // LEFT cluster: Undo + Previous frame/clip
-            Row(
-                modifier = Modifier.align(Alignment.CenterStart),
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                StudioIconButton(
-                    icon = Icons.AutoMirrored.Filled.Undo,
-                    contentDescription = stringResource(R.string.studio_undo),
-                    enabled = canUndo,
-                    onClick = onUndo,
-                    containerColor = Color.Transparent,
-                    hapticsEnabled = hapticsEnabled,
-                    testTag = "studio_undo_button"
-                )
-                StudioIconButton(
-                    icon = Icons.Default.SkipPrevious,
-                    contentDescription = "Previous clip or frame",
-                    onClick = onPrevClip,
-                    containerColor = Color.Transparent,
-                    hapticsEnabled = hapticsEnabled,
-                    testTag = "studio_prev_clip_button"
-                )
-            }
-
-            // CENTER: Mathematically centered Play/Pause (48dp touch target)
             Surface(
                 onClick = {
                     KimoHaptics.performPrimaryAction(view, hapticsEnabled)
@@ -535,8 +461,8 @@ fun StudioTransportBar(
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier
-                    .align(Alignment.Center)
-                    .size(48.dp)
+                    .minimumInteractiveComponentSize()
+                    .size(40.dp)
                     .testTag("studio_play_pause_button")
             ) {
                 Box(contentAlignment = Alignment.Center) {
@@ -544,133 +470,174 @@ fun StudioTransportBar(
                         imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                         contentDescription = if (isPlaying) "Pause" else "Play",
                         tint = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(26.dp)
+                        modifier = Modifier.size(22.dp)
                     )
                 }
             }
+            StudioIconButton(
+                icon = Icons.AutoMirrored.Filled.Undo,
+                contentDescription = stringResource(R.string.studio_undo),
+                enabled = canUndo,
+                onClick = onUndo,
+                containerColor = Color.Transparent,
+                hapticsEnabled = hapticsEnabled,
+                testTag = "studio_undo_button"
+            )
+            StudioIconButton(
+                icon = Icons.AutoMirrored.Filled.Redo,
+                contentDescription = "Redo",
+                enabled = canRedo,
+                onClick = onRedo,
+                containerColor = Color.Transparent,
+                hapticsEnabled = hapticsEnabled,
+                testTag = "studio_redo_button"
+            )
+        }
 
-            // RIGHT cluster: Next frame/clip + Redo + More options
-            Row(
-                modifier = Modifier.align(Alignment.CenterEnd),
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+        // CENTER: Stacked readable timecode (current / total)
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.testTag("studio_transport_timecode")
+        ) {
+            Text(
+                text = formatClockUs(playheadUs),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1
+            )
+            Text(
+                text = formatClockUs(totalDurationUs),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+            )
+        }
+
+        // RIGHT: Collapse Preview + Fullscreen + More
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(0.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            StudioIconButton(
+                icon = if (isPreviewCollapsed) Icons.Default.ExpandMore else Icons.Default.ExpandLess,
+                contentDescription = if (isPreviewCollapsed) "Expand preview canvas" else "Collapse preview canvas",
+                onClick = onTogglePreviewCollapsed,
+                containerColor = if (isPreviewCollapsed) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else Color.Transparent,
+                tint = if (isPreviewCollapsed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                hapticsEnabled = hapticsEnabled,
+                testTag = "studio_toggle_preview_collapse_button"
+            )
+            StudioIconButton(
+                icon = if (isFullscreenPreview) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+                contentDescription = if (isFullscreenPreview) "Exit fullscreen preview" else "Fullscreen preview",
+                onClick = onToggleFullscreen,
+                containerColor = Color.Transparent,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                hapticsEnabled = hapticsEnabled,
+                testTag = "canvas_fullscreen_button"
+            )
+            Box {
                 StudioIconButton(
-                    icon = Icons.Default.SkipNext,
-                    contentDescription = "Next clip or frame",
-                    onClick = onNextClip,
+                    icon = Icons.Default.MoreHoriz,
+                    contentDescription = "More studio actions",
+                    onClick = { onSetShowMoreMenu(true) },
                     containerColor = Color.Transparent,
                     hapticsEnabled = hapticsEnabled,
-                    testTag = "studio_next_clip_button"
+                    testTag = "studio_more_menu_button"
                 )
-                StudioIconButton(
-                    icon = Icons.AutoMirrored.Filled.Redo,
-                    contentDescription = "Redo",
-                    enabled = canRedo,
-                    onClick = onRedo,
-                    containerColor = Color.Transparent,
-                    hapticsEnabled = hapticsEnabled,
-                    testTag = "studio_redo_button"
-                )
-                Box {
-                    StudioIconButton(
-                        icon = Icons.Default.MoreHoriz,
-                        contentDescription = "More studio actions",
-                        onClick = { onSetShowMoreMenu(true) },
-                        containerColor = Color.Transparent,
-                        hapticsEnabled = hapticsEnabled,
-                        testTag = "studio_more_menu_button"
+                DropdownMenu(
+                    expanded = showMoreMenu,
+                    onDismissRequest = { onSetShowMoreMenu(false) }
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("Previous Clip") },
+                        leadingIcon = { Icon(Icons.Default.SkipPrevious, contentDescription = null) },
+                        onClick = {
+                            onSetShowMoreMenu(false)
+                            onPrevClip()
+                        }
                     )
-                    DropdownMenu(
-                        expanded = showMoreMenu,
-                        onDismissRequest = { onSetShowMoreMenu(false) }
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text("Add Media Inline") },
-                            leadingIcon = { Icon(Icons.Default.AddPhotoAlternate, contentDescription = null) },
-                            onClick = {
-                                onSetShowMoreMenu(false)
-                                onAddMediaInline()
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Stack Media Layer on Top") },
-                            leadingIcon = { Icon(Icons.Default.Layers, contentDescription = null) },
-                            onClick = {
-                                onSetShowMoreMenu(false)
-                                onStackMediaLayer()
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.studio_ai_analyze_title)) },
-                            leadingIcon = { Icon(Icons.Default.AutoAwesome, contentDescription = null) },
-                            onClick = {
-                                onSetShowMoreMenu(false)
-                                onOpenAiAnalyze()
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.studio_subtitles_title)) },
-                            leadingIcon = { Icon(Icons.Default.Subtitles, contentDescription = null) },
-                            onClick = {
-                                onSetShowMoreMenu(false)
-                                onOpenSubtitles()
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Remove Filler Words") },
-                            leadingIcon = { Icon(Icons.Default.AutoFixHigh, contentDescription = null) },
-                            onClick = {
-                                onSetShowMoreMenu(false)
-                                onOpenFillerRemoval()
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Sound & SFX Library") },
-                            leadingIcon = { Icon(Icons.Default.Audiotrack, contentDescription = null) },
-                            onClick = {
-                                onSetShowMoreMenu(false)
-                                onOpenSoundLibrary()
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.studio_brand_kit)) },
-                            leadingIcon = { Icon(Icons.Default.Palette, contentDescription = null) },
-                            onClick = {
-                                onSetShowMoreMenu(false)
-                                onOpenBrandKit()
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Thumbnail & Cover Studio") },
-                            leadingIcon = { Icon(Icons.Default.Image, contentDescription = null) },
-                            onClick = {
-                                onSetShowMoreMenu(false)
-                                onOpenThumbnailStudio()
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Edit History") },
-                            leadingIcon = { Icon(Icons.Default.History, contentDescription = null) },
-                            onClick = {
-                                onSetShowMoreMenu(false)
-                                onOpenEditHistory()
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text(if (isFullscreenPreview) "Exit Fullscreen" else "Fullscreen Preview") },
-                            leadingIcon = {
-                                Icon(
-                                    if (isFullscreenPreview) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
-                                    contentDescription = null
-                                )
-                            },
-                            onClick = {
-                                onSetShowMoreMenu(false)
-                                onToggleFullscreen()
-                            }
-                        )
-                    }
+                    DropdownMenuItem(
+                        text = { Text("Next Clip") },
+                        leadingIcon = { Icon(Icons.Default.SkipNext, contentDescription = null) },
+                        onClick = {
+                            onSetShowMoreMenu(false)
+                            onNextClip()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Add Media Inline") },
+                        leadingIcon = { Icon(Icons.Default.AddPhotoAlternate, contentDescription = null) },
+                        onClick = {
+                            onSetShowMoreMenu(false)
+                            onAddMediaInline()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Stack Media Layer on Top") },
+                        leadingIcon = { Icon(Icons.Default.Layers, contentDescription = null) },
+                        onClick = {
+                            onSetShowMoreMenu(false)
+                            onStackMediaLayer()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.studio_ai_analyze_title)) },
+                        leadingIcon = { Icon(Icons.Default.AutoAwesome, contentDescription = null) },
+                        onClick = {
+                            onSetShowMoreMenu(false)
+                            onOpenAiAnalyze()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.studio_subtitles_title)) },
+                        leadingIcon = { Icon(Icons.Default.Subtitles, contentDescription = null) },
+                        onClick = {
+                            onSetShowMoreMenu(false)
+                            onOpenSubtitles()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Remove Filler Words") },
+                        leadingIcon = { Icon(Icons.Default.AutoFixHigh, contentDescription = null) },
+                        onClick = {
+                            onSetShowMoreMenu(false)
+                            onOpenFillerRemoval()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Sound & SFX Library") },
+                        leadingIcon = { Icon(Icons.Default.Audiotrack, contentDescription = null) },
+                        onClick = {
+                            onSetShowMoreMenu(false)
+                            onOpenSoundLibrary()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.studio_brand_kit)) },
+                        leadingIcon = { Icon(Icons.Default.Palette, contentDescription = null) },
+                        onClick = {
+                            onSetShowMoreMenu(false)
+                            onOpenBrandKit()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Thumbnail & Cover Studio") },
+                        leadingIcon = { Icon(Icons.Default.Image, contentDescription = null) },
+                        onClick = {
+                            onSetShowMoreMenu(false)
+                            onOpenThumbnailStudio()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Edit History") },
+                        leadingIcon = { Icon(Icons.Default.History, contentDescription = null) },
+                        onClick = {
+                            onSetShowMoreMenu(false)
+                            onOpenEditHistory()
+                        }
+                    )
                 }
             }
         }

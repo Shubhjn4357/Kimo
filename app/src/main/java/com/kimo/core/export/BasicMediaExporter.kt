@@ -156,7 +156,8 @@ class BasicMediaExporter(private val context: Context) {
             targetW = targetW,
             targetH = targetH,
             bypassNoiseClean = !effectiveProfile.includeCleanedAudio || attempt >= 3,
-            toneMapHdrToSdr = toneMapHdrToSdr
+            toneMapHdrToSdr = toneMapHdrToSdr,
+            skipVideoEffects = attempt >= 3
         )
         if (spec == null) {
             _exportState.value = ExportState.Failed(
@@ -202,7 +203,7 @@ class BasicMediaExporter(private val context: Context) {
         val transformerBuilder = Transformer.Builder(context)
             .setEncoderFactory(encoderFactory)
             .setVideoMimeType(effectiveProfile.codec.mimeType)
-            .setMaxDelayBetweenMuxerSamplesMs(C.TIME_UNSET)
+            .setMaxDelayBetweenMuxerSamplesMs(20_000L)
 
         if (spec.hasAudioSequence) {
             transformerBuilder.setAudioMimeType(MimeTypes.AUDIO_AAC)
@@ -305,6 +306,9 @@ class BasicMediaExporter(private val context: Context) {
         progressJob?.cancel()
         progressJob = scope.launch(Dispatchers.Main) {
             val holder = ProgressHolder()
+            var lastPct = -1
+            var lastProgressAdvanceMs = System.currentTimeMillis()
+            val stallTimeoutMs = 18_000L
             while (isActive && activeTransformer != null) {
                 val state = transformer.getProgress(holder)
                 val pct = if (state == Transformer.PROGRESS_STATE_AVAILABLE) {
@@ -312,7 +316,27 @@ class BasicMediaExporter(private val context: Context) {
                 } else {
                     (_exportState.value as? ExportState.Exporting)?.progressPercent ?: 0
                 }
-                val elapsed = System.currentTimeMillis() - startedAtMs
+                val nowMs = System.currentTimeMillis()
+                if (pct != lastPct) {
+                    lastPct = pct
+                    lastProgressAdvanceMs = nowMs
+                } else if (nowMs - lastProgressAdvanceMs > stallTimeoutMs && !userCancelled) {
+                    // Transformer stalled (common on buggy OEM hardware codecs or GL drivers) -> cancel & auto-retry safely
+                    runCatching { transformer.cancel() }
+                    activeTransformer = null
+                    runCatching { if (outputFile.exists()) outputFile.delete() }
+                    handleFailureOrAutoRetry(
+                        reason = "Export stalled at $pct%. Retrying in compatibility mode.",
+                        attempt = attempt,
+                        project = project,
+                        missingAssetIds = missingAssetIds,
+                        scope = scope,
+                        subtitleDisplayMode = subtitleDisplayMode,
+                        effectiveProfile = effectiveProfile
+                    )
+                    return@launch
+                }
+                val elapsed = nowMs - startedAtMs
                 val etaMs = if (pct in 3..97 && elapsed > 600L) {
                     ((elapsed.toDouble() / pct.toDouble()) * (100 - pct)).toLong().coerceAtLeast(250L)
                 } else {
@@ -497,34 +521,76 @@ class BasicMediaExporter(private val context: Context) {
         targetW: Int,
         targetH: Int,
         bypassNoiseClean: Boolean,
-        toneMapHdrToSdr: Boolean
+        toneMapHdrToSdr: Boolean,
+        skipVideoEffects: Boolean = false
     ): CompositionPreviewSpec? {
-        val compositionVideoEffects = mutableListOf<Effect>(
-            Presentation.createForWidthAndHeight(
-                targetW,
-                targetH,
-                Presentation.LAYOUT_SCALE_TO_FIT
+        if (skipVideoEffects) {
+            return StudioCompositionFactory.buildSynchronizedComposition(
+                project = project,
+                missingAssetIds = missingAssetIds,
+                targetWidth = null,
+                targetHeight = null,
+                compositionEffects = null,
+                bypassNoiseClean = true,
+                context = context,
+                applyClipPresentation = false,
+                toneMapHdrToSdr = false,
+                skipVideoEffects = true
             )
-        )
-        SubtitleBurnInOverlay.createBurnInOverlayEffect(
+        }
+        val compositionVideoEffects = mutableListOf<Effect>()
+        val burnIn = SubtitleBurnInOverlay.createBurnInOverlayEffect(
             context = context,
             project = project,
             displayMode = subtitleDisplayMode,
             targetWidth = targetW,
             targetHeight = targetH
-        )?.let { burnIn ->
+        )
+        val visualClips = project.tracks
+            .filter { it.type.isVisualTrack && it.visible }
+            .flatMap { it.clips }
+        val singleVideoAsset = if (visualClips.size == 1) {
+            project.assets.firstOrNull { it.id == visualClips.first().assetId }
+        } else null
+        val singleClipIsPlainVideo = singleVideoAsset != null &&
+            singleVideoAsset.mediaType == com.kimo.core.model.MediaType.VIDEO &&
+            burnIn == null &&
+            visualClips.first().effects.none { it.enabled } &&
+            !visualClips.first().colorGrade.enabled &&
+            visualClips.first().keyframes.none { it.enabled } &&
+            visualClips.first().blendTintHex == null &&
+            visualClips.first().transform == com.kimo.core.model.TransformSpec() &&
+            singleVideoAsset.width in (targetW - 32)..(targetW + 32) &&
+            singleVideoAsset.height in (targetH - 32)..(targetH + 32)
+
+        if (!singleClipIsPlainVideo) {
+            compositionVideoEffects.add(
+                Presentation.createForWidthAndHeight(
+                    targetW,
+                    targetH,
+                    Presentation.LAYOUT_SCALE_TO_FIT
+                )
+            )
+        }
+        if (burnIn != null) {
             compositionVideoEffects.add(burnIn)
+        }
+        val compEffects = if (compositionVideoEffects.isNotEmpty()) {
+            Effects(emptyList(), compositionVideoEffects)
+        } else {
+            null
         }
         return StudioCompositionFactory.buildSynchronizedComposition(
             project = project,
             missingAssetIds = missingAssetIds,
             targetWidth = targetW,
             targetHeight = targetH,
-            compositionEffects = Effects(emptyList(), compositionVideoEffects),
+            compositionEffects = compEffects,
             bypassNoiseClean = bypassNoiseClean,
             context = context,
             applyClipPresentation = false,
-            toneMapHdrToSdr = toneMapHdrToSdr
+            toneMapHdrToSdr = toneMapHdrToSdr,
+            skipVideoEffects = false
         )
     }
 

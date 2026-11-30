@@ -94,8 +94,10 @@ fun StudioSoundLibraryDrawer(
     var previewingSoundId by remember { mutableStateOf<String?>(null) }
 
     val mediaPlayer = remember { MediaPlayer() }
+    var isPlayerReleased by remember { mutableStateOf(false) }
     DisposableEffect(Unit) {
         onDispose {
+            isPlayerReleased = true
             runCatching {
                 if (mediaPlayer.isPlaying) mediaPlayer.stop()
                 mediaPlayer.release()
@@ -104,9 +106,11 @@ fun StudioSoundLibraryDrawer(
     }
 
     fun stopPreview() {
-        runCatching {
-            if (mediaPlayer.isPlaying) mediaPlayer.stop()
-            mediaPlayer.reset()
+        if (!isPlayerReleased) {
+            runCatching {
+                if (mediaPlayer.isPlaying) mediaPlayer.stop()
+                mediaPlayer.reset()
+            }
         }
         previewingSoundId = null
     }
@@ -119,19 +123,35 @@ fun StudioSoundLibraryDrawer(
         scope.launch {
             val readyItem = SoundLibraryCatalog.ensureSoundFileReady(context, item)
             val path = readyItem.localPath ?: return@launch
+            if (isPlayerReleased) return@launch
             runCatching {
                 mediaPlayer.reset()
                 mediaPlayer.setDataSource(path)
+                mediaPlayer.setOnErrorListener { mp, _, _ ->
+                    runCatching { mp.reset() }
+                    previewingSoundId = null
+                    true
+                }
                 mediaPlayer.setOnCompletionListener {
                     previewingSoundId = null
                 }
-                mediaPlayer.prepare()
-                mediaPlayer.start()
-                previewingSoundId = readyItem.id
+                mediaPlayer.setOnPreparedListener { mp ->
+                    if (!isPlayerReleased) {
+                        runCatching {
+                            mp.start()
+                            previewingSoundId = readyItem.id
+                        }.onFailure {
+                            previewingSoundId = null
+                        }
+                    }
+                }
+                mediaPlayer.prepareAsync()
 
                 val nextRecent = (listOf(readyItem.id) + prefs.recentIds).distinct().take(20)
                 prefs = prefs.copy(recentIds = nextRecent)
                 SoundLibraryCatalog.savePrefs(context, prefs)
+            }.onFailure {
+                previewingSoundId = null
             }
         }
     }
@@ -258,6 +278,7 @@ fun StudioSoundLibraryDrawer(
                     selectedItem = sortMode,
                     labelFor = { it.label },
                     onSelect = { sortMode = it },
+                    scrollable = false,
                     hapticsEnabled = hapticsEnabled,
                     testTagPrefix = "sound_sort"
                 )

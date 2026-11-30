@@ -15,6 +15,7 @@ import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.audio.ChannelMixingAudioProcessor
 import androidx.media3.common.audio.ChannelMixingMatrix
 import androidx.media3.common.audio.SonicAudioProcessor
+import androidx.media3.common.audio.ToInt16PcmAudioProcessor
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
 import com.kimo.core.model.AudioEnhancementSpec
@@ -68,9 +69,9 @@ object DeviceAudioTierDetector {
  * Software AI Noise & Room Echo/Reverb Suppressor powered by KaleyraVideo's AndroidDeepFilterNet
  * running inside a Jetpack Media3 BaseAudioProcessor.
  *
- * Requires 48 kHz 16-bit Mono PCM enforced by the upstream SonicAudioProcessor + ChannelMixingAudioProcessor
- * chain, accumulating partial input chunks cleanly in a direct little-endian ByteBuffer so live preview
- * (ExoPlayer) and offline export (Media3 Transformer) process identical frames safely.
+ * Requires 48 kHz 16-bit Mono PCM enforced by the upstream ToInt16Pcm + Sonic + ChannelMixing chain,
+ * accumulating partial input chunks cleanly in a direct little-endian ByteBuffer and flushing any
+ * residual tail on end-of-stream so live preview (ExoPlayer) and offline export (Transformer) never stall.
  */
 @UnstableApi
 class DeepFilterAudioProcessor(
@@ -141,11 +142,13 @@ class DeepFilterAudioProcessor(
     }
 
     override fun onConfigure(inputAudioFormat: AudioFormat): AudioFormat {
+        // Gracefully bypass instead of crashing ExoPlayer/Transformer if an upstream stream
+        // is non-48kHz, multi-channel, or non-16-bit PCM.
         if (inputAudioFormat.sampleRate != REQUIRED_SAMPLE_RATE_HZ ||
             inputAudioFormat.channelCount != 1 ||
             inputAudioFormat.encoding != C.ENCODING_PCM_16BIT
         ) {
-            throw AudioProcessor.UnhandledAudioFormatException(inputAudioFormat)
+            return AudioFormat.NOT_SET
         }
         ensureDenoiserInitialized()
         return inputAudioFormat
@@ -212,6 +215,34 @@ class DeepFilterAudioProcessor(
         out.flip()
     }
 
+    override fun onQueueEndOfStream() {
+        val remaining = residualBytes
+        if (remaining <= 0) return
+        val activeDenoiser = denoiser
+        if (isEnabled && isNativeReady && activeDenoiser != null && remaining < frameSizeBytes) {
+            frameBuffer.limit(frameSizeBytes)
+            frameBuffer.position(remaining)
+            while (frameBuffer.hasRemaining()) {
+                frameBuffer.put(0)
+            }
+            frameBuffer.rewind()
+            runCatching { activeDenoiser.processFrame(frameBuffer) }
+            frameBuffer.limit(remaining)
+            frameBuffer.rewind()
+            val out = replaceOutputBuffer(remaining)
+            out.put(frameBuffer)
+            out.flip()
+        } else {
+            frameBuffer.limit(remaining)
+            frameBuffer.rewind()
+            val out = replaceOutputBuffer(remaining)
+            out.put(frameBuffer)
+            out.flip()
+        }
+        residualBytes = 0
+        frameBuffer.clear()
+    }
+
     override fun onFlush(streamMetadata: AudioProcessor.StreamMetadata) {
         residualBytes = 0
         frameBuffer.clear()
@@ -227,7 +258,8 @@ class DeepFilterAudioProcessor(
 }
 
 /**
- * Builds the standardized Media3 3-step cleanup pipeline:
+ * Builds the standardized Media3 cleanup pipeline:
+ * 0) ToInt16PcmAudioProcessor ensuring 16-bit PCM even on float/24-bit decoders
  * 1) SonicAudioProcessor resampling to 48 kHz (plus optional speed/pitch)
  * 2) ChannelMixingAudioProcessor stereo/multichannel -> mono downmix
  * 3) DeepFilterAudioProcessor neural speech noise & echo suppressor
@@ -242,6 +274,7 @@ object StudioAudioCleanupChainFactory {
         speed: Float = 1.0f,
         pitch: Float = 1.0f
     ): List<AudioProcessor> {
+        val toPcm16 = ToInt16PcmAudioProcessor()
         val resampler = SonicAudioProcessor().apply {
             setOutputSampleRateHz(DeepFilterAudioProcessor.REQUIRED_SAMPLE_RATE_HZ)
             val safeSpeed = speed.coerceIn(0.5f, 2.0f)
@@ -250,13 +283,14 @@ object StudioAudioCleanupChainFactory {
             if (kotlin.math.abs(safePitch - 1.0f) > 0.01f) setPitch(safePitch)
         }
         val monoMixer = ChannelMixingAudioProcessor().apply {
-            for (ch in 1..6) {
+            for (ch in 1..8) {
                 putChannelMixingMatrix(
                     ChannelMixingMatrix(ch, 1, FloatArray(ch) { 1f / ch.toFloat() })
                 )
             }
         }
         return buildList {
+            add(toPcm16)
             add(resampler)
             add(monoMixer)
             add(deepFilterProcessor)

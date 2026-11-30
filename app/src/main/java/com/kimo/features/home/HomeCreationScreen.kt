@@ -8,6 +8,7 @@ import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -39,6 +40,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Movie
@@ -175,6 +178,7 @@ fun HomeCreationScreen(
     var showModelDropdown by remember { mutableStateOf(false) }
     var showVoiceFallbackDialog by remember { mutableStateOf(false) }
     var voiceDraftInput by rememberSaveable { mutableStateOf("") }
+    var showFormatQualityOptions by rememberSaveable { mutableStateOf(false) }
 
     val speechLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
@@ -248,12 +252,12 @@ fun HomeCreationScreen(
                     }
                     append(stringResource(R.string.home_title_suffix))
                 },
-                style = MaterialTheme.typography.headlineLarge,
+                style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.ExtraBold,
                 color = MaterialTheme.colorScheme.onBackground
             )
 
-            Spacer(modifier = Modifier.height(KimoSpacing.md))
+            Spacer(modifier = Modifier.height(12.dp))
 
             // Reference Screen 2: strictly 2 mode options ("Image | ✓ Make a Video")
             val modeOptions = listOf(
@@ -423,62 +427,74 @@ fun HomeCreationScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(KimoSpacing.md))
+            Spacer(modifier = Modifier.height(10.dp))
 
-            // Reference Screen 2: Format Aspect Ratio Row with dynamically proportioned preview boxes
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = stringResource(R.string.home_format_label),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-                Text(
-                    text = "${selectedAspect.width}×${selectedAspect.height}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary
-                )
-            }
-            Spacer(modifier = Modifier.height(KimoSpacing.xs))
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                contentPadding = PaddingValues(end = KimoSpacing.xs)
-            ) {
-                items(formatOptions, key = { it.name }) { preset ->
-                    AspectPresetTile(
-                        preset = preset,
-                        selected = selectedAspect == preset,
-                        onClick = {
-                            KimoHaptics.performSnapTick(view, settings.hapticsEnabled)
-                            selectedAspect = preset
-                        }
+            // Collapsible Format & Quality bar (keeps Create screen clean, fast, and uncluttered)
+            StudioSurfaceCard(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showFormatQualityOptions = !showFormatQualityOptions }
+                        .padding(vertical = 2.dp)
+                        .testTag("home_format_quality_toggle"),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Format & Quality",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "${selectedAspect.label} (${selectedAspect.width}×${selectedAspect.height}) • ${selectedResolution.label}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Icon(
+                        imageVector = if (showFormatQualityOptions) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = if (showFormatQualityOptions) "Hide format and quality" else "Show format and quality",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
                     )
+                }
+
+                AnimatedVisibility(visible = showFormatQualityOptions) {
+                    Column(modifier = Modifier.padding(top = 10.dp)) {
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            contentPadding = PaddingValues(end = KimoSpacing.xs)
+                        ) {
+                            items(formatOptions, key = { it.name }) { preset ->
+                                AspectPresetTile(
+                                    preset = preset,
+                                    selected = selectedAspect == preset,
+                                    onClick = {
+                                        KimoHaptics.performSnapTick(view, settings.hapticsEnabled)
+                                        selectedAspect = preset
+                                    }
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        StudioSegmentedCapsule(
+                            items = ExportResolution.entries,
+                            selectedItem = selectedResolution,
+                            labelFor = { if (it == ExportResolution.UHD_4K) "4K" else it.label },
+                            weightFor = { 1f },
+                            onSelect = { selectedResolution = it },
+                            hapticsEnabled = settings.hapticsEnabled,
+                            testTagFor = { "home_quality_${it.label}" }
+                        )
+                    }
                 }
             }
 
-            Spacer(modifier = Modifier.height(KimoSpacing.md))
-
-            // Quality segmented capsule matching Screen 2 ("720p | 1080p | ✓ 4K • Advanced")
-            Text(
-                text = stringResource(R.string.home_quality_label),
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onBackground
-            )
-            Spacer(modifier = Modifier.height(KimoSpacing.xs))
-            StudioSegmentedCapsule(
-                items = ExportResolution.entries,
-                selectedItem = selectedResolution,
-                labelFor = { if (it == ExportResolution.UHD_4K) "4K • Advanced" else it.label },
-                weightFor = { if (it == ExportResolution.UHD_4K) 1.45f else 1f },
-                onSelect = { selectedResolution = it },
-                hapticsEnabled = settings.hapticsEnabled,
-                testTagFor = { "home_quality_${it.label}" }
-            )
-
-            Spacer(modifier = Modifier.height(KimoSpacing.lg))
+            Spacer(modifier = Modifier.height(12.dp))
 
             // Bottom Full-Width Gradient Pill CTA — strictly disabled until at least 1 media file is uploaded
             val canCreateVideo = stagedMediaCount > 0

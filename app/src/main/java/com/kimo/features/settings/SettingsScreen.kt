@@ -2,30 +2,37 @@ package com.kimo.features.settings
 
 import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.kimo.R
 import com.kimo.core.database.AccentPalette
@@ -40,6 +47,57 @@ import com.kimo.design.components.StudioSettingSwitchRow
 import com.kimo.design.components.StudioSlider
 import com.kimo.design.components.StudioSurfaceCard
 import com.kimo.design.tokens.KimoSpacing
+
+@Composable
+private fun CollapsibleSettingsCard(
+    title: String,
+    summary: String,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    testTag: String,
+    content: @Composable () -> Unit
+) {
+    StudioSurfaceCard(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 48.dp)
+                .clickable(onClick = onToggle)
+                .testTag(testTag),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = summary,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Icon(
+                imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                contentDescription = if (expanded) "Collapse $title" else "Expand $title",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(22.dp)
+            )
+        }
+        AnimatedVisibility(visible = expanded) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = KimoSpacing.sm)
+            ) {
+                content()
+            }
+        }
+    }
+}
 
 @Composable
 fun SettingsScreen(
@@ -62,35 +120,40 @@ fun SettingsScreen(
     onClearTemporaryCache: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    var expandAppearance by rememberSaveable { mutableStateOf(true) }
+    var expandEditor by rememberSaveable { mutableStateOf(false) }
+    var expandAudio by rememberSaveable { mutableStateOf(false) }
+    var expandPrivacy by rememberSaveable { mutableStateOf(false) }
     var showAdvancedPerformance by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = KimoSpacing.md, vertical = KimoSpacing.md),
+            .padding(horizontal = KimoSpacing.md, vertical = KimoSpacing.sm),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Column(
             modifier = Modifier
                 .widthIn(max = 720.dp)
                 .fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(KimoSpacing.md)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
                 text = stringResource(R.string.settings_title),
-                style = MaterialTheme.typography.headlineLarge,
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onBackground
             )
 
             // Appearance & Theme
-            StudioSurfaceCard(modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    text = stringResource(R.string.settings_section_theme),
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Spacer(modifier = Modifier.height(KimoSpacing.sm))
+            CollapsibleSettingsCard(
+                title = stringResource(R.string.settings_section_theme),
+                summary = "${settings.themeMode.label} • ${settings.accentPalette.label}",
+                expanded = expandAppearance,
+                onToggle = { expandAppearance = !expandAppearance },
+                testTag = "settings_section_appearance_toggle"
+            ) {
                 StudioExpressiveButtonGroup(
                     items = ThemeMode.entries,
                     selectedItem = settings.themeMode,
@@ -99,7 +162,7 @@ fun SettingsScreen(
                     hapticsEnabled = settings.hapticsEnabled,
                     testTagPrefix = "settings_theme"
                 )
-                Spacer(modifier = Modifier.height(KimoSpacing.md))
+                Spacer(modifier = Modifier.height(KimoSpacing.sm))
                 StudioSettingSwitchRow(
                     title = "Match phone wallpaper colors",
                     subtitle = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -113,10 +176,10 @@ fun SettingsScreen(
                     onCheckedChange = onDynamicColorChange,
                     testTag = "settings_dynamic_color_switch"
                 )
-                Spacer(modifier = Modifier.height(KimoSpacing.sm))
+                Spacer(modifier = Modifier.height(KimoSpacing.xs))
                 Text(
                     text = "Studio Accent Palette",
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(modifier = Modifier.height(KimoSpacing.xs))
@@ -131,14 +194,14 @@ fun SettingsScreen(
             }
 
             // Editor Defaults
-            StudioSurfaceCard(modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    text = stringResource(R.string.settings_section_editor),
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Spacer(modifier = Modifier.height(KimoSpacing.sm))
-                Text("Default Aspect Ratio", style = MaterialTheme.typography.bodyMedium)
+            CollapsibleSettingsCard(
+                title = stringResource(R.string.settings_section_editor),
+                summary = "${settings.defaultAspectRatio.label} • ${settings.defaultResolution.label} • ${settings.defaultFps}fps",
+                expanded = expandEditor,
+                onToggle = { expandEditor = !expandEditor },
+                testTag = "settings_section_editor_toggle"
+            ) {
+                Text("Default Aspect Ratio", style = MaterialTheme.typography.labelMedium)
                 Spacer(modifier = Modifier.height(KimoSpacing.xs))
                 StudioExpressiveButtonGroup(
                     items = AspectRatioPreset.entries.filter { it != AspectRatioPreset.CUSTOM },
@@ -149,7 +212,7 @@ fun SettingsScreen(
                     testTagPrefix = "settings_aspect"
                 )
                 Spacer(modifier = Modifier.height(KimoSpacing.sm))
-                Text("Default Resolution & Frame Rate", style = MaterialTheme.typography.bodyMedium)
+                Text("Default Resolution & Frame Rate", style = MaterialTheme.typography.labelMedium)
                 Spacer(modifier = Modifier.height(KimoSpacing.xs))
                 StudioExpressiveButtonGroup(
                     items = ExportResolution.entries,
@@ -196,13 +259,13 @@ fun SettingsScreen(
             }
 
             // Auto Noise Clean & Audio
-            StudioSurfaceCard(modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    text = stringResource(R.string.settings_section_audio),
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Spacer(modifier = Modifier.height(KimoSpacing.xs))
+            CollapsibleSettingsCard(
+                title = stringResource(R.string.settings_section_audio),
+                summary = if (settings.defaultNoiseCleanEnabled) "Auto-Clean On • ${settings.defaultNoiseCleanPreset.label}" else "Auto-Clean Off",
+                expanded = expandAudio,
+                onToggle = { expandAudio = !expandAudio },
+                testTag = "settings_section_audio_toggle"
+            ) {
                 StudioSettingSwitchRow(
                     title = "Clean background noise automatically",
                     subtitle = "Reduce background chatter, wind, and echo on new projects",
@@ -223,16 +286,16 @@ fun SettingsScreen(
             }
 
             // Offline AI & Privacy
-            StudioSurfaceCard(modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    text = stringResource(R.string.settings_section_ai),
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Spacer(modifier = Modifier.height(KimoSpacing.xs))
+            CollapsibleSettingsCard(
+                title = stringResource(R.string.settings_section_ai),
+                summary = "${if (settings.wifiOnlyDownloads) "Wi-Fi only" else "Any network"} • ${cacheUsageMb} MB cache",
+                expanded = expandPrivacy,
+                onToggle = { expandPrivacy = !expandPrivacy },
+                testTag = "settings_section_privacy_toggle"
+            ) {
                 StudioSettingSwitchRow(
                     title = "Download packs on Wi-Fi only",
-                    subtitle = "Avoid mobile data when downloading offline caption or smart clip packs",
+                    subtitle = "Avoid mobile data when downloading offline packs",
                     checked = settings.wifiOnlyDownloads,
                     hapticsEnabled = settings.hapticsEnabled,
                     onCheckedChange = onWifiOnlyChange,
@@ -279,8 +342,8 @@ fun SettingsScreen(
                 }
                 Spacer(modifier = Modifier.height(KimoSpacing.xs))
                 Text(
-                    text = "Your videos, captions, and downloaded packs stay privately on your phone. Cloud features only run if you turn them on.",
-                    style = MaterialTheme.typography.bodyMedium,
+                    text = "Your videos, captions, and downloaded packs stay privately on your phone.",
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }

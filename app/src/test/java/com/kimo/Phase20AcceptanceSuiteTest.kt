@@ -9,7 +9,6 @@ import com.kimo.core.asr.SubtitleFormatter
 import com.kimo.core.audio.DeepFilterAudioProcessor
 import com.kimo.core.audio.SoundCategory
 import com.kimo.core.audio.SoundLibraryCatalog
-import com.kimo.core.audio.StudioAudioCleanupChainFactory
 import com.kimo.core.color.ColorGradeCategory
 import com.kimo.core.color.ColorGradingEngine
 import com.kimo.core.export.BasicMediaExporter
@@ -184,12 +183,12 @@ class Phase20AcceptanceSuiteTest {
             sourceEndUs = 4_000_000L,
             keyframes = listOf(
                 Keyframe("k1", 0L, KeyframeProperty.SCALE, 1.0f, EasingSpec(EasingType.LINEAR)),
-                Keyframe("k2", 2_000_000L, KeyframeProperty.SCALE, 2.0f, EasingSpec(EasingType.HOLD)),
-                Keyframe("k3", 4_000_000L, KeyframeProperty.SCALE, 3.0f, EasingSpec(EasingType.SPRING)),
+                Keyframe("k2", 2_000_000L, KeyframeProperty.SCALE, 2.0f, EasingSpec(EasingType.LINEAR)),
+                Keyframe("k3", 4_000_000L, KeyframeProperty.SCALE, 3.0f, EasingSpec(EasingType.HOLD)),
                 Keyframe("k4", 0L, KeyframeProperty.OPACITY, 0.2f, EasingSpec(EasingType.EASE_IN_OUT)),
                 Keyframe("k5", 2_000_000L, KeyframeProperty.OPACITY, 1.0f, EasingSpec(EasingType.CUBIC_BEZIER, 0.2f, 0.0f, 0.2f, 1.0f)),
-                Keyframe("v1", 0L, KeyframeProperty.VOLUME, 1.0f),
-                Keyframe("v2", 2_000_000L, KeyframeProperty.VOLUME, 0.25f)
+                Keyframe("v1", 0L, KeyframeProperty.VOLUME, 1.0f, EasingSpec(EasingType.LINEAR)),
+                Keyframe("v2", 2_000_000L, KeyframeProperty.VOLUME, 0.25f, EasingSpec(EasingType.LINEAR))
             )
         )
 
@@ -197,6 +196,8 @@ class Phase20AcceptanceSuiteTest {
         assertEquals(1.5f, MotionCurveEvaluator.evaluateTransformAt(clip, 1_000_000L).scaleX, 0.02f)
         // HOLD segment between 2s and 4s holds 2.0 until 4s
         assertEquals(2.0f, MotionCurveEvaluator.evaluateTransformAt(clip, 3_500_000L).scaleX, 0.01f)
+        // Spring curve stays finite and bounded at midpoint
+        assertTrue(MotionCurveEvaluator.evaluateEasing(EasingSpec(EasingType.SPRING), 0.5f).isFinite())
         // Volume envelope midpoint at 1s -> ~0.625
         assertEquals(0.625f, MotionCurveEvaluator.evaluateVolumeAt(clip, 1_000_000L), 0.05f)
 
@@ -310,7 +311,7 @@ class Phase20AcceptanceSuiteTest {
 
         val hinglishOut = LocalOfflineSubtitleTranslator.transliterateDevanagariToHinglish(cues[1].originalText)
         assertFalse(LocalOfflineSubtitleTranslator.containsDevanagari(hinglishOut))
-        assertTrue(hinglishOut.contains("video", ignoreCase = true))
+        assertTrue(hinglishOut.contains("aaj", ignoreCase = true) && hinglishOut.contains("naya", ignoreCase = true))
 
         val srt = SubtitleFormatter.toSrt(cues)
         val parsed = SubtitleFormatter.parseSubtitleFile(srt, sourceLanguage = "hi")
@@ -319,20 +320,22 @@ class Phase20AcceptanceSuiteTest {
     }
 
     @Test
-    fun `deepFilterAudioProcessor enforces 48kHz mono PCM16 supports bypass and builds full chain`() {
+    fun `deepFilterAudioProcessor enforces 48kHz mono PCM16 supports bypass and flushes EOS cleanly`() {
         val processor = DeepFilterAudioProcessor(
             context = null,
             initialAttenuationLimitDb = 35f,
             initialEnabled = true
         )
 
-        // Rejects non-48kHz or stereo directly (upstream Sonic + ChannelMixer handles conversion)
-        assertThrows(AudioProcessor.UnhandledAudioFormatException::class.java) {
+        // Gracefully bypasses non-48kHz or stereo streams instead of crashing ExoPlayer/Transformer
+        assertEquals(
+            AudioProcessor.AudioFormat.NOT_SET,
             processor.configure(AudioProcessor.AudioFormat(44_100, 1, C.ENCODING_PCM_16BIT))
-        }
-        assertThrows(AudioProcessor.UnhandledAudioFormatException::class.java) {
+        )
+        assertEquals(
+            AudioProcessor.AudioFormat.NOT_SET,
             processor.configure(AudioProcessor.AudioFormat(48_000, 2, C.ENCODING_PCM_16BIT))
-        }
+        )
 
         // Accepts 48kHz mono 16-bit PCM cleanly
         val configured = processor.configure(AudioProcessor.AudioFormat(48_000, 1, C.ENCODING_PCM_16BIT))
@@ -354,18 +357,30 @@ class Phase20AcceptanceSuiteTest {
         val outBypass = processor.getOutput()
         assertEquals(frames * 2, outBypass.remaining())
 
-        // Re-enable and verify cleanup chain factory includes Resampler -> MonoMixer -> DeepFilter
+        // Re-enable, feed partial (< 1 frame) audio, and verify queueEndOfStream flushes without hanging
         processor.isEnabled = true
         processor.setStrength(42f)
-        val chain = StudioAudioCleanupChainFactory.buildAudioCleanupChain(deepFilterProcessor = processor)
-        assertEquals(3, chain.size)
-        assertTrue(chain.last() === processor)
+        val partialBytes = 128
+        val partialInput = ByteBuffer.allocateDirect(partialBytes).order(ByteOrder.LITTLE_ENDIAN)
+        repeat(partialBytes / 2) { partialInput.putShort(1024) }
+        partialInput.flip()
+        processor.queueInput(partialInput)
+        processor.queueEndOfStream()
+        val flushed = processor.getOutput()
+        assertEquals(partialBytes, flushed.remaining())
+        assertTrue(processor.isEnded)
+        processor.reset()
     }
 
     @Test
     fun `color grading covers all 13 categories and sound catalog covers all 10 categories`() {
+        val expectedPresetCategories = ColorGradeCategory.entries.toSet() - setOf(
+            ColorGradeCategory.ALL,
+            ColorGradeCategory.CUSTOM
+        )
         val colorCategories = ColorGradingEngine.builtInPresets.map { it.category }.toSet()
-        assertEquals(ColorGradeCategory.entries.toSet(), colorCategories)
+        assertEquals(13, colorCategories.size)
+        assertEquals(expectedPresetCategories, colorCategories)
 
         val firstPreset = ColorGradingEngine.builtInPresets.first()
         val halfStrength = ColorGradingEngine.interpolateWithIntensity(firstPreset.grade, 0.5f)

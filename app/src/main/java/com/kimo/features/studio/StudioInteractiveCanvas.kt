@@ -46,6 +46,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -314,12 +315,12 @@ fun StudioInteractiveCanvas(
         )
 
         Surface(
-            shape = RoundedCornerShape(if (isFullscreen) 12.dp else 22.dp),
+            shape = RoundedCornerShape(if (isFullscreen) 10.dp else 14.dp),
             color = KimoDesign.colors.mediaStageBackground,
             modifier = Modifier
                 .width(animatedCanvasW)
                 .height(animatedCanvasH)
-                .clip(RoundedCornerShape(if (isFullscreen) 12.dp else 22.dp))
+                .clip(RoundedCornerShape(if (isFullscreen) 10.dp else 14.dp))
                 .testTag("studio_interactive_canvas")
         ) {
             BoxWithConstraints(
@@ -460,41 +461,110 @@ fun StudioInteractiveCanvas(
                         Modifier
                     }
 
-                    if (hasPlayableComposition && player != null && !baseIsImage) {
-                        PlayerSurface(
-                            player = player,
-                            surfaceType = SURFACE_TYPE_TEXTURE_VIEW,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .graphicsLayer {
-                                    if (baseVisualLook.renderEffect != null) {
-                                        renderEffect = baseVisualLook.renderEffect
+                    val baseAsset = baseVideoLayer?.asset
+                    val fallbackThumb = remember(baseVideoLayer?.clip?.assetId, thumbnailsByAssetId) {
+                        baseVideoLayer?.clip?.assetId?.let { aid ->
+                            thumbnailsByAssetId[aid]
+                                ?.firstOrNull()
+                                ?.let { File(it) }
+                                ?.takeIf { it.exists() && it.length() > 0L }
+                        }
+                    }
+                    // On-demand fast first-frame Bitmap fallback for VIDEO clips if thumbnail strip isn't ready yet
+                    val context = androidx.compose.ui.platform.LocalContext.current
+                    var liveVideoPosterBitmap by remember(baseAsset?.id, baseVideoLayer?.clip?.sourceStartUs) {
+                        mutableStateOf<android.graphics.Bitmap?>(null)
+                    }
+                    LaunchedEffect(baseAsset?.id, baseAsset?.localPath, baseAsset?.uri, fallbackThumb, baseIsImage) {
+                        if (!baseIsImage && baseAsset != null && fallbackThumb == null) {
+                            liveVideoPosterBitmap = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                runCatching {
+                                    val retriever = android.media.MediaMetadataRetriever()
+                                    try {
+                                        val localFile = baseAsset.localPath?.let(::File)?.takeIf { it.exists() && it.length() > 0L }
+                                        if (localFile != null) {
+                                            retriever.setDataSource(localFile.absolutePath)
+                                        } else {
+                                            retriever.setDataSource(context, Uri.parse(baseAsset.uri))
+                                        }
+                                        val frameUs = (baseVideoLayer.clip.sourceStartUs).coerceAtLeast(0L)
+                                        retriever.getFrameAtTime(frameUs, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                                            ?: retriever.getFrameAtTime(0L)
+                                    } finally {
+                                        runCatching { retriever.release() }
                                     }
-                                }
-                                .then(blurModifier)
+                                }.getOrNull()
+                            }
+                        }
+                    }
+
+                    // Track when ExoPlayer actually renders a real video frame so we never show a black flash
+                    var hasRenderedVideoFrame by remember(player, baseAsset?.id) {
+                        mutableStateOf(
+                            player != null &&
+                                player.videoSize.width > 0 &&
+                                player.playbackState == Player.STATE_READY
                         )
-                    } else if (baseVideoLayer != null) {
-                        val localImgFile = baseVideoLayer.asset?.localPath
-                            ?.let { File(it) }
-                            ?.takeIf { it.exists() && it.length() > 0L }
-                        val fallbackThumb = thumbnailsByAssetId[baseVideoLayer.clip.assetId]
-                            ?.firstOrNull()
-                            ?.let { File(it) }
-                            ?.takeIf { it.exists() && it.length() > 0L }
-                        val model: Any? = localImgFile
-                            ?: fallbackThumb
-                            ?: baseVideoLayer.asset?.uri?.let { Uri.parse(it) }
+                    }
+                    DisposableEffect(player, baseAsset?.id) {
+                        val listener = object : Player.Listener {
+                            override fun onRenderedFirstFrame() {
+                                hasRenderedVideoFrame = true
+                            }
+                            override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
+                                if (videoSize.width > 0 && videoSize.height > 0 && player?.playbackState == Player.STATE_READY) {
+                                    hasRenderedVideoFrame = true
+                                }
+                            }
+                        }
+                        player?.addListener(listener)
+                        onDispose {
+                            player?.removeListener(listener)
+                        }
+                    }
+
+                    // 1a. Always paint poster/thumbnail beneath TextureView until first video frame renders (and for image clips / fallback)
+                    if (baseVideoLayer != null && (baseIsImage || !hasPlayableComposition || player == null || !hasRenderedVideoFrame)) {
+                        val model: Any? = if (baseIsImage) {
+                            baseAsset.localPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
+                                ?: fallbackThumb
+                                ?: Uri.parse(baseAsset.uri)
+                        } else {
+                            // For VIDEO assets, NEVER pass .mp4 directly to Coil AsyncImage (Coil cannot decode mp4 -> black screen)
+                            fallbackThumb ?: liveVideoPosterBitmap
+                        }
                         if (model != null) {
                             AsyncImage(
                                 model = model,
                                 contentDescription = baseVideoLayer.clip.label,
-                                contentScale = if (baseClip?.backgroundColorHex != null) ContentScale.Fit else ContentScale.Crop,
+                                contentScale = if (baseIsImage && baseClip?.backgroundColorHex != null) ContentScale.Fit else ContentScale.Fit,
                                 colorFilter = baseVisualLook.composeColorFilter,
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .then(blurModifier)
                             )
                         }
+                    }
+
+                    // 1b. Hardware / Software ExoPlayer live video surface
+                    if (hasPlayableComposition && player != null && !baseIsImage) {
+                        val surfaceModifier = if (baseVisualLook.renderEffect != null) {
+                            Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    renderEffect = baseVisualLook.renderEffect
+                                }
+                                .then(blurModifier)
+                        } else {
+                            Modifier
+                                .fillMaxSize()
+                                .then(blurModifier)
+                        }
+                        PlayerSurface(
+                            player = player,
+                            surfaceType = SURFACE_TYPE_TEXTURE_VIEW,
+                            modifier = surfaceModifier
+                        )
                     }
 
                     if (baseClip?.blendTintHex != null) {
@@ -594,12 +664,16 @@ fun StudioInteractiveCanvas(
                                     else -> Modifier
                                 }
                             )
-                            .pointerInput(overlayLayer.clip.id) {
+                            .pointerInput(overlayLayer.clip.id, selectedClipId) {
                                 detectTapGestures(
                                     onTap = {
                                         val layer = latestOverlayLayer
                                         KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                        latestOnSelectClip(layer.trackId, layer.clip.id)
+                                        if (latestSelectedLayer?.clip?.id == layer.clip.id) {
+                                            latestOnSelectClip(null, null)
+                                        } else {
+                                            latestOnSelectClip(layer.trackId, layer.clip.id)
+                                        }
                                     }
                                 )
                             }
@@ -923,46 +997,7 @@ fun StudioInteractiveCanvas(
                     }
                 }
 
-                // 6b. Layer-aware non-obstructive contextual floating toolbar (shown for ANY selected visual layer, including base VIDEO)
-                if (isVisualSelection && !isFullscreen && !isTransforming) {
-                    val activeT = effectiveTransformFor(selectedLayer)
-                    val selectedTrackLocked = remember(project.tracks, selectedLayer.trackId) {
-                        project.tracks.firstOrNull { it.id == selectedLayer.trackId }?.locked == true
-                    }
-                    val kfButtonState = MotionCurveEvaluator.evaluateKeyframeButtonState(
-                        clip = selectedLayer.clip,
-                        playheadUs = playheadUs
-                    )
-                    val toolbarAlignment = if (activeT.translateY < -0.15f) {
-                        Alignment.BottomCenter
-                    } else {
-                        Alignment.TopCenter
-                    }
-                    StudioCanvasFloatingToolbar(
-                        trackType = selectedLayer.trackType,
-                        isTrackLocked = selectedTrackLocked,
-                        hasKeyframeAtPlayhead = kfButtonState == com.kimo.core.model.KeyframeButtonState.KEYFRAME_AT_CURRENT_TIME,
-                        keyframeButtonState = kfButtonState,
-                        hapticsEnabled = hapticsEnabled,
-                        onActionKeyframe = onFloatingKeyframe,
-                        onActionReplace = onFloatingReplace,
-                        onActionDuplicate = onFloatingDuplicate,
-                        onActionToggleLock = { onFloatingToggleLock(selectedLayer.trackId) },
-                        onActionDelete = { onDeleteAsset(selectedLayer.trackId, selectedLayer.clip.id) },
-                        onActionMore = onFloatingMore,
-                        onActionEditText = onFloatingEditText,
-                        onActionStyleText = onFloatingStyleText,
-                        onActionAnimateLayer = onFloatingAnimateLayer,
-                        onActionPositionLayer = onFloatingPositionLayer,
-                        onActionAudioVolume = {},
-                        onActionAudioFade = {},
-                        onActionAudioDenoise = {},
-                        onActionAudioSpeed = {},
-                        modifier = Modifier
-                            .align(toolbarAlignment)
-                            .padding(horizontal = 8.dp, vertical = 8.dp)
-                    )
-                }
+                // Selected-asset quick options bar is rendered directly above the timeline (never obstructing the video canvas)
 
                 // 7. Center Snapping Guide Crosshairs during direct canvas drag
                 if (showHorizontalGuide) {

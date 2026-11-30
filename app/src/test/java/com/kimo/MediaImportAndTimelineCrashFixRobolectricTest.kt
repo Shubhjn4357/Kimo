@@ -5,10 +5,13 @@ import android.net.Uri
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.Text
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.C
@@ -27,6 +30,7 @@ import com.kimo.core.model.MediaType
 import com.kimo.core.model.NoiseCleanPreset
 import com.kimo.core.model.TrackType
 import com.kimo.design.tokens.KimoTheme
+import com.kimo.features.studio.StudioSoundLibraryDrawer
 import com.kimo.features.studio.StudioTimelineSection
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -81,6 +85,7 @@ class MediaImportAndTimelineCrashFixRobolectricTest {
             tracks = listOf(track)
         )
 
+        var clearedSelection = false
         composeRule.setContent {
             KimoTheme {
                 Column(modifier = Modifier.fillMaxWidth()) {
@@ -96,6 +101,7 @@ class MediaImportAndTimelineCrashFixRobolectricTest {
                         onZoomChange = {},
                         onSeekToUs = {},
                         onSelectClip = { _, _, _ -> },
+                        onClearSelection = { clearedSelection = true },
                         onMoveClipAcrossTracks = { _, _, _, _, _ -> false },
                         onReorderClipInTrack = { _, _, _ -> },
                         onTrimClipStart = { _, _, _ -> },
@@ -109,15 +115,44 @@ class MediaImportAndTimelineCrashFixRobolectricTest {
                         onStackMediaOnNewLayer = {},
                         onAddTextClick = {},
                         onOpenAudioDrawer = {},
-                        modifier = Modifier.heightIn(max = 260.dp)
+                        selectionActionBar = {
+                            Text("Selected Options", modifier = Modifier.testTag("timeline_selection_bar_probe"))
+                        },
+                        modifier = Modifier.heightIn(max = 320.dp)
                     )
                 }
             }
         }
 
         composeRule.waitForIdle()
+        // Selected clip action bar renders directly above timeline tracks
+        composeRule.onNodeWithTag("timeline_selection_bar_probe").assertIsDisplayed()
+        // Expand collapsible keyframe quick-bar and ensure no nested horizontalScroll crash
+        composeRule.onNodeWithTag("timeline_kf_collapse_toggle").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("timeline_kf_prop_0").assertIsDisplayed()
         composeRule.onNodeWithTag("timeline_kf_add").performScrollTo().assertIsDisplayed()
+        // Tap already-selected clip again to unselect easily
+        composeRule.onNodeWithTag("timeline_clip_${clip.id}").performClick()
+        composeRule.waitForIdle()
+        assertTrue(clearedSelection)
+    }
+
+    @Test
+    fun `StudioSoundLibraryDrawer renders without nested horizontalScroll crash`() {
+        composeRule.setContent {
+            KimoTheme {
+                StudioSoundLibraryDrawer(
+                    playheadUs = 0L,
+                    hapticsEnabled = false,
+                    onAddSoundToTimeline = { _, _ -> },
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sound_library_search_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("sound_sort_0").performScrollTo().assertIsDisplayed()
     }
 
     @Test
