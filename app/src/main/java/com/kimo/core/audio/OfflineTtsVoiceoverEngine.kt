@@ -26,9 +26,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 enum class VoiceoverLanguage(val code: String, val label: String, val locale: Locale) {
     ENGLISH("en", "English", Locale.US),
-    INDIAN_ENGLISH("en-IN", "English (India)", Locale("en", "IN")),
-    HINDI("hi", "Hindi (हिन्दी)", Locale("hi", "IN")),
-    SPANISH("es", "Spanish", Locale("es", "ES")),
+    INDIAN_ENGLISH("en-IN", "English (India)", Locale.forLanguageTag("en-IN")),
+    HINDI("hi", "Hindi (हिन्दी)", Locale.forLanguageTag("hi-IN")),
+    SPANISH("es", "Spanish", Locale.forLanguageTag("es-ES")),
     FRENCH("fr", "French", Locale.FRENCH)
 }
 

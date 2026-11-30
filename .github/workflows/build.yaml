@@ -201,6 +201,7 @@ jobs:
             --tests com.kimo.Phase11To14EnginesUnitTest \
             --tests com.kimo.Phase15And17ResourceAndPersistenceUnitTest \
             --tests com.kimo.Phase18ComprehensiveQaUnitTest \
+            --tests com.kimo.NeuralRuntimesUnitTest \
             --tests com.kimo.M12SubtitlesAudioAndModelPromptUnitTest \
             --tests com.kimo.M11UploadAndQaUnitTest \
             --tests com.kimo.M10ExportPipelineUnitTest \

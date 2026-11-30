@@ -62,6 +62,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.RenderEffect
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -95,10 +96,11 @@ import com.kimo.core.subtitles.SubtitleStyleEngine
 import com.kimo.core.subtitles.SubtitleVerticalPlacement
 import com.kimo.core.timeline.TimelineEngine
 import com.kimo.core.translation.SubtitleDisplayMode
+import com.kimo.design.tokens.KimoDesign
 import com.kimo.design.tokens.KimoHaptics
-import com.kimo.design.tokens.KimoPalette
 import com.kimo.design.tokens.KimoSpacing
 import java.io.File
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 data class CanvasLayerClip(
@@ -128,7 +130,16 @@ fun StudioInteractiveCanvas(
     onResetTransform: () -> Unit,
     onDeleteAsset: (trackId: String, clipId: String) -> Unit,
     isFullscreen: Boolean = false,
-    onToggleFullscreen: (() -> Unit)? = null,
+    onFloatingKeyframe: () -> Unit = {},
+    onFloatingReplace: () -> Unit = {},
+    onFloatingDuplicate: () -> Unit = {},
+    onFloatingToggleLock: (String) -> Unit = {},
+    onFloatingMore: () -> Unit = {},
+    onFloatingEditText: () -> Unit = {},
+    onFloatingStyleText: () -> Unit = {},
+    onFloatingAnimateLayer: () -> Unit = {},
+    onFloatingPositionLayer: () -> Unit = {},
+    colorCompareBefore: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
@@ -151,7 +162,7 @@ fun StudioInteractiveCanvas(
 
     val activeOverlayLayers = remember(project.tracks, assetMap, playheadUs) {
         project.tracks
-            .filter { (it.type == TrackType.OVERLAY || it.type == TrackType.IMAGE) && it.visible }
+            .filter { it.type.isOverlayVisualTrack && it.visible }
             .reversed() // Bottom-most overlay rendered first, top-most overlay on top
             .flatMap { track ->
                 track.clips.filter { clip ->
@@ -188,12 +199,8 @@ fun StudioInteractiveCanvas(
         CanvasLayerClip(track.id, track.type, clip, assetMap[clip.assetId])
     }
 
-    val isVisualSelection = selectedLayer != null && selectedLayer.trackType in setOf(
-        TrackType.VIDEO,
-        TrackType.IMAGE,
-        TrackType.OVERLAY,
-        TrackType.TEXT
-    )
+    val isVisualSelection = selectedLayer != null &&
+        (selectedLayer.trackType.isVisualTrack || selectedLayer.trackType == TrackType.TEXT)
 
     // Smooth 60fps local transform state: keep unsnapped rawTransform separate from snapped liveTransform
     // so dragging across center (x=0 or y=0) never gets trapped on the center snap guide.
@@ -206,10 +213,18 @@ fun StudioInteractiveCanvas(
     var activeTransformClipId by remember { mutableStateOf<String?>(null) }
     var isTransforming by remember { mutableStateOf(false) }
 
-    LaunchedEffect(selectedLayer?.clip?.id, selectedLayer?.clip?.transform, isTransforming) {
+    LaunchedEffect(
+        selectedLayer?.clip?.id,
+        selectedLayer?.clip?.transform,
+        selectedLayer?.clip?.keyframes,
+        playheadUs,
+        isTransforming
+    ) {
         if (!isTransforming && selectedLayer != null) {
-            rawTransform = selectedLayer.clip.transform
-            liveTransform = selectedLayer.clip.transform
+            val localUs = (playheadUs - selectedLayer.clip.timelineStartUs).coerceAtLeast(0L)
+            val evaluated = MotionCurveEvaluator.evaluateTransformAt(selectedLayer.clip, localUs)
+            rawTransform = evaluated
+            liveTransform = evaluated
             activeTransformClipId = selectedLayer.clip.id
         }
     }
@@ -265,7 +280,11 @@ fun StudioInteractiveCanvas(
     }
 
     BoxWithConstraints(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .pointerInput(Unit) {
+                detectTapGestures(onTap = { latestOnSelectClip(null, null) })
+            },
         contentAlignment = Alignment.Center
     ) {
         val safeRatio = ratio.coerceIn(0.45f, 1.95f)
@@ -296,7 +315,7 @@ fun StudioInteractiveCanvas(
 
         Surface(
             shape = RoundedCornerShape(if (isFullscreen) 12.dp else 22.dp),
-            color = KimoPalette.StudioVoid,
+            color = KimoDesign.colors.mediaStageBackground,
             modifier = Modifier
                 .width(animatedCanvasW)
                 .height(animatedCanvasH)
@@ -366,26 +385,75 @@ fun StudioInteractiveCanvas(
                 val baseTransform = baseVideoLayer?.let { effectiveTransformFor(it) } ?: TransformSpec()
                 val baseLocalUs = baseVideoLayer?.let { (playheadUs - it.clip.timelineStartUs).coerceAtLeast(0L) } ?: 0L
                 val baseKeyframedBlur = baseVideoLayer?.let { MotionCurveEvaluator.evaluateBlurAt(it.clip, baseLocalUs) } ?: 0f
-                val baseVisualLook = remember(baseVideoLayer?.clip?.effects, baseKeyframedBlur) {
+                val baseColorGrade = if (colorCompareBefore) null else baseVideoLayer?.clip?.colorGrade
+                val baseVisualLook = remember(baseVideoLayer?.clip?.effects, baseColorGrade, baseKeyframedBlur) {
                     buildCanvasVisualLook(
                         effects = baseVideoLayer?.clip?.effects.orEmpty(),
+                        colorGrade = baseColorGrade,
                         extraBlurRadius = baseKeyframedBlur
                     )
+                }
+
+                val baseClip = baseVideoLayer?.clip
+                val baseIsImage = baseVideoLayer?.asset?.mediaType == MediaType.IMAGE
+                val baseImageShape = when (baseClip?.imageMaskShape) {
+                    com.kimo.core.model.ImageMaskShape.CIRCLE -> CircleShape
+                    com.kimo.core.model.ImageMaskShape.ROUNDED_RECT -> RoundedCornerShape(18.dp)
+                    com.kimo.core.model.ImageMaskShape.PILL -> RoundedCornerShape(50)
+                    else -> RoundedCornerShape(0.dp)
                 }
 
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
+                            transformOrigin = TransformOrigin(baseTransform.anchorX, baseTransform.anchorY)
                             translationX = baseTransform.translateX * canvasWidthPx
                             translationY = baseTransform.translateY * canvasHeightPx
                             scaleX = baseTransform.scaleX * if (baseTransform.flipHorizontal) -1f else 1f
                             scaleY = baseTransform.scaleY * if (baseTransform.flipVertical) -1f else 1f
                             rotationZ = baseTransform.rotationDegrees
-                            alpha = baseTransform.opacity.coerceIn(0.05f, 1f)
+                            alpha = baseTransform.opacity.coerceIn(0f, 1f)
                         }
+                        .then(
+                            if (baseIsImage && baseClip?.imageMaskShape != null &&
+                                baseClip.imageMaskShape != com.kimo.core.model.ImageMaskShape.NONE
+                            ) {
+                                Modifier.clip(baseImageShape)
+                            } else Modifier
+                        )
+                        .then(
+                            if (baseIsImage && baseClip?.backgroundColorHex != null) {
+                                Modifier.background(Color(baseClip.backgroundColorHex))
+                            } else Modifier
+                        )
+                        .then(
+                            if (baseTransform.cropLeft > 0.001f || baseTransform.cropRight > 0.001f ||
+                                baseTransform.cropTop > 0.001f || baseTransform.cropBottom > 0.001f
+                            ) {
+                                Modifier.clip(
+                                    androidx.compose.foundation.shape.GenericShape { s, _ ->
+                                        val left = s.width * baseTransform.cropLeft.coerceIn(0f, 0.45f)
+                                        val top = s.height * baseTransform.cropTop.coerceIn(0f, 0.45f)
+                                        val right = s.width * (1f - baseTransform.cropRight.coerceIn(0f, 0.45f))
+                                        val bottom = s.height * (1f - baseTransform.cropBottom.coerceIn(0f, 0.45f))
+                                        addRect(androidx.compose.ui.geometry.Rect(left, top, right.coerceAtLeast(left + 1f), bottom.coerceAtLeast(top + 1f)))
+                                    }
+                                )
+                            } else {
+                                Modifier
+                            }
+                        )
+                        .then(
+                            if (baseIsImage && baseClip != null && baseClip.borderWidthDp > 0.2f) {
+                                Modifier.border(
+                                    width = baseClip.borderWidthDp.dp,
+                                    color = Color(baseClip.borderColorHex),
+                                    shape = baseImageShape
+                                )
+                            } else Modifier
+                        )
                 ) {
-                    val baseIsImage = baseVideoLayer?.asset?.mediaType == MediaType.IMAGE
                     val blurModifier = if (baseVisualLook.renderEffect == null && baseVisualLook.blurDp > 0.2f) {
                         Modifier.blur(baseVisualLook.blurDp.dp)
                     } else {
@@ -406,7 +474,6 @@ fun StudioInteractiveCanvas(
                                 .then(blurModifier)
                         )
                     } else if (baseVideoLayer != null) {
-                        // Direct high-res local image or fallback thumbnail with live 60fps graphicsLayer motion
                         val localImgFile = baseVideoLayer.asset?.localPath
                             ?.let { File(it) }
                             ?.takeIf { it.exists() && it.length() > 0L }
@@ -421,13 +488,21 @@ fun StudioInteractiveCanvas(
                             AsyncImage(
                                 model = model,
                                 contentDescription = baseVideoLayer.clip.label,
-                                contentScale = ContentScale.Crop,
+                                contentScale = if (baseClip?.backgroundColorHex != null) ContentScale.Fit else ContentScale.Crop,
                                 colorFilter = baseVisualLook.composeColorFilter,
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .then(blurModifier)
                             )
                         }
+                    }
+
+                    if (baseClip?.blendTintHex != null) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color(baseClip.blendTintHex).copy(alpha = 0.26f))
+                        )
                     }
 
                     // Fallback tint veil for API < 31 TextureView playback where RenderEffect isn't available
@@ -438,6 +513,20 @@ fun StudioInteractiveCanvas(
                                 .background(baseVisualLook.fallbackOverlayColor)
                         )
                     }
+
+                    // Color Grading Vignette radial shading overlay
+                    if (baseVisualLook.vignetteAlpha > 0.01f) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    androidx.compose.ui.graphics.Brush.radialGradient(
+                                        0.45f to Color.Transparent,
+                                        1.0f to Color.Black.copy(alpha = (baseVisualLook.vignetteAlpha * 0.72f).coerceIn(0f, 0.72f))
+                                    )
+                                )
+                        )
+                    }
                 }
 
                 // 2. Stacked Visual Overlay / Image Layers (direct drag anywhere across full canvas + live filters)
@@ -446,9 +535,11 @@ fun StudioInteractiveCanvas(
                     val isThisSelected = overlayLayer.clip.id == selectedClipId
                     val overlayLocalUs = (playheadUs - overlayLayer.clip.timelineStartUs).coerceAtLeast(0L)
                     val overlayKeyframedBlur = MotionCurveEvaluator.evaluateBlurAt(overlayLayer.clip, overlayLocalUs)
-                    val overlayLook = remember(overlayLayer.clip.effects, overlayKeyframedBlur) {
+                    val overlayColorGrade = if (colorCompareBefore) null else overlayLayer.clip.colorGrade
+                    val overlayLook = remember(overlayLayer.clip.effects, overlayColorGrade, overlayKeyframedBlur) {
                         buildCanvasVisualLook(
                             effects = overlayLayer.clip.effects,
+                            colorGrade = overlayColorGrade,
                             extraBlurRadius = overlayKeyframedBlur
                         )
                     }
@@ -458,32 +549,49 @@ fun StudioInteractiveCanvas(
                         ?: overlayLayer.asset?.uri?.let { Uri.parse(it) }
                     val latestOverlayLayer by rememberUpdatedState(overlayLayer)
 
+                    val overlayMaskShape = when (overlayLayer.clip.imageMaskShape) {
+                        com.kimo.core.model.ImageMaskShape.CIRCLE -> CircleShape
+                        com.kimo.core.model.ImageMaskShape.ROUNDED_RECT -> RoundedCornerShape(18.dp)
+                        com.kimo.core.model.ImageMaskShape.PILL -> RoundedCornerShape(50)
+                        com.kimo.core.model.ImageMaskShape.NONE -> RoundedCornerShape(10.dp)
+                    }
+
                     Box(
                         modifier = Modifier
                             .align(Alignment.Center)
                             .fillMaxWidth(0.74f)
                             .fillMaxHeight(0.54f)
                             .graphicsLayer {
+                                transformOrigin = TransformOrigin(t.anchorX, t.anchorY)
                                 translationX = t.translateX * canvasWidthPx
                                 translationY = t.translateY * canvasHeightPx
                                 scaleX = t.scaleX * if (t.flipHorizontal) -1f else 1f
                                 scaleY = t.scaleY * if (t.flipVertical) -1f else 1f
                                 rotationZ = t.rotationDegrees
-                                alpha = t.opacity.coerceIn(0.05f, 1f)
+                                alpha = t.opacity.coerceIn(0f, 1f)
                                 if (overlayLook.renderEffect != null) {
                                     renderEffect = overlayLook.renderEffect
                                 }
                             }
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(overlayMaskShape)
                             .then(
-                                if (isThisSelected) {
-                                    Modifier.border(
+                                if (overlayLayer.clip.backgroundColorHex != null) {
+                                    Modifier.background(Color(overlayLayer.clip.backgroundColorHex))
+                                } else Modifier
+                            )
+                            .then(
+                                when {
+                                    overlayLayer.clip.borderWidthDp > 0.2f -> Modifier.border(
+                                        width = overlayLayer.clip.borderWidthDp.dp,
+                                        color = Color(overlayLayer.clip.borderColorHex),
+                                        shape = overlayMaskShape
+                                    )
+                                    isThisSelected -> Modifier.border(
                                         width = 1.8.dp,
                                         color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
-                                        shape = RoundedCornerShape(10.dp)
+                                        shape = overlayMaskShape
                                     )
-                                } else {
-                                    Modifier
+                                    else -> Modifier
                                 }
                             )
                             .pointerInput(overlayLayer.clip.id) {
@@ -518,11 +626,17 @@ fun StudioInteractiveCanvas(
                         val overlayBlurMod = if (overlayLook.renderEffect == null && overlayLook.blurDp > 0.2f) {
                             Modifier.blur(overlayLook.blurDp.dp)
                         } else Modifier
+                        val isStickerOrGraphic = overlayLayer.trackType == TrackType.STICKER ||
+                            overlayLayer.trackType == TrackType.GRAPHIC
                         if (imageModel != null) {
                             AsyncImage(
                                 model = imageModel,
                                 contentDescription = overlayLayer.clip.label,
-                                contentScale = ContentScale.Crop,
+                                contentScale = if (isStickerOrGraphic || overlayLayer.clip.backgroundColorHex != null) {
+                                    ContentScale.Fit
+                                } else {
+                                    ContentScale.Crop
+                                },
                                 colorFilter = if (overlayLook.renderEffect == null) overlayLook.composeColorFilter else null,
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -538,11 +652,18 @@ fun StudioInteractiveCanvas(
                                 Text(
                                     text = overlayLayer.clip.label.ifBlank { "Layer" },
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = KimoPalette.TextPrimary,
+                                    color = KimoDesign.colors.mediaStageOnSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
+                        }
+                        if (overlayLayer.clip.blendTintHex != null) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Color(overlayLayer.clip.blendTintHex).copy(alpha = 0.26f))
+                            )
                         }
                     }
                 }
@@ -573,7 +694,7 @@ fun StudioInteractiveCanvas(
                     }
                     Surface(
                         shape = MaterialTheme.shapes.small,
-                        color = KimoPalette.StudioVoid.copy(alpha = 0.68f),
+                        color = KimoDesign.colors.mediaStageBackground.copy(alpha = 0.72f),
                         border = if (isSelectedText) {
                             BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.88f))
                         } else {
@@ -582,12 +703,13 @@ fun StudioInteractiveCanvas(
                         modifier = Modifier
                             .align(Alignment.Center)
                             .graphicsLayer {
+                                transformOrigin = TransformOrigin(t.anchorX, t.anchorY)
                                 translationX = t.translateX * canvasWidthPx
                                 translationY = t.translateY * canvasHeightPx
                                 scaleX = t.scaleX
                                 scaleY = t.scaleY
                                 rotationZ = t.rotationDegrees
-                                alpha = t.opacity.coerceIn(0.05f, 1f)
+                                alpha = t.opacity.coerceIn(0f, 1f)
                                 if (textLook.renderEffect != null) {
                                     renderEffect = textLook.renderEffect
                                 }
@@ -625,7 +747,7 @@ fun StudioInteractiveCanvas(
                             text = textLayer.clip.label,
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
-                            color = KimoPalette.TextPrimary,
+                            color = KimoDesign.colors.mediaStageOnSurface,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
@@ -675,19 +797,20 @@ fun StudioInteractiveCanvas(
 
                 // 6. Interactive Selection Bounding Box (only for secondary layers or active transform, never resting outline on base video)
                 if (isVisualSelection &&
-                    selectedLayer != null &&
                     (selectedLayer.trackType != TrackType.VIDEO || isTransforming)
                 ) {
                     val activeT = effectiveTransformFor(selectedLayer)
                     val baseFractionW = when (selectedLayer.trackType) {
                         TrackType.VIDEO -> 0.82f
-                        TrackType.OVERLAY, TrackType.IMAGE -> 0.68f
+                        TrackType.OVERLAY, TrackType.IMAGE, TrackType.GRAPHIC -> 0.68f
+                        TrackType.STICKER -> 0.42f
                         TrackType.TEXT -> 0.62f
                         else -> 0.68f
                     }
                     val baseFractionH = when (selectedLayer.trackType) {
                         TrackType.VIDEO -> 0.78f
-                        TrackType.OVERLAY, TrackType.IMAGE -> 0.50f
+                        TrackType.OVERLAY, TrackType.IMAGE, TrackType.GRAPHIC -> 0.50f
+                        TrackType.STICKER -> 0.36f
                         TrackType.TEXT -> 0.24f
                         else -> 0.45f
                     }
@@ -711,7 +834,7 @@ fun StudioInteractiveCanvas(
                             )
                             .border(
                                 width = 1.6.dp,
-                                color = KimoPalette.IceCyan.copy(alpha = 0.92f),
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.92f),
                                 shape = RoundedCornerShape(10.dp)
                             )
                             .testTag("canvas_selection_box")
@@ -798,127 +921,47 @@ fun StudioInteractiveCanvas(
                             }
                         )
                     }
-
-                    // Compact icon-only floating controls ONLY for overlay/text/image layers (never filename / 100% badge)
-                    if (selectedLayer.trackType != TrackType.VIDEO) {
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.86f),
-                            modifier = Modifier
-                                .align(Alignment.TopCenter)
-                                .padding(top = 8.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Surface(
-                                    onClick = {
-                                        KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                        onBeginTransformEdit()
-                                        val nextRot = (activeT.rotationDegrees + 15f) % 360f
-                                        val rotated = activeT.copy(rotationDegrees = nextRot)
-                                        rawTransform = rotated
-                                        liveTransform = rotated
-                                        onUpdateTransform(rotated, true)
-                                    },
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                    modifier = Modifier.testTag("canvas_rotate_selected_asset")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.RotateRight,
-                                        contentDescription = "Rotate asset",
-                                        tint = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier
-                                            .padding(5.dp)
-                                            .size(14.dp)
-                                    )
-                                }
-                                Surface(
-                                    onClick = {
-                                        KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                        onResetTransform()
-                                    },
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                    modifier = Modifier.testTag("canvas_reset_transform_badge")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.CenterFocusStrong,
-                                        contentDescription = "Fit asset",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier
-                                            .padding(5.dp)
-                                            .size(14.dp)
-                                    )
-                                }
-                                Surface(
-                                    onClick = {
-                                        KimoHaptics.performPrimaryAction(view, hapticsEnabled)
-                                        onDeleteAsset(selectedLayer.trackId, selectedLayer.clip.id)
-                                    },
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.errorContainer,
-                                    modifier = Modifier.testTag("canvas_delete_selected_asset")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.DeleteOutline,
-                                        contentDescription = "Delete selected asset",
-                                        tint = MaterialTheme.colorScheme.error,
-                                        modifier = Modifier
-                                            .padding(5.dp)
-                                            .size(14.dp)
-                                    )
-                                }
-                                Surface(
-                                    onClick = {
-                                        KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                        onSelectClip(null, null)
-                                    },
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                    modifier = Modifier.testTag("canvas_deselect_asset")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Close,
-                                        contentDescription = "Deselect asset",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier
-                                            .padding(5.dp)
-                                            .size(14.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
                 }
 
-                // Clean Fullscreen Preview toggle button in bottom-end corner
-                if (onToggleFullscreen != null) {
-                    Surface(
-                        onClick = {
-                            KimoHaptics.performSnapTick(view, hapticsEnabled)
-                            onToggleFullscreen()
-                        },
-                        shape = CircleShape,
-                        color = KimoPalette.StudioVoid.copy(alpha = 0.68f),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(10.dp)
-                            .testTag("canvas_fullscreen_button")
-                    ) {
-                        Icon(
-                            imageVector = if (isFullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
-                            contentDescription = if (isFullscreen) "Exit fullscreen preview" else "Fullscreen preview",
-                            tint = Color.White,
-                            modifier = Modifier
-                                .padding(7.dp)
-                                .size(18.dp)
-                        )
+                // 6b. Layer-aware non-obstructive contextual floating toolbar (shown for ANY selected visual layer, including base VIDEO)
+                if (isVisualSelection && !isFullscreen && !isTransforming) {
+                    val activeT = effectiveTransformFor(selectedLayer)
+                    val selectedTrackLocked = remember(project.tracks, selectedLayer.trackId) {
+                        project.tracks.firstOrNull { it.id == selectedLayer.trackId }?.locked == true
                     }
+                    val kfButtonState = MotionCurveEvaluator.evaluateKeyframeButtonState(
+                        clip = selectedLayer.clip,
+                        playheadUs = playheadUs
+                    )
+                    val toolbarAlignment = if (activeT.translateY < -0.15f) {
+                        Alignment.BottomCenter
+                    } else {
+                        Alignment.TopCenter
+                    }
+                    StudioCanvasFloatingToolbar(
+                        trackType = selectedLayer.trackType,
+                        isTrackLocked = selectedTrackLocked,
+                        hasKeyframeAtPlayhead = kfButtonState == com.kimo.core.model.KeyframeButtonState.KEYFRAME_AT_CURRENT_TIME,
+                        keyframeButtonState = kfButtonState,
+                        hapticsEnabled = hapticsEnabled,
+                        onActionKeyframe = onFloatingKeyframe,
+                        onActionReplace = onFloatingReplace,
+                        onActionDuplicate = onFloatingDuplicate,
+                        onActionToggleLock = { onFloatingToggleLock(selectedLayer.trackId) },
+                        onActionDelete = { onDeleteAsset(selectedLayer.trackId, selectedLayer.clip.id) },
+                        onActionMore = onFloatingMore,
+                        onActionEditText = onFloatingEditText,
+                        onActionStyleText = onFloatingStyleText,
+                        onActionAnimateLayer = onFloatingAnimateLayer,
+                        onActionPositionLayer = onFloatingPositionLayer,
+                        onActionAudioVolume = {},
+                        onActionAudioFade = {},
+                        onActionAudioDenoise = {},
+                        onActionAudioSpeed = {},
+                        modifier = Modifier
+                            .align(toolbarAlignment)
+                            .padding(horizontal = 8.dp, vertical = 8.dp)
+                    )
                 }
 
                 // 7. Center Snapping Guide Crosshairs during direct canvas drag
@@ -928,7 +971,7 @@ fun StudioInteractiveCanvas(
                             .align(Alignment.Center)
                             .width(1.2.dp)
                             .fillMaxHeight()
-                            .background(KimoPalette.IceCyan.copy(alpha = 0.85f))
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.85f))
                     )
                 }
                 if (showVerticalGuide) {
@@ -937,7 +980,7 @@ fun StudioInteractiveCanvas(
                             .align(Alignment.Center)
                             .height(1.2.dp)
                             .fillMaxWidth()
-                            .background(KimoPalette.IceCyan.copy(alpha = 0.85f))
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.85f))
                     )
                 }
             }
@@ -959,7 +1002,7 @@ private fun androidx.compose.foundation.layout.BoxScope.CanvasResizeHandle(
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .align(alignment)
-            .size(28.dp)
+            .size(48.dp)
             .pointerInput(dirX, dirY) {
                 detectDragGestures(
                     onDragStart = { onResizeStart() },
@@ -978,8 +1021,8 @@ private fun androidx.compose.foundation.layout.BoxScope.CanvasResizeHandle(
             modifier = Modifier
                 .size(12.dp)
                 .clip(CircleShape)
-                .background(KimoPalette.IceCyan)
-                .border(1.5.dp, KimoPalette.StudioVoid, CircleShape)
+                .background(MaterialTheme.colorScheme.primary)
+                .border(1.5.dp, KimoDesign.colors.mediaStageBackground, CircleShape)
         )
     }
 }
@@ -988,24 +1031,28 @@ private data class CanvasVisualLook(
     val composeColorFilter: ColorFilter? = null,
     val renderEffect: RenderEffect? = null,
     val blurDp: Float = 0f,
+    val vignetteAlpha: Float = 0f,
     val fallbackOverlayColor: Color? = null
 )
 
 /**
- * Combines ALL enabled visual effects on a clip into a single stacked ColorMatrix + Blur
- * and constructs an API 31+ RenderEffect so live TextureView video playback, images,
- * and stacked overlays render real-time color grading and blur identically to export.
+ * Combines ALL enabled visual effects and ColorGradeSpec on a clip into a single stacked
+ * ColorMatrix + Blur and constructs an API 31+ RenderEffect so live TextureView video playback,
+ * images, and stacked overlays render real-time color grading and blur identically to export.
  */
 private fun buildCanvasVisualLook(
     effects: List<com.kimo.core.model.EffectSpec>,
+    colorGrade: com.kimo.core.model.ColorGradeSpec? = null,
     extraBlurRadius: Float
 ): CanvasVisualLook {
     val enabled = effects.filter { it.enabled }
-    if (enabled.isEmpty() && extraBlurRadius <= 0.1f) return CanvasVisualLook()
+    val hasGrade = colorGrade?.enabled == true
+    if (enabled.isEmpty() && !hasGrade && extraBlurRadius <= 0.1f) return CanvasVisualLook()
 
     val combined = AndroidColorMatrix()
     var hasColorMatrix = false
     var totalBlurDp = extraBlurRadius.coerceIn(0f, 10f)
+    val vignetteAlpha = if (hasGrade) colorGrade.vignette.coerceIn(0f, 1f) else 0f
     var fallbackTint: Color? = null
 
     enabled.forEach { spec ->
@@ -1092,6 +1139,12 @@ private fun buildCanvasVisualLook(
         }
     }
 
+    if (hasGrade) {
+        val gradeArray = com.kimo.core.color.ColorGradingEngine.computeColorMatrixArray(colorGrade)
+        combined.postConcat(AndroidColorMatrix(gradeArray))
+        hasColorMatrix = true
+    }
+
     val composeFilter = if (hasColorMatrix) {
         ColorFilter.colorMatrix(ColorMatrix(combined.array.copyOf()))
     } else null
@@ -1118,6 +1171,7 @@ private fun buildCanvasVisualLook(
         composeColorFilter = composeFilter,
         renderEffect = renderEffect,
         blurDp = totalBlurDp,
+        vignetteAlpha = vignetteAlpha,
         fallbackOverlayColor = fallbackTint
     )
 }

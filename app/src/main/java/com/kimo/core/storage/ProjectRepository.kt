@@ -11,15 +11,19 @@ import com.kimo.core.model.ExportResolution
 import com.kimo.core.model.NoiseCleanPreset
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 class ProjectRepository(
     private val context: Context,
-    private val projectDao: ProjectDao
+    private val projectDao: ProjectDao,
+    private val recoveryManager: ProjectRecoveryManager? = null
 ) {
     private val json = Json {
         prettyPrint = true
@@ -30,6 +34,11 @@ class ProjectRepository(
     private val projectsDir: File by lazy {
         File(context.filesDir, "projects").apply { mkdirs() }
     }
+
+    private val projectLocks = ConcurrentHashMap<String, Mutex>()
+
+    private fun lockFor(projectId: String): Mutex =
+        projectLocks.computeIfAbsent(projectId) { Mutex() }
 
     fun observeProjects(): Flow<List<ProjectEntity>> = projectDao.observeAllProjects()
 
@@ -78,6 +87,16 @@ class ProjectRepository(
         noiseCleanEnabled: Boolean? = null,
         noiseCleanPreset: NoiseCleanPreset? = null
     ) = withContext(Dispatchers.IO) {
+        lockFor(project.id).withLock {
+            saveProjectLocked(project, noiseCleanEnabled, noiseCleanPreset)
+        }
+    }
+
+    private suspend fun saveProjectLocked(
+        project: EditorProject,
+        noiseCleanEnabled: Boolean? = null,
+        noiseCleanPreset: NoiseCleanPreset? = null
+    ) {
         val updated = project.copy(updatedAt = System.currentTimeMillis())
         val targetFile = File(projectsDir, "${updated.id}.json")
         val tmpFile = File(projectsDir, "${updated.id}.json.tmp")
@@ -92,6 +111,18 @@ class ProjectRepository(
             ?: updated.tracks.flatMap { it.clips }.any { it.audioEnhancement.noiseCleanEnabled }
             || (existing?.noiseCleanEnabled ?: true)
 
+        val resolvedThumbnail = updated.projectThumbnailPath
+            ?.takeIf { File(it).exists() }
+            ?.let { android.net.Uri.fromFile(File(it)).toString() }
+            ?: existing?.thumbnailUri?.takeIf { it.isNotBlank() }
+            ?: extractOrResolveRepresentativeThumbnail(updated)
+
+        val computedStatus = when {
+            updated.status == com.kimo.core.model.ProjectStatus.EXPORTED -> com.kimo.core.model.ProjectStatus.EXPORTED
+            updated.tracks.sumOf { it.clips.size } > 0 -> com.kimo.core.model.ProjectStatus.IN_PROGRESS
+            else -> updated.status
+        }
+
         val entity = ProjectEntity(
             id = updated.id,
             name = updated.name,
@@ -102,19 +133,107 @@ class ProjectRepository(
             assetCount = updated.assets.size,
             noiseCleanEnabled = hasNoiseClean,
             projectFilePath = targetFile.absolutePath,
-            thumbnailUri = updated.assets.firstOrNull()?.uri,
+            thumbnailUri = resolvedThumbnail,
+            exportThumbnailPath = updated.exportThumbnailPath ?: existing?.exportThumbnailPath,
+            isFavorite = updated.isFavorite || (existing?.isFavorite == true),
+            status = computedStatus.name,
+            frameRate = (updated.frameRateNumerator / updated.frameRateDenominator.coerceAtLeast(1)).coerceAtLeast(1),
             schemaVersion = updated.version,
             createdAt = updated.createdAt,
             updatedAt = updated.updatedAt
         )
         projectDao.upsertProject(entity)
+        recoveryManager?.clearDraft(updated.id)
+    }
+
+    suspend fun toggleFavorite(projectId: String): Boolean = withContext(Dispatchers.IO) {
+        lockFor(projectId).withLock {
+            val existing = projectDao.getProjectById(projectId) ?: return@withLock false
+            val next = !existing.isFavorite
+            projectDao.setFavorite(projectId, next)
+            val loaded = loadProjectLocked(projectId)
+            if (loaded != null) {
+                saveProjectLocked(loaded.copy(isFavorite = next))
+            }
+            next
+        }
+    }
+
+    suspend fun updateProjectThumbnail(
+        projectId: String,
+        thumbnailFilePath: String,
+        isExportThumbnail: Boolean
+    ) = withContext(Dispatchers.IO) {
+        lockFor(projectId).withLock {
+            val loaded = loadProjectLocked(projectId) ?: return@withLock
+            val updated = if (isExportThumbnail) {
+                loaded.copy(exportThumbnailPath = thumbnailFilePath)
+            } else {
+                loaded.copy(projectThumbnailPath = thumbnailFilePath)
+            }
+            saveProjectLocked(updated)
+        }
+    }
+
+    suspend fun markExported(projectId: String) = withContext(Dispatchers.IO) {
+        lockFor(projectId).withLock {
+            projectDao.setStatus(projectId, com.kimo.core.model.ProjectStatus.EXPORTED.name)
+            val loaded = loadProjectLocked(projectId)
+            if (loaded != null) {
+                saveProjectLocked(loaded.copy(status = com.kimo.core.model.ProjectStatus.EXPORTED))
+            }
+        }
+    }
+
+    private fun extractOrResolveRepresentativeThumbnail(project: EditorProject): String? {
+        val visualAsset = project.assets.firstOrNull {
+            it.mediaType == com.kimo.core.model.MediaType.VIDEO || it.mediaType == com.kimo.core.model.MediaType.IMAGE
+        } ?: return null
+        if (visualAsset.mediaType == com.kimo.core.model.MediaType.IMAGE) {
+            return visualAsset.localPath?.let { path ->
+                File(path).takeIf(File::exists)?.let { android.net.Uri.fromFile(it).toString() }
+            } ?: visualAsset.uri.takeIf { it.isNotBlank() }
+        }
+
+        val thumbDir = File(context.filesDir, "project_thumbs").apply { mkdirs() }
+        val outFile = File(thumbDir, "${project.id}_rep.jpg")
+        val retriever = android.media.MediaMetadataRetriever()
+        val extracted = runCatching {
+            val localFile = visualAsset.localPath?.let { File(it) }?.takeIf { it.exists() }
+            if (localFile != null) {
+                retriever.setDataSource(localFile.absolutePath)
+            } else {
+                retriever.setDataSource(context, android.net.Uri.parse(visualAsset.uri))
+            }
+            val durUs = (visualAsset.durationUs ?: 4_000_000L).coerceAtLeast(500_000L)
+            val targetUs = (durUs / 4L).coerceIn(250_000L, 4_000_000L)
+            val bmp = retriever.getFrameAtTime(targetUs, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                ?: retriever.frameAtTime
+            if (bmp != null) {
+                outFile.outputStream().use { fos ->
+                    bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 86, fos)
+                }
+                bmp.recycle()
+                android.net.Uri.fromFile(outFile).toString()
+            } else {
+                null
+            }
+        }.getOrNull()
+        runCatching { retriever.release() }
+        return extracted ?: visualAsset.uri.takeIf { it.isNotBlank() }
     }
 
     suspend fun loadProject(projectId: String): EditorProject? = withContext(Dispatchers.IO) {
+        lockFor(projectId).withLock {
+            loadProjectLocked(projectId)
+        }
+    }
+
+    private suspend fun loadProjectLocked(projectId: String): EditorProject? {
         val entity = projectDao.getProjectById(projectId)
         val file = entity?.let { File(it.projectFilePath) } ?: File(projectsDir, "$projectId.json")
-        if (!file.exists()) return@withContext null
-        runCatching {
+        if (!file.exists()) return null
+        return runCatching {
             val loaded = json.decodeFromString<EditorProject>(file.readText())
             migrateIfNeeded(loaded)
         }.getOrNull()
@@ -123,12 +242,14 @@ class ProjectRepository(
     suspend fun renameProject(projectId: String, newName: String) = withContext(Dispatchers.IO) {
         val trimmed = newName.trim()
         if (trimmed.isEmpty()) return@withContext
-        val loaded = loadProject(projectId)
-        if (loaded != null) {
-            saveProject(loaded.copy(name = trimmed))
-        } else {
-            val existing = projectDao.getProjectById(projectId) ?: return@withContext
-            projectDao.upsertProject(existing.copy(name = trimmed, updatedAt = System.currentTimeMillis()))
+        lockFor(projectId).withLock {
+            val loaded = loadProjectLocked(projectId)
+            if (loaded != null) {
+                saveProjectLocked(loaded.copy(name = trimmed))
+            } else {
+                val existing = projectDao.getProjectById(projectId) ?: return@withLock
+                projectDao.upsertProject(existing.copy(name = trimmed, updatedAt = System.currentTimeMillis()))
+            }
         }
     }
 
@@ -146,17 +267,87 @@ class ProjectRepository(
     }
 
     suspend fun deleteProject(projectId: String) = withContext(Dispatchers.IO) {
-        val entity = projectDao.getProjectById(projectId)
-        val file = entity?.let { File(it.projectFilePath) } ?: File(projectsDir, "$projectId.json")
-        if (file.exists()) file.delete()
-        projectDao.deleteProjectById(projectId)
+        lockFor(projectId).withLock {
+            val entity = projectDao.getProjectById(projectId)
+            val file = entity?.let { File(it.projectFilePath) } ?: File(projectsDir, "$projectId.json")
+            if (file.exists()) file.delete()
+            val tmpFile = File(projectsDir, "$projectId.json.tmp")
+            if (tmpFile.exists()) tmpFile.delete()
+            projectDao.deleteProjectById(projectId)
+            recoveryManager?.clearDraft(projectId)
+        }
+        projectLocks.remove(projectId)
     }
 
-    private fun migrateIfNeeded(project: EditorProject): EditorProject {
-        return if (project.version < EditorProject.CURRENT_SCHEMA_VERSION) {
-            project.copy(version = EditorProject.CURRENT_SCHEMA_VERSION)
+    fun migrateIfNeeded(project: EditorProject): EditorProject {
+        val needsMigration = project.version < EditorProject.CURRENT_SCHEMA_VERSION ||
+            project.tracks.isEmpty() ||
+            project.tracks.any { t ->
+                t.id.isBlank() || t.clips.any { c ->
+                    c.id.isBlank() || c.keyframes.any { it.id.isBlank() }
+                }
+            }
+        if (!needsMigration) return project
+
+        val baseTracks = if (project.tracks.isEmpty()) {
+            EditorProject.defaultTracks()
         } else {
-            project
+            project.tracks
         }
+
+        val normalizedTracks = baseTracks.map { track ->
+            val trackId = track.id.ifBlank { "track_${track.type.name.lowercase()}_${UUID.randomUUID().toString().take(6)}" }
+            val normalizedClips = track.clips.map { clip ->
+                val clipId = clip.id.ifBlank { "clip_${UUID.randomUUID().toString().take(8)}" }
+                val safeTimelineStart = clip.timelineStartUs.coerceAtLeast(0L)
+                val safeSourceStart = clip.sourceStartUs.coerceAtLeast(0L)
+                val safeSourceEnd = clip.sourceEndUs.coerceAtLeast(
+                    safeSourceStart + com.kimo.core.timeline.TimelineEngine.MIN_CLIP_DURATION_US
+                )
+                val safeSpeed = clip.speed.coerceIn(0.1f, 8.0f)
+                val normalizedKeyframes = clip.keyframes.map { kf ->
+                    kf.copy(
+                        id = kf.id.ifBlank { "kf_${UUID.randomUUID().toString().take(8)}" },
+                        timeOffsetUs = kf.timeOffsetUs.coerceAtLeast(0L)
+                    )
+                }.sortedBy { it.timeOffsetUs }
+                clip.copy(
+                    id = clipId,
+                    timelineStartUs = safeTimelineStart,
+                    sourceStartUs = safeSourceStart,
+                    sourceEndUs = safeSourceEnd,
+                    speed = safeSpeed,
+                    keyframes = normalizedKeyframes
+                )
+            }.sortedBy { it.timelineStartUs }
+            track.copy(id = trackId, clips = normalizedClips)
+        }
+
+        val normalizedAssets = project.assets.map { asset ->
+            asset.copy(id = asset.id.ifBlank { "asset_${UUID.randomUUID().toString().take(8)}" })
+        }
+
+        val normalizedSubtitles = project.subtitles.map { cue ->
+            cue.copy(
+                id = cue.id.ifBlank { "sub_${UUID.randomUUID().toString().take(8)}" },
+                startUs = cue.startUs.coerceAtLeast(0L),
+                endUs = cue.endUs.coerceAtLeast(cue.startUs.coerceAtLeast(0L) + 100_000L)
+            )
+        }
+
+        val migratedBase = project.copy(
+            version = EditorProject.CURRENT_SCHEMA_VERSION,
+            frameRateNumerator = project.frameRateNumerator.coerceAtLeast(1),
+            frameRateDenominator = project.frameRateDenominator.coerceAtLeast(1),
+            width = project.width.coerceAtLeast(120),
+            height = project.height.coerceAtLeast(120),
+            tracks = normalizedTracks,
+            assets = normalizedAssets,
+            subtitles = normalizedSubtitles
+        )
+        val computedDuration = com.kimo.core.timeline.TimelineEngine.computeProjectDurationUs(migratedBase)
+        return migratedBase.copy(
+            durationUs = if (migratedBase.durationUs <= 0L) computedDuration else maxOf(migratedBase.durationUs, computedDuration)
+        )
     }
 }

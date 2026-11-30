@@ -5,9 +5,12 @@ import com.kimo.core.ai.FirebaseGeminiMediaAnalyzer
 import com.kimo.core.ai.HybridMediaAnalyzer
 import com.kimo.core.ai.LocalMediaAnalyzer
 import com.kimo.core.ai.ModelDownloadManager
+import com.kimo.core.asr.AsrLanguage
 import com.kimo.core.asr.FirebaseGeminiSubtitleTranscriber
 import com.kimo.core.asr.HybridAsrEngine
 import com.kimo.core.asr.LocalShrutiAsrEngine
+import com.kimo.core.asr.OnnxWhisperAsrRuntime
+import com.kimo.core.asr.WhisperModelFiles
 import com.kimo.core.audio.OfflineTtsVoiceoverEngine
 import com.kimo.core.database.KimoDatabase
 import com.kimo.core.database.SettingsRepository
@@ -20,20 +23,24 @@ import com.kimo.core.logging.KimoLogger
 import com.kimo.core.media.MediaImportEngine
 import com.kimo.core.storage.BrandKitRepository
 import com.kimo.core.storage.ModelRegistryRepository
+import com.kimo.core.storage.ProjectRecoveryManager
 import com.kimo.core.storage.ProjectRepository
 import com.kimo.core.translation.FirebaseGeminiSubtitleTranslator
 import com.kimo.core.translation.HybridSubtitleTranslationEngine
 import com.kimo.core.translation.LocalOfflineSubtitleTranslator
 
 class KimoContainer(context: Context) {
-    private val appContext = context.applicationContext
+    val appContext: Context = context.applicationContext
     val dispatchers: DispatcherProvider by lazy { DefaultDispatcherProvider() }
     val logger: KimoLogger by lazy { AndroidKimoLogger() }
     val storageLayout: AppPrivateStorageLayout by lazy { AppPrivateStorageLayout(appContext) }
     val database: KimoDatabase by lazy { KimoDatabase.getInstance(appContext) }
     val settingsRepository: SettingsRepository by lazy { SettingsRepository(appContext) }
+    val projectRecoveryManager: ProjectRecoveryManager by lazy {
+        ProjectRecoveryManager(appContext)
+    }
     val projectRepository: ProjectRepository by lazy {
-        ProjectRepository(appContext, database.projectDao())
+        ProjectRepository(appContext, database.projectDao(), projectRecoveryManager)
     }
     val modelRegistryRepository: ModelRegistryRepository by lazy {
         ModelRegistryRepository(database.modelRegistryDao())
@@ -50,8 +57,41 @@ class KimoContainer(context: Context) {
     val modelDownloadManager: ModelDownloadManager by lazy {
         ModelDownloadManager(appContext, database.modelRegistryDao())
     }
+    val onnxWhisperAsrRuntime: OnnxWhisperAsrRuntime by lazy {
+        OnnxWhisperAsrRuntime()
+    }
+    val mediaPipeNeuralVisionRuntime: com.kimo.engine.vision.MediaPipeNeuralVisionRuntime by lazy {
+        com.kimo.engine.vision.MediaPipeNeuralVisionRuntime(
+            context = appContext,
+            resolveModelFile = { modelId ->
+                val spec = modelRegistryRepository.catalog.firstOrNull { it.id == modelId }
+                if (spec != null) {
+                    modelDownloadManager.getInstalledModelFile(spec)
+                } else {
+                    modelDownloadManager.getInstalledModelFileById(modelId)
+                }
+            }
+        )
+    }
+    fun resolveInstalledWhisperModelFiles(language: AsrLanguage): WhisperModelFiles? {
+        val preferredIds = when (language) {
+            AsrLanguage.ENGLISH -> listOf("whisper_tiny_en_onnx", "whisper_tiny_multi_onnx", "whisper_small_multi_onnx")
+            else -> listOf("whisper_tiny_multi_onnx", "whisper_small_multi_onnx", "whisper_tiny_en_onnx")
+        }
+        for (id in preferredIds) {
+            val spec = modelRegistryRepository.catalog.firstOrNull { it.id == id } ?: continue
+            val dir = modelDownloadManager.getInstalledModelDir(spec) ?: continue
+            val resolved = OnnxWhisperAsrRuntime.resolveModelFiles(spec.id, spec.name, dir)
+            if (resolved != null) return resolved
+        }
+        return null
+    }
     val localMediaAnalyzer: LocalMediaAnalyzer by lazy {
-        LocalMediaAnalyzer(appContext, database.aiCacheDao())
+        LocalMediaAnalyzer(
+            context = appContext,
+            aiCacheDao = database.aiCacheDao(),
+            neuralVisionRuntime = mediaPipeNeuralVisionRuntime
+        )
     }
     val firebaseGeminiMediaAnalyzer: FirebaseGeminiMediaAnalyzer by lazy {
         FirebaseGeminiMediaAnalyzer(appContext)
@@ -63,7 +103,12 @@ class KimoContainer(context: Context) {
         )
     }
     val localShrutiAsrEngine: LocalShrutiAsrEngine by lazy {
-        LocalShrutiAsrEngine(appContext, database.aiCacheDao())
+        LocalShrutiAsrEngine(
+            context = appContext,
+            aiCacheDao = database.aiCacheDao(),
+            onnxWhisperRuntime = onnxWhisperAsrRuntime,
+            resolveWhisperModelFiles = ::resolveInstalledWhisperModelFiles
+        )
     }
     val firebaseGeminiSubtitleTranscriber: FirebaseGeminiSubtitleTranscriber by lazy {
         FirebaseGeminiSubtitleTranscriber(appContext)
@@ -89,6 +134,9 @@ class KimoContainer(context: Context) {
     }
     val offlineTtsVoiceoverEngine: OfflineTtsVoiceoverEngine by lazy {
         OfflineTtsVoiceoverEngine(appContext)
+    }
+    val liveVoiceoverRecorder: com.kimo.core.audio.LiveVoiceoverRecorder by lazy {
+        com.kimo.core.audio.LiveVoiceoverRecorder(appContext)
     }
     val mediaSessionRepository: com.kimo.domain.repository.MediaSessionRepository by lazy {
         com.kimo.data.repositories.MediaSessionRepositoryImpl(
@@ -121,10 +169,11 @@ class KimoContainer(context: Context) {
         com.kimo.engine.transcription.UnifiedSpeechTranscriptionEngine(
             localShrutiAsrEngine = localShrutiAsrEngine,
             isShrutiInstalled = {
-                modelRegistryRepository.catalog.any { spec ->
-                    spec.category == com.kimo.core.model.ModelCategory.SPEECH_TO_TEXT &&
-                        modelDownloadManager.getInstalledModelFile(spec) != null
-                }
+                resolveInstalledWhisperModelFiles(AsrLanguage.AUTO) != null ||
+                    modelRegistryRepository.catalog.any { spec ->
+                        spec.category == com.kimo.core.model.ModelCategory.SPEECH_TO_TEXT &&
+                            modelDownloadManager.getInstalledModelFile(spec) != null
+                    }
             }
         )
     }
@@ -133,10 +182,12 @@ class KimoContainer(context: Context) {
             context = appContext,
             dispatchers = dispatchers,
             isMiragePackReady = {
-                modelRegistryRepository.catalog
-                    .firstOrNull { it.id == "mirage_v1" }
-                    ?.let { modelDownloadManager.getInstalledModelFile(it) != null } == true
-            }
+                mediaPipeNeuralVisionRuntime.hasAnyInstalledVisionModel() ||
+                    modelRegistryRepository.catalog
+                        .firstOrNull { it.id == "mirage_v1" }
+                        ?.let { modelDownloadManager.getInstalledModelFile(it) != null } == true
+            },
+            neuralVisionRuntime = mediaPipeNeuralVisionRuntime
         )
     }
     val temporalTracker: com.kimo.engine.TemporalTracker by lazy {

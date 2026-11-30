@@ -37,11 +37,45 @@ enum class TrackType {
     VIDEO,
     IMAGE,
     OVERLAY,
+    STICKER,
+    GRAPHIC,
     TEXT,
     SUBTITLE,
     AUDIO,
+    MUSIC,
     VOICEOVER,
-    EFFECT
+    SFX,
+    ADJUSTMENT,
+    EFFECT;
+
+    val isAudioTrack: Boolean
+        get() = this == AUDIO || this == MUSIC || this == VOICEOVER || this == SFX
+
+    val isOverlayVisualTrack: Boolean
+        get() = this == IMAGE || this == OVERLAY || this == STICKER || this == GRAPHIC
+
+    val isVisualTrack: Boolean
+        get() = this == VIDEO || isOverlayVisualTrack
+
+    val isEffectOrAdjustmentTrack: Boolean
+        get() = this == EFFECT || this == ADJUSTMENT
+
+    val displayLabel: String
+        get() = when (this) {
+            VIDEO -> "Video"
+            IMAGE -> "Image"
+            OVERLAY -> "Overlay"
+            STICKER -> "Sticker"
+            GRAPHIC -> "Graphic"
+            TEXT -> "Text"
+            SUBTITLE -> "Subtitle"
+            AUDIO -> "Audio"
+            MUSIC -> "Music"
+            VOICEOVER -> "Voiceover"
+            SFX -> "SFX"
+            ADJUSTMENT -> "Adjustment"
+            EFFECT -> "Effect"
+        }
 }
 
 @Serializable
@@ -65,6 +99,7 @@ enum class EasingType {
     EASE_OUT,
     EASE_IN_OUT,
     CUBIC_BEZIER,
+    HOLD,
     SPRING
 }
 
@@ -73,10 +108,29 @@ enum class KeyframeProperty {
     TRANSLATE_X,
     TRANSLATE_Y,
     SCALE,
+    SCALE_X,
+    SCALE_Y,
     ROTATION,
     OPACITY,
     BLUR,
-    VOLUME
+    VOLUME,
+    CROP_LEFT,
+    CROP_TOP,
+    CROP_RIGHT,
+    CROP_BOTTOM,
+    ANCHOR_X,
+    ANCHOR_Y,
+    BRIGHTNESS,
+    CONTRAST,
+    SATURATION,
+    TEXT_TRACKING,
+    TEXT_PROGRESS
+}
+
+enum class KeyframeButtonState {
+    NO_KEYFRAME,
+    KEYFRAME_AT_CURRENT_TIME,
+    KEYFRAME_EXISTS_ELSEWHERE
 }
 
 @Serializable
@@ -97,7 +151,9 @@ data class Keyframe(
     val timeOffsetUs: Long,
     val property: KeyframeProperty,
     val value: Float,
-    val easing: EasingSpec = EasingSpec()
+    val easing: EasingSpec = EasingSpec(),
+    val layerId: String = "",
+    val enabled: Boolean = true
 )
 
 @Serializable
@@ -109,7 +165,13 @@ data class TransformSpec(
     val rotationDegrees: Float = 0f,
     val opacity: Float = 1f,
     val flipHorizontal: Boolean = false,
-    val flipVertical: Boolean = false
+    val flipVertical: Boolean = false,
+    val cropLeft: Float = 0f,
+    val cropTop: Float = 0f,
+    val cropRight: Float = 0f,
+    val cropBottom: Float = 0f,
+    val anchorX: Float = 0.5f,
+    val anchorY: Float = 0.5f
 )
 
 @Serializable
@@ -137,6 +199,14 @@ enum class VoiceCharacterPreset(
 }
 
 @Serializable
+enum class AudioChannelMode(val label: String) {
+    STEREO("Stereo"),
+    MONO("Mono Mix"),
+    LEFT_ONLY("Left"),
+    RIGHT_ONLY("Right")
+}
+
+@Serializable
 data class AudioEnhancementSpec(
     val noiseCleanEnabled: Boolean = true,
     val preset: NoiseCleanPreset = NoiseCleanPreset.STUDIO_SPEECH,
@@ -149,7 +219,85 @@ data class AudioEnhancementSpec(
     val fadeOutUs: Long = 0L,
     val muted: Boolean = false,
     val pitchFactor: Float = 1.0f,
-    val voiceProfile: VoiceCharacterPreset = VoiceCharacterPreset.NATURAL
+    val voiceProfile: VoiceCharacterPreset = VoiceCharacterPreset.NATURAL,
+    // Phase 10 Denoise Studio parameters
+    val denoiseModeAuto: Boolean = true,
+    val humReduction: Float = 0.25f,
+    val hissReduction: Float = 0.25f,
+    val windReduction: Float = 0.20f,
+    val capturedNoiseFloorRms: Float? = null,
+    // Phase 9 & 16 Audio FX & Routing parameters
+    val eqLowDb: Float = 0f,
+    val eqMidDb: Float = 0f,
+    val eqHighDb: Float = 0f,
+    val compressionAmount: Float = 0.35f,
+    val reverbWetMix: Float = 0f,
+    val normalizeEnabled: Boolean = true,
+    val pan: Float = 0f,
+    val channelMode: AudioChannelMode = AudioChannelMode.STEREO,
+    val loopEnabled: Boolean = false,
+    val autoDuckEnabled: Boolean = true,
+    val deepFilterEnabled: Boolean = true,
+    val forceLiveNeuralPreview: Boolean = false
+)
+
+@Serializable
+data class ColorWheelOffset(
+    val hueDegrees: Float = 0f,
+    val amount: Float = 0f
+)
+
+@Serializable
+data class ColorGradeSpec(
+    val enabled: Boolean = false,
+    val presetId: String? = null,
+    val intensity: Float = 1.0f,
+    // Basic Controls (14)
+    val exposure: Float = 0f,       // -2f..2f EV
+    val brightness: Float = 0f,     // -0.5f..0.5f
+    val contrast: Float = 0f,       // -0.5f..0.8f
+    val saturation: Float = 0f,     // -1f..1f
+    val temperature: Float = 0f,    // -1f..1f (Cool..Warm)
+    val tint: Float = 0f,           // -1f..1f (Green..Magenta)
+    val highlights: Float = 0f,     // -1f..1f
+    val shadows: Float = 0f,        // -1f..1f
+    val whites: Float = 0f,         // -1f..1f
+    val blacks: Float = 0f,         // -1f..1f
+    val vibrance: Float = 0f,       // -1f..1f
+    val sharpness: Float = 0f,      // 0f..1f
+    val vignette: Float = 0f,       // 0f..1f
+    val fade: Float = 0f,           // 0f..1f
+    // Advanced RGB & Luma
+    val redGain: Float = 1f,        // 0.5f..1.6f
+    val greenGain: Float = 1f,      // 0.5f..1.6f
+    val blueGain: Float = 1f,       // 0.5f..1.6f
+    val rgbCurveGamma: Float = 1f,  // 0.6f..1.6f
+    val lumaLift: Float = 0f,       // -0.25f..0.25f
+    val lumaGain: Float = 1f,       // 0.6f..1.5f
+    // Advanced HSL
+    val hslHueShift: Float = 0f,    // -180f..180f
+    val hslSaturation: Float = 0f,  // -1f..1f
+    val hslLuminance: Float = 0f,   // -0.5f..0.5f
+    // Color Wheels
+    val shadowsWheel: ColorWheelOffset = ColorWheelOffset(),
+    val midtonesWheel: ColorWheelOffset = ColorWheelOffset(),
+    val highlightsWheel: ColorWheelOffset = ColorWheelOffset(),
+    // Custom LUT (.cube)
+    val lutPath: String? = null,
+    val lutName: String? = null,
+    val lutIntensity: Float = 1.0f,
+    val lutRedGain: Float = 1f,
+    val lutGreenGain: Float = 1f,
+    val lutBlueGain: Float = 1f
+)
+
+@Serializable
+data class CustomColorPreset(
+    val id: String,
+    val name: String,
+    val category: String = "Custom",
+    val description: String = "Saved custom grade",
+    val grade: ColorGradeSpec
 )
 
 @Serializable
@@ -218,6 +366,23 @@ data class MediaAsset(
 )
 
 @Serializable
+enum class ImageMaskShape(val label: String) {
+    NONE("Full"),
+    CIRCLE("Circle"),
+    ROUNDED_RECT("Rounded"),
+    PILL("Pill")
+}
+
+@Serializable
+enum class KenBurnsPreset(val label: String) {
+    NONE("Static"),
+    ZOOM_IN_SLOW("Zoom In"),
+    ZOOM_OUT_SLOW("Zoom Out"),
+    PAN_LEFT_TO_RIGHT("Pan L→R"),
+    PAN_RIGHT_TO_LEFT("Pan R→L")
+}
+
+@Serializable
 data class EditorClip(
     val id: String,
     val assetId: String,
@@ -229,7 +394,20 @@ data class EditorClip(
     val transform: TransformSpec = TransformSpec(),
     val effects: List<EffectSpec> = emptyList(),
     val keyframes: List<Keyframe> = emptyList(),
-    val audioEnhancement: AudioEnhancementSpec = AudioEnhancementSpec()
+    val audioEnhancement: AudioEnhancementSpec = AudioEnhancementSpec(),
+    val colorGrade: ColorGradeSpec = ColorGradeSpec(),
+    val sourceVideoClipId: String? = null,
+    val linkedAudioClipId: String? = null,
+    val audioDetached: Boolean = false,
+    val offsetMs: Long = 0L,
+    val waveformCacheKey: String? = null,
+    // Phase 17 Image & Graphic Studio properties
+    val imageMaskShape: ImageMaskShape = ImageMaskShape.NONE,
+    val borderWidthDp: Float = 0f,
+    val borderColorHex: Long = 0xFFFFFFFF,
+    val backgroundColorHex: Long? = null,
+    val blendTintHex: Long? = null,
+    val kenBurnsPreset: KenBurnsPreset = KenBurnsPreset.NONE
 )
 
 @Serializable
@@ -261,13 +439,18 @@ data class EditorProject(
     val subtitles: List<SubtitleCue> = emptyList(),
     val subtitleStyle: SubtitleStyleSpec = SubtitleStyleSpec(),
     val brandKit: BrandKitSpec = BrandKitSpec(),
+    val customColorPresets: List<CustomColorPreset> = emptyList(),
     val appliedPresetId: String? = null,
+    val isFavorite: Boolean = false,
+    val status: ProjectStatus = ProjectStatus.DRAFT,
+    val projectThumbnailPath: String? = null,
+    val exportThumbnailPath: String? = null,
     val durationUs: Long = 0L,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
 ) {
     companion object {
-        const val CURRENT_SCHEMA_VERSION = 1
+        const val CURRENT_SCHEMA_VERSION = 2
 
         fun defaultTracks(): List<EditorTrack> = listOf(
             EditorTrack(id = "track_video", name = "Video", type = TrackType.VIDEO),
@@ -278,4 +461,11 @@ data class EditorProject(
             EditorTrack(id = "track_voiceover", name = "Voiceover", type = TrackType.VOICEOVER)
         )
     }
+}
+
+@Serializable
+enum class ProjectStatus(val label: String) {
+    DRAFT("Draft"),
+    IN_PROGRESS("Editing"),
+    EXPORTED("Exported")
 }

@@ -102,7 +102,7 @@ class ModelLifecycleManager(
     }
 
     suspend fun onTrimMemory(level: Int) = mutex.withLock {
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
             evictIdleHeavyweightModelsLocked(excludeId = null, forceAllIdle = true)
         }
     }

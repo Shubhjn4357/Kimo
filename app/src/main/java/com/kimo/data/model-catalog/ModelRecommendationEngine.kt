@@ -173,7 +173,7 @@ object ModelRecommendationEngine {
                 if (list.size >= 3) list[list.size / 2]
                 else list.lastOrNull { it.id != goodId } ?: list.first()
             }
-        return middleCandidate.id ?: bestId ?: goodId
+        return middleCandidate.id
     }
 
     private fun qualityRankScore(spec: MarketplaceModelSpec): Float {

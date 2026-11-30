@@ -65,7 +65,6 @@ import androidx.compose.ui.unit.dp
 import com.kimo.core.model.TrackType
 import com.kimo.design.components.StudioIconButton
 import com.kimo.design.tokens.KimoHaptics
-import com.kimo.design.tokens.KimoPalette
 import com.kimo.design.tokens.KimoSpacing
 
 enum class StudioToolOption(
@@ -78,6 +77,7 @@ enum class StudioToolOption(
     CUT("Edit", Icons.Default.ContentCut, "dock_tool_cut"),
     TRANSFORM("Transform", Icons.Default.OpenWith, "dock_tool_transform"),
     MOTION("Motion", Icons.Default.AutoAwesome, "dock_tool_motion"),
+    COLOR("Color", Icons.Default.Tune, "dock_tool_color"),
     LOOKS("Filters", Icons.Default.Palette, "dock_tool_looks"),
     AUDIO("Audio", Icons.AutoMirrored.Filled.VolumeUp, "dock_tool_audio"),
     VOICEOVER("Voice", Icons.Default.RecordVoiceOver, "dock_tool_voiceover"),
@@ -101,6 +101,7 @@ object StudioContextualTools {
                 StudioToolOption.SUBTITLES,
                 StudioToolOption.LAYERS,
                 StudioToolOption.FORMAT,
+                StudioToolOption.COLOR,
                 StudioToolOption.LOOKS
             )
         }
@@ -109,13 +110,15 @@ object StudioContextualTools {
                 StudioToolOption.CUT,
                 StudioToolOption.TRANSFORM,
                 StudioToolOption.MOTION,
+                StudioToolOption.COLOR,
                 StudioToolOption.LOOKS,
                 StudioToolOption.AUDIO,
                 StudioToolOption.DELETE
             )
-            TrackType.IMAGE, TrackType.OVERLAY, TrackType.EFFECT -> listOf(
+            TrackType.IMAGE, TrackType.OVERLAY, TrackType.STICKER, TrackType.GRAPHIC, TrackType.EFFECT, TrackType.ADJUSTMENT -> listOf(
                 StudioToolOption.TRANSFORM,
                 StudioToolOption.MOTION,
+                StudioToolOption.COLOR,
                 StudioToolOption.LOOKS,
                 StudioToolOption.CUT,
                 StudioToolOption.LAYERS,
@@ -133,7 +136,7 @@ object StudioContextualTools {
                 StudioToolOption.CUT,
                 StudioToolOption.DELETE
             )
-            TrackType.AUDIO, TrackType.VOICEOVER -> listOf(
+            TrackType.AUDIO, TrackType.MUSIC, TrackType.VOICEOVER, TrackType.SFX -> listOf(
                 StudioToolOption.AUDIO,
                 StudioToolOption.VOICEOVER,
                 StudioToolOption.CUT,
@@ -145,10 +148,15 @@ object StudioContextualTools {
     fun contextBadgeLabel(selectedTrackType: TrackType?): String = when (selectedTrackType) {
         TrackType.VIDEO -> "Video"
         TrackType.IMAGE, TrackType.OVERLAY -> "Layer"
+        TrackType.STICKER -> "Sticker"
+        TrackType.GRAPHIC -> "Graphic"
         TrackType.TEXT -> "Text"
         TrackType.SUBTITLE -> "Caption"
         TrackType.AUDIO -> "Audio"
+        TrackType.MUSIC -> "Music"
         TrackType.VOICEOVER -> "Voice"
+        TrackType.SFX -> "SFX"
+        TrackType.ADJUSTMENT -> "Adjust"
         TrackType.EFFECT -> "FX"
         null -> "All"
     }
@@ -243,7 +251,7 @@ fun StudioContextualBottomBar(
                     val bgColor by animateColorAsState(
                         targetValue = when {
                             selected -> MaterialTheme.colorScheme.primary
-                            tool.isDestructive -> KimoPalette.ErrorCoral.copy(alpha = 0.12f)
+                            tool.isDestructive -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
                             else -> Color.Transparent
                         },
                         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
@@ -251,7 +259,7 @@ fun StudioContextualBottomBar(
                     )
                     val contentColor = when {
                         selected -> MaterialTheme.colorScheme.onPrimary
-                        tool.isDestructive -> KimoPalette.ErrorCoral
+                        tool.isDestructive -> MaterialTheme.colorScheme.error
                         else -> MaterialTheme.colorScheme.onSurfaceVariant
                     }
                     Surface(

@@ -20,6 +20,14 @@ enum class ModelInstallStatus {
 }
 
 @Serializable
+data class ModelCompanionFile(
+    val fileName: String,
+    val downloadUrl: String,
+    val expectedSha256: String? = null,
+    val approxSizeMb: Double = 0.0
+)
+
+@Serializable
 data class LocalModelSpec(
     val id: String,
     val name: String,
@@ -32,7 +40,8 @@ data class LocalModelSpec(
     val languages: List<String>,
     val licenseName: String,
     val description: String,
-    val isRecommendedStarter: Boolean = false
+    val isRecommendedStarter: Boolean = false,
+    val companionFiles: List<ModelCompanionFile> = emptyList()
 )
 
 @Serializable

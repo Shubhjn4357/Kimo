@@ -5,6 +5,7 @@ import com.kimo.core.database.ModelRegistryEntity
 import com.kimo.core.model.AspectRatioPreset
 import com.kimo.core.model.LocalModelSpec
 import com.kimo.core.model.ModelCategory
+import com.kimo.core.model.ModelCompanionFile
 import com.kimo.core.model.ModelInstallStatus
 import com.kimo.core.model.MotionTemplatePreset
 import kotlinx.coroutines.flow.Flow
@@ -14,6 +15,126 @@ class ModelRegistryRepository(
     private val modelRegistryDao: ModelRegistryDao
 ) {
     val catalog: List<LocalModelSpec> = listOf(
+        // --- Real Neural Offline Speech-to-Text (ONNX Runtime Whisper) ---
+        LocalModelSpec(
+            id = "whisper_tiny_multi_onnx",
+            name = "Whisper Tiny Neural ASR (Hindi + English + 99 Langs)",
+            provider = "OpenAI Whisper / k2-fsa ONNX",
+            category = ModelCategory.SPEECH_TO_TEXT,
+            version = "1.10-int8",
+            approxSizeMb = 43.2,
+            downloadUrl = "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-tiny/resolve/main/tiny-encoder.int8.onnx",
+            expectedSha256 = null,
+            languages = listOf("auto", "en", "hi", "hi-Latn", "mr", "ta", "bn", "es", "fr"),
+            licenseName = "MIT",
+            description = "100% offline neural Whisper INT8 speech-to-text running natively on ONNX Runtime for automatic spoken subtitles.",
+            isRecommendedStarter = true,
+            companionFiles = listOf(
+                ModelCompanionFile(
+                    fileName = "tiny-decoder.int8.onnx",
+                    downloadUrl = "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-tiny/resolve/main/tiny-decoder.int8.onnx",
+                    approxSizeMb = 29.8
+                ),
+                ModelCompanionFile(
+                    fileName = "tiny-tokens.txt",
+                    downloadUrl = "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-tiny/resolve/main/tiny-tokens.txt",
+                    approxSizeMb = 0.8
+                )
+            )
+        ),
+        LocalModelSpec(
+            id = "whisper_tiny_en_onnx",
+            name = "Whisper Tiny Neural ASR (Fast English)",
+            provider = "OpenAI Whisper / k2-fsa ONNX",
+            category = ModelCategory.SPEECH_TO_TEXT,
+            version = "1.10-int8",
+            approxSizeMb = 41.5,
+            downloadUrl = "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-tiny.en/resolve/main/tiny.en-encoder.int8.onnx",
+            expectedSha256 = null,
+            languages = listOf("en"),
+            licenseName = "MIT",
+            description = "Ultra-fast English-only Whisper INT8 neural ASR pack on native ONNX Runtime.",
+            companionFiles = listOf(
+                ModelCompanionFile(
+                    fileName = "tiny.en-decoder.int8.onnx",
+                    downloadUrl = "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-tiny.en/resolve/main/tiny.en-decoder.int8.onnx",
+                    approxSizeMb = 28.6
+                ),
+                ModelCompanionFile(
+                    fileName = "tiny.en-tokens.txt",
+                    downloadUrl = "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-tiny.en/resolve/main/tiny.en-tokens.txt",
+                    approxSizeMb = 0.8
+                )
+            )
+        ),
+        LocalModelSpec(
+            id = "whisper_small_multi_onnx",
+            name = "Whisper Small Neural ASR (Studio Multilingual)",
+            provider = "OpenAI Whisper / k2-fsa ONNX",
+            category = ModelCategory.SPEECH_TO_TEXT,
+            version = "1.10-int8",
+            approxSizeMb = 252.0,
+            downloadUrl = "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-small/resolve/main/small-encoder.int8.onnx",
+            expectedSha256 = null,
+            languages = listOf("auto", "en", "hi", "hi-Latn", "mr", "ta", "bn", "es", "fr"),
+            licenseName = "MIT",
+            description = "Higher-accuracy multilingual Whisper Small INT8 neural ASR pack for devices with 4 GB+ RAM.",
+            companionFiles = listOf(
+                ModelCompanionFile(
+                    fileName = "small-decoder.int8.onnx",
+                    downloadUrl = "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-small/resolve/main/small-decoder.int8.onnx",
+                    approxSizeMb = 158.0
+                ),
+                ModelCompanionFile(
+                    fileName = "small-tokens.txt",
+                    downloadUrl = "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-small/resolve/main/small-tokens.txt",
+                    approxSizeMb = 0.8
+                )
+            )
+        ),
+        // --- Real Neural Offline Vision (MediaPipe Tasks Vision) ---
+        LocalModelSpec(
+            id = "mediapipe_blaze_face_short",
+            name = "BlazeFace Neural Face Detector",
+            provider = "Google MediaPipe",
+            category = ModelCategory.VISION,
+            version = "1.0-fp16",
+            approxSizeMb = 0.23,
+            downloadUrl = "https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite",
+            expectedSha256 = null,
+            languages = listOf("multi"),
+            licenseName = "Apache-2.0",
+            description = "Real neural face bounding-box detector for accurate auto-reframe, active-speaker focus, and face tracking.",
+            isRecommendedStarter = true
+        ),
+        LocalModelSpec(
+            id = "mediapipe_selfie_segmenter",
+            name = "MediaPipe Person Segmentation",
+            provider = "Google MediaPipe",
+            category = ModelCategory.VISION,
+            version = "1.0-fp16",
+            approxSizeMb = 0.25,
+            downloadUrl = "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/1/selfie_segmenter.tflite",
+            expectedSha256 = null,
+            languages = listOf("multi"),
+            licenseName = "Apache-2.0",
+            description = "Real neural foreground person segmentation mask for subject isolation and smart composition.",
+            isRecommendedStarter = true
+        ),
+        LocalModelSpec(
+            id = "mediapipe_efficientdet_lite0",
+            name = "EfficientDet Neural Object & Person Detector",
+            provider = "Google MediaPipe",
+            category = ModelCategory.VISION,
+            version = "1.0-int8",
+            approxSizeMb = 4.4,
+            downloadUrl = "https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/int8/1/efficientdet_lite0.tflite",
+            expectedSha256 = null,
+            languages = listOf("multi"),
+            licenseName = "Apache-2.0",
+            description = "Real neural multi-person & object detector for smart framing, multi-speaker tracking, and scene analysis."
+        ),
+        // --- Preserved Cactus / Regional / Translation / System TTS Packs ---
         LocalModelSpec(
             id = "mirage_v1",
             name = "Mirage Vision & Segmentation",
@@ -22,11 +143,10 @@ class ModelRegistryRepository(
             version = "1.0",
             approxSizeMb = 21.6,
             downloadUrl = "https://huggingface.co/Cactus-Compute/mirage/resolve/main/mirage.cact",
-            expectedSha256 = null, // Verified by pinned Hub revision & exact artifact check in M5
+            expectedSha256 = null,
             languages = listOf("en", "multi"),
             licenseName = "Apache-2.0",
-            description = "On-device subject detection, bounding boxes, OCR, and foreground/background masks for subject-aware motion.",
-            isRecommendedStarter = true
+            description = "On-device subject detection, bounding boxes, OCR, and foreground/background masks for subject-aware motion."
         ),
         LocalModelSpec(
             id = "shruti_hi_en",
@@ -39,8 +159,7 @@ class ModelRegistryRepository(
             expectedSha256 = "b189e954aaed4a9fd41acbad3ac05e486381e96325b22a4c695b9ea5153d7065",
             languages = listOf("hi", "en", "hi-Latn"),
             licenseName = "Apache-2.0",
-            description = "Offline speech-to-text tuned for Hindi, Indian English, and Hinglish subtitles.",
-            isRecommendedStarter = true
+            description = "Compact regional Hindi/Hinglish speech pack."
         ),
         LocalModelSpec(
             id = "shruti_mr",
@@ -136,7 +255,7 @@ class ModelRegistryRepository(
             description = "Subject-isolated parallax motion with crisp highlight sweep and callout text.",
             defaultAspect = AspectRatioPreset.PORTRAIT_3_4,
             defaultDurationSec = 6,
-            tags = listOf("Parallax", "Mirage Ready", "Ads")
+            tags = listOf("Parallax", "MediaPipe Ready", "Ads")
         ),
         MotionTemplatePreset(
             id = "preset_bilingual_reel",
@@ -145,7 +264,7 @@ class ModelRegistryRepository(
             description = "Auto Noise Clean speech preset with animated Devanagari + English subtitle styling.",
             defaultAspect = AspectRatioPreset.PORTRAIT_9_16,
             defaultDurationSec = 15,
-            tags = listOf("Noise Clean", "Bilingual", "Shruti")
+            tags = listOf("Noise Clean", "Bilingual", "Whisper ONNX")
         ),
         MotionTemplatePreset(
             id = "preset_kinetic_type",
@@ -170,10 +289,11 @@ class ModelRegistryRepository(
     fun observeInstalledStates(): Flow<List<ModelRegistryEntity>> = modelRegistryDao.observeAllModels()
 
     suspend fun ensureSeeded() {
-        val existing = modelRegistryDao.observeAllModels().first()
-        if (existing.isNotEmpty()) return
+        val existingIds = modelRegistryDao.observeAllModels().first().map { it.id }.toSet()
+        val missing = catalog.filter { it.id !in existingIds }
+        if (missing.isEmpty()) return
         val now = System.currentTimeMillis()
-        val entities = catalog.map { spec ->
+        val entities = missing.map { spec ->
             ModelRegistryEntity(
                 id = spec.id,
                 name = spec.name,

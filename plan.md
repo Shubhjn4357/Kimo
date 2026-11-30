@@ -1,1033 +1,739 @@
-# MASTER AGENTIC UPDATE MISSION
-# OFFLINE AI CLIP INTELLIGENCE + MULTI-VIDEO ANALYSIS + MODEL MARKETPLACE
+# MASTER MISSION: ADAPTIVE VIDEO EDITOR UX, TIMELINE, KEYFRAMES, AUDIO, COLOR GRADING AND MEDIA WORKFLOW OVERHAUL
 
-## ROLE
+## SYSTEM ROLE
 
-Act as a Principal Android Architect, Kotlin Multiplatform/Native Engineer, Computer Vision Engineer, ML Engineer, Video Processing Engineer, UX Architect and QA Automation Lead.
+Act as a Principal Android Video Editor Engineer, Kotlin Architect, Interaction Designer, Motion Graphics Engineer, Audio Processing Engineer and QA Lead.
 
-Your mission is to UPDATE the existing Android application (**Kimo Editor**, `com.kimo` / `com.aistudio.brandmotion.kxmpzq`) into a professional, fully offline-capable AI Video Intelligence and Motion Editing Studio.
+Your mission is to upgrade the existing Android video editing application (**Kimo Editor**, `com.kimo` / `com.aistudio.brandmotion.kxmpzq`) into a professional, intuitive, responsive and fully editable mobile creative studio.
 
-This is an enhancement of an existing application, NOT a replacement project.
+The existing UI has a good visual foundation. Preserve its overall design language, dark appearance, rounded controls, floating contextual toolbar, premium appearance and existing navigation where appropriate — while enforcing **strict design, color, and layout consistency** across every screen using semantic Material 3 theme tokens (zero hardcoded palette leaks, consistent spacing/shapes, accessible 48dp touch targets, adaptive phone/tablet layouts).
 
-The application must use Kotlin, Jetpack Compose and native Android architecture.
+However, the current editing experience is too complicated and has several functional bugs.
 
-Do not create a separate web application, Python server, cloud backend or mandatory online AI dependency.
+This is a functional and UX remediation project, not merely a visual redesign.
 
-All media analysis, clip detection, subtitle generation, timeline operations and rendering must work locally after required runtime components and model files have been installed.
+You must inspect the actual code, reproduce the bugs, implement the improvements and verify every workflow **one phase at a time**.
 
-AI should be optional for most operations. Use deterministic algorithms wherever possible.
-
----
-
-## PRESERVED EXISTING APPLICATION BASELINE (M0–M12 COMPLETED)
-
-Before executing Phase 0+, preserve and build upon the verified existing codebase:
-
-- **App Identity & Build**: `namespace = "com.kimo"`, `applicationId = "com.aistudio.brandmotion.kxmpzq"`, `minSdk = 24`, `targetSdk = 36`, `compileSdk = 36.1`, `arm64-v8a` ABI filter, Jetpack Compose + Material 3 + Media3 `1.11.1` + Room `2.7.0` + DataStore + KSP + Kotlin `2.4.21`.
-- **Completed Baseline Features (M0–M12)**:
-  - **Persistence & Settings**: `KimoDatabase` (Room entities/DAOs for projects, models, AI cache), `SettingsDataStore`, `ProjectRepository`, `ModelRegistryRepository`, `BrandKitRepository`.
-  - **Media Import & Playback**: `MediaImportEngine`, zero-permission Photo Picker & SAF `OpenMultipleDocuments` / `OpenDocumentTree`, `BulkMediaUploadSheet`, `StudioCompositionFactory`, `ExoPlayer` + `PlayerSurface` preview.
-  - **Multi-Track Studio & Motion**: `StudioShellScreen`, `StudioInteractiveCanvas` (with Fullscreen Cinema Preview), `StudioTimelineSection`, `MultiTrackTimelineViewModel`, `TimelineEngine`, `TimelineCommandStack` (60-step undo/redo), `MotionCurveEvaluator`, `MotionPresetEngine`, `StudioEffectBuilder`.
-  - **Subtitles & Translation**: `AudioPcmExtractor`, `ShrutiAsrEngine` (zero fake caption fallback), `SubtitleTranslationEngine`, `SubtitleStyleEngine` (classic & creator templates with live animated previews), `SubtitleBurnInOverlay`, `StudioAutoSubtitlesDrawer`, `SubtitlePreviewComponents`.
-  - **Audio DSP & Offline TTS**: 5-stage `SpeechNoiseCleanDsp`, `KimoSpeechAudioProcessor` (`PCM_16BIT` + `PCM_FLOAT` + Voice Character EQ), live `PlaybackParameters` pitch/speed, `OfflineTtsVoiceoverEngine`, `StudioAudioVoiceoverDrawer`.
-  - **Export & CI**: `DeviceCodecProber`, `BasicMediaExporter` (Media3 `Transformer` + `DefaultEncoderFactory` + bitrate/codec controls + animated live preview), `ExportOutputVerifier`, `.github/workflows/build.yaml`.
-  - **On-Demand Model Packs & Navigation**: `ModelDownloadManager`, `ModelsScreen`, `OnDemandModelDownloadSheet`, compact frosted dynamic-color `FloatingGlassBottomNavBar` (`Create`, `Projects`, circular `More` drawer for `Templates`, `AI Models`, `Settings`) + tablet `NavigationRail`.
+Do not create mock screens or placeholder buttons.
 
 ---
 
-# PHASE 0: REPOSITORY AUDIT AND EXISTING APP PRESERVATION
+## PRESERVED EXISTING APPLICATION BASELINE (COMPLETED)
 
-Before modifying anything:
+Preserve and build upon the verified compiling Android codebase (`compile_applet` & `NeuralRuntimesUnitTest` passing):
 
-1. Inspect the complete existing repository.
-2. Identify the current application architecture.
-3. Identify existing screens, navigation, ViewModels, repositories, services, database and media-processing components.
-4. Identify existing AI integrations and downloaded models.
-5. Inspect existing video editor, timeline, subtitle engine and renderer.
-6. Identify existing dependencies, minimum Android SDK and supported ABIs.
-7. Identify performance bottlenecks.
-8. Identify duplicate functionality.
-9. Identify existing tests.
-10. Generate a dependency and integration report.
-
-Do not blindly replace existing working functionality.
-
-Create:
-
-- `docs/architecture-current.md`
-- `docs/repository-audit.md`
-- `docs/integration-matrix.md`
-- `docs/licensing-register.md`
-- `docs/implementation-roadmap.md`
-
-Use existing naming conventions where reasonable.
-
-All source code must remain strongly typed. No unnecessary `Any`, unchecked casts, duplicated business logic or god classes.
-
-Keep files reasonably small, ideally under 250 lines where practical.
+- **App Identity & Build**: `namespace = "com.kimo"`, `applicationId = "com.aistudio.brandmotion.kxmpzq"`, `minSdk = 24`, `targetSdk = 36`, `compileSdk = 36.1`, `arm64-v8a` ABI filter, Jetpack Compose + Material 3 + Media3 `1.11.1` + Room `2.7.0` (schema v3) + DataStore + KSP + Kotlin `2.4.21` + ONNX Runtime Android `1.22.0` + MediaPipe Tasks Vision `0.10.21`.
+- **Working Core Systems to Preserve**:
+  - **Persistence & Settings**: `KimoDatabase` (projects, models, AI cache), `SettingsDataStore`, `ProjectRepository`, `ModelRegistryRepository`, `BrandKitRepository`.
+  - **Media & Offline Intelligence**: `MediaImportEngine`, Photo Picker / SAF import, `BulkMediaUploadSheet`, `MultiVideoAnalysisEngine`, `LocalVisionIntelligenceEngine` (MediaPipe BlazeFace / Selfie Segmentation + deterministic Laplacian/saliency), `OnnxWhisperAsrRuntime`, `ShrutiAsrEngine`, `SmartClipsScreen`, `ModelDownloadManager`, `ModelsScreen`.
+  - **Multi-Track Studio & Motion**: `StudioShellScreen`, `StudioInteractiveCanvas`, `StudioTimelineSection`, `TimelineEngine`, `TimelineCommandStack`, `MotionCurveEvaluator`, `MotionPresetEngine`, `StudioEffectBuilder`.
+  - **Audio, Subtitles & Export**: `AudioPcmExtractor`, `SpeechNoiseCleanDsp`, `KimoSpeechAudioProcessor`, `OfflineTtsVoiceoverEngine`, `SubtitleStyleEngine`, `SubtitleTranslationEngine`, `SubtitleBurnInOverlay`, `DeviceCodecProber`, `BasicMediaExporter`, `ExportOutputVerifier`.
+  - **Navigation**: `KimoApp`, `FloatingGlassBottomNavBar`, tablet `NavigationRail`.
 
 ---
 
-# PHASE 1: REFERENCE REPOSITORY ANALYSIS
+## PHASE EXECUTION TRACKER (SINGLE PHASE AT A TIME)
 
-Inspect these repositories and their actual source code, not only their README files:
-
-1. `https://github.com/haziqahmedqasmi/PeakCut`
-2. `https://github.com/ClipsAI/clipsai`
-3. `https://github.com/mutonby/openshorts`
-4. `https://github.com/OpenMontageInc/OpenMontage`
-5. `https://github.com/FujiwaraChoki/supoclip`
-
-For every repository:
-
-- Inspect the directory tree.
-- Inspect its processing pipeline.
-- Inspect its important algorithms.
-- Identify reusable algorithms and architectural patterns.
-- Identify dependencies that are unsuitable for Android.
-- Identify model requirements.
-- Identify rendering implementation.
-- Identify license restrictions.
-- Record source file paths and relevant functions.
-- Identify what must be rewritten in Kotlin.
-- Identify suitable native replacements.
-
-Create:
-
-- `docs/reference-repository-analysis.md`
-
-IMPORTANT LICENSE RULES:
-
-- Preserve MIT copyright and license notices.
-- Do not copy SupoClip covered source into a commercial distribution without permission.
-- Verify OpenMontage's applicable license before copying or adapting its source.
-- Verify model licenses independently from repository licenses.
-- Maintain third-party notices and attribution.
-- Do not bundle incompatible dependencies.
-
-Do not clone and merge entire Python applications into Android.
-
-Extract algorithms, translate compatible logic and implement native adapters.
+| Phase | Title | Status |
+|---:|---|---|
+| **0** | Audit Existing Editor & Design Consistency | **COMPLETED** (`docs/editor-audit.md`, `docs/editor-bug-report.md`, `docs/editor-interaction-spec.md`) |
+| **1** | Adaptive Editor Layout & App-Wide Design/Color Consistency | **COMPLETED** (`KimoTokens`, `StudioWorkspaceComponents`, adaptive `StudioShellScreen`, zero `KimoPalette` leaks outside theme) |
+| **2** | Correct Video Import and Selection | **COMPLETED** (`MediaLibraryState`, `SelectedMediaState`, `TimelineSelectionState`, `PreviewSelectionState`, `StudioMediaLibraryDrawer`, zero auto-select on import) |
+| **3** | Automatic Audio Extraction | **COMPLETED** (`AudioExtractionManager`, `AudioExtractionOutcome`, `waveformCacheKey`, `linkedAudioClipId`, `detach`/`relink`) |
+| **4** | Collapsible and Expandable Track System | **COMPLETED** (13 `TrackType`s, animated compact/expanded tracks, pin toggle, stable time-to-pixel ruler) |
+| **5** | Complete Keyframe System Redesign | **COMPLETED** (State-aware floating icon, direct-manipulation auto-keyframing, Method A/B removal, 16 `KeyframeProperty`s, `HOLD`+curves, Keyframe Inspector) |
+| **6** | Fix Non-Destructive Transform and Filter Persistence | **COMPLETED** (Per-project `Mutex`, debounced+flushed persistence, non-stale sliders, crop/anchor/reset actions, single-track export opacity `RgbMatrix`) |
+| **7** | Fix Playback Controls and Alignment | **COMPLETED** (Symmetrical 3-zone `StudioTransportBar`: LEFT Undo+Prev, CENTER mathematical Play/Pause, RIGHT Next+Redo+More, timecode strip) |
+| **8** | Automatic Caption System Repair | **COMPLETED** (`MultiSourceCaptionEngine`, 7 explicit `CaptionSourceTarget`s, PCM slicing, multi-video timeline mapping, speaker/word/punctuation config) |
+| **9** | Voiceover Studio | **COMPLETED** (`LiveVoiceoverRecorder`, `AudioRecord` 44.1kHz WAV, Pause/Resume/Stop/Preview/Retake/Delete/Save, live waveform, monitor-video switch, duration-preserving `DurationPreservingPitchShifter`, full DSP) |
+| **10** | Dedicated Audio Denoise Studio | **COMPLETED** (`StudioAudioVoiceoverDrawer` Denoise Studio tab, Auto/Manual modes, `captureNoiseFloorFromAsset`, 50/60Hz Hum/De-Hiss/Wind DSP, A/B bypass compare, reset, AI Models link) |
+| **11** | Professional Color Grading Studio | **COMPLETED** (`ColorGradingEngine`, `ColorGradeSpec`, 13 preset categories / 26 presets, 14 basic + RGB/HSL + Color Wheels + `.cube` LUT parser, Before/After toggle, custom presets, live GPU `ColorMatrix` + Media3 `RgbMatrix` export) |
+| **12** | Project Library Enhancement | **COMPLETED** (Rich `ProjectEntity` + `MIGRATION_3_4`, `MediaMetadataRetriever` representative covers, separate project vs export covers, search/sort/filter/favorite/rename/duplicate/delete, status badges) |
+| **13** | Dedicated Video Thumbnail Studio | **COMPLETED** (`ThumbnailStudioEngine`, `ThumbnailStudioScreen`, `ThumbnailStudioRoute`, 5 presets + Custom W/H, drag layers, frame capture, Photo Picker cutout/bg, templates, offline JPEG renderer) |
+| **14** | Automatic Filler Word Detection and Removal | **COMPLETED** (`FillerWordDetector` EN+HI/Hinglish lexicon + acoustic pause/burst VAD, `FillerCutEngine` frame-snapped linked video+audio ripple cuts + 15ms fades + undo all, `StudioFillerRemovalDrawer`) |
+| **15** | Sound Library and Sound Effects | **COMPLETED** (`SoundLibraryCatalog` 10 categories + procedural CC0-1.0 WAV synth + Document Picker local import + favorites/recents, `StudioSoundLibraryDrawer` search/sort/waveform/live `MediaPlayer` preview/timeline attach) |
+| **16** | Dedicated Audio Customization Panel | **COMPLETED** (`StudioAudioCustomPanel` with live waveform+fade+keyframe Canvas, Volume+Keyframe, Fade In/Out, Speed/Pitch, Pan/Channels, 3-band EQ, Voice Preset, Reverb, Compressor, Normalize, Auto-Duck, Loop, Trim/Split/Replace/Reset + live/export `SpeechNoiseCleanDsp` fade/keyframe parity) |
+| **17** | Image and Media Asset Studio | **IN PROGRESS** |
+| **18** | Unified Non-Destructive Editing Architecture | Pending |
+| **19** | Performance and Animation | Pending |
+| **20** | Testing and Acceptance Criteria | Pending |
 
 ---
 
-# PHASE 2: CLEAN ARCHITECTURE
+# PHASE 0: AUDIT EXISTING EDITOR [COMPLETED]
 
-Implement a modular architecture (layered cleanly within Gradle/package boundaries while preserving all existing working `com.kimo` entry points):
+Inspect the complete existing application before changing it.
 
-```text
-app/
-core/
-  common/
-  database/
-  filesystem/
-  permissions/
-  dispatchers/
-  logging/
-  media/
-  model-runtime/
-  model-manager/
-  resource-manager/
-  design-system/
-  navigation/
+Identify:
 
-domain/
-  model/
-  media/
-  analysis/
-  transcription/
-  clipping/
-  ranking/
-  timeline/
-  rendering/
-  subtitles/
-  projects/
+- Video import implementation.
+- Media selection state.
+- Timeline implementation.
+- Audio extraction pipeline.
+- Audio and video track relationship.
+- Keyframe implementation.
+- Transform property storage.
+- Opacity implementation.
+- Scale and rotation persistence.
+- Filter implementation.
+- Undo/redo implementation.
+- Subtitle generation.
+- Voiceover implementation.
+- Audio mixing.
+- Export pipeline.
+- Project persistence.
+- Thumbnail generation.
+- Navigation and bottom toolbars.
+- App-wide design, color token, and layout consistency.
 
-data/
-  local/
-  database/
-  repositories/
-  model-catalog/
-  model-download/
+Reproduce the reported bugs.
 
-feature/
-  home/
-  media-import/
-  clip-studio/
-  multi-video-analysis/
-  clip-results/
-  timeline-editor/
-  subtitle-studio/
-  model-marketplace/
-  project-library/
-  export/
-  settings/
+Deliverables created:
 
-engine/
-  media-probe/
-  audio-analysis/
-  scene-detection/
-  vision/
-  object-detection/
-  face-tracking/
-  segmentation/
-  transcription/
-  semantic-analysis/
-  clip-ranking/
-  auto-reframe/
-  motion/
-  rendering/
-```
+- `docs/editor-audit.md`
+- `docs/editor-bug-report.md`
+- `docs/editor-interaction-spec.md`
 
-Each module/layer must expose typed interfaces.
-
-Use dependency inversion.
-
-The domain layer must not depend directly on Android UI, MediaCodec, FFmpeg or specific model providers.
-
-Use repository interfaces and injectable implementations.
+Preserve working functionality. Do not replace the entire editor with a new implementation unless the existing architecture is fundamentally unusable.
 
 ---
 
-# PHASE 3: MULTI-VIDEO IMPORT STUDIO
+# PHASE 1: ADAPTIVE EDITOR LAYOUT & DESIGN CONSISTENCY [COMPLETED]
 
-Create a new AI Clip Studio entry point.
+Establish app-wide design/color/layout consistency (`LocalKimoSemanticColors`, eliminating hardcoded `KimoPalette` leaks across screens and drawers, enforcing 48dp touch targets and cohesive spacing/shapes) and redesign the editor around three primary regions:
 
-Support:
+1. Preview Canvas.
+2. Adaptive Timeline.
+3. Contextual Editing Panel.
 
-- Single video import.
-- Multiple video import.
-- Multi-selection through Android Photo Picker or Storage Access Framework.
-- Import from supported local storage locations.
-- Add videos to an existing session.
-- Remove selected videos.
-- Reorder videos.
-- Duplicate import detection.
-- Import progress.
-- Thumbnail extraction.
-- Video metadata inspection.
-- Audio track detection.
-- Missing codec handling.
-- Permission persistence where supported.
+## 1.1 Preview canvas
 
-Use content URIs rather than assuming arbitrary filesystem paths.
-
-Create a persistent `MediaAsset` / Clip Studio asset entity:
-
-- `id`
-- `uri`
-- `displayName`
-- `mimeType`
-- `fileSize`
-- `durationMs`
-- `width`
-- `height`
-- `frameRate`
-- `videoCodec`
-- `audioCodec`
-- `audioAvailable`
-- `importTimestamp`
-- `analysisStatus`
-- `thumbnailReference`
-- `checksum`
-
-A session must contain multiple `MediaAsset` records.
-
-Do not load complete video files into memory.
-
-Use streaming and bounded buffers.
-
----
-
-# PHASE 4: LOCAL MEDIA INTELLIGENCE ENGINE
-
-Implement a multi-stage analysis pipeline.
-
-## 4.1 Media probing
-
-Extract:
-
-- Duration.
-- Resolution.
-- Frame rate.
-- Codec.
-- Audio streams.
-- Rotation metadata.
-- Aspect ratio.
-- Bitrate.
-- Variable frame rate information.
-- File integrity.
-
-Use Android `MediaExtractor`, `MediaMetadataRetriever` and appropriate Media3 APIs.
-
-## 4.2 Scene detection
-
-Implement:
-
-- Histogram difference.
-- Frame similarity.
-- Abrupt cut detection.
-- Gradual transition detection.
-- Shot boundary detection.
-- Scene grouping.
-
-Use sampled frames and adaptive sampling intervals.
-
-Avoid decoding every frame during initial analysis.
-
-Provide an optional detailed analysis mode.
-
-## 4.3 Audio analysis
-
-Implement:
-
-- RMS loudness.
-- Peak levels.
-- Silence detection.
-- Speech activity.
-- Voice activity detection.
-- Audio clipping.
-- Background noise estimation.
-- Music and speech separation where supported.
-- Audio energy changes.
-- Pause detection.
-
-Use local DSP and VAD algorithms.
-
-AI should not be required for basic audio analysis.
-
-## 4.4 Speech and transcript analysis
-
-Integrate existing Shruti and other installed ASR providers through a common interface.
-
-Support:
-
-- Timestamped transcription.
-- Word-level timestamps where supported.
-- Sentence segmentation.
-- Language detection.
-- Speaker diarization where supported.
-- Hinglish.
-- Hindi and English.
-- Downloadable language packs.
-
-Do not invent word-level timing when the model only provides sentence-level timestamps.
-
-## 4.5 Computer vision
-
-Implement mobile-compatible analysis for:
-
-- Person detection.
-- Face detection.
-- Object detection.
-- Face tracking.
-- Person tracking.
-- Subject position.
-- Subject visibility.
-- Object movement.
-- Camera motion estimation.
-- Foreground segmentation.
-- Background separation.
-- Image sharpness.
-- Exposure.
-- Contrast.
-- Composition.
-- Motion intensity.
-
-Prefer:
-
-- MediaPipe Tasks / LiteRT.
-- Google ML Kit where appropriate.
-- OpenCV.
-- ONNX Runtime Mobile where supported.
-- Existing Mirage integration.
-- Existing model adapters.
-
-Do not automatically run every model.
-
-Use task-specific model routing.
-
-## 4.6 Temporal tracking
-
-Do not independently detect objects in isolated frames and treat them as separate people.
-
-Implement temporal association:
-
-- Detection IDs.
-- Track IDs.
-- Bounding-box history.
-- Confidence.
-- Movement vectors.
-- Track duration.
-- Occlusion handling.
-- Re-identification where supported.
-
-This data will power auto-reframing and clip ranking.
-
----
-
-# PHASE 5: INTELLIGENT CLIP CANDIDATE GENERATION
-
-Create:
-
-- `ClipCandidateGenerator`
-- `TranscriptSegmenter`
-- `SceneBoundaryAnalyzer`
-- `SemanticBoundaryAnalyzer`
-- `MomentDetector`
-- `ClipDeduplicator`
-
-Generate candidate intervals using:
-
-1. Speech boundaries.
-2. Scene boundaries.
-3. Topic changes.
-4. Audio peaks.
-5. Movement events.
-6. Face activity.
-7. Object interactions.
-8. Visual changes.
-9. User-selected duration.
-10. Minimum and maximum clip constraints.
-
-Implement TextTiling-style topic segmentation inspired by ClipsAI.
-
-Use mobile-compatible sentence embeddings only when available.
-
-Provide a deterministic fallback using transcript similarity, sentence boundaries and topic keyword changes.
-
-Do not make embedding models mandatory.
-
-Candidates must retain source asset ID, start timestamp, end timestamp and evidence metadata.
-
-Avoid cutting:
-
-- In the middle of a word.
-- In the middle of a sentence when possible.
-- Immediately before a meaningful conclusion.
-- During important subject movement.
-- At an abrupt audio discontinuity.
-
-Allow configurable clip durations:
-
-- 15 seconds.
-- 30 seconds.
-- 45 seconds.
-- 60 seconds.
-- 90 seconds.
-- Custom.
-
----
-
-# PHASE 6: MULTI-FACTOR CLIP RANKING
-
-Create a deterministic `ClipScoringEngine`.
-
-Initial weighted scoring:
-
-- Speech importance: 15%.
-- Audio dynamics: 10%.
-- Scene activity: 10%.
-- Subject visibility: 10%.
-- Semantic coherence: 15%.
-- Hook potential: 10%.
-- Expression signals: 10%.
-- Visual quality: 10%.
-- Standalone context: 5%.
-- Ending quality: 5%.
-
-Every factor must be independently inspectable.
+Keep the preview as the primary workspace.
 
 Requirements:
 
-- Normalize missing features.
-- Do not assign false high scores to unavailable signals.
-- Penalize low-confidence detections appropriately.
-- Avoid double-counting correlated signals.
-- Support custom user weights.
-- Support different presets for podcasts, interviews, gaming, travel, education, product videos and cinematic montages.
-- Record score explanations.
-- Support reranking without rerunning expensive inference.
+- Maintain correct aspect ratio.
+- Support portrait, landscape and square projects.
+- Support pinch zoom.
+- Support pan.
+- Support drag positioning.
+- Support selection outlines.
+- Show transformation handles when an element is selected.
+- Show contextual floating controls.
+- Allow direct manipulation of selected elements.
+- Show accurate playback frames.
+- Avoid unnecessary controls over the video.
 
-Output `ClipScore`:
+The preview must reflect current editing properties.
 
-- `overallScore`
-- `individualScores`
-- `confidence`
-- `positiveSignals`
-- `negativeSignals`
-- `startTimeMs`
-- `endTimeMs`
-- `sourceAssetId`
-- `explanation`
+## 1.2 Contextual floating toolbar
 
-Never label an internal heuristic score as a genuine prediction of virality.
+When the user taps a video, image, text, audio element or overlay, show a floating contextual toolbar.
+
+Position it intelligently so it does not obstruct the selected content.
+
+For a selected visual layer, provide:
+
+- Keyframe.
+- Replace.
+- Duplicate.
+- Lock/unlock.
+- Delete.
+- More options.
+
+For audio, provide:
+
+- Volume.
+- Fade.
+- Denoise.
+- Speed.
+- Replace.
+- Duplicate.
+- Delete.
+
+For text and captions, provide:
+
+- Edit.
+- Style.
+- Animation.
+- Position.
+- Duplicate.
+- Delete.
+
+The toolbar must adapt to the selected layer type.
+
+Use contextual controls instead of displaying every advanced option simultaneously.
+
+## 1.3 Adaptive timeline
+
+The timeline must occupy a consistent bottom workspace.
+
+Requirements:
+
+- Horizontal scrolling.
+- Zoom in/out.
+- Accurate playhead positioning.
+- Snapping.
+- Trim handles.
+- Split.
+- Duplicate.
+- Delete.
+- Lock.
+- Visibility.
+- Mute.
+- Track reordering where supported.
+
+The selected track should automatically expand.
+
+Non-selected tracks should collapse into compact rows.
+
+When another track is selected:
+
+- Expand the newly selected track.
+- Collapse the previously expanded track.
+- Preserve its scroll position.
+- Keep the playhead position unchanged.
+
+Do not expand every track simultaneously.
+
+Provide a clear visual distinction between selected and unselected tracks.
 
 ---
 
-# PHASE 7: MULTI-VIDEO COMPARISON AND BEST MOMENT SELECTION
+# PHASE 2: CORRECT VIDEO IMPORT AND SELECTION [COMPLETED]
 
-Analyze every selected video independently first.
+The current editor automatically selects the imported video.
 
-Then build a global candidate index.
+Remove this behavior.
+
+Importing media must NOT automatically activate it as the editing selection.
+
+Implement explicit selection.
+
+Required workflow:
+
+1. User imports one or multiple videos.
+2. Application displays the imported media.
+3. User can select a video.
+4. User can deselect the currently selected video.
+5. User can select another video.
+6. User can add selected media to the timeline.
+7. User can replace an existing timeline clip.
+8. User can preview imported media without adding it to the timeline.
 
 Support:
 
-- Best moments from all videos.
-- Top N clips.
-- Highest speech quality.
-- Highest visual quality.
-- Best subject visibility.
-- Most engaging audio.
-- Most coherent stories.
-- Chronological montage.
-- Topic-based montage.
-- Diversity-based montage.
-- Avoid repetitive clips.
-- Avoid overlapping source intervals.
-- Detect duplicate moments across videos.
+- Single selection.
+- Multiple selection where the operation supports it.
+- Select all.
+- Clear selection.
+- Preview.
+- Add to timeline.
+- Replace selected clip.
+- Remove from project media library.
 
-Implement a global ranking system.
+Do not confuse imported media with timeline clips.
 
-The user must be able to select multiple candidates and combine them.
+Maintain separate states:
 
-Keep source references so every resulting segment can be traced back to its original video.
+- `MediaLibraryState`
+- `SelectedMediaState`
+- `TimelineSelectionState`
+- `PreviewSelectionState`
 
----
+Use stable media IDs rather than filenames as identity.
 
-# PHASE 8: MODEL MARKETPLACE AND ON-DEMAND MODEL RECOMMENDATION
-
-Create a centralized `ModelCatalog` and `ModelRecommendationEngine`.
-
-Every model must declare:
-
-- Model ID.
-- Version.
-- Download URL.
-- Pinned revision.
-- SHA-256.
-- Size.
-- License.
-- Runtime.
-- ABI support.
-- Supported tasks.
-- Supported languages.
-- RAM requirement.
-- Storage requirement.
-- Minimum Android version.
-- Benchmark profile.
-- Dependencies.
-
-Implement three recommendation levels:
-
-- **GOOD**: Smallest compatible model, suitable for lower-end devices.
-- **RECOMMENDED**: Best measured quality/performance/resource balance.
-- **BEST**: Highest-quality compatible option.
-
-Recommendation must be task-specific:
-
-- Automatic subtitles -> Recommend ASR models.
-- Background removal -> Recommend segmentation models.
-- Multi-person tracking -> Recommend detection and tracking components.
-- Hindi voiceover -> Recommend a Hindi TTS voice.
-- Automatic translation -> Recommend the required translation direction and language pack.
-- Prompt-to-edit -> Recommend a small local instruction model.
-- Depth-based cinematic effects -> Recommend a depth estimation model.
-
-Never suggest irrelevant models.
-
-The model marketplace must show:
-
-- Good / Recommended / Best.
-- Model size.
-- Estimated RAM.
-- Language.
-- Accuracy benchmarks.
-- Speed benchmarks.
-- Download status.
-- Compatibility.
-- License.
-- Install / update / remove actions.
-
-Recommendations must consider actual device capabilities, not merely Android version.
-
-Use measured benchmark history where available.
-
-Do not invent estimated processing speeds.
-
-Provide a manual model selector.
-
-Do not automatically download large models without consent.
-
-Before downloading show:
-
-- Exact size.
-- Available storage.
-- Wi-Fi/mobile data choice.
-- Expected additional storage.
-- License information.
+Do not automatically replace existing timeline clips.
 
 ---
 
-# PHASE 9: MODEL DOWNLOAD AND RUNTIME MANAGEMENT
+# PHASE 3: AUTOMATIC AUDIO EXTRACTION [COMPLETED]
 
-Implement a centralized model download manager.
+Whenever a video is added to the timeline, automatically extract or prepare its audio.
 
-Features:
+The user must not need to manually extract audio.
 
-- HTTPS downloads.
-- Resume support.
-- Retry.
-- Cancellation.
-- Checksum verification.
-- Atomic installation.
-- Corrupt-file cleanup.
-- Version migration.
-- Dependency installation.
-- Storage checks.
-- Model deletion.
-- Model update.
-- Offline model manifest.
-- Download queue.
-- WorkManager integration.
-- Download notifications.
-- Persistent progress.
+Create a linked audio track for every video clip containing an audio stream.
 
-Do not download arbitrary native executable libraries at runtime.
+```text
+VIDEO TRACK
+[================ VIDEO CLIP ================]
 
-Native runtime libraries must be packaged and verified with the application.
+AUDIO TRACK
+[================ AUDIO WAVEFORM ============]
+```
 
-Implement model lifecycle management:
+Requirements:
 
-- `UNLOADED`
-- `DOWNLOADING`
-- `VERIFYING`
-- `INSTALLING`
-- `READY`
-- `LOADING`
-- `RUNNING`
-- `UNLOADING`
-- `FAILED`
+- Extract audio locally.
+- Generate waveform data.
+- Preserve original timestamps.
+- Preserve source synchronization.
+- Support video-only files.
+- Detect missing audio tracks.
+- Avoid repeatedly extracting unchanged media.
+- Cache extracted audio.
+- Reuse cached audio across editing sessions.
+- Support source audio replacement and detachment.
+- Support mute and volume independently.
+- Maintain a relationship between original video and extracted audio.
 
-Prevent simultaneous loading of several heavyweight models on low-memory devices.
+Use a stable relationship:
 
-Implement explicit unloading and memory-pressure handling.
+- `sourceVideoId`
+- `linkedAudioId`
+- `sourceStartTime`
+- `sourceEndTime`
+- `timelineStartTime`
+- `timelineEndTime`
+- `offsetMs`
 
----
+Audio extraction must run asynchronously.
 
-# PHASE 10: PYTHON-TO-KOTLIN MIGRATION
+Never block the UI while extracting audio.
 
-Analyze Python algorithms from:
-
-- ClipsAI.
-- OpenShorts.
-- PeakCut.
-- OpenMontage where applicable.
-
-Do not embed a complete Python interpreter just to reuse video processing logic.
-
-Do not ship FastAPI, Flask, PyTorch or a Python web server inside the Android application.
-
-Instead, create native equivalents:
-
-- Python OpenCV -> OpenCV Android / native image-processing implementation.
-- Python FFmpeg -> Android Media3 Transformer, MediaCodec and appropriate native integration where required.
-- Python WhisperX -> Shruti, sherpa-onnx or compatible offline ASR runtime.
-- Python PyTorch inference -> LiteRT, ONNX Runtime Mobile or supported native inference engine.
-- Python MediaPipe -> MediaPipe Tasks Android.
-- Python YOLO -> Compatible LiteRT/ONNX model with native preprocessing and postprocessing.
-- Python NumPy audio processing -> Kotlin DSP or optimized native C/C++ implementation.
-- Python TextTiling -> Kotlin implementation of the segmentation algorithm.
-- Python sentence embeddings -> Optional compact mobile embedding model or deterministic fallback.
-- Python clip ranking -> Kotlin deterministic weighted scoring.
-- Python timeline orchestration -> Kotlin domain engine.
-- Python Pillow caption composition -> Android Canvas or GPU-based text rendering.
-
-Where native C/C++ provides better performance, expose a small stable JNI API.
-
-Never expose native memory ownership ambiguously.
-
-Document model conversions, quantization and accuracy differences.
-
-Create:
-
-- `docs/python-to-kotlin-migration.md`
+If audio extraction fails, show an actionable error and preserve the video clip.
 
 ---
 
-# PHASE 11: AUTO-REFRAME AND SMART COMPOSITION
+# PHASE 4: COLLAPSIBLE AND EXPANDABLE TRACK SYSTEM [COMPLETED]
 
-Implement:
+Implement adaptive track expansion for ALL supported tracks.
 
-- `9:16`
-- `16:9`
-- `1:1`
-- `4:5`
-- `3:4`
-- Custom dimensions.
+Track types:
 
-Support:
+- Video.
+- Extracted video audio.
+- Music.
+- Voiceover.
+- Sound effects.
+- Text.
+- Subtitles.
+- Images.
+- Overlays.
+- Stickers.
+- Graphics.
+- Adjustment layers.
 
-- Face-centered crop.
-- Person-centered crop.
-- Active-speaker crop.
-- Two-person stacked layout.
-- Picture-in-picture.
-- Dynamic crop movement.
-- Subject-following tracking.
-- Smooth crop interpolation.
-- Safe margins.
-- Subtitle-safe zones.
+Default state:
 
-Use tracked bounding boxes and smooth interpolation.
+- Compact height.
+- Minimal waveform or thumbnail preview.
+- Track name and selection indicator.
 
-Avoid jittering crop positions.
+Expanded state:
 
-Support manual override.
+- Larger waveform or thumbnails.
+- Trim handles.
+- Additional controls.
+- Keyframe markers.
+- Layer-specific editing.
+
+Only the currently active track should normally occupy the expanded workspace.
+
+Provide optional pinned tracks for advanced users.
+
+Use smooth height transitions.
+
+Do not animate timeline geometry in a way that changes the actual time-to-pixel mapping unexpectedly.
 
 ---
 
-# PHASE 12: AUTOMATIC SUBTITLES
+# PHASE 5: COMPLETE KEYFRAME SYSTEM REDESIGN
 
-Implement:
+This is a major priority.
 
-- ASR transcript.
-- Word timestamps where supported.
-- Sentence timing fallback.
-- Subtitle segmentation.
-- Automatic punctuation where supported.
-- Translation.
-- Multiple subtitle templates.
-- Karaoke highlighting.
-- Animated captions.
-- Word emphasis.
-- Custom fonts.
-- Stroke.
-- Shadow.
-- Background.
-- Positioning.
-- Drag and drop.
+The existing keyframe interface is too complicated.
+
+Replace it with a contextual, direct-manipulation keyframe workflow.
+
+## 5.1 Basic keyframe workflow
+
+Example: User wants to create a zoom animation.
+
+1. Select a video clip.
+2. Move the playhead to the starting frame.
+3. Tap the floating keyframe button.
+4. The current transform values are saved.
+5. Move the playhead to the ending frame.
+6. Pinch to zoom.
+7. Drag to reposition.
+8. Change opacity or rotation if desired.
+9. The system creates or updates the ending keyframe.
+10. The animation interpolates automatically.
+
+The user should not need to navigate through a complicated property editor to create basic animations.
+
+## 5.2 Dynamic keyframe icon
+
+Implement a state-aware keyframe control.
+
+States:
+
+- `NO_KEYFRAME`: Show a plus icon.
+- `KEYFRAME_AT_CURRENT_TIME`: Show a filled keyframe indicator or minus/remove icon.
+- `KEYFRAME_EXISTS_ELSEWHERE`: Show the normal add-keyframe action and visually indicate nearby keyframes.
+
+The icon must update immediately when the playhead moves.
+
+When a keyframe is removed, restore the add state.
+
+## 5.3 Keyframe removal
+
+Support two methods:
+
+- **METHOD A**: Tap the active keyframe icon to remove the keyframe at the current playhead.
+- **METHOD B**: Show a keyframe marker on the timeline. Allow dragging the playhead or keyframe selector onto the marker and display the remove action.
+
+Never delete a keyframe merely because the user drags across it. Deletion must be explicit.
+
+## 5.4 Direct manipulation
+
+When the user taps the preview, show the contextual floating toolbar.
+
+When keyframe editing is active, allow:
+
 - Pinch zoom.
-- Subtitle safe zones.
+- Drag position.
+- Rotation gesture.
+- Opacity adjustment.
+- Filter adjustment.
+- Crop.
+- Scale.
+- Anchor position.
+- Other supported properties.
 
-Subtitles must remain editable timeline objects.
+Changes must apply at the current playhead time.
 
-Support SRT and VTT import/export.
+## 5.5 Keyframe interpolation
 
-Never permanently burn subtitles during analysis.
+Support:
 
-Burn only during final export when selected.
+- Linear.
+- Ease in.
+- Ease out.
+- Ease in-out.
+- Cubic Bezier.
+- Hold/step.
+
+Provide optional advanced curve controls. Keep advanced curve editing out of the default workflow.
+
+## 5.6 Keyframe data model
+
+Use typed data structures (`Keyframe`: `id`, `layerId`, `property`, `timestampMs`, `value`, `interpolation`, `bezierControlPoints`, `enabled`).
+
+Support keyframes for: Position X, Position Y, Scale X, Scale Y, Rotation, Opacity, Crop, Volume, Color properties, Blur, Supported effects, Text animation properties.
+
+Create a single common animation evaluation engine.
+
+## 5.7 Dedicated keyframe tab
+
+Add an optional dedicated animation tab showing:
+
+- Property list.
+- Keyframe timeline.
+- Current values.
+- Previous keyframe / Next keyframe.
+- Add/remove keyframe.
+- Interpolation.
+- Copy/paste keyframes.
+- Delete selected keyframe.
+- Reset property.
+
+The basic workflow must remain possible directly on the preview canvas.
 
 ---
 
-# PHASE 13: PROMPT-TO-EDIT SYSTEM
+# PHASE 6: FIX NON-DESTRUCTIVE TRANSFORM AND FILTER PERSISTENCE
 
-Integrate a small local instruction planner behind a validated `EditPlan` schema (preserving optional Gemini assist with deterministic local fallback).
+Critical bug:
 
-Example prompt:
+The user decreases opacity, navigates away and returns, and the value resets to 100%. The same problem occurs with scale, rotation and filters.
 
-> "Create a 45-second cinematic video from these clips. Use the strongest moments, keep the main person centered, add bold animated Hindi subtitles, use slow zooms and finish with a smooth fade."
+Implement a persistent non-destructive property model. All editing operations must be represented as editable project data until final export.
 
-The system should:
+Store:
 
-1. Interpret the prompt.
-2. Inspect available assets and analysis.
-3. Select suitable clips.
-4. Generate a structured edit plan.
-5. Select motion presets.
-6. Set timeline positions.
-7. Choose subtitle templates.
-8. Suggest transitions.
-9. Add music placement if available.
-10. Present an editable preview.
-
-The model must never generate arbitrary executable commands.
-
-Use a validated `EditPlan` schema.
-
-AI is an assistant, not the renderer.
-
-The user must be able to inspect and modify every generated decision.
-
----
-
-# PHASE 14: MOTION AND VIDEO RENDERING
-
-Use native Android rendering components:
-
-- Media3 Transformer.
-- MediaCodec.
-- OpenGL ES.
-- Vulkan where justified.
-- Android Canvas.
-- Hardware video decoding.
-- Hardware video encoding.
-
-Implement:
-
-- Timeline trimming.
-- Splitting.
-- Merging.
-- Transitions.
-- Keyframes.
-- Zoom.
-- Pan.
+- Original source reference.
+- Base transform.
+- Animated transform.
+- Opacity (`0f..1f`).
+- Scale.
 - Rotation.
-- Speed ramps.
-- Color grading.
-- LUTs.
-- Blur.
-- Masks.
-- Overlay layers.
-- Text animation.
-- Audio mixing.
-- Volume automation.
-- Fade in/out.
+- Position.
+- Crop.
+- Filters.
+- Color adjustments.
+- Effect stack.
+- Keyframes.
+- Layer order.
+- Audio properties.
 
-Preview and export must share the same effect definitions.
+Separate: `OriginalAsset`, `EditableProjectState`, `RenderedPreview`, `ExportedOutput`.
 
-Avoid implementing different logic for preview and final render.
+The original source must never be modified. Every editor screen must read the same project state. Use one source of truth for property values.
 
-Use proxy media or reduced-resolution previews when needed.
+Do not reset values when switching tabs, collapsing tracks, selecting another clip, opening advanced settings, returning to the timeline, reopening a project, or rebuilding the preview.
 
----
-
-# PHASE 15: RESOURCE-AWARE PROCESSING
-
-Create a central `ResourceCoordinator`.
-
-It must consider:
-
-- Available memory.
-- Thermal status.
-- CPU load.
-- GPU availability.
-- Storage space.
-- Battery state.
-- Charging state.
-- Foreground/background status.
-
-Processing priority:
-
-1. Interactive playback.
-2. Interactive editing.
-3. User-requested inference.
-4. Background media analysis.
-5. Thumbnail generation.
-6. Cache maintenance.
-
-Use bounded queues.
-
-Avoid unbounded coroutine launches.
-
-Never decode all videos simultaneously.
-
-Analyze multiple files sequentially or with tightly controlled concurrency.
-
-Cancel stale analysis jobs.
-
-Persist processing checkpoints.
-
-Allow analysis to resume after process death.
-
-Use foreground WorkManager jobs for long-running user-visible work where appropriate.
+Implement explicit property reset actions. Undo and redo must restore previous values. Commit changes transactionally (serialized persistence via per-project Mutex). Never bake transforms into intermediate video files during normal editing. Only final export renders the complete effect stack (including single-track opacity).
 
 ---
 
-# PHASE 16: UX AND NAVIGATION
+# PHASE 7: FIX PLAYBACK CONTROLS AND ALIGNMENT
 
-Add an AI Clip Studio destination without disrupting existing navigation.
+The playback toolbar currently has inconsistent alignment. Redesign it around a symmetrical central playback control.
 
-Screens:
+Required arrangement:
 
-1. Clip Studio Home.
-2. Media Import.
-3. Multi-Video Session.
-4. Analysis Progress.
-5. Clip Discovery.
-6. Ranked Results.
-7. Clip Review.
-8. Multi-Clip Selection.
-9. Montage Builder.
-10. Model Marketplace.
-11. Timeline Editor.
-12. Export.
+- **LEFT**: Undo, Previous frame or previous clip.
+- **CENTER**: Play/Pause (mathematically centered).
+- **RIGHT**: Next frame or next clip, Redo, More options.
 
-Design requirements:
+Requirements:
 
-- Dark/light theme.
-- Dynamic color support.
-- Clean spacing.
-- Minimal visual clutter.
-- Rounded floating controls.
-- Smooth Compose animations.
-- Haptic feedback.
-- Gesture-based editing.
-- Accessible controls.
-- Responsive layout.
-- No unnecessary cards.
-- No excessive borders.
-- No fake live status indicators.
-
-Analysis progress stages:
-
-1. `Importing`
-2. `Probing`
-3. `Extracting Audio`
-4. `Detecting Scenes`
-5. `Transcribing`
-6. `Detecting Subjects`
-7. `Generating Candidates`
-8. `Scoring`
-9. `Preparing Results`
-
-Allow the user to inspect partial results without corrupting an active job.
+- Center play/pause exactly within the preview control region.
+- Maintain equal visual spacing, consistent icon dimensions, and 48dp touch targets.
+- Keep playhead time readable.
+- Avoid irregular spacing across screen sizes; stay reachable on small phones; support landscape layout.
+- Use a responsive layout rather than hardcoded screen coordinates.
 
 ---
 
-# PHASE 17: STORAGE AND PROJECT PERSISTENCE
+# PHASE 8: AUTOMATIC CAPTION SYSTEM REPAIR
 
-Use Room for metadata and analysis indexes.
+Current bug: Auto-captioning only works on a hardcoded single video/audio asset. Correct target-resolution logic.
 
-Use app-private storage for:
+## 8.1 Target selection
 
-- Model weights.
-- Temporary decoded frames.
-- Audio extracts.
-- Proxy files.
-- Analysis cache.
-- Thumbnails.
-- Render intermediates.
+Add an explicit transcription source selector:
 
-Keep original user media in its original location unless explicitly imported or copied.
+1. Selected video.
+2. All timeline videos.
+3. All video audio tracks.
+4. Selected audio track.
+5. Voiceover track.
+6. Music track where speech detection is requested.
+7. Entire timeline audio mix.
 
-Persist:
+Do not automatically use the currently selected visual clip when the user explicitly chooses another source.
 
-- Media assets.
-- Analysis sessions.
-- Scene boundaries.
-- Object tracks.
-- Transcripts.
-- Candidate clips.
-- Scores.
-- Edit plans.
-- Timeline projects.
-- Export history.
-- Model installation state.
+## 8.2 Caption generation
 
-Implement cache eviction with user-configurable storage limits.
+Pipeline: Audio source resolution -> Audio extraction -> Voice activity detection -> ASR -> Timestamp normalization -> Sentence segmentation -> Word timing where supported -> Subtitle generation -> Timeline insertion.
 
-Never delete original source videos automatically.
+Support Hindi, English and Hinglish where the installed ASR model supports them.
+
+## 8.3 Multi-video captioning
+
+For multiple videos: process each source independently, map transcript timestamps to timeline positions, respect source trimming and clip offsets, handle repeated clips, avoid duplicate captions, preserve speaker information where available, and skip timeline gaps.
+
+## 8.4 Caption configuration
+
+Provide: Source selector, Language, Auto-detect, Translation target, Word-level captions where supported, Sentence-level fallback, Speaker labels, Punctuation, Filler-word detection, Caption templates, Preview. Generated subtitles must be editable.
 
 ---
 
-# PHASE 18: TESTING AND VALIDATION
+# PHASE 9: VOICEOVER STUDIO
 
-Create unit, integration and instrumentation/Robolectric tests.
+Add a dedicated live microphone recording workflow alongside existing offline TTS.
 
-Test scenarios:
+Required UI:
 
-- One video.
-- Multiple videos.
-- Corrupt videos.
-- Unsupported codecs.
-- Silent videos.
-- Speech-only videos.
-- Music-only videos.
-- Multiple speakers.
-- Low-light videos.
-- Fast movement.
-- Static camera.
-- Multiple people.
-- Overlapping scenes.
-- Long-duration media.
-- Low-storage device.
-- Low-memory device.
-- Model download interrupted.
-- Checksum mismatch.
-- Offline cold start.
-- App process death.
-- Analysis recovery.
-- Export failure recovery.
+- Large record button.
+- Recording timer.
+- Pause/resume.
+- Stop.
+- Playback.
+- Retake.
+- Save.
+- Delete.
+- Waveform preview.
 
-Validate:
+Request microphone permission only when recording is initiated. Use Android `AudioRecord` or appropriate native recording implementation.
 
-- Timestamp precision.
-- Audio-video synchronization.
-- Crop stability.
-- Subtitle alignment.
-- Duplicate detection.
-- Ranking reproducibility.
-- Timeline edit persistence.
-- Preview/export consistency.
+## Voiceover editing
+
+Support: Volume, Pitch shifting (proper duration-preserving pitch-shifting DSP), Playback speed, Fade in, Fade out, Trim, Split, Noise reduction, Equalizer, Compression, Reverb, Voice effects, Channel configuration, Audio normalization.
+
+Support recording while previewing video with configurable monitoring/playback behavior. Keep voiceover independent from original video audio.
+
+---
+
+# PHASE 10: DEDICATED AUDIO DENOISE STUDIO
+
+Add a dedicated Denoise tool and contextual audio controls.
+
+Provide:
+
+1. Automatic noise reduction.
+2. Manual noise reduction.
+3. Noise profile capture where supported.
+4. Voice isolation.
+5. Background hum reduction.
+6. Hiss reduction.
+7. Wind noise reduction.
+8. Noise strength.
+9. Voice preservation.
+10. Preview A/B comparison.
+
+Use efficient local DSP first; optional local AI denoise models via the model marketplace. Never run denoising on the UI thread. Always preserve original audio; store processed audio as a non-destructive effect or derived cache; allow bypass and reset.
+
+---
+
+# PHASE 11: PROFESSIONAL COLOR GRADING STUDIO
+
+Add a dedicated Color tab (separate from basic video properties).
+
+## Basic controls
+
+Exposure, Brightness, Contrast, Saturation, Temperature, Tint, Highlights, Shadows, Whites, Blacks, Vibrance, Sharpness, Vignette, Fade.
+
+## Advanced controls
+
+- **RGB**: Red, Green, Blue, individual channel curves.
+- **HSL**: Hue, Saturation, Luminance.
+- **Color wheels**: Shadows, Midtones, Highlights.
+- **Additional tools**: RGB curves, Luma curve, White balance, Color balance, LUT import, LUT intensity, Custom color palette, Before/after comparison.
+
+## Preset library
+
+Professionally tuned categories: Cinematic, Film, Warm, Cool, Vintage, Moody, Portrait, Travel, Documentary, Product, Night, Black and white, Social media.
+
+Each preset: preview thumbnail, name, short description, adjustable intensity, apply, save as custom preset, reset.
+
+Centralize grading parameters in `ColorGradeSpec`. Use GPU shaders / GPU rendering for real-time preview with equivalent grading operations in final export.
+
+---
+
+# PHASE 12: PROJECT LIBRARY ENHANCEMENT
+
+Upgrade the project browser so each entry displays:
+
+- Project thumbnail.
+- Project name.
+- Last modified date.
+- Duration.
+- Resolution.
+- Frame rate.
+- Number of media assets.
+- Project status.
+
+Support: Create project, Rename, Duplicate, Delete, Search, Sort, Filter, Favorite, Resume editing.
+
+## Thumbnail management
+
+Generate thumbnail automatically from a representative frame. Allow the user to: select a frame from timeline, import an image, create a thumbnail from a template, add text/graphics, apply filters, crop, reposition, resize, change typography. Optional AI-assisted thumbnail option (manual workflow must work without any downloaded model). Keep project thumbnail separate from video export thumbnail.
+
+---
+
+# PHASE 13: DEDICATED VIDEO THUMBNAIL STUDIO
+
+Create a thumbnail editing workspace supporting:
+
+- Custom canvas sizes, YouTube thumbnails, Reels covers, Shorts covers, Social media covers, Custom aspect ratio.
+- Drag-and-drop direct canvas manipulation.
+- Independent editable layers: Image, Text, Backgrounds, Shapes, Stickers, Cutout subjects, Shadows, Outlines, Gradients, Filters, Typography, Templates.
+- Optional person detection / background removal via existing media intelligence engine.
+- Template previews.
+
+---
+
+# PHASE 14: AUTOMATIC FILLER WORD DETECTION AND REMOVAL [COMPLETED]
+
+Build a dedicated local Filler Removal workflow.
+
+Detect common filler expressions:
+
+- **English**: Um, Uh, Hmm, You know, Like (when used as filler), repeated unnecessary phrases.
+- **Hindi**: मतलब, अ..., उम, तो..., वो..., repeated hesitation phrases.
+- User-customized filler dictionaries. Distinguish meaningful speech from filler usage.
+
+## Pipeline & Synchronized Editing
+
+1. Select audio source -> Extract audio -> VAD -> Transcribe -> Detect filler candidates -> Inspect word timestamps & surrounding pauses -> Generate removal suggestions -> Preview proposed edits -> Manual accept/reject -> Synchronized timeline cuts -> Smooth audio crossfades & zero-crossing-aware cuts -> Preview final result.
+2. Cut/ripple-edit linked video and audio while preserving independent music/voiceover tracks and frame-aware trim points. Never modify original media destructively.
+3. Review list: Timestamp, Detected word, Confidence, Suggested action, Preview, Accept, Reject.
+4. Modes: Remove filler only, Remove filler + long pauses, Reduce pauses, Manual review only, Undo all changes.
+
+---
+
+# PHASE 15: SOUND LIBRARY AND SOUND EFFECTS [COMPLETED]
+
+Add a dedicated Sound Library supporting built-in bundled sound assets (with documented licenses — no unlicensed copyrighted music) and user-imported local sound files via Android document picker.
+
+Categories: Music, Cinematic, Ambient, Transitions, Impacts, Whooshes, UI sounds, Nature, Human sounds, Background atmosphere.
+
+Each item: Name, Category, Duration, Waveform, Preview, Attribution/license, Add to timeline.
+
+Controls: Search, Category filters, Favorites, Recent, Sort by duration, Preview playback.
+
+---
+
+# PHASE 16: DEDICATED AUDIO CUSTOMIZATION PANEL [COMPLETED]
+
+When selecting a sound or audio clip, open the contextual audio editor with:
+
+Volume, Fade in, Fade out, Speed, Pitch, Pan, Equalizer, Noise reduction, Compression, Reverb, Normalize, Ducking (e.g., auto-duck music under voiceover), Loop, Trim, Split, Replace, Reset, manual volume keyframes, and waveform preview. All effects remain non-destructive until export.
+
+---
+
+# PHASE 17: IMAGE AND MEDIA ASSET STUDIO [COMPLETED]
+
+Treat images as first-class timeline assets supporting:
+
+Import image, preview before import, multiple images, image sequence, duration, crop, scale, rotation, position, opacity, filters, color grading, keyframes, transitions, pan & zoom, Ken Burns animation, background, border, mask, blend mode, local graphics & transparent PNGs.
+
+Media picker with Grid/List view, Search, Sort, Preview, Selection, and explicit Import confirmation (never auto-adding without confirmation).
+
+---
+
+# PHASE 18: UNIFIED NON-DESTRUCTIVE EDITING ARCHITECTURE [COMPLETED]
+
+Unify all editing state under one single-source-of-truth project model (`Project`, `Timeline`, `Track`, `Clip`, `Layer`, `Transform`, `Keyframe`, `Effect`, `AudioEffect`, `ColorGrade`, `Subtitle`, `AssetReference`).
+
+Implement: Command-based editing operations, Undo/Redo, Autosave, Project recovery, Transactional persistence, Edit history, Stable object IDs, Versioned project serialization, Draft state and commit policy (never writing every animation frame/slider pixel to disk).
+
+---
+
+# PHASE 19: PERFORMANCE AND ANIMATION [COMPLETED]
+
+Keep the main thread free with proper coroutine dispatchers and GPU acceleration.
+
+Optimize: Video preview, Timeline thumbnails, Audio waveforms, Keyframe interpolation, Color grading, Audio effects, Subtitle preview, Gesture interactions using lazy timeline rendering, thumbnail/waveform caching, proxy previews, debounced expensive ops, bounded queues, and task cancellation.
+
+Smooth native animations for track expansion, floating toolbar, tab transitions, bottom panels, property selection, keyframe state, asset picker, and preview controls. Meaningful haptics for keyframe add/remove, snap, split, selection, record start/stop, and export complete.
+
+---
+
+# PHASE 20: TESTING AND ACCEPTANCE CRITERIA [IN PROGRESS]
+
+Verify every reported bug and mandatory test suite across:
+
+- Import & explicit selection.
+- Automatic linked audio extraction & sync.
+- Collapsible/expandable timeline & snapping.
+- Keyframes & interpolation persistence.
+- Non-destructive transform & filter persistence.
+- Multi-source auto-captions (EN/HI/Hinglish).
+- Live mic voiceover & pitch shifting.
+- Audio denoise A/B, bypass, undo & export.
+- Color grading presets, custom presets & persistence.
+- Synchronized filler word removal & undo.
+- Project library & thumbnail management.
+- End-to-end export validation (resolution, FPS, audio, effects, subtitles, keyframes, color grading, untouched source assets).
 
 Generate:
 
-- `docs/qa-report.md`
+- `docs/editor-remediation-report.md`
+- `docs/interaction-test-report.md`
 - `docs/performance-report.md`
-- `docs/offline-validation.md`
-- `docs/model-benchmark-report.md`
+- `docs/export-validation-report.md`
 
 ---
 
-# PHASE 19: REQUIRED DELIVERABLES
+# FINAL REQUIREMENTS
 
-1. Working updated Android application.
-2. Multi-video import workflow.
-3. Local media intelligence engine.
-4. Computer vision integration.
-5. Automatic clip candidate generation.
-6. Multi-factor scoring.
-7. Cross-video ranking.
-8. Model marketplace.
-9. Good / Recommended / Best model suggestions.
-10. On-demand model downloader.
-11. Native video composition.
-12. Subtitle integration.
-13. Prompt-to-edit planner.
-14. Persistent timeline projects.
-15. Offline processing.
-16. Resource management.
-17. Full test suite.
-18. License documentation.
-19. Architecture documentation.
-20. APK build and verification report.
-
----
-
-# NON-NEGOTIABLE ENGINEERING RULES
-
-- Do not replace the existing application.
-- Do not remove existing features.
-- Do not require internet after model installation.
-- Do not upload user videos.
-- Do not use Python as the production Android processing backend.
-- Do not load all AI models simultaneously.
-- Do not run detection on every frame unnecessarily.
-- Do not use AI for deterministic editing operations.
-- Do not invent model benchmarks.
-- Do not copy incompatible licensed source.
-- Do not block the main thread.
-- Do not decode complete videos into RAM.
-- Do not export videos by screen recording the preview.
-- Do not make analysis results destructive.
-- Do not hardcode model URLs throughout feature modules.
-- Do not create duplicate media pipelines.
-- Do not mark incomplete functionality as production-ready.
-
-Work in incremental phases.
-
-After each phase:
-1. Compile.
-2. Run relevant tests.
-3. Inspect regressions.
-4. Update documentation.
-5. Report completed work and outstanding blockers.
-
-Do not stop after creating architecture documents or mock UI.
-
-Implement, integrate, test and verify the actual application.
-
-## FINAL SUCCESS CONDITION
-
-A user can select multiple local videos, disconnect the internet, analyze all selected files, identify the strongest moments, review ranked clip suggestions, combine them into a montage, edit the timeline, generate local subtitles and export a finished MP4 without mandatory cloud APIs or network access after installation of the required models and runtime components.
+- Do not mark a feature complete just because its UI exists.
+- Every button, slider, keyframe, linked audio track, subtitle, denoise effect, color preset, filler cut, and export must perform its real operation and persist cleanly.
+- Keep original assets untouched.
+- Implement incrementally, compile after every major phase, and report completion status honestly with any unresolved issues clearly identified.

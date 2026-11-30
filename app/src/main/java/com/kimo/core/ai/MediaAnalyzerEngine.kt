@@ -62,7 +62,8 @@ class FirebaseUnavailableGeminiAnalyzer : CloudGeminiAnalyzer {
  */
 class LocalMediaAnalyzer(
     private val context: Context,
-    private val aiCacheDao: AiCacheDao
+    private val aiCacheDao: AiCacheDao,
+    private val neuralVisionRuntime: com.kimo.engine.vision.MediaPipeNeuralVisionRuntime? = null
 ) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
@@ -71,8 +72,13 @@ class LocalMediaAnalyzer(
         mirageInstalled: Boolean,
         forceRefresh: Boolean = false
     ): MediaAnalysisResult = withContext(Dispatchers.Default) {
-        val modelId = if (mirageInstalled) "mirage_v1_local" else "kimo_local_vision"
-        val cacheKey = "${asset.id}_${modelId}_v1"
+        val neuralAvailable = neuralVisionRuntime?.hasAnyInstalledVisionModel() == true
+        val modelId = when {
+            neuralAvailable -> "mediapipe_neural_vision"
+            mirageInstalled -> "mirage_v1_local"
+            else -> "kimo_local_vision"
+        }
+        val cacheKey = "${asset.id}_${modelId}_v2"
 
         if (!forceRefresh) {
             val cached = aiCacheDao.getByKey(cacheKey)
@@ -83,18 +89,45 @@ class LocalMediaAnalyzer(
             }
         }
 
-        val sampledFrames = extractSampledFrames(asset)
+        val sampledFrames = extractSampledFrames(asset, useHighRes = neuralAvailable)
         val result = try {
             val durationUs = (asset.durationUs ?: 5_000_000L).coerceAtLeast(1_500_000L)
-            val metrics = sampledFrames.map { (ts, bmp) -> computeFrameMetrics(ts, bmp) }
-            buildResultFromMetrics(
+            var neuralRuntimeLabel: String? = null
+            val metrics = sampledFrames.map { (ts, bmp) ->
+                val base = computeFrameMetrics(ts, bmp)
+                val neural = neuralVisionRuntime?.analyzeFrame(bmp)
+                if (neural != null && neural.usedAnyNeuralModel) {
+                    neuralRuntimeLabel = neural.activeRuntimeSummary()
+                    val bestBox = neural.faces.firstOrNull()
+                        ?: neural.persons.firstOrNull()
+                        ?: neural.foregroundBox
+                    if (bestBox != null) {
+                        base.copy(
+                            saliencyCenterX = bestBox.centerX.coerceIn(0.08f, 0.92f),
+                            saliencyCenterY = bestBox.centerY.coerceIn(0.08f, 0.92f),
+                            saliencySpreadX = bestBox.width.coerceIn(0.14f, 0.88f),
+                            saliencySpreadY = bestBox.height.coerceIn(0.14f, 0.88f)
+                        )
+                    } else {
+                        base
+                    }
+                } else {
+                    base
+                }
+            }
+            val built = buildResultFromMetrics(
                 assetId = asset.id,
                 displayName = asset.displayName,
                 mediaType = asset.mediaType,
                 durationUs = durationUs,
                 metrics = metrics,
-                mirageInstalled = mirageInstalled
+                mirageInstalled = mirageInstalled || neuralAvailable
             )
+            if (neuralRuntimeLabel != null) {
+                built.copy(engineLabel = "$neuralRuntimeLabel (Offline)")
+            } else {
+                built
+            }
         } finally {
             sampledFrames.forEach { (_, bmp) ->
                 if (!bmp.isRecycled) bmp.recycle()
@@ -107,7 +140,7 @@ class LocalMediaAnalyzer(
                     cacheKey = cacheKey,
                     assetId = asset.id,
                     modelId = modelId,
-                    modelVersion = "1.0",
+                    modelVersion = "2.0",
                     payloadJson = json.encodeToString(result),
                     createdAt = System.currentTimeMillis()
                 )
@@ -116,13 +149,14 @@ class LocalMediaAnalyzer(
         result
     }
 
-    private fun extractSampledFrames(asset: MediaAsset): List<Pair<Long, Bitmap>> {
+    private fun extractSampledFrames(asset: MediaAsset, useHighRes: Boolean = false): List<Pair<Long, Bitmap>> {
         val uri = runCatching { Uri.parse(asset.uri) }.getOrNull()
         val localFile = asset.localPath?.let { File(it) }?.takeIf { it.exists() }
+        val targetDim = if (useHighRes) 256 else 96
 
         return when (asset.mediaType) {
             MediaType.IMAGE -> {
-                val bmp = decodeScaledImage(localFile, uri)
+                val bmp = decodeScaledImage(localFile, uri, targetDim)
                 if (bmp != null) listOf(0L to bmp) else emptyList()
             }
             MediaType.VIDEO -> {
@@ -145,7 +179,7 @@ class LocalMediaAnalyzer(
                         val ts = ((i + 0.5) / sampleCount * totalUs).toLong()
                         val raw = retriever.getFrameAtTime(ts, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
                         if (raw != null) {
-                            val scaled = Bitmap.createScaledBitmap(raw, 96, 96, true)
+                            val scaled = Bitmap.createScaledBitmap(raw, targetDim, targetDim, true)
                             if (scaled !== raw) raw.recycle()
                             frames.add(ts to scaled)
                         }
@@ -161,9 +195,12 @@ class LocalMediaAnalyzer(
         }
     }
 
-    private fun decodeScaledImage(localFile: File?, uri: Uri?): Bitmap? {
+    private fun decodeScaledImage(localFile: File?, uri: Uri?, targetDim: Int): Bitmap? {
         return runCatching {
-            val opts = BitmapFactory.Options().apply { inSampleSize = 4 }
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = if (targetDim > 128) 2 else 4
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
             val raw = when {
                 localFile != null -> BitmapFactory.decodeFile(localFile.absolutePath, opts)
                 uri != null -> context.contentResolver.openInputStream(uri)?.use {
@@ -171,7 +208,7 @@ class LocalMediaAnalyzer(
                 }
                 else -> null
             } ?: return null
-            val scaled = Bitmap.createScaledBitmap(raw, 96, 96, true)
+            val scaled = Bitmap.createScaledBitmap(raw, targetDim, targetDim, true)
             if (scaled !== raw) raw.recycle()
             scaled
         }.getOrNull()

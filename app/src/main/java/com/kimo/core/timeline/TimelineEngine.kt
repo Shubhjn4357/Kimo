@@ -9,34 +9,95 @@ import com.kimo.core.model.TransformSpec
 import java.util.UUID
 import kotlin.math.abs
 
+data class EditHistoryEntry(
+    val index: Int,
+    val label: String,
+    val timestampMs: Long,
+    val snapshot: EditorProject
+)
+
 class TimelineCommandStack(private val maxDepth: Int = 60) {
-    private val undoStack = ArrayDeque<EditorProject>()
-    private val redoStack = ArrayDeque<EditorProject>()
+    private data class HistoryRecord(
+        val snapshot: EditorProject,
+        val label: String,
+        val timestampMs: Long
+    )
+
+    private val undoStack = ArrayDeque<HistoryRecord>()
+    private val redoStack = ArrayDeque<HistoryRecord>()
 
     val canUndo: Boolean get() = undoStack.isNotEmpty()
     val canRedo: Boolean get() = redoStack.isNotEmpty()
 
-    fun pushBeforeEdit(snapshot: EditorProject) {
-        if (undoStack.lastOrNull() == snapshot) return
-        undoStack.addLast(snapshot)
+    @JvmOverloads
+    fun pushBeforeEdit(snapshot: EditorProject, label: String = "Edit") {
+        if (undoStack.lastOrNull()?.snapshot == snapshot) return
+        undoStack.addLast(
+            HistoryRecord(
+                snapshot = snapshot,
+                label = label.ifBlank { "Edit" },
+                timestampMs = System.currentTimeMillis()
+            )
+        )
         while (undoStack.size > maxDepth) {
             undoStack.removeFirst()
         }
         redoStack.clear()
     }
 
+    fun historyEntries(): List<EditHistoryEntry> =
+        undoStack.mapIndexed { index, record ->
+            EditHistoryEntry(
+                index = index,
+                label = record.label,
+                timestampMs = record.timestampMs,
+                snapshot = record.snapshot
+            )
+        }
+
+    fun jumpToHistoryIndex(index: Int, current: EditorProject): EditorProject? {
+        if (index < 0 || index >= undoStack.size) return null
+        var active = current
+        var steps = undoStack.size - index
+        while (steps > 0 && undoStack.isNotEmpty()) {
+            val popped = undoStack.removeLast()
+            redoStack.addLast(
+                HistoryRecord(
+                    snapshot = active,
+                    label = popped.label,
+                    timestampMs = System.currentTimeMillis()
+                )
+            )
+            active = popped.snapshot
+            steps--
+        }
+        return active
+    }
+
     fun undo(current: EditorProject): EditorProject? {
         if (undoStack.isEmpty()) return null
         val previous = undoStack.removeLast()
-        redoStack.addLast(current)
-        return previous
+        redoStack.addLast(
+            HistoryRecord(
+                snapshot = current,
+                label = previous.label,
+                timestampMs = System.currentTimeMillis()
+            )
+        )
+        return previous.snapshot
     }
 
     fun redo(current: EditorProject): EditorProject? {
         if (redoStack.isEmpty()) return null
         val next = redoStack.removeLast()
-        undoStack.addLast(current)
-        return next
+        undoStack.addLast(
+            HistoryRecord(
+                snapshot = current,
+                label = next.label,
+                timestampMs = System.currentTimeMillis()
+            )
+        )
+        return next.snapshot
     }
 
     fun clear() {
@@ -121,13 +182,44 @@ object TimelineEngine {
             snapEnabled = snapEnabled
         )
 
+        val movingClip = track.clips.firstOrNull { it.id == clipId }
+        val deltaApplied = movingClip?.let { snap.snappedTimeUs - it.timelineStartUs } ?: 0L
+        val parentVideoClip = movingClip?.sourceVideoClipId?.let { vidId ->
+            project.tracks.flatMap { it.clips }.firstOrNull { it.id == vidId }
+        }
+
         val updatedTracks = project.tracks.map { t ->
-            if (t.id != trackId) t
-            else t.copy(
-                clips = t.clips.map { clip ->
-                    if (clip.id == clipId) clip.copy(timelineStartUs = snap.snappedTimeUs) else clip
-                }.sortedBy { it.timelineStartUs }
-            )
+            val withMovedTarget = if (t.id == trackId) {
+                t.copy(
+                    clips = t.clips.map { clip ->
+                        if (clip.id == clipId) {
+                            val updatedOffset = if (parentVideoClip != null && !clip.audioDetached) {
+                                (snap.snappedTimeUs - parentVideoClip.timelineStartUs) / 1000L
+                            } else {
+                                clip.offsetMs
+                            }
+                            clip.copy(timelineStartUs = snap.snappedTimeUs, offsetMs = updatedOffset)
+                        } else {
+                            clip
+                        }
+                    }.sortedBy { it.timelineStartUs }
+                )
+            } else {
+                t
+            }
+            if (movingClip != null && !movingClip.audioDetached && movingClip.linkedAudioClipId != null) {
+                withMovedTarget.copy(
+                    clips = withMovedTarget.clips.map { clip ->
+                        if (clip.id == movingClip.linkedAudioClipId && !clip.audioDetached) {
+                            clip.copy(timelineStartUs = (clip.timelineStartUs + deltaApplied).coerceAtLeast(0L))
+                        } else {
+                            clip
+                        }
+                    }.sortedBy { it.timelineStartUs }
+                )
+            } else {
+                withMovedTarget
+            }
         }
         val next = project.copy(tracks = updatedTracks)
         return next.copy(durationUs = computeProjectDurationUs(next)) to snap.didSnap
@@ -175,9 +267,9 @@ object TimelineEngine {
         val movedClip = clip.copy(timelineStartUs = snap.snappedTimeUs)
 
         if (createNewStackAbove) {
-            val newType = when (sourceTrack.type) {
-                TrackType.VIDEO, TrackType.IMAGE, TrackType.OVERLAY -> TrackType.OVERLAY
-                TrackType.AUDIO, TrackType.VOICEOVER -> TrackType.AUDIO
+            val newType = when {
+                sourceTrack.type == TrackType.VIDEO || sourceTrack.type == TrackType.IMAGE || sourceTrack.type == TrackType.OVERLAY -> TrackType.OVERLAY
+                sourceTrack.type.isAudioTrack -> sourceTrack.type
                 else -> sourceTrack.type
             }
             val existingSameFamily = project.tracks.count { it.type == newType }
@@ -185,8 +277,7 @@ object TimelineEngine {
             val newTrackName = when (newType) {
                 TrackType.OVERLAY -> "Layer ${existingSameFamily + 2}"
                 TrackType.TEXT -> "Text ${existingSameFamily + 1}"
-                TrackType.AUDIO -> "Audio ${existingSameFamily + 1}"
-                else -> "${newType.name.lowercase().replaceFirstChar { it.uppercase() }} ${existingSameFamily + 1}"
+                else -> "${newType.displayLabel} ${existingSameFamily + 1}"
             }
             val createdTrack = EditorTrack(
                 id = newTrackId,
@@ -229,12 +320,12 @@ object TimelineEngine {
     }
 
     fun areTrackTypesCompatible(from: TrackType, to: TrackType): Boolean {
-        val visual = setOf(TrackType.VIDEO, TrackType.IMAGE, TrackType.OVERLAY)
-        val audio = setOf(TrackType.AUDIO, TrackType.VOICEOVER)
+        val visual = setOf(TrackType.VIDEO, TrackType.IMAGE, TrackType.OVERLAY, TrackType.STICKER, TrackType.GRAPHIC)
         return when {
             from == to -> true
             from in visual && to in visual -> true
-            from in audio && to in audio -> true
+            from.isAudioTrack && to.isAudioTrack -> true
+            from.isEffectOrAdjustmentTrack && to.isEffectOrAdjustmentTrack -> true
             else -> false
         }
     }
@@ -248,14 +339,10 @@ object TimelineEngine {
         val newTrackId = "track_${type.name.lowercase()}_${UUID.randomUUID().toString().take(6)}"
         val name = customName?.takeIf { it.isNotBlank() } ?: when (type) {
             TrackType.OVERLAY -> "Layer ${existingCount + 2}"
-            TrackType.VIDEO -> "Video ${existingCount + 1}"
-            TrackType.TEXT -> "Text ${existingCount + 1}"
-            TrackType.AUDIO -> "Audio ${existingCount + 1}"
-            TrackType.VOICEOVER -> "Voiceover ${existingCount + 1}"
-            else -> "${type.name.lowercase().replaceFirstChar { it.uppercase() }} ${existingCount + 1}"
+            else -> "${type.displayLabel} ${existingCount + 1}"
         }
         val newTrack = EditorTrack(id = newTrackId, name = name, type = type, clips = emptyList())
-        val updatedTracks = if (type == TrackType.OVERLAY || type == TrackType.IMAGE || type == TrackType.TEXT) {
+        val updatedTracks = if (type.isOverlayVisualTrack || type == TrackType.TEXT || type.isEffectOrAdjustmentTrack) {
             listOf(newTrack) + project.tracks
         } else {
             project.tracks + newTrack
@@ -318,7 +405,11 @@ object TimelineEngine {
         if (track.locked) return project
         val assetMap = project.assets.associateBy { it.id }
 
-        val updatedTracks = project.tracks.map { t ->
+        val targetClipBefore = track.clips.firstOrNull { it.id == clipId }
+        var syncedAudioTimelineStart: Long? = null
+        var syncedAudioSourceStart: Long? = null
+
+        val updatedPrimaryTracks = project.tracks.map { t ->
             if (t.id != trackId) t
             else t.copy(
                 clips = t.clips.map { clip ->
@@ -347,15 +438,41 @@ object TimelineEngine {
                         val maxSourceStart = clip.sourceEndUs - MIN_CLIP_DURATION_US
                         val newSourceStart = (clip.sourceStartUs + actualDelta).coerceIn(0L, maxSourceStart)
                         val appliedDelta = newSourceStart - clip.sourceStartUs
+                        val newTlStart = (clip.timelineStartUs + appliedDelta).coerceAtLeast(0L)
+                        syncedAudioTimelineStart = (newTlStart + clip.offsetMs * 1000L).coerceAtLeast(0L)
+                        syncedAudioSourceStart = newSourceStart
                         clip.copy(
-                            timelineStartUs = (clip.timelineStartUs + appliedDelta).coerceAtLeast(0L),
+                            timelineStartUs = newTlStart,
                             sourceStartUs = newSourceStart
                         )
                     }
                 }
             )
         }
-        val next = project.copy(tracks = updatedTracks)
+        val syncedTracks = if (targetClipBefore != null &&
+            !targetClipBefore.audioDetached &&
+            targetClipBefore.linkedAudioClipId != null &&
+            syncedAudioTimelineStart != null &&
+            syncedAudioSourceStart != null
+        ) {
+            updatedPrimaryTracks.map { t ->
+                t.copy(
+                    clips = t.clips.map { clip ->
+                        if (clip.id == targetClipBefore.linkedAudioClipId && !clip.audioDetached) {
+                            clip.copy(
+                                timelineStartUs = syncedAudioTimelineStart,
+                                sourceStartUs = syncedAudioSourceStart
+                            )
+                        } else {
+                            clip
+                        }
+                    }
+                )
+            }
+        } else {
+            updatedPrimaryTracks
+        }
+        val next = project.copy(tracks = syncedTracks)
         return next.copy(durationUs = computeProjectDurationUs(next))
     }
 
@@ -370,8 +487,10 @@ object TimelineEngine {
         val track = project.tracks.firstOrNull { it.id == trackId } ?: return project
         if (track.locked) return project
         val assetMap = project.assets.associateBy { it.id }
+        val targetClipBefore = track.clips.firstOrNull { it.id == clipId }
+        var syncedAudioSourceEnd: Long? = null
 
-        val updatedTracks = project.tracks.map { t ->
+        val updatedPrimaryTracks = project.tracks.map { t ->
             if (t.id != trackId) t
             else t.copy(
                 clips = t.clips.map { clip ->
@@ -395,11 +514,31 @@ object TimelineEngine {
                         clip.sourceStartUs + MIN_CLIP_DURATION_US,
                         maxEnd
                     )
+                    syncedAudioSourceEnd = newSourceEnd
                     clip.copy(sourceEndUs = newSourceEnd)
                 }
             )
         }
-        val next = project.copy(tracks = updatedTracks)
+        val syncedTracks = if (targetClipBefore != null &&
+            !targetClipBefore.audioDetached &&
+            targetClipBefore.linkedAudioClipId != null &&
+            syncedAudioSourceEnd != null
+        ) {
+            updatedPrimaryTracks.map { t ->
+                t.copy(
+                    clips = t.clips.map { clip ->
+                        if (clip.id == targetClipBefore.linkedAudioClipId && !clip.audioDetached) {
+                            clip.copy(sourceEndUs = syncedAudioSourceEnd)
+                        } else {
+                            clip
+                        }
+                    }
+                )
+            }
+        } else {
+            updatedPrimaryTracks
+        }
+        val next = project.copy(tracks = syncedTracks)
         return next.copy(durationUs = computeProjectDurationUs(next))
     }
 
@@ -421,11 +560,20 @@ object TimelineEngine {
         }
 
         val splitSourceUs = clip.sourceStartUs + (offsetUs * clip.speed).toLong()
+        val secondClipId = "clip_${UUID.randomUUID().toString().take(8)}"
+        val linkedAudioId = if (!clip.audioDetached) clip.linkedAudioClipId else null
+        val secondLinkedAudioId = if (linkedAudioId != null) {
+            "clip_${UUID.randomUUID().toString().take(8)}"
+        } else {
+            null
+        }
+
         val firstHalf = clip.copy(sourceEndUs = splitSourceUs)
         val secondHalf = clip.copy(
-            id = "clip_${UUID.randomUUID().toString().take(8)}",
+            id = secondClipId,
             timelineStartUs = playheadUs,
             sourceStartUs = splitSourceUs,
+            linkedAudioClipId = secondLinkedAudioId,
             keyframes = clip.keyframes.mapNotNull { kf ->
                 val shifted = kf.timeOffsetUs - offsetUs
                 if (shifted >= 0L) kf.copy(id = "kf_${UUID.randomUUID().toString().take(6)}", timeOffsetUs = shifted)
@@ -434,12 +582,39 @@ object TimelineEngine {
         )
 
         val updatedTracks = project.tracks.map { t ->
-            if (t.id != trackId) t
-            else {
+            if (t.id == trackId) {
                 val nextClips = t.clips.flatMap { c ->
                     if (c.id == clipId) listOf(firstHalf, secondHalf) else listOf(c)
                 }.sortedBy { it.timelineStartUs }
                 t.copy(clips = nextClips)
+            } else if (linkedAudioId != null && secondLinkedAudioId != null && t.clips.any { it.id == linkedAudioId }) {
+                val nextClips = t.clips.flatMap { audioClip ->
+                    if (audioClip.id != linkedAudioId) {
+                        listOf(audioClip)
+                    } else {
+                        val audioOffsetUs = playheadUs - audioClip.timelineStartUs
+                        val audioSplitSourceUs = audioClip.sourceStartUs + (audioOffsetUs * audioClip.speed).toLong()
+                        if (audioOffsetUs >= MIN_CLIP_DURATION_US &&
+                            (audioClip.sourceEndUs - audioSplitSourceUs) >= MIN_CLIP_DURATION_US
+                        ) {
+                            listOf(
+                                audioClip.copy(sourceEndUs = audioSplitSourceUs),
+                                audioClip.copy(
+                                    id = secondLinkedAudioId,
+                                    timelineStartUs = playheadUs,
+                                    sourceStartUs = audioSplitSourceUs,
+                                    sourceVideoClipId = secondClipId,
+                                    keyframes = emptyList()
+                                )
+                            )
+                        } else {
+                            listOf(audioClip)
+                        }
+                    }
+                }.sortedBy { it.timelineStartUs }
+                t.copy(clips = nextClips)
+            } else {
+                t
             }
         }
         val next = project.copy(tracks = updatedTracks)
@@ -461,6 +636,8 @@ object TimelineEngine {
             id = "clip_${UUID.randomUUID().toString().take(8)}",
             label = if (clip.label.isBlank()) "Copy" else "${clip.label} Copy",
             timelineStartUs = insertAtUs,
+            sourceVideoClipId = null,
+            linkedAudioClipId = null,
             keyframes = clip.keyframes.map { it.copy(id = "kf_${UUID.randomUUID().toString().take(6)}") },
             effects = clip.effects.map { it.copy(id = "eff_${UUID.randomUUID().toString().take(6)}") }
         )
@@ -489,9 +666,22 @@ object TimelineEngine {
     ): EditorProject {
         val track = project.tracks.firstOrNull { it.id == trackId } ?: return project
         if (track.locked) return project
+        val deletedClip = track.clips.firstOrNull { it.id == clipId } ?: return project
+        val linkedAudioToDelete = if (!deletedClip.audioDetached) deletedClip.linkedAudioClipId else null
+        val parentVideoToDetach = deletedClip.sourceVideoClipId
+
         val updatedTracks = project.tracks.map { t ->
-            if (t.id != trackId) t
-            else t.copy(clips = t.clips.filterNot { it.id == clipId })
+            t.copy(
+                clips = t.clips.mapNotNull { c ->
+                    when {
+                        t.id == trackId && c.id == clipId -> null
+                        linkedAudioToDelete != null && c.id == linkedAudioToDelete -> null
+                        parentVideoToDetach != null && c.id == parentVideoToDetach ->
+                            c.copy(linkedAudioClipId = null, audioDetached = true)
+                        else -> c
+                    }
+                }
+            )
         }
         val next = project.copy(tracks = pruneEmptyDynamicTracks(updatedTracks))
         return next.copy(durationUs = computeProjectDurationUs(next))
@@ -521,10 +711,19 @@ object TimelineEngine {
     ): EditorProject {
         val track = project.tracks.firstOrNull { it.id == trackId } ?: return project
         if (track.locked) return project
+        val targetClip = track.clips.firstOrNull { it.id == clipId }
+        val linkedAudioId = if (targetClip != null && !targetClip.audioDetached) targetClip.linkedAudioClipId else null
         val clamped = newSpeed.coerceIn(0.25f, 4.0f)
         val updatedTracks = project.tracks.map { t ->
-            if (t.id != trackId) t
-            else t.copy(clips = t.clips.map { c -> if (c.id == clipId) c.copy(speed = clamped) else c })
+            t.copy(
+                clips = t.clips.map { c ->
+                    if ((t.id == trackId && c.id == clipId) || (linkedAudioId != null && c.id == linkedAudioId)) {
+                        c.copy(speed = clamped)
+                    } else {
+                        c
+                    }
+                }
+            )
         }
         val next = project.copy(tracks = updatedTracks)
         return next.copy(durationUs = computeProjectDurationUs(next))
@@ -623,4 +822,206 @@ object TimelineEngine {
             snappedVerticalCenter = snapY
         )
     }
+
+    fun replaceClipAsset(
+        project: EditorProject,
+        trackId: String,
+        clipId: String,
+        newAsset: com.kimo.core.model.MediaAsset
+    ): EditorProject {
+        val track = project.tracks.firstOrNull { it.id == trackId } ?: return project
+        if (track.locked) return project
+        val clipExists = track.clips.any { it.id == clipId }
+        if (!clipExists) return project
+
+        val mergedAssets = (project.assets + newAsset).distinctBy { it.id }
+        val updatedTracks = project.tracks.map { t ->
+            if (t.id != trackId) {
+                t
+            } else {
+                t.copy(
+                    clips = t.clips.map { clip ->
+                        if (clip.id != clipId) {
+                            clip
+                        } else {
+                            val currentDurUs = (clip.sourceEndUs - clip.sourceStartUs).coerceAtLeast(MIN_CLIP_DURATION_US)
+                            val targetMaxDurUs = when (newAsset.mediaType) {
+                                MediaType.VIDEO, MediaType.AUDIO ->
+                                    (newAsset.durationUs ?: currentDurUs).coerceAtLeast(MIN_CLIP_DURATION_US)
+                                MediaType.IMAGE -> currentDurUs
+                            }
+                            val nextStartUs = clip.sourceStartUs.coerceIn(0L, (targetMaxDurUs - MIN_CLIP_DURATION_US).coerceAtLeast(0L))
+                            val nextEndUs = if (newAsset.mediaType == MediaType.IMAGE) {
+                                nextStartUs + currentDurUs
+                            } else {
+                                (nextStartUs + currentDurUs).coerceIn(
+                                    nextStartUs + MIN_CLIP_DURATION_US,
+                                    targetMaxDurUs
+                                )
+                            }
+                            clip.copy(
+                                assetId = newAsset.id,
+                                label = newAsset.displayName.ifBlank { clip.label },
+                                sourceStartUs = nextStartUs,
+                                sourceEndUs = nextEndUs,
+                                linkedAudioClipId = null,
+                                sourceVideoClipId = null,
+                                audioDetached = false,
+                                waveformCacheKey = null
+                            )
+                        }
+                    }
+                )
+            }
+        }
+        val next = project.copy(assets = mergedAssets, tracks = updatedTracks)
+        return next.copy(durationUs = computeProjectDurationUs(next))
+    }
+
+    fun removeAssetsFromLibrary(
+        project: EditorProject,
+        assetIds: Set<String>,
+        alsoRemoveTimelineClips: Boolean = false
+    ): EditorProject {
+        if (assetIds.isEmpty()) return project
+        val updatedTracks = if (alsoRemoveTimelineClips) {
+            pruneEmptyDynamicTracks(
+                project.tracks.map { track ->
+                    if (track.locked) track
+                    else track.copy(clips = track.clips.filterNot { it.assetId in assetIds })
+                }
+            )
+        } else {
+            project.tracks
+        }
+        val stillReferencedIds = updatedTracks.flatMap { it.clips }.map { it.assetId }.toSet()
+        val updatedAssets = project.assets.filter { asset ->
+            asset.id !in assetIds || (!alsoRemoveTimelineClips && asset.id in stillReferencedIds)
+        }
+        val next = project.copy(assets = updatedAssets, tracks = updatedTracks)
+        return next.copy(durationUs = computeProjectDurationUs(next))
+    }
+
+    fun linkVideoClipToExtractedAudio(
+        project: EditorProject,
+        videoTrackId: String,
+        videoClipId: String,
+        extractedAudioAsset: com.kimo.core.model.MediaAsset,
+        waveformCacheKey: String
+    ): EditorProject {
+        val videoTrack = project.tracks.firstOrNull { it.id == videoTrackId } ?: return project
+        val videoClip = videoTrack.clips.firstOrNull { it.id == videoClipId } ?: return project
+        if (videoClip.audioDetached || videoClip.linkedAudioClipId != null) return project
+
+        val mergedAssets = (project.assets + extractedAudioAsset).distinctBy { it.id }
+        val newAudioClipId = "clip_aud_${videoClipId.takeLast(8)}"
+        val linkedAudioClip = EditorClip(
+            id = newAudioClipId,
+            assetId = extractedAudioAsset.id,
+            label = extractedAudioAsset.displayName.ifBlank { "${videoClip.label} Audio" },
+            timelineStartUs = videoClip.timelineStartUs,
+            sourceStartUs = videoClip.sourceStartUs,
+            sourceEndUs = videoClip.sourceEndUs,
+            speed = videoClip.speed,
+            audioEnhancement = videoClip.audioEnhancement,
+            sourceVideoClipId = videoClip.id,
+            audioDetached = false,
+            offsetMs = 0L,
+            waveformCacheKey = waveformCacheKey
+        )
+
+        var audioInserted = false
+        val updatedTracks = project.tracks.map { t ->
+            when {
+                t.id == videoTrackId -> t.copy(
+                    clips = t.clips.map { c ->
+                        if (c.id == videoClipId) {
+                            c.copy(linkedAudioClipId = newAudioClipId, waveformCacheKey = waveformCacheKey)
+                        } else {
+                            c
+                        }
+                    }
+                )
+                !audioInserted && t.type == TrackType.AUDIO && !t.locked -> {
+                    audioInserted = true
+                    t.copy(clips = (t.clips + linkedAudioClip).sortedBy { it.timelineStartUs })
+                }
+                else -> t
+            }
+        }.let { list ->
+            if (audioInserted) {
+                list
+            } else {
+                list + EditorTrack(
+                    id = "track_audio_${UUID.randomUUID().toString().take(6)}",
+                    name = "Video Audio",
+                    type = TrackType.AUDIO,
+                    clips = listOf(linkedAudioClip)
+                )
+            }
+        }
+        val next = project.copy(assets = mergedAssets, tracks = updatedTracks)
+        return next.copy(durationUs = computeProjectDurationUs(next))
+    }
+
+    fun detachLinkedAudio(
+        project: EditorProject,
+        trackId: String,
+        clipId: String
+    ): EditorProject {
+        val targetClip = project.tracks.firstOrNull { it.id == trackId }?.clips?.firstOrNull { it.id == clipId }
+            ?: return project
+        val linkedAudioId = targetClip.linkedAudioClipId
+        val parentVideoId = targetClip.sourceVideoClipId
+        if (linkedAudioId == null && parentVideoId == null) return project
+
+        val updatedTracks = project.tracks.map { t ->
+            t.copy(
+                clips = t.clips.map { c ->
+                    when (c.id) {
+                        clipId -> c.copy(
+                            linkedAudioClipId = null,
+                            sourceVideoClipId = null,
+                            audioDetached = true
+                        )
+                        linkedAudioId, parentVideoId -> c.copy(
+                            linkedAudioClipId = null,
+                            sourceVideoClipId = null,
+                            audioDetached = true
+                        )
+                        else -> c
+                    }
+                }
+            )
+        }
+        return project.copy(tracks = updatedTracks)
+    }
+
+    fun relinkVideoAndAudio(
+        project: EditorProject,
+        videoClipId: String,
+        audioClipId: String
+    ): EditorProject {
+        val videoClip = project.tracks.flatMap { it.clips }.firstOrNull { it.id == videoClipId } ?: return project
+        val audioClip = project.tracks.flatMap { it.clips }.firstOrNull { it.id == audioClipId } ?: return project
+        val offsetMs = (audioClip.timelineStartUs - videoClip.timelineStartUs) / 1000L
+
+        val updatedTracks = project.tracks.map { t ->
+            t.copy(
+                clips = t.clips.map { c ->
+                    when (c.id) {
+                        videoClipId -> c.copy(linkedAudioClipId = audioClipId, audioDetached = false)
+                        audioClipId -> c.copy(
+                            sourceVideoClipId = videoClipId,
+                            audioDetached = false,
+                            offsetMs = offsetMs
+                        )
+                        else -> c
+                    }
+                }
+            )
+        }
+        return project.copy(tracks = updatedTracks)
+    }
 }
+

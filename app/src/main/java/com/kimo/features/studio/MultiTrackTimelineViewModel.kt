@@ -123,9 +123,9 @@ class MultiTrackTimelineViewModel : ViewModel() {
                 .map { clip ->
                     val asset = assetMap[clip.assetId]
                     val duration = TimelineEngine.clipDurationUs(clip)
-                    val resolvedType = asset?.mediaType ?: when (track.type) {
-                        TrackType.AUDIO, TrackType.VOICEOVER -> MediaType.AUDIO
-                        TrackType.IMAGE -> MediaType.IMAGE
+                    val resolvedType = asset?.mediaType ?: when {
+                        track.type.isAudioTrack -> MediaType.AUDIO
+                        track.type == TrackType.IMAGE || track.type == TrackType.STICKER || track.type == TrackType.GRAPHIC -> MediaType.IMAGE
                         else -> MediaType.VIDEO
                     }
                     ClipMetadataUi(

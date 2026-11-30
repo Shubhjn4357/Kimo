@@ -7,7 +7,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
@@ -121,22 +121,32 @@ class MediaImportAndTimelineCrashFixRobolectricTest {
     }
 
     @Test
-    fun `KimoSpeechAudioProcessor gracefully passes through PCM float format without throwing`() {
+    fun `KimoSpeechAudioProcessor processes PCM float cleanly and rejects unsupported 24-bit PCM without throwing`() {
         val processor = KimoSpeechAudioProcessor(
             spec = AudioEnhancementSpec(
                 noiseCleanEnabled = true,
                 preset = NoiseCleanPreset.STUDIO_SPEECH
-            )
+            ),
+            alwaysActivateFormat = true
         )
         val floatFormat = AudioProcessor.AudioFormat(48_000, 2, C.ENCODING_PCM_FLOAT)
         val negotiated = processor.configure(floatFormat)
-        assertEquals(AudioProcessor.AudioFormat.NOT_SET, negotiated)
+        assertEquals(C.ENCODING_PCM_FLOAT, negotiated.encoding)
 
-        processor.flush()
+        processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
         val input = ByteBuffer.allocateDirect(16).order(ByteOrder.LITTLE_ENDIAN)
         input.putFloat(0.25f).putFloat(-0.25f).putFloat(0.5f).putFloat(-0.5f).flip()
         processor.queueInput(input)
         assertEquals(0, input.remaining())
+        val output = processor.getOutput()
+        assertEquals(16, output.remaining())
+        while (output.hasRemaining()) {
+            val s = output.float
+            assertTrue(s.isFinite())
+        }
+
+        val unsupportedFormat = AudioProcessor.AudioFormat(48_000, 2, C.ENCODING_PCM_24BIT)
+        assertEquals(AudioProcessor.AudioFormat.NOT_SET, processor.configure(unsupportedFormat))
     }
 
     @Test

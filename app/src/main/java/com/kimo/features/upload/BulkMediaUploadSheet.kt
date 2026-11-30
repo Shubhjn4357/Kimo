@@ -30,6 +30,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
@@ -37,7 +38,6 @@ import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -81,8 +81,8 @@ import com.kimo.design.components.StudioBorderlessButton
 import com.kimo.design.components.StudioPrimaryPillButton
 import com.kimo.design.components.StudioSecondaryButton
 import com.kimo.design.components.StudioSurfaceCard
+import com.kimo.design.tokens.KimoDesign
 import com.kimo.design.tokens.KimoHaptics
-import com.kimo.design.tokens.KimoPalette
 import com.kimo.design.tokens.KimoSpacing
 
 import androidx.compose.foundation.Canvas
@@ -252,7 +252,7 @@ fun BulkMediaUploadSheet(
 
             Spacer(modifier = Modifier.height(KimoSpacing.md))
 
-            if (isProcessing && processingState is UploadProcessingState.Processing) {
+            if (processingState is UploadProcessingState.Processing) {
                 UploadProcessingProgressCard(
                     state = processingState,
                     hapticsEnabled = hapticsEnabled,
@@ -280,7 +280,7 @@ fun BulkMediaUploadSheet(
                     Text(
                         text = pickerErrorMessage.orEmpty(),
                         style = MaterialTheme.typography.labelMedium,
-                        color = KimoPalette.ErrorCoral,
+                        color = MaterialTheme.colorScheme.error,
                         modifier = Modifier.padding(horizontal = 4.dp)
                     )
                 } else if (processingState is UploadProcessingState.Cancelled) {
@@ -288,7 +288,7 @@ fun BulkMediaUploadSheet(
                     Text(
                         text = processingState.message,
                         style = MaterialTheme.typography.labelMedium,
-                        color = KimoPalette.WarningAmber,
+                        color = KimoDesign.colors.warning,
                         modifier = Modifier.padding(horizontal = 4.dp)
                     )
                 } else if (processingState is UploadProcessingState.Error) {
@@ -296,7 +296,7 @@ fun BulkMediaUploadSheet(
                     Text(
                         text = processingState.message,
                         style = MaterialTheme.typography.labelMedium,
-                        color = KimoPalette.ErrorCoral,
+                        color = MaterialTheme.colorScheme.error,
                         modifier = Modifier.padding(horizontal = 4.dp)
                     )
                 }
@@ -320,7 +320,7 @@ fun BulkMediaUploadSheet(
                             )
                             StudioBorderlessButton(
                                 text = "Clear",
-                                tint = KimoPalette.ErrorCoral,
+                                tint = MaterialTheme.colorScheme.error,
                                 onClick = {
                                     armedDeleteUri = null
                                     onClearStaged()
@@ -493,15 +493,15 @@ private fun DashedUploadDropCard(
                     .testTag("upload_audio_files_link")
             ) {
                 Icon(
-                    imageVector = Icons.Default.InsertDriveFile,
+                    imageVector = Icons.AutoMirrored.Filled.InsertDriveFile,
                     contentDescription = null,
-                    tint = KimoPalette.IceCyan,
+                    tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(14.dp)
                 )
                 Text(
                     text = "Browse audio & files",
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                    color = KimoPalette.IceCyan
+                    color = MaterialTheme.colorScheme.primary
                 )
             }
         }
@@ -537,8 +537,8 @@ private fun StagedCarouselItemCard(
                 else -> 1.dp
             },
             color = when {
-                isDragging -> KimoPalette.IceCyan
-                showTrashOverlay -> KimoPalette.ErrorCoral
+                isDragging -> MaterialTheme.colorScheme.primary
+                showTrashOverlay -> MaterialTheme.colorScheme.error
                 else -> MaterialTheme.colorScheme.outlineVariant
             }
         ),
@@ -595,9 +595,10 @@ private fun StagedCarouselItemCard(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(KimoPalette.StudioSurfaceElevated),
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
                     contentAlignment = Alignment.Center
                 ) {
+                    val trackAudioColor = KimoDesign.colors.trackAudio
                     Canvas(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -612,7 +613,7 @@ private fun StagedCarouselItemCard(
                             val x = i * step + step * 0.5f
                             val top = (size.height - h) / 2f
                             drawLine(
-                                color = KimoPalette.MintGlow.copy(alpha = 0.82f),
+                                color = trackAudioColor.copy(alpha = 0.82f),
                                 start = Offset(x, top),
                                 end = Offset(x, top + h),
                                 strokeWidth = 4.dp.toPx(),
@@ -623,7 +624,7 @@ private fun StagedCarouselItemCard(
                     Icon(
                         imageVector = Icons.Default.AudioFile,
                         contentDescription = item.displayName,
-                        tint = KimoPalette.TextPrimary.copy(alpha = 0.88f),
+                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f),
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -642,13 +643,13 @@ private fun StagedCarouselItemCard(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(KimoPalette.StudioSurfaceElevated),
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = if (item.mediaType == MediaType.VIDEO) Icons.Default.Videocam else Icons.Default.Image,
                         contentDescription = null,
-                        tint = KimoPalette.IceCyan.copy(alpha = 0.55f),
+                        tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
                         modifier = Modifier.size(28.dp)
                     )
                     if (previewData != null) {
@@ -672,7 +673,7 @@ private fun StagedCarouselItemCard(
             // Order badge + drag grip in top-right
             Surface(
                 shape = RoundedCornerShape(6.dp),
-                color = if (isDragging) KimoPalette.IceCyan else Color.Black.copy(alpha = 0.65f),
+                color = if (isDragging) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = 0.65f),
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(5.dp)
@@ -686,7 +687,7 @@ private fun StagedCarouselItemCard(
                         Icon(
                             imageVector = Icons.Default.DragIndicator,
                             contentDescription = "Hold and drag to reorder",
-                            tint = if (isDragging) KimoPalette.StudioVoid else Color.White.copy(alpha = 0.8f),
+                            tint = if (isDragging) MaterialTheme.colorScheme.onPrimary else Color.White.copy(alpha = 0.8f),
                             modifier = Modifier.size(10.dp)
                         )
                     }
@@ -694,7 +695,7 @@ private fun StagedCarouselItemCard(
                         text = "#${index + 1}",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
-                        color = if (isDragging) KimoPalette.StudioVoid else Color.White
+                        color = if (isDragging) MaterialTheme.colorScheme.onPrimary else Color.White
                     )
                 }
             }
@@ -718,7 +719,7 @@ private fun StagedCarouselItemCard(
                             MediaType.AUDIO -> Icons.Default.AudioFile
                         },
                         contentDescription = null,
-                        tint = KimoPalette.IceCyan,
+                        tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(12.dp)
                     )
                     Text(
@@ -765,7 +766,7 @@ private fun StagedCarouselItemCard(
                 ) {
                     Surface(
                         shape = CircleShape,
-                        color = KimoPalette.ErrorCoral,
+                        color = MaterialTheme.colorScheme.error,
                         modifier = Modifier
                             .size(48.dp)
                             .clickable(onClick = onConfirmDelete)
@@ -872,7 +873,7 @@ private fun UploadProcessingProgressCard(
             Text(
                 text = etaText,
                 style = MaterialTheme.typography.labelMedium,
-                color = KimoPalette.IceCyan
+                color = MaterialTheme.colorScheme.primary
             )
         }
 
@@ -881,7 +882,7 @@ private fun UploadProcessingProgressCard(
         StudioBorderlessButton(
             text = "Cancel Processing",
             leadingIcon = Icons.Default.Close,
-            tint = KimoPalette.ErrorCoral,
+            tint = MaterialTheme.colorScheme.error,
             onClick = onCancel,
             hapticsEnabled = hapticsEnabled,
             modifier = Modifier.fillMaxWidth(),

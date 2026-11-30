@@ -14,7 +14,9 @@ import androidx.media3.transformer.Composition
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.EditedMediaItemSequence
 import androidx.media3.transformer.Effects
+import com.kimo.core.audio.DeepFilterAudioProcessor
 import com.kimo.core.audio.KimoSpeechAudioProcessor
+import com.kimo.core.audio.StudioAudioCleanupChainFactory
 import com.kimo.core.model.EditorClip
 import com.kimo.core.model.EditorProject
 import com.kimo.core.model.MediaAsset
@@ -51,7 +53,7 @@ object StudioCompositionFactory {
     ): TimelinePlaybackSnapshot {
         val assetMap = project.assets.associateBy { it.id }
         val visualClips = project.tracks
-            .filter { (it.type == TrackType.VIDEO || it.type == TrackType.OVERLAY || it.type == TrackType.IMAGE) && it.visible }
+            .filter { it.type.isVisualTrack && it.visible }
             .flatMap { it.clips }
             .sortedBy { it.timelineStartUs }
 
@@ -141,7 +143,7 @@ object StudioCompositionFactory {
 
         val baseVideoTracks = project.tracks.filter { it.type == TrackType.VIDEO && it.visible }
         val stackedOverlayTracks = project.tracks.filter {
-            (it.type == TrackType.OVERLAY || it.type == TrackType.IMAGE) && it.visible
+            it.type.isOverlayVisualTrack && it.visible
         }
 
         val clipPresentationW = if (applyClipPresentation) targetWidth else null
@@ -157,11 +159,12 @@ object StudioCompositionFactory {
                 if (trackHasVideo) hasAnyVideoClip = true
                 if (trackHasImage) hasAnyImageClip = true
 
-                // Verify whether at least one video clip on this track actually has an audio stream.
-                // Declaring TRACK_TYPE_AUDIO on silent/image-only sequences causes Media3 Transformer failures.
+                // Verify whether at least one unlinked video clip on this track actually has an audio stream.
+                // Linked video clips route their audio cleanly through the dedicated AUDIO track clip.
                 val trackHasRealAudio = !track.muted && clips.any { clip ->
                     val asset = assetMap[clip.assetId] ?: return@any false
-                    asset.mediaType == MediaType.VIDEO && assetHasAudioStream(context, asset)
+                    val hasActiveLinkedAudio = !clip.audioDetached && clip.linkedAudioClipId != null
+                    !hasActiveLinkedAudio && asset.mediaType == MediaType.VIDEO && assetHasAudioStream(context, asset)
                 }
 
                 val trackTypes = if (trackHasRealAudio) {
@@ -214,7 +217,9 @@ object StudioCompositionFactory {
             }
         }
 
-        val audioTracks = project.tracks.filter { it.type == TrackType.AUDIO && !it.muted }
+        val audioTracks = project.tracks.filter {
+            (it.type == TrackType.AUDIO || it.type == TrackType.MUSIC || it.type == TrackType.SFX) && !it.muted
+        }
         audioTracks.forEach { track ->
             val clips = track.clips
                 .filter { clip ->
@@ -339,15 +344,17 @@ object StudioCompositionFactory {
             if (gapUs > 15_000L) {
                 builder.addGap(gapUs)
             }
+            val hasActiveLinkedAudio = !clip.audioDetached && clip.linkedAudioClipId != null && (C.TRACK_TYPE_VIDEO in trackTypes)
             val item = buildEditedMediaItem(
                 clip = clip,
                 asset = asset,
                 targetWidth = targetWidth,
                 targetHeight = targetHeight,
                 fps = fps,
-                includeAudioDsp = C.TRACK_TYPE_AUDIO in trackTypes && assetHasAudioStream(context, asset),
+                includeAudioDsp = !hasActiveLinkedAudio && C.TRACK_TYPE_AUDIO in trackTypes && assetHasAudioStream(context, asset),
                 duckingGain = duckingGain,
-                bypassNoiseClean = bypassNoiseClean
+                bypassNoiseClean = bypassNoiseClean,
+                context = context
             )
             builder.addItem(item)
             cursorUs = maxOf(cursorUs, clip.timelineStartUs) + clipDurationUs(clip)
@@ -364,7 +371,8 @@ object StudioCompositionFactory {
         fps: Int,
         includeAudioDsp: Boolean,
         duckingGain: Float,
-        bypassNoiseClean: Boolean
+        bypassNoiseClean: Boolean,
+        context: Context?
     ): EditedMediaItem {
         val localFile = asset.localPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
         val uri = localFile?.let { Uri.fromFile(it) } ?: Uri.parse(asset.uri)
@@ -376,21 +384,43 @@ object StudioCompositionFactory {
             emptyList()
         }
         val audioProcessors = if (includeAudioDsp && asset.mediaType != MediaType.IMAGE) {
-            val processors = mutableListOf<androidx.media3.common.audio.AudioProcessor>()
             val effectivePitch = clip.audioEnhancement.pitchFactor.coerceIn(0.5f, 2.0f)
             val effectiveSpeed = clip.speed.coerceIn(0.5f, 2.0f)
-            if (kotlin.math.abs(effectivePitch - 1.0f) > 0.01f || kotlin.math.abs(effectiveSpeed - 1.0f) > 0.01f) {
-                processors += androidx.media3.common.audio.SonicAudioProcessor().apply {
-                    setPitch(effectivePitch)
-                    setSpeed(effectiveSpeed)
-                }
-            }
-            processors += KimoSpeechAudioProcessor(
+            val effectiveDucking = if (duckingGain < 0.99f && clip.audioEnhancement.autoDuckEnabled) duckingGain else 1.0f
+            val speechProcessor = KimoSpeechAudioProcessor(
                 spec = clip.audioEnhancement,
-                duckingGain = duckingGain,
-                bypassNoiseClean = bypassNoiseClean
+                duckingGain = effectiveDucking,
+                bypassNoiseClean = bypassNoiseClean,
+                clipDurationUs = clipDurationUs,
+                clipKeyframes = clip.keyframes
             )
-            processors
+            val useDeepFilter = context != null &&
+                clip.audioEnhancement.noiseCleanEnabled &&
+                clip.audioEnhancement.deepFilterEnabled &&
+                !bypassNoiseClean
+            if (useDeepFilter) {
+                val dfProc = DeepFilterAudioProcessor(
+                    context = context,
+                    initialAttenuationLimitDb = DeepFilterAudioProcessor.attenuationDbFromSpec(clip.audioEnhancement),
+                    initialEnabled = true
+                )
+                StudioAudioCleanupChainFactory.buildAudioCleanupChain(
+                    deepFilterProcessor = dfProc,
+                    downstreamProcessors = listOf(speechProcessor),
+                    speed = effectiveSpeed,
+                    pitch = effectivePitch
+                )
+            } else {
+                val processors = mutableListOf<androidx.media3.common.audio.AudioProcessor>()
+                if (kotlin.math.abs(effectivePitch - 1.0f) > 0.01f || kotlin.math.abs(effectiveSpeed - 1.0f) > 0.01f) {
+                    processors += androidx.media3.common.audio.SonicAudioProcessor().apply {
+                        setPitch(effectivePitch)
+                        setSpeed(effectiveSpeed)
+                    }
+                }
+                processors += speechProcessor
+                processors
+            }
         } else {
             emptyList()
         }

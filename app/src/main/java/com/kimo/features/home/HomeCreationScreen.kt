@@ -88,6 +88,7 @@ import com.kimo.design.components.StudioPrimaryPillButton
 import com.kimo.design.components.StudioSegmentedCapsule
 import com.kimo.design.components.StudioSelectableChip
 import com.kimo.design.components.StudioSurfaceCard
+import com.kimo.design.tokens.KimoDesign
 import com.kimo.design.tokens.KimoHaptics
 import com.kimo.design.tokens.KimoSpacing
 
@@ -291,16 +292,16 @@ fun HomeCreationScreen(
                             Text(
                                 text = stringResource(R.string.home_script_hint),
                                 style = MaterialTheme.typography.bodyLarge,
-                                color = Color(0xFF5D6B7E)
+                                color = KimoDesign.colors.dottedCanvasPlaceholder
                             )
                         },
                         minLines = 3,
                         maxLines = 4,
                         shape = RoundedCornerShape(18.dp),
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = Color(0xFF0E1420),
-                            unfocusedTextColor = Color(0xFF0E1420),
-                            cursorColor = Color(0xFF0D6494),
+                            focusedTextColor = KimoDesign.colors.dottedCanvasText,
+                            unfocusedTextColor = KimoDesign.colors.dottedCanvasText,
+                            cursorColor = MaterialTheme.colorScheme.primary,
                             focusedContainerColor = Color.Transparent,
                             unfocusedContainerColor = Color.Transparent,
                             focusedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),

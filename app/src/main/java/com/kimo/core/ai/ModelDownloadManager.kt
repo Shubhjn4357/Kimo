@@ -62,9 +62,35 @@ class ModelDownloadManager(
     private val _downloads = MutableStateFlow<Map<String, ModelDownloadProgress>>(emptyMap())
     val downloads: StateFlow<Map<String, ModelDownloadProgress>> = _downloads.asStateFlow()
 
+    fun getInstalledModelDir(spec: LocalModelSpec): File? {
+        val primary = resolveFinalFile(spec)
+        if (!primary.exists() || primary.length() <= 0L) return null
+        val packDir = primary.parentFile ?: return null
+        val allCompanionsPresent = spec.companionFiles.all { companion ->
+            val f = File(packDir, companion.fileName)
+            f.exists() && f.length() > 0L
+        }
+        return if (allCompanionsPresent) packDir else null
+    }
+
     fun getInstalledModelFile(spec: LocalModelSpec): File? {
-        val target = resolveFinalFile(spec)
-        return if (target.exists() && target.length() > 0L) target else null
+        val dir = getInstalledModelDir(spec) ?: return null
+        return File(dir, resolvePrimaryFileName(spec))
+    }
+
+    fun getInstalledModelFileById(modelId: String): File? {
+        val dir = File(modelsDir, modelId)
+        if (!dir.exists() || !dir.isDirectory) return null
+        return dir.listFiles()?.firstOrNull { it.isFile && !it.name.endsWith(".part") && it.length() > 0L }
+    }
+
+    fun getInstalledModelDirById(modelId: String): File? {
+        val dir = File(modelsDir, modelId)
+        return if (dir.exists() && dir.isDirectory && (dir.listFiles()?.any { it.isFile && !it.name.endsWith(".part") && it.length() > 0L } == true)) {
+            dir
+        } else {
+            null
+        }
     }
 
     fun calculateUsedStorageBytes(): Long {
@@ -73,6 +99,12 @@ class ModelDownloadManager(
             .filter { it.isFile }
             .sumOf { it.length() }
     }
+
+    private data class DownloadFileSpec(
+        val fileName: String,
+        val url: String,
+        val expectedSha256: String?
+    )
 
     fun startDownload(
         spec: LocalModelSpec,
@@ -98,106 +130,142 @@ class ModelDownloadManager(
                     return@launch
                 }
 
-                val targetFile = resolveFinalFile(spec)
-                val partFile = File(targetFile.parentFile, "${targetFile.name}.part")
-                targetFile.parentFile?.mkdirs()
+                val packDir = File(modelsDir, spec.id).apply { mkdirs() }
+                val filesToDownload = buildList {
+                    add(
+                        DownloadFileSpec(
+                            fileName = resolvePrimaryFileName(spec),
+                            url = spec.downloadUrl,
+                            expectedSha256 = spec.expectedSha256
+                        )
+                    )
+                    spec.companionFiles.forEach { comp ->
+                        add(
+                            DownloadFileSpec(
+                                fileName = comp.fileName,
+                                url = comp.downloadUrl,
+                                expectedSha256 = comp.expectedSha256
+                            )
+                        )
+                    }
+                }
 
                 updateRegistryStatus(spec, ModelInstallStatus.DOWNLOADING, null, null)
-                val existingBytes = if (partFile.exists()) partFile.length() else 0L
                 val approxTotal = (spec.approxSizeMb * 1024 * 1024).toLong().coerceAtLeast(1L)
+                var completedBytesAcrossFiles = 0L
+                var primarySha = ""
 
-                _downloads.update {
-                    it + (spec.id to ModelDownloadProgress(
-                        modelId = spec.id,
-                        bytesDownloaded = existingBytes,
-                        totalBytes = approxTotal,
-                        progressFraction = (existingBytes.toFloat() / approxTotal.toFloat()).coerceIn(0f, 0.98f),
-                        statusText = if (existingBytes > 0L) "Resuming download…" else "Connecting…"
-                    ))
-                }
-
-                val requestBuilder = Request.Builder().url(spec.downloadUrl)
-                if (existingBytes > 0L) {
-                    requestBuilder.addHeader("Range", "bytes=$existingBytes-")
-                }
-
-                httpClient.newCall(requestBuilder.build()).execute().use { response ->
-                    if (!response.isSuccessful && response.code != 416) {
-                        throw IllegalStateException("Server returned HTTP ${response.code}")
-                    }
-
-                    val body = response.body ?: throw IllegalStateException("Empty download stream")
-                    val appendMode = response.code == 206 && existingBytes > 0L
-                    val baseOffset = if (appendMode) existingBytes else 0L
-                    val contentLength = body.contentLength()
-                    val totalBytes = if (contentLength > 0L) baseOffset + contentLength else approxTotal
-
-                    body.byteStream().use { input ->
-                        FileOutputStream(partFile, appendMode).use { output ->
-                            val buffer = ByteArray(16 * 1024)
-                            var downloaded = baseOffset
-                            var lastEmitMs = 0L
-                            while (true) {
-                                if (!isActive) throw CancellationException("Download cancelled")
-                                val read = input.read(buffer)
-                                if (read == -1) break
-                                output.write(buffer, 0, read)
-                                downloaded += read
-                                val now = System.currentTimeMillis()
-                                if (now - lastEmitMs >= 180L || downloaded >= totalBytes) {
-                                    lastEmitMs = now
-                                    val fraction = (downloaded.toFloat() / totalBytes.coerceAtLeast(1L).toFloat())
-                                        .coerceIn(0f, 0.99f)
-                                    _downloads.update {
-                                        it + (spec.id to ModelDownloadProgress(
-                                            modelId = spec.id,
-                                            bytesDownloaded = downloaded,
-                                            totalBytes = totalBytes,
-                                            progressFraction = fraction,
-                                            statusText = "${formatMb(downloaded)} / ${formatMb(totalBytes)}"
-                                        ))
-                                    }
-                                }
-                            }
-                            output.flush()
+                filesToDownload.forEachIndexed { index, fileSpec ->
+                    val targetFile = File(packDir, fileSpec.fileName)
+                    if (targetFile.exists() && targetFile.length() > 0L) {
+                        val existingSha = computeFileSha256(targetFile)
+                        if (verifySha256(existingSha, fileSpec.expectedSha256)) {
+                            completedBytesAcrossFiles += targetFile.length()
+                            if (index == 0) primarySha = existingSha
+                            return@forEachIndexed
                         }
                     }
-                }
 
-                // SHA-256 verification before promoting .part -> final weight file
-                updateRegistryStatus(spec, ModelInstallStatus.VERIFYING, null, null)
-                _downloads.update {
-                    it + (spec.id to ModelDownloadProgress(
-                        modelId = spec.id,
-                        bytesDownloaded = partFile.length(),
-                        totalBytes = partFile.length().coerceAtLeast(1L),
-                        progressFraction = 1f,
-                        statusText = "Verifying SHA-256…"
-                    ))
-                }
+                    val partFile = File(packDir, "${fileSpec.fileName}.part")
+                    val existingBytes = if (partFile.exists()) partFile.length() else 0L
+                    val stepPrefix = if (filesToDownload.size > 1) "[${index + 1}/${filesToDownload.size}] " else ""
 
-                val computedSha = computeFileSha256(partFile)
-                val verificationPassed = verifySha256(computedSha, spec.expectedSha256)
-                if (!verificationPassed) {
-                    partFile.delete()
-                    val mismatchMsg = "SHA-256 verification failed. Corrupt file discarded."
-                    updateRegistryStatus(spec, ModelInstallStatus.FAILED, null, null)
                     _downloads.update {
-                        it + (spec.id to ModelDownloadProgress(spec.id, 0L, 0L, 0f, "Verification failed", mismatchMsg))
+                        it + (spec.id to ModelDownloadProgress(
+                            modelId = spec.id,
+                            bytesDownloaded = completedBytesAcrossFiles + existingBytes,
+                            totalBytes = approxTotal,
+                            progressFraction = ((completedBytesAcrossFiles + existingBytes).toFloat() / approxTotal.toFloat()).coerceIn(0f, 0.98f),
+                            statusText = if (existingBytes > 0L) "${stepPrefix}Resuming…" else "${stepPrefix}Connecting…"
+                        ))
                     }
-                    onFinished(false, mismatchMsg)
-                    return@launch
+
+                    val requestBuilder = Request.Builder().url(fileSpec.url)
+                    if (existingBytes > 0L) {
+                        requestBuilder.addHeader("Range", "bytes=$existingBytes-")
+                    }
+
+                    httpClient.newCall(requestBuilder.build()).execute().use { response ->
+                        if (!response.isSuccessful && response.code != 416) {
+                            throw IllegalStateException("Server returned HTTP ${response.code} for ${fileSpec.fileName}")
+                        }
+
+                        val body = response.body ?: throw IllegalStateException("Empty download stream")
+                        val appendMode = response.code == 206 && existingBytes > 0L
+                        val baseOffset = if (appendMode) existingBytes else 0L
+                        val contentLength = body.contentLength()
+                        val currentFileTotal = if (contentLength > 0L) baseOffset + contentLength else approxTotal
+                        val combinedTotal = maxOf(approxTotal, completedBytesAcrossFiles + currentFileTotal)
+
+                        body.byteStream().use { input ->
+                            FileOutputStream(partFile, appendMode).use { output ->
+                                val buffer = ByteArray(16 * 1024)
+                                var downloaded = baseOffset
+                                var lastEmitMs = 0L
+                                while (true) {
+                                    if (!isActive) throw CancellationException("Download cancelled")
+                                    val read = input.read(buffer)
+                                    if (read == -1) break
+                                    output.write(buffer, 0, read)
+                                    downloaded += read
+                                    val now = System.currentTimeMillis()
+                                    if (now - lastEmitMs >= 180L || downloaded >= currentFileTotal) {
+                                        lastEmitMs = now
+                                        val aggregateBytes = completedBytesAcrossFiles + downloaded
+                                        val fraction = (aggregateBytes.toFloat() / combinedTotal.coerceAtLeast(1L).toFloat())
+                                            .coerceIn(0f, 0.99f)
+                                        _downloads.update {
+                                            it + (spec.id to ModelDownloadProgress(
+                                                modelId = spec.id,
+                                                bytesDownloaded = aggregateBytes,
+                                                totalBytes = combinedTotal,
+                                                progressFraction = fraction,
+                                                statusText = "$stepPrefix${formatMb(aggregateBytes)} / ${formatMb(combinedTotal)}"
+                                            ))
+                                        }
+                                    }
+                                }
+                                output.flush()
+                            }
+                        }
+                    }
+
+                    updateRegistryStatus(spec, ModelInstallStatus.VERIFYING, null, null)
+                    _downloads.update {
+                        it + (spec.id to ModelDownloadProgress(
+                            modelId = spec.id,
+                            bytesDownloaded = completedBytesAcrossFiles + partFile.length(),
+                            totalBytes = maxOf(approxTotal, completedBytesAcrossFiles + partFile.length()),
+                            progressFraction = ((index + 1).toFloat() / filesToDownload.size.toFloat()).coerceIn(0.1f, 1f),
+                            statusText = "${stepPrefix}Verifying SHA-256…"
+                        ))
+                    }
+
+                    val computedSha = computeFileSha256(partFile)
+                    if (!verifySha256(computedSha, fileSpec.expectedSha256)) {
+                        partFile.delete()
+                        val mismatchMsg = "SHA-256 verification failed for ${fileSpec.fileName}. Corrupt file discarded."
+                        updateRegistryStatus(spec, ModelInstallStatus.FAILED, null, null)
+                        _downloads.update {
+                            it + (spec.id to ModelDownloadProgress(spec.id, 0L, 0L, 0f, "Verification failed", mismatchMsg))
+                        }
+                        onFinished(false, mismatchMsg)
+                        return@launch
+                    }
+
+                    if (targetFile.exists()) targetFile.delete()
+                    if (!partFile.renameTo(targetFile)) {
+                        partFile.copyTo(targetFile, overwrite = true)
+                        partFile.delete()
+                    }
+                    completedBytesAcrossFiles += targetFile.length()
+                    if (index == 0) primarySha = computedSha
                 }
 
-                if (targetFile.exists()) targetFile.delete()
-                if (!partFile.renameTo(targetFile)) {
-                    partFile.copyTo(targetFile, overwrite = true)
-                    partFile.delete()
-                }
-
-                updateRegistryStatus(spec, ModelInstallStatus.INSTALLED, targetFile.absolutePath, computedSha)
+                val primaryTarget = resolveFinalFile(spec)
+                updateRegistryStatus(spec, ModelInstallStatus.INSTALLED, primaryTarget.absolutePath, primarySha)
                 _downloads.update { it - spec.id }
-                onFinished(true, "${spec.name} verified and ready offline.")
+                onFinished(true, "${spec.name} verified and ready 100% offline.")
             } catch (e: CancellationException) {
                 updateRegistryStatus(spec, ModelInstallStatus.NOT_DOWNLOADED, null, null)
                 _downloads.update { it - spec.id }
@@ -234,12 +302,13 @@ class ModelDownloadManager(
             return@withContext true to "Built-in Android offline TTS engine verified."
         }
         val file = getInstalledModelFile(spec)
-            ?: return@withContext false to "Model pack is not installed yet."
+            ?: return@withContext false to "Model pack is not completely installed yet."
         val digest = computeFileSha256(file)
         val ok = verifySha256(digest, spec.expectedSha256)
         if (ok) {
             updateRegistryStatus(spec, ModelInstallStatus.INSTALLED, file.absolutePath, digest)
-            true to "Verified SHA-256 (${digest.take(12)}…)"
+            val extras = if (spec.companionFiles.isNotEmpty()) " (+${spec.companionFiles.size} companion files)" else ""
+            true to "Verified SHA-256 (${digest.take(12)}…)$extras"
         } else {
             updateRegistryStatus(spec, ModelInstallStatus.FAILED, null, null)
             false to "Checksum mismatch detected. Re-download recommended."
@@ -267,11 +336,14 @@ class ModelDownloadManager(
         )
     }
 
-    private fun resolveFinalFile(spec: LocalModelSpec): File {
-        val ext = spec.downloadUrl.substringAfterLast('/', "model.bin")
+    private fun resolvePrimaryFileName(spec: LocalModelSpec): String {
+        return spec.downloadUrl.substringAfterLast('/', "model.bin")
             .substringBefore('?')
             .ifBlank { "${spec.id}.bin" }
-        return File(File(modelsDir, spec.id), ext)
+    }
+
+    private fun resolveFinalFile(spec: LocalModelSpec): File {
+        return File(File(modelsDir, spec.id), resolvePrimaryFileName(spec))
     }
 
     private fun isOnWifiNetwork(): Boolean {

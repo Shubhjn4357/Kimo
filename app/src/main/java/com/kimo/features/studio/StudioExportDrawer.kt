@@ -67,6 +67,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -95,7 +96,8 @@ import com.kimo.design.components.StudioPrimaryPillButton
 import com.kimo.design.components.StudioSecondaryButton
 import com.kimo.design.components.StudioSettingSwitchRow
 import com.kimo.design.components.StudioSurfaceCard
-import com.kimo.design.tokens.KimoPalette
+import com.kimo.design.tokens.KimoDesign
+import com.kimo.design.tokens.KimoHaptics
 import com.kimo.design.tokens.KimoSpacing
 import kotlin.math.roundToInt
 
@@ -116,7 +118,14 @@ fun StudioExportDrawer(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val view = LocalView.current
     var showAdvancedOptions by remember { mutableStateOf(false) }
+
+    androidx.compose.runtime.LaunchedEffect(exportState) {
+        if (exportState is ExportState.Completed) {
+            KimoHaptics.performConfirm(view, hapticsEnabled)
+        }
+    }
     var renderProfile by remember(project.id) {
         mutableStateOf(
             ExportRenderProfile(
@@ -220,13 +229,13 @@ fun StudioExportDrawer(
                 Icon(
                     imageVector = Icons.Default.Memory,
                     contentDescription = null,
-                    tint = KimoPalette.IceCyan,
+                    tint = KimoDesign.colors.info,
                     modifier = Modifier.size(16.dp)
                 )
                 Text(
                     text = deviceCapabilities.summaryLabel,
                     style = MaterialTheme.typography.labelMedium,
-                    color = KimoPalette.IceCyan,
+                    color = KimoDesign.colors.info,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -279,7 +288,7 @@ fun StudioExportDrawer(
                         Text(
                             text = "${activeVisualLayers.coerceAtLeast(1)}L",
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                            color = KimoPalette.MintGlow
+                            color = KimoDesign.colors.success
                         )
                     }
                 }
@@ -332,7 +341,7 @@ fun StudioExportDrawer(
                 StudioSettingSwitchRow(
                     title = "Clean background noise",
                     leadingIcon = Icons.Default.GraphicEq,
-                    leadingIconTint = KimoPalette.IceCyan,
+                    leadingIconTint = KimoDesign.colors.trackAudio,
                     checked = renderProfile.includeCleanedAudio,
                     onCheckedChange = { enabled ->
                         renderProfile = renderProfile.copy(includeCleanedAudio = enabled)
@@ -346,7 +355,7 @@ fun StudioExportDrawer(
                     StudioSettingSwitchRow(
                         title = "Show captions on video (${project.subtitles.size})",
                         leadingIcon = Icons.Default.Subtitles,
-                        leadingIconTint = KimoPalette.MintGlow,
+                        leadingIconTint = KimoDesign.colors.trackSubtitle,
                         checked = renderProfile.burnInSubtitles,
                         onCheckedChange = { enabled ->
                             renderProfile = renderProfile.copy(burnInSubtitles = enabled)
@@ -361,7 +370,7 @@ fun StudioExportDrawer(
                 StudioSettingSwitchRow(
                     title = "Save to phone gallery automatically",
                     leadingIcon = Icons.Default.SaveAlt,
-                    leadingIconTint = KimoPalette.SuccessMint,
+                    leadingIconTint = KimoDesign.colors.success,
                     checked = renderProfile.autoSaveToGallery,
                     onCheckedChange = { enabled ->
                         renderProfile = renderProfile.copy(autoSaveToGallery = enabled)
@@ -439,7 +448,7 @@ fun StudioExportDrawer(
                                     Icon(
                                         imageVector = Icons.Default.Tune,
                                         contentDescription = null,
-                                        tint = KimoPalette.IceCyan,
+                                        tint = KimoDesign.colors.info,
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Text(
@@ -508,7 +517,7 @@ fun StudioExportDrawer(
                     Text(
                         text = capabilityNotice,
                         style = MaterialTheme.typography.labelSmall,
-                        color = KimoPalette.WarningAmber
+                        color = KimoDesign.colors.warning
                     )
                 }
             }
@@ -549,7 +558,7 @@ fun StudioExportDrawer(
                     StudioBorderlessButton(
                         text = stringResource(R.string.studio_export_cancel),
                         leadingIcon = Icons.Default.Close,
-                        tint = KimoPalette.ErrorCoral,
+                        tint = KimoDesign.colors.destructive,
                         onClick = onCancelExport,
                         hapticsEnabled = hapticsEnabled,
                         modifier = Modifier.fillMaxWidth(),
@@ -566,7 +575,7 @@ fun StudioExportDrawer(
                             Icon(
                                 imageVector = Icons.Default.Verified,
                                 contentDescription = null,
-                                tint = KimoPalette.SuccessMint,
+                                tint = KimoDesign.colors.success,
                                 modifier = Modifier.size(22.dp)
                             )
                             Column {
@@ -578,7 +587,7 @@ fun StudioExportDrawer(
                                         String.format("Export Ready • %.2f MB", mb)
                                     },
                                     style = MaterialTheme.typography.titleMedium,
-                                    color = KimoPalette.SuccessMint
+                                    color = KimoDesign.colors.success
                                 )
                                 val reportLine = exportState.verifiedReport?.summaryLine
                                     ?: "Verified MP4 • ${exportState.appliedProfile.codec.shortLabel} + AAC"
@@ -591,7 +600,7 @@ fun StudioExportDrawer(
                                     Text(
                                         text = "Location: Movies/Kimo Editor",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = KimoPalette.IceCyan
+                                        color = KimoDesign.colors.info
                                     )
                                 }
                             }
@@ -654,12 +663,12 @@ fun StudioExportDrawer(
                         Icon(
                             imageVector = Icons.Default.WarningAmber,
                             contentDescription = null,
-                            tint = KimoPalette.ErrorCoral
+                            tint = KimoDesign.colors.destructive
                         )
                         Text(
                             text = exportState.message,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = KimoPalette.ErrorCoral
+                            color = KimoDesign.colors.destructive
                         )
                     }
                     Spacer(modifier = Modifier.height(KimoSpacing.md))
@@ -899,7 +908,7 @@ private fun LiveExportGenerationPreviewCard(
                 Text(
                     text = exportState.fallbackNotice,
                     style = MaterialTheme.typography.labelSmall,
-                    color = KimoPalette.WarningAmber,
+                    color = KimoDesign.colors.warning,
                     modifier = Modifier.fillMaxWidth()
                 )
             }
@@ -929,7 +938,7 @@ private fun LiveExportGenerationPreviewCard(
                 Text(
                     text = etaText,
                     style = MaterialTheme.typography.labelMedium,
-                    color = KimoPalette.IceCyan
+                    color = KimoDesign.colors.info
                 )
             }
         }

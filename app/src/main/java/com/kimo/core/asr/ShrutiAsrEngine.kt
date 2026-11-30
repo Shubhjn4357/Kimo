@@ -341,7 +341,9 @@ sealed interface CloudSubtitleOutcome {
  */
 class LocalShrutiAsrEngine(
     private val context: Context,
-    private val aiCacheDao: AiCacheDao
+    private val aiCacheDao: AiCacheDao,
+    private val onnxWhisperRuntime: OnnxWhisperAsrRuntime? = null,
+    private val resolveWhisperModelFiles: ((AsrLanguage) -> WhisperModelFiles?)? = null
 ) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
@@ -355,7 +357,9 @@ class LocalShrutiAsrEngine(
         forceRefresh: Boolean = false
     ): AsrTranscriptionResult = withContext(Dispatchers.Default) {
         val assetKey = asset?.id ?: "project_script"
-        val cacheKey = "asr_${assetKey}_${language.code}_${scriptNotes.hashCode()}_$shrutiModelInstalled"
+        val whisperPack = resolveWhisperModelFiles?.invoke(language)
+        val neuralKey = whisperPack?.modelId ?: "no_onnx"
+        val cacheKey = "asr_${assetKey}_${language.code}_${scriptNotes.hashCode()}_${shrutiModelInstalled}_$neuralKey"
         if (!forceRefresh) {
             aiCacheDao.getByKey(cacheKey)?.let { cached ->
                 runCatching { json.decodeFromString<AsrTranscriptionResult>(cached.payloadJson) }
@@ -371,6 +375,51 @@ class LocalShrutiAsrEngine(
             emptyList()
         }
 
+        // 1. Real 100% offline neural Whisper ONNX Runtime inference on decoded 16 kHz PCM
+        if (whisperPack != null && onnxWhisperRuntime != null && pcm != null && pcm.samples.isNotEmpty()) {
+            val neuralOutcome = runCatching {
+                onnxWhisperRuntime.transcribePcm(
+                    modelFiles = whisperPack,
+                    pcm = pcm,
+                    speechWindows = speechWindows,
+                    language = language
+                )
+            }
+            val output = neuralOutcome.getOrNull()
+            if (output != null) {
+                val result = AsrTranscriptionResult(
+                    engineLabel = output.modelLabel,
+                    usedCloudGemini = false,
+                    notice = if (output.cues.isEmpty()) {
+                        "Processed ${output.speechSegmentsProcessed} audio window(s) offline with ${output.modelLabel}, but no intelligible speech was detected."
+                    } else {
+                        null
+                    },
+                    detectedLanguage = output.detectedLanguage,
+                    cues = output.cues,
+                    speechSegmentsDetected = speechWindows.size.coerceAtLeast(output.speechSegmentsProcessed)
+                )
+                if (result.cues.isNotEmpty()) {
+                    runCatching {
+                        aiCacheDao.upsert(
+                            AiCacheEntity(
+                                cacheKey = cacheKey,
+                                assetId = assetKey,
+                                modelId = whisperPack.modelId,
+                                modelVersion = "1.10-onnx",
+                                payloadJson = json.encodeToString(result),
+                                createdAt = System.currentTimeMillis()
+                            )
+                        )
+                    }
+                }
+                return@withContext result
+            } else {
+                Log.w(TAG, "ONNX Whisper inference failed, falling back to script alignment: ${neuralOutcome.exceptionOrNull()?.message}")
+            }
+        }
+
+        // 2. Offline script-to-speech alignment (zero fake caption fallback)
         val effectiveDurationUs = maxOf(
             totalDurationUs,
             pcm?.durationUs ?: 0L,
@@ -385,20 +434,18 @@ class LocalShrutiAsrEngine(
         )
 
         val engineLabel = if (shrutiModelInstalled) {
-            "Shruti ASR Local (Offline)"
+            "Shruti / Offline VAD Aligner"
         } else {
             "Kimo Offline VAD & Script Aligner"
         }
 
         val notice = when {
-            !shrutiModelInstalled && scriptNotes.isBlank() && speechWindows.isNotEmpty() ->
-                "Detected ${speechWindows.size} speech windows, but the Shruti offline ASR model is not downloaded yet. Download a Shruti model or enter script notes."
-            !shrutiModelInstalled && scriptNotes.isBlank() ->
-                "Shruti offline speech model is required to transcribe speech automatically."
-            !shrutiModelInstalled && scriptNotes.isNotBlank() ->
+            whisperPack == null && scriptNotes.isBlank() && speechWindows.isNotEmpty() ->
+                "Detected ${speechWindows.size} speech windows. Download Whisper Tiny Neural ASR (43 MB) in AI Models for 100% offline raw audio transcription, or add script notes."
+            whisperPack == null && scriptNotes.isBlank() ->
+                "Download Whisper Tiny Neural ASR in AI Models to transcribe spoken audio 100% offline."
+            scriptNotes.isNotBlank() ->
                 "Aligned your script notes across ${speechWindows.size.coerceAtLeast(cues.size)} offline speech timing windows."
-            shrutiModelInstalled && scriptNotes.isBlank() && cues.isEmpty() ->
-                "No creator script lines provided; enter a voiceover script or switch to Gemini Assist for audio transcription."
             else -> null
         }
 
@@ -411,7 +458,7 @@ class LocalShrutiAsrEngine(
             speechSegmentsDetected = speechWindows.size
         )
 
-        if (cues.isNotEmpty() || shrutiModelInstalled) {
+        if (cues.isNotEmpty()) {
             runCatching {
                 aiCacheDao.upsert(
                     AiCacheEntity(
@@ -690,9 +737,10 @@ class HybridAsrEngine(
         scriptNotes: String,
         totalDurationUs: Long,
         shrutiModelInstalled: Boolean,
-        forceRefresh: Boolean = false
+        forceRefresh: Boolean = false,
+        preExtractedPcmOverride: DecodedAudioPcm? = null
     ): AsrTranscriptionResult {
-        val extractedPcm = asset?.let { AudioPcmExtractor.extractMono16kPcm(context, it) }
+        val extractedPcm = preExtractedPcmOverride ?: asset?.let { AudioPcmExtractor.extractMono16kPcm(context, it) }
         val speechWindows = extractedPcm?.let {
             AudioPcmExtractor.segmentSpeechWindows(it.samples, it.sampleRateHz)
         }.orEmpty()

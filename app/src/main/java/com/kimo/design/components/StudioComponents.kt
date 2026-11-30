@@ -80,8 +80,8 @@ import com.kimo.core.ai.ModelDownloadProgress
 import com.kimo.core.model.LocalModelSpec
 import com.kimo.core.model.ModelCategory
 import com.kimo.core.model.ModelInstallStatus
+import com.kimo.design.tokens.KimoDesign
 import com.kimo.design.tokens.KimoHaptics
-import com.kimo.design.tokens.KimoPalette
 import com.kimo.design.tokens.KimoSpacing
 
 @Composable
@@ -598,8 +598,8 @@ fun StudioNotificationBanner(
         modifier = modifier
     ) {
         val accent = when (type) {
-            StudioNotificationType.SUCCESS -> KimoPalette.SuccessMint
-            StudioNotificationType.WARNING -> KimoPalette.WarningAmber
+            StudioNotificationType.SUCCESS -> KimoDesign.colors.success
+            StudioNotificationType.WARNING -> KimoDesign.colors.warning
             StudioNotificationType.INFO -> MaterialTheme.colorScheme.primary
         }
         val icon = when (type) {
@@ -722,7 +722,7 @@ fun StudioAlertDialog(
             StudioBorderlessButton(
                 text = confirmLabel,
                 selected = !isDestructive,
-                tint = if (isDestructive) KimoPalette.ErrorCoral else MaterialTheme.colorScheme.primary,
+                tint = if (isDestructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                 onClick = {
                     KimoHaptics.performConfirm(view, hapticsEnabled)
                     onConfirm()
@@ -747,6 +747,7 @@ fun StudioSlider(
     value: Float,
     onValueChange: (Float) -> Unit,
     valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
+    onValueChangeFinished: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     testTag: String = "studio_slider"
 ) {
@@ -774,6 +775,7 @@ fun StudioSlider(
         Slider(
             value = value,
             onValueChange = onValueChange,
+            onValueChangeFinished = onValueChangeFinished,
             valueRange = valueRange,
             colors = SliderDefaults.colors(
                 thumbColor = MaterialTheme.colorScheme.primary,
@@ -863,14 +865,14 @@ fun StudioModelCard(
             Text(
                 text = downloadProgress.errorMessage,
                 style = MaterialTheme.typography.labelSmall,
-                color = KimoPalette.ErrorCoral
+                color = MaterialTheme.colorScheme.error
             )
         } else if (status == ModelInstallStatus.INSTALLED && !verifiedSha256.isNullOrBlank()) {
             Spacer(modifier = Modifier.height(KimoSpacing.xs))
             Text(
                 text = "SHA-256 verified: ${verifiedSha256.take(14)}…",
                 style = MaterialTheme.typography.labelSmall,
-                color = KimoPalette.SuccessMint
+                color = KimoDesign.colors.success
             )
         }
 
@@ -881,8 +883,8 @@ fun StudioModelCard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             val statusColor = when (status) {
-                ModelInstallStatus.INSTALLED -> KimoPalette.SuccessMint
-                ModelInstallStatus.FAILED -> KimoPalette.ErrorCoral
+                ModelInstallStatus.INSTALLED -> KimoDesign.colors.success
+                ModelInstallStatus.FAILED -> MaterialTheme.colorScheme.error
                 ModelInstallStatus.DOWNLOADING, ModelInstallStatus.VERIFYING -> MaterialTheme.colorScheme.primary
                 ModelInstallStatus.NOT_DOWNLOADED -> MaterialTheme.colorScheme.onSurfaceVariant
             }
@@ -917,7 +919,7 @@ fun StudioModelCard(
                         StudioBorderlessButton(
                             text = "Cancel",
                             leadingIcon = Icons.Default.Cancel,
-                            tint = KimoPalette.WarningAmber,
+                            tint = KimoDesign.colors.warning,
                             onClick = onCancelClick,
                             hapticsEnabled = hapticsEnabled,
                             testTag = "model_card_cancel_${spec.id}"
@@ -937,7 +939,7 @@ fun StudioModelCard(
                             StudioBorderlessButton(
                                 text = "Delete",
                                 leadingIcon = Icons.Default.DeleteOutline,
-                                tint = KimoPalette.ErrorCoral,
+                                tint = MaterialTheme.colorScheme.error,
                                 onClick = onDeleteClick,
                                 hapticsEnabled = hapticsEnabled,
                                 testTag = "model_card_delete_${spec.id}"
@@ -1050,8 +1052,8 @@ fun <T> StudioSegmentedCapsule(
 @Composable
 fun StudioDottedCanvasBox(
     modifier: Modifier = Modifier,
-    backgroundColor: Color = Color(0xFFEAF1F8),
-    dotColor: Color = Color(0xFF9EB0C7).copy(alpha = 0.35f),
+    backgroundColor: Color = KimoDesign.colors.dottedCanvasBackground,
+    dotColor: Color = KimoDesign.colors.dottedCanvasDot,
     content: @Composable () -> Unit
 ) {
     Box(
@@ -1225,7 +1227,7 @@ fun StudioStepIndicator(
     stepCount: Int,
     activeStep: Int,
     modifier: Modifier = Modifier,
-    activeColor: Color = KimoPalette.IceCyan
+    activeColor: Color = MaterialTheme.colorScheme.primary
 ) {
     Row(
         modifier = modifier,

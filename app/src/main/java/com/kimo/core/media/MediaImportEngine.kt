@@ -11,6 +11,7 @@ import android.os.Build
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.util.Log
+import android.util.LruCache
 import androidx.exifinterface.media.ExifInterface
 import com.kimo.core.model.AudioEnhancementSpec
 import com.kimo.core.model.CreationMode
@@ -26,7 +27,9 @@ import com.kimo.core.model.MediaAsset
 import com.kimo.core.model.MediaType
 import com.kimo.core.model.NoiseCleanPreset
 import com.kimo.core.model.TrackType
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
@@ -45,6 +48,8 @@ class MediaImportEngine(private val context: Context) {
     private val importedMediaDir: File by lazy {
         File(context.filesDir, "imported_media").apply { mkdirs() }
     }
+
+    private val thumbnailStripMemoryCache = LruCache<String, List<String>>(48)
 
     fun takePersistableReadPermission(uri: Uri) {
         runCatching {
@@ -488,32 +493,44 @@ class MediaImportEngine(private val context: Context) {
         frameCount: Int = 5
     ): List<String> = withContext(Dispatchers.IO) {
         if (asset.mediaType == MediaType.AUDIO) return@withContext emptyList()
+        val cacheKey = "${asset.id}_$frameCount"
+        thumbnailStripMemoryCache.get(cacheKey)?.let { cachedPaths ->
+            if (cachedPaths.isNotEmpty() && cachedPaths.all { File(it).exists() }) {
+                return@withContext cachedPaths
+            }
+        }
         val localFile = asset.localPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
         val uri = localFile?.let { Uri.fromFile(it) } ?: Uri.parse(asset.uri)
 
         if (asset.mediaType == MediaType.IMAGE) {
             val outFile = File(thumbsDir, "${asset.id}_0.jpg")
             if (outFile.exists() && outFile.length() > 0L) {
-                return@withContext listOf(outFile.absolutePath)
+                val res = listOf(outFile.absolutePath)
+                thumbnailStripMemoryCache.put(cacheKey, res)
+                return@withContext res
             }
             val saved = if (localFile != null) {
                 saveScaledImageThumbnailFromFile(localFile, outFile)
             } else {
                 saveScaledImageThumbnail(uri, outFile)
             }
-            return@withContext if (saved) {
+            val res = if (saved) {
                 listOf(outFile.absolutePath)
             } else if (localFile != null) {
                 listOf(localFile.absolutePath)
             } else {
                 emptyList()
             }
+            if (res.isNotEmpty()) thumbnailStripMemoryCache.put(cacheKey, res)
+            return@withContext res
         }
 
         val count = frameCount.coerceIn(1, 8)
         val cached = (0 until count).map { idx -> File(thumbsDir, "${asset.id}_$idx.jpg") }
         if (cached.all { it.exists() && it.length() > 0L }) {
-            return@withContext cached.map { it.absolutePath }
+            val res = cached.map { it.absolutePath }
+            thumbnailStripMemoryCache.put(cacheKey, res)
+            return@withContext res
         }
 
         val paths = mutableListOf<String>()
@@ -527,6 +544,7 @@ class MediaImportEngine(private val context: Context) {
             val safeDuration = durationUs.coerceAtLeast(100_000L)
 
             for (i in 0 until count) {
+                ensureActive()
                 val outFile = cached[i]
                 if (outFile.exists() && outFile.length() > 0L) {
                     paths.add(outFile.absolutePath)
@@ -544,10 +562,14 @@ class MediaImportEngine(private val context: Context) {
                     bmp.recycle()
                 }
             }
-        } catch (_: Throwable) {
+        } catch (e: Throwable) {
+            if (e is CancellationException) throw e
             // Gracefully return any thumbnails generated so far
         } finally {
             runCatching { retriever.release() }
+        }
+        if (paths.isNotEmpty()) {
+            thumbnailStripMemoryCache.put(cacheKey, paths)
         }
         paths
     }

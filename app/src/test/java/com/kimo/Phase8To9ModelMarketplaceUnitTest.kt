@@ -137,7 +137,7 @@ class Phase8To9ModelMarketplaceUnitTest {
         assertFalse(manager.loadedModelIds().contains("heavy_1"))
 
         manager.releaseExecution("heavy_2")
-        manager.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW)
+        manager.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_BACKGROUND)
         assertTrue(manager.loadedModelIds().isEmpty())
     }
 

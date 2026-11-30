@@ -20,6 +20,10 @@ data class ProjectEntity(
     val noiseCleanEnabled: Boolean,
     val projectFilePath: String,
     val thumbnailUri: String?,
+    val exportThumbnailPath: String? = null,
+    val isFavorite: Boolean = false,
+    val status: String = "DRAFT",
+    val frameRate: Int = 30,
     val schemaVersion: Int,
     val createdAt: Long,
     val updatedAt: Long
@@ -61,6 +65,12 @@ interface ProjectDao {
 
     @Query("DELETE FROM projects WHERE id = :id")
     suspend fun deleteProjectById(id: String)
+
+    @Query("UPDATE projects SET isFavorite = :favorite WHERE id = :id")
+    suspend fun setFavorite(id: String, favorite: Boolean)
+
+    @Query("UPDATE projects SET status = :status WHERE id = :id")
+    suspend fun setStatus(id: String, status: String)
 }
 
 @Dao

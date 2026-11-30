@@ -54,7 +54,7 @@ import com.kimo.design.components.StudioNotificationType
 import com.kimo.design.components.StudioPrimaryPillButton
 import com.kimo.design.components.StudioSegmentedCapsule
 import com.kimo.design.components.StudioSurfaceCard
-import com.kimo.design.tokens.KimoPalette
+import com.kimo.design.tokens.KimoDesign
 import com.kimo.design.tokens.KimoSpacing
 
 @Composable
@@ -203,13 +203,13 @@ fun StudioAiAnalyzeDrawer(
                             Icon(
                                 imageVector = if (result.usedCloudGemini) Icons.Default.CloudDone else Icons.Default.OfflineBolt,
                                 contentDescription = null,
-                                tint = if (result.usedCloudGemini) KimoPalette.IceCyan else KimoPalette.SuccessMint,
+                                tint = if (result.usedCloudGemini) KimoDesign.colors.info else KimoDesign.colors.success,
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
                                 text = result.engineLabel,
                                 style = MaterialTheme.typography.labelLarge,
-                                color = if (result.usedCloudGemini) KimoPalette.IceCyan else KimoPalette.SuccessMint
+                                color = if (result.usedCloudGemini) KimoDesign.colors.info else KimoDesign.colors.success
                             )
                         }
                         Spacer(modifier = Modifier.height(KimoSpacing.xs))

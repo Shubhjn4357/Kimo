@@ -74,6 +74,8 @@ import com.kimo.R
 import com.kimo.core.asr.AsrEngineMode
 import com.kimo.core.asr.AsrLanguage
 import com.kimo.core.asr.AsrUiState
+import com.kimo.core.asr.CaptionGenerationConfig
+import com.kimo.core.asr.CaptionSourceTarget
 import com.kimo.core.asr.SubtitleFormatter
 import com.kimo.core.model.BrandKitSpec
 import com.kimo.core.model.SubtitleAnimationStyle
@@ -98,7 +100,7 @@ import com.kimo.design.components.StudioPrimaryPillButton
 import com.kimo.design.components.StudioSegmentedCapsule
 import com.kimo.design.components.StudioSettingSwitchRow
 import com.kimo.design.components.StudioSurfaceCard
-import com.kimo.design.tokens.KimoPalette
+import com.kimo.design.tokens.KimoDesign
 import com.kimo.design.tokens.KimoSpacing
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -145,6 +147,8 @@ fun StudioAutoSubtitlesDrawer(
     onOpenAsrModelDownload: () -> Unit = {},
     onOpenTranslationModelDownload: () -> Unit = {},
     onImportSubtitles: (List<SubtitleCue>) -> Unit = {},
+    captionConfig: CaptionGenerationConfig = CaptionGenerationConfig(),
+    onCaptionConfigChange: (CaptionGenerationConfig) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -348,6 +352,72 @@ fun StudioAutoSubtitlesDrawer(
                         testTagPrefix = "asr_lang"
                     )
 
+                    // Phase 8.1 Explicit Transcription Source Selector (never silently overrides user choice)
+                    StudioSurfaceCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "Audio / Video Source",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = captionConfig.sourceTarget.description,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            StudioExpressiveButtonGroup(
+                                items = CaptionSourceTarget.entries,
+                                selectedItem = captionConfig.sourceTarget,
+                                labelFor = { it.label },
+                                onSelect = { target ->
+                                    onCaptionConfigChange(captionConfig.copy(sourceTarget = target))
+                                },
+                                hapticsEnabled = hapticsEnabled,
+                                testTagPrefix = "caption_source"
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                StudioBorderlessButton(
+                                    text = if (captionConfig.wordLevelCaptions) "Word-Level ON" else "Sentence-Level",
+                                    selected = captionConfig.wordLevelCaptions,
+                                    onClick = {
+                                        onCaptionConfigChange(
+                                            captionConfig.copy(wordLevelCaptions = !captionConfig.wordLevelCaptions)
+                                        )
+                                    },
+                                    hapticsEnabled = hapticsEnabled,
+                                    testTag = "caption_word_level_toggle"
+                                )
+                                StudioBorderlessButton(
+                                    text = "Speakers",
+                                    selected = captionConfig.includeSpeakerLabels,
+                                    onClick = {
+                                        onCaptionConfigChange(
+                                            captionConfig.copy(includeSpeakerLabels = !captionConfig.includeSpeakerLabels)
+                                        )
+                                    },
+                                    hapticsEnabled = hapticsEnabled,
+                                    testTag = "caption_speaker_labels_toggle"
+                                )
+                                StudioBorderlessButton(
+                                    text = "Punctuation",
+                                    selected = captionConfig.autoPunctuation,
+                                    onClick = {
+                                        onCaptionConfigChange(
+                                            captionConfig.copy(autoPunctuation = !captionConfig.autoPunctuation)
+                                        )
+                                    },
+                                    hapticsEnabled = hapticsEnabled,
+                                    testTag = "caption_punctuation_toggle"
+                                )
+                            }
+                        }
+                    }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -483,7 +553,7 @@ fun StudioAutoSubtitlesDrawer(
                                 Icon(
                                     imageVector = if (res.usedCloudGemini) Icons.Default.CloudDone else Icons.Default.OfflineBolt,
                                     contentDescription = null,
-                                    tint = if (res.usedCloudGemini) KimoPalette.IceCyan else KimoPalette.SuccessMint,
+                                    tint = if (res.usedCloudGemini) KimoDesign.colors.info else KimoDesign.colors.success,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Text(
@@ -534,7 +604,7 @@ fun StudioAutoSubtitlesDrawer(
                             StudioBorderlessButton(
                                 text = "Clear",
                                 leadingIcon = Icons.Default.DeleteOutline,
-                                tint = KimoPalette.ErrorCoral,
+                                tint = KimoDesign.colors.destructive,
                                 onClick = onClearTranslations,
                                 hapticsEnabled = hapticsEnabled,
                                 testTag = "subtitles_clear_translations_button"
@@ -639,7 +709,7 @@ fun StudioAutoSubtitlesDrawer(
                                 Icon(
                                     imageVector = if (res.usedCloudGemini) Icons.Default.CloudDone else Icons.Default.OfflineBolt,
                                     contentDescription = null,
-                                    tint = if (res.usedCloudGemini) KimoPalette.IceCyan else KimoPalette.SuccessMint,
+                                    tint = if (res.usedCloudGemini) KimoDesign.colors.info else KimoDesign.colors.success,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Text(
@@ -810,7 +880,7 @@ fun StudioAutoSubtitlesDrawer(
                     StudioSettingSwitchRow(
                         title = "All Caps Typography",
                         leadingIcon = Icons.Default.TextFormat,
-                        leadingIconTint = KimoPalette.WarningAmber,
+                        leadingIconTint = KimoDesign.colors.warning,
                         checked = subtitleStyle.uppercase,
                         onCheckedChange = { enabled ->
                             onUpdateSubtitleStyle(subtitleStyle.copy(uppercase = enabled))
@@ -822,7 +892,7 @@ fun StudioAutoSubtitlesDrawer(
                     StudioSettingSwitchRow(
                         title = "Active Word Highlight Pill",
                         leadingIcon = Icons.Default.Palette,
-                        leadingIconTint = Color(0xFF00BF49),
+                        leadingIconTint = KimoDesign.colors.success,
                         checked = subtitleStyle.wordHighlightBoxColorHex != null,
                         onCheckedChange = { enabled ->
                             onUpdateSubtitleStyle(
@@ -838,7 +908,7 @@ fun StudioAutoSubtitlesDrawer(
                     StudioSettingSwitchRow(
                         title = "Neon Text Glow",
                         leadingIcon = Icons.Default.AutoAwesome,
-                        leadingIconTint = Color(0xFF7CE8FF),
+                        leadingIconTint = KimoDesign.colors.info,
                         checked = subtitleStyle.glowEnabled,
                         onCheckedChange = { enabled ->
                             onUpdateSubtitleStyle(subtitleStyle.copy(glowEnabled = enabled))
@@ -850,7 +920,7 @@ fun StudioAutoSubtitlesDrawer(
                     StudioSettingSwitchRow(
                         title = stringResource(R.string.studio_subtitles_stroke_label),
                         leadingIcon = Icons.Default.TextFormat,
-                        leadingIconTint = KimoPalette.IceCyan,
+                        leadingIconTint = KimoDesign.colors.info,
                         checked = subtitleStyle.strokeEnabled,
                         onCheckedChange = { enabled ->
                             onUpdateSubtitleStyle(subtitleStyle.copy(strokeEnabled = enabled))
@@ -862,7 +932,7 @@ fun StudioAutoSubtitlesDrawer(
                     StudioSettingSwitchRow(
                         title = stringResource(R.string.studio_subtitles_burn_in_label),
                         leadingIcon = Icons.Default.Movie,
-                        leadingIconTint = KimoPalette.MintGlow,
+                        leadingIconTint = KimoDesign.colors.trackAudio,
                         checked = subtitleStyle.burnInOnExport,
                         onCheckedChange = { enabled ->
                             onUpdateSubtitleStyle(subtitleStyle.copy(burnInOnExport = enabled))
@@ -925,7 +995,7 @@ fun StudioAutoSubtitlesDrawer(
                                         Text(
                                             text = cue.translatedText,
                                             style = MaterialTheme.typography.bodyMedium,
-                                            color = KimoPalette.MintGlow,
+                                            color = KimoDesign.colors.trackAudio,
                                             maxLines = 2,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -948,7 +1018,7 @@ fun StudioAutoSubtitlesDrawer(
                                     StudioIconButton(
                                         icon = Icons.Default.DeleteOutline,
                                         contentDescription = "Delete subtitle cue",
-                                        tint = KimoPalette.ErrorCoral,
+                                        tint = KimoDesign.colors.destructive,
                                         onClick = { onDeleteCue(cue.id) },
                                         hapticsEnabled = hapticsEnabled,
                                         testTag = "subtitle_delete_${cue.id}"
@@ -1151,12 +1221,12 @@ private fun SubtitleStylePreviewCard(
                     modifier = Modifier
                         .size(8.dp)
                         .clip(CircleShape)
-                        .background(KimoPalette.SuccessMint)
+                        .background(KimoDesign.colors.success)
                 )
                 Text(
                     text = "LIVE PREVIEW • ${style.animationStyle.label} • ${placement.name.lowercase().replaceFirstChar { it.uppercase() }}",
                     style = MaterialTheme.typography.labelSmall,
-                    color = KimoPalette.IceCyan
+                    color = KimoDesign.colors.info
                 )
             }
             Row(

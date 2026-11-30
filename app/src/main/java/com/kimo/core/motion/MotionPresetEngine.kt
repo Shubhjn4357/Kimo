@@ -7,6 +7,7 @@ import com.kimo.core.model.EditorProject
 import com.kimo.core.model.EffectSpec
 import com.kimo.core.model.Keyframe
 import com.kimo.core.model.KeyframeProperty
+import com.kimo.core.model.KenBurnsPreset
 import com.kimo.core.model.MotionTemplatePreset
 import com.kimo.core.model.NoiseCleanPreset
 import com.kimo.core.model.TrackType
@@ -159,9 +160,173 @@ object MotionPresetEngine {
                             timeOffsetUs = offsetUs,
                             property = property,
                             value = value,
-                            easing = easing
+                            easing = easing,
+                            layerId = clip.id,
+                            enabled = true
                         )).sortedBy { it.timeOffsetUs }
                         clip.copy(keyframes = next)
+                    }
+                }
+            )
+        }
+        return project.copy(tracks = updatedTracks)
+    }
+
+    fun snapshotTransformKeyframesAtPlayhead(
+        project: EditorProject,
+        trackId: String,
+        clipId: String,
+        playheadUs: Long,
+        easing: EasingSpec = EasingSpec(EasingType.EASE_IN_OUT)
+    ): EditorProject {
+        val updatedTracks = project.tracks.map { track ->
+            if (track.id != trackId || track.locked) track
+            else track.copy(
+                clips = track.clips.map { clip ->
+                    if (clip.id != clipId) clip
+                    else {
+                        val clipDur = TimelineEngine.clipDurationUs(clip)
+                        val offsetUs = (playheadUs - clip.timelineStartUs).coerceIn(0L, clipDur)
+                        val eval = MotionCurveEvaluator.evaluateTransformAt(clip, offsetUs)
+                        val propsToCapture = mutableListOf(
+                            KeyframeProperty.TRANSLATE_X to eval.translateX,
+                            KeyframeProperty.TRANSLATE_Y to eval.translateY,
+                            KeyframeProperty.SCALE to eval.scaleX,
+                            KeyframeProperty.ROTATION to eval.rotationDegrees,
+                            KeyframeProperty.OPACITY to eval.opacity
+                        )
+                        if (eval.cropLeft > 0f || eval.cropTop > 0f || eval.cropRight > 0f || eval.cropBottom > 0f) {
+                            propsToCapture.add(KeyframeProperty.CROP_LEFT to eval.cropLeft)
+                            propsToCapture.add(KeyframeProperty.CROP_TOP to eval.cropTop)
+                            propsToCapture.add(KeyframeProperty.CROP_RIGHT to eval.cropRight)
+                            propsToCapture.add(KeyframeProperty.CROP_BOTTOM to eval.cropBottom)
+                        }
+                        val threshold = 120_000L
+                        val capturedProps = propsToCapture.map { it.first }.toSet()
+                        val preserved = clip.keyframes.filterNot {
+                            it.property in capturedProps && kotlin.math.abs(it.timeOffsetUs - offsetUs) <= threshold
+                        }
+                        val added = propsToCapture.map { (prop, value) ->
+                            Keyframe(
+                                id = "kf_${UUID.randomUUID().toString().take(6)}",
+                                timeOffsetUs = offsetUs,
+                                property = prop,
+                                value = value,
+                                easing = easing,
+                                layerId = clip.id,
+                                enabled = true
+                            )
+                        }
+                        clip.copy(keyframes = (preserved + added).sortedBy { it.timeOffsetUs })
+                    }
+                }
+            )
+        }
+        return project.copy(tracks = updatedTracks)
+    }
+
+    /**
+     * Records direct-manipulation transform edits at [playheadUs] as keyframes whenever
+     * keyframe mode is active or the clip already has keyframes. Updates only changed properties
+     * (plus seeding an anchor start keyframe at offset 0 if a property had no prior keyframes).
+     */
+    fun recordTransformEditAtPlayhead(
+        project: EditorProject,
+        trackId: String,
+        clipId: String,
+        playheadUs: Long,
+        newTransform: TransformSpec,
+        easing: EasingSpec = EasingSpec(EasingType.EASE_IN_OUT)
+    ): EditorProject {
+        val updatedTracks = project.tracks.map { track ->
+            if (track.id != trackId || track.locked) track
+            else track.copy(
+                clips = track.clips.map { clip ->
+                    if (clip.id != clipId) clip
+                    else {
+                        val clipDur = TimelineEngine.clipDurationUs(clip)
+                        val offsetUs = (playheadUs - clip.timelineStartUs).coerceIn(0L, clipDur)
+                        val prevEval = MotionCurveEvaluator.evaluateTransformAt(clip, offsetUs)
+                        val threshold = 120_000L
+                        val changed = buildList {
+                            if (kotlin.math.abs(newTransform.translateX - prevEval.translateX) > 0.001f) {
+                                add(Triple(KeyframeProperty.TRANSLATE_X, newTransform.translateX, clip.transform.translateX))
+                            }
+                            if (kotlin.math.abs(newTransform.translateY - prevEval.translateY) > 0.001f) {
+                                add(Triple(KeyframeProperty.TRANSLATE_Y, newTransform.translateY, clip.transform.translateY))
+                            }
+                            if (kotlin.math.abs(newTransform.scaleX - prevEval.scaleX) > 0.002f) {
+                                add(Triple(KeyframeProperty.SCALE, newTransform.scaleX, clip.transform.scaleX))
+                            }
+                            if (kotlin.math.abs(newTransform.rotationDegrees - prevEval.rotationDegrees) > 0.1f) {
+                                add(Triple(KeyframeProperty.ROTATION, newTransform.rotationDegrees, clip.transform.rotationDegrees))
+                            }
+                            if (kotlin.math.abs(newTransform.opacity - prevEval.opacity) > 0.005f) {
+                                add(Triple(KeyframeProperty.OPACITY, newTransform.opacity, clip.transform.opacity))
+                            }
+                            if (kotlin.math.abs(newTransform.cropLeft - prevEval.cropLeft) > 0.002f) {
+                                add(Triple(KeyframeProperty.CROP_LEFT, newTransform.cropLeft, clip.transform.cropLeft))
+                            }
+                            if (kotlin.math.abs(newTransform.cropTop - prevEval.cropTop) > 0.002f) {
+                                add(Triple(KeyframeProperty.CROP_TOP, newTransform.cropTop, clip.transform.cropTop))
+                            }
+                            if (kotlin.math.abs(newTransform.cropRight - prevEval.cropRight) > 0.002f) {
+                                add(Triple(KeyframeProperty.CROP_RIGHT, newTransform.cropRight, clip.transform.cropRight))
+                            }
+                            if (kotlin.math.abs(newTransform.cropBottom - prevEval.cropBottom) > 0.002f) {
+                                add(Triple(KeyframeProperty.CROP_BOTTOM, newTransform.cropBottom, clip.transform.cropBottom))
+                            }
+                            if (kotlin.math.abs(newTransform.anchorX - prevEval.anchorX) > 0.005f) {
+                                add(Triple(KeyframeProperty.ANCHOR_X, newTransform.anchorX, clip.transform.anchorX))
+                            }
+                            if (kotlin.math.abs(newTransform.anchorY - prevEval.anchorY) > 0.005f) {
+                                add(Triple(KeyframeProperty.ANCHOR_Y, newTransform.anchorY, clip.transform.anchorY))
+                            }
+                        }
+                        if (changed.isEmpty()) {
+                            clip.copy(
+                                transform = clip.transform.copy(
+                                    flipHorizontal = newTransform.flipHorizontal,
+                                    flipVertical = newTransform.flipVertical
+                                )
+                            )
+                        } else {
+                            var nextKfs = clip.keyframes
+                            changed.forEach { (prop, newVal, baseVal) ->
+                                // If this property has zero prior keyframes and playhead is past 150ms,
+                                // seed a starting keyframe at 0L with its prior base value so interpolation works!
+                                val hasAnyForProp = nextKfs.any { it.enabled && it.property == prop }
+                                if (!hasAnyForProp && offsetUs > threshold) {
+                                    nextKfs = nextKfs + Keyframe(
+                                        id = "kf_${UUID.randomUUID().toString().take(6)}",
+                                        timeOffsetUs = 0L,
+                                        property = prop,
+                                        value = baseVal,
+                                        easing = easing,
+                                        layerId = clip.id,
+                                        enabled = true
+                                    )
+                                }
+                                nextKfs = nextKfs.filterNot {
+                                    it.property == prop && kotlin.math.abs(it.timeOffsetUs - offsetUs) <= threshold
+                                } + Keyframe(
+                                    id = "kf_${UUID.randomUUID().toString().take(6)}",
+                                    timeOffsetUs = offsetUs,
+                                    property = prop,
+                                    value = newVal,
+                                    easing = easing,
+                                    layerId = clip.id,
+                                    enabled = true
+                                )
+                            }
+                            clip.copy(
+                                transform = clip.transform.copy(
+                                    flipHorizontal = newTransform.flipHorizontal,
+                                    flipVertical = newTransform.flipVertical
+                                ),
+                                keyframes = nextKfs.sortedBy { it.timeOffsetUs }
+                            )
+                        }
                     }
                 }
             )
@@ -187,6 +352,100 @@ object MotionPresetEngine {
                                 kotlin.math.abs(it.timeOffsetUs - offsetUs) <= 180_000L
                             }
                         )
+                    }
+                }
+            )
+        }
+        return project.copy(tracks = updatedTracks)
+    }
+
+    fun removeKeyframeById(
+        project: EditorProject,
+        trackId: String,
+        clipId: String,
+        keyframeId: String
+    ): EditorProject {
+        val updatedTracks = project.tracks.map { track ->
+            if (track.id != trackId || track.locked) track
+            else track.copy(
+                clips = track.clips.map { clip ->
+                    if (clip.id != clipId) clip
+                    else clip.copy(keyframes = clip.keyframes.filterNot { it.id == keyframeId })
+                }
+            )
+        }
+        return project.copy(tracks = updatedTracks)
+    }
+
+    fun resetPropertyKeyframes(
+        project: EditorProject,
+        trackId: String,
+        clipId: String,
+        property: KeyframeProperty
+    ): EditorProject {
+        val updatedTracks = project.tracks.map { track ->
+            if (track.id != trackId || track.locked) track
+            else track.copy(
+                clips = track.clips.map { clip ->
+                    if (clip.id != clipId) clip
+                    else {
+                        val resetTransform = when (property) {
+                            KeyframeProperty.TRANSLATE_X -> clip.transform.copy(translateX = 0f)
+                            KeyframeProperty.TRANSLATE_Y -> clip.transform.copy(translateY = 0f)
+                            KeyframeProperty.SCALE -> clip.transform.copy(scaleX = 1f, scaleY = 1f)
+                            KeyframeProperty.SCALE_X -> clip.transform.copy(scaleX = 1f)
+                            KeyframeProperty.SCALE_Y -> clip.transform.copy(scaleY = 1f)
+                            KeyframeProperty.ROTATION -> clip.transform.copy(rotationDegrees = 0f)
+                            KeyframeProperty.OPACITY -> clip.transform.copy(opacity = 1f)
+                            KeyframeProperty.CROP_LEFT -> clip.transform.copy(cropLeft = 0f)
+                            KeyframeProperty.CROP_TOP -> clip.transform.copy(cropTop = 0f)
+                            KeyframeProperty.CROP_RIGHT -> clip.transform.copy(cropRight = 0f)
+                            KeyframeProperty.CROP_BOTTOM -> clip.transform.copy(cropBottom = 0f)
+                            KeyframeProperty.ANCHOR_X -> clip.transform.copy(anchorX = 0.5f)
+                            KeyframeProperty.ANCHOR_Y -> clip.transform.copy(anchorY = 0.5f)
+                            else -> clip.transform
+                        }
+                        clip.copy(
+                            transform = resetTransform,
+                            keyframes = clip.keyframes.filterNot { it.property == property }
+                        )
+                    }
+                }
+            )
+        }
+        return project.copy(tracks = updatedTracks)
+    }
+
+    fun pasteKeyframesAtPlayhead(
+        project: EditorProject,
+        trackId: String,
+        clipId: String,
+        playheadUs: Long,
+        copiedKeyframes: List<Keyframe>
+    ): EditorProject {
+        if (copiedKeyframes.isEmpty()) return project
+        val updatedTracks = project.tracks.map { track ->
+            if (track.id != trackId || track.locked) track
+            else track.copy(
+                clips = track.clips.map { clip ->
+                    if (clip.id != clipId) clip
+                    else {
+                        val clipDur = TimelineEngine.clipDurationUs(clip)
+                        val offsetUs = (playheadUs - clip.timelineStartUs).coerceIn(0L, clipDur)
+                        val threshold = 120_000L
+                        val copiedProps = copiedKeyframes.map { it.property }.toSet()
+                        val remaining = clip.keyframes.filterNot {
+                            it.property in copiedProps && kotlin.math.abs(it.timeOffsetUs - offsetUs) <= threshold
+                        }
+                        val pasted = copiedKeyframes.map { src ->
+                            src.copy(
+                                id = "kf_${UUID.randomUUID().toString().take(6)}",
+                                timeOffsetUs = offsetUs,
+                                layerId = clip.id,
+                                enabled = true
+                            )
+                        }
+                        clip.copy(keyframes = (remaining + pasted).sortedBy { it.timeOffsetUs })
                     }
                 }
             )
@@ -343,6 +602,61 @@ object MotionPresetEngine {
             appliedPresetId = preset.id
         )
         return next.copy(durationUs = TimelineEngine.computeProjectDurationUs(next).coerceAtLeast(durUs))
+    }
+
+    fun generateKeyframesForKenBurns(
+        preset: KenBurnsPreset,
+        clipDurationUs: Long
+    ): List<Keyframe> {
+        val dur = clipDurationUs.coerceAtLeast(TimelineEngine.MIN_CLIP_DURATION_US)
+        val smooth = EasingSpec(EasingType.EASE_IN_OUT, 0.25f, 0.1f, 0.25f, 1f)
+        return when (preset) {
+            KenBurnsPreset.NONE -> emptyList()
+            KenBurnsPreset.ZOOM_IN_SLOW -> listOf(
+                kf(0L, KeyframeProperty.SCALE, 1.0f, smooth),
+                kf(dur, KeyframeProperty.SCALE, 1.22f, smooth)
+            )
+            KenBurnsPreset.ZOOM_OUT_SLOW -> listOf(
+                kf(0L, KeyframeProperty.SCALE, 1.24f, smooth),
+                kf(dur, KeyframeProperty.SCALE, 1.0f, smooth)
+            )
+            KenBurnsPreset.PAN_LEFT_TO_RIGHT -> listOf(
+                kf(0L, KeyframeProperty.SCALE, 1.14f, smooth),
+                kf(dur, KeyframeProperty.SCALE, 1.14f, smooth),
+                kf(0L, KeyframeProperty.TRANSLATE_X, -0.08f, smooth),
+                kf(dur, KeyframeProperty.TRANSLATE_X, 0.08f, smooth)
+            )
+            KenBurnsPreset.PAN_RIGHT_TO_LEFT -> listOf(
+                kf(0L, KeyframeProperty.SCALE, 1.14f, smooth),
+                kf(dur, KeyframeProperty.SCALE, 1.14f, smooth),
+                kf(0L, KeyframeProperty.TRANSLATE_X, 0.08f, smooth),
+                kf(dur, KeyframeProperty.TRANSLATE_X, -0.08f, smooth)
+            )
+        }
+    }
+
+    fun applyKenBurnsPresetToClip(
+        project: EditorProject,
+        trackId: String,
+        clipId: String,
+        preset: KenBurnsPreset
+    ): EditorProject {
+        val updatedTracks = project.tracks.map { track ->
+            if (track.id != trackId || track.locked) track
+            else track.copy(
+                clips = track.clips.map { clip ->
+                    if (clip.id != clipId) clip
+                    else {
+                        val durUs = TimelineEngine.clipDurationUs(clip)
+                        clip.copy(
+                            kenBurnsPreset = preset,
+                            keyframes = generateKeyframesForKenBurns(preset, durUs)
+                        )
+                    }
+                }
+            )
+        }
+        return project.copy(tracks = updatedTracks)
     }
 
     private fun kf(timeOffsetUs: Long, property: KeyframeProperty, value: Float, easing: EasingSpec): Keyframe {

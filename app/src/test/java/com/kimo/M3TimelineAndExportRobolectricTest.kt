@@ -185,7 +185,7 @@ class M3TimelineAndExportRobolectricTest {
         assertEquals("Kimo Launch", textTrack.clips.first().label)
 
         val afterDelete = TimelineEngine.deleteClip(withText, textTrack.id, textClipId)
-        assertTrue(afterDelete.tracks.first { it.type == TrackType.TEXT }.clips.isEmpty())
+        assertTrue(afterDelete.tracks.firstOrNull { it.type == TrackType.TEXT }?.clips.orEmpty().isEmpty())
     }
 
     @Test

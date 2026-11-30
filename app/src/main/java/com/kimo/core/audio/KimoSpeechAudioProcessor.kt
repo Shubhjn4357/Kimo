@@ -2,6 +2,7 @@ package com.kimo.core.audio
 
 import androidx.annotation.OptIn
 import androidx.media3.common.C
+import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.AudioProcessor.AudioFormat
 import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.util.UnstableApi
@@ -23,7 +24,9 @@ class KimoSpeechAudioProcessor(
     spec: AudioEnhancementSpec,
     duckingGain: Float = 1.0f,
     bypassNoiseClean: Boolean = false,
-    private val alwaysActivateFormat: Boolean = false
+    private val alwaysActivateFormat: Boolean = false,
+    private val clipDurationUs: Long = 0L,
+    private val clipKeyframes: List<com.kimo.core.model.Keyframe> = emptyList()
 ) : BaseAudioProcessor() {
 
     private data class LiveProcessorConfig(
@@ -75,7 +78,9 @@ class KimoSpeechAudioProcessor(
             channelCount = inputAudioFormat.channelCount,
             spec = cfg.spec,
             duckingMultiplier = cfg.duckingGain,
-            bypassNoiseClean = cfg.bypassNoiseClean
+            bypassNoiseClean = cfg.bypassNoiseClean,
+            clipDurationUs = clipDurationUs,
+            volumeKeyframes = clipKeyframes.filter { it.enabled && it.property == com.kimo.core.model.KeyframeProperty.VOLUME }
         )
         return inputAudioFormat
     }
@@ -154,7 +159,7 @@ class KimoSpeechAudioProcessor(
         outputBuffer.flip()
     }
 
-    override fun onFlush() {
+    override fun onFlush(streamMetadata: AudioProcessor.StreamMetadata) {
         dsp?.reset()
     }
 
@@ -167,11 +172,22 @@ class KimoSpeechAudioProcessor(
 
     private fun shouldProcess(cfg: LiveProcessorConfig): Boolean {
         val spec = cfg.spec
-        val hasVoiceEq = !cfg.bypassNoiseClean && spec.voiceProfile != VoiceCharacterPreset.NATURAL
+        val hasVoiceEq = !cfg.bypassNoiseClean && (
+            spec.voiceProfile != VoiceCharacterPreset.NATURAL ||
+                abs(spec.eqLowDb) > 0.1f ||
+                abs(spec.eqMidDb) > 0.1f ||
+                abs(spec.eqHighDb) > 0.1f ||
+                spec.reverbWetMix > 0.01f
+            )
         return (spec.noiseCleanEnabled && !cfg.bypassNoiseClean) ||
             hasVoiceEq ||
             spec.muted ||
             abs(spec.volume - 1.0f) > 0.01f ||
+            abs(spec.pan) > 0.02f ||
+            spec.channelMode != com.kimo.core.model.AudioChannelMode.STEREO ||
+            spec.fadeInUs > 10_000L ||
+            spec.fadeOutUs > 10_000L ||
+            clipKeyframes.any { it.enabled && it.property == com.kimo.core.model.KeyframeProperty.VOLUME } ||
             abs(cfg.duckingGain - 1.0f) > 0.01f
     }
 }

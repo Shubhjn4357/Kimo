@@ -75,8 +75,20 @@ import com.kimo.core.motion.VisualEffectPresetId
 import com.kimo.design.components.StudioBorderlessButton
 import com.kimo.design.components.StudioExpressiveButtonGroup
 import com.kimo.design.components.StudioSlider
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.ui.draw.rotate
+import com.kimo.core.model.KeyframeButtonState
+import com.kimo.core.timeline.TimelineEngine
+import com.kimo.design.components.StudioIconButton
+import com.kimo.design.tokens.KimoDesign
 import com.kimo.design.tokens.KimoHaptics
-import com.kimo.design.tokens.KimoPalette
 import com.kimo.design.tokens.KimoSpacing
 import kotlin.math.PI
 import kotlin.math.abs
@@ -92,7 +104,11 @@ private val KEYFRAME_PROPERTY_CHOICES = listOf(
     KeyframePropertyChoice(KeyframeProperty.TRANSLATE_X, "Pos X"),
     KeyframePropertyChoice(KeyframeProperty.TRANSLATE_Y, "Pos Y"),
     KeyframePropertyChoice(KeyframeProperty.ROTATION, "Rotate"),
-    KeyframePropertyChoice(KeyframeProperty.OPACITY, "Opacity")
+    KeyframePropertyChoice(KeyframeProperty.OPACITY, "Opacity"),
+    KeyframePropertyChoice(KeyframeProperty.BLUR, "Blur"),
+    KeyframePropertyChoice(KeyframeProperty.VOLUME, "Volume"),
+    KeyframePropertyChoice(KeyframeProperty.ANCHOR_X, "Anchor X"),
+    KeyframePropertyChoice(KeyframeProperty.ANCHOR_Y, "Anchor Y")
 )
 
 @Composable
@@ -110,7 +126,14 @@ fun StudioMotionPanel(
     previewModel: Any? = null,
     showMotionSection: Boolean = true,
     showEffectsSection: Boolean = true,
-    onPreviewMotionClip: ((Long) -> Unit)? = null
+    onPreviewMotionClip: ((Long) -> Unit)? = null,
+    onSeekToUs: ((Long) -> Unit)? = null,
+    onToggleKeyframeAtPlayhead: (() -> Unit)? = null,
+    onCopyKeyframesAtPlayhead: (() -> Unit)? = null,
+    onPasteKeyframesAtPlayhead: (() -> Unit)? = null,
+    onDeleteKeyframeById: ((String) -> Unit)? = null,
+    onResetKeyframeProperty: ((KeyframeProperty) -> Unit)? = null,
+    copiedKeyframesCount: Int = 0
 ) {
     if (selectedClip == null) {
         Text(
@@ -203,19 +226,35 @@ fun StudioMotionPanel(
                 }
             }
 
-            // 2. Custom Animation Point Controls
+            // 2. Dedicated Keyframe Inspector (Property list, mini keyframe timeline, prev/next, copy/paste, delete, reset)
+            var showAdvancedCurve by remember(selectedClip.id) { mutableStateOf(false) }
+            val propKeyframes = remember(selectedClip.keyframes, selectedPropertyChoice.property) {
+                selectedClip.keyframes
+                    .filter { it.enabled && it.property == selectedPropertyChoice.property }
+                    .sortedBy { it.timeOffsetUs }
+            }
+            var selectedKfId by remember(selectedClip.id, selectedPropertyChoice.property) {
+                mutableStateOf<String?>(null)
+            }
+            val activeSelectedKf = propKeyframes.firstOrNull { it.id == selectedKfId }
+                ?: propKeyframes.firstOrNull { abs(it.timeOffsetUs - localTimeUs) <= 150_000L }
+            val prevKfUs = MotionCurveEvaluator.findPrevKeyframeTimelineUs(selectedClip, playheadUs)
+            val nextKfUs = MotionCurveEvaluator.findNextKeyframeTimelineUs(selectedClip, playheadUs)
+            val kfState = MotionCurveEvaluator.evaluateKeyframeButtonState(selectedClip, playheadUs)
+            val clipDurUs = TimelineEngine.clipDurationUs(selectedClip).coerceAtLeast(1L)
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Animate Property",
+                    text = "Keyframe Inspector",
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = String.format("@ %.2fs", localTimeUs / 1_000_000f),
+                    text = String.format("@ %.2fs • %d %s", localTimeUs / 1_000_000f, propKeyframes.size, selectedPropertyChoice.label),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -232,28 +271,125 @@ fun StudioMotionPanel(
                 testTagPrefix = "kf_property"
             )
 
+            // Mini Keyframe Timeline Strip for selected property
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(34.dp)
+                    .testTag("motion_kf_mini_timeline")
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 12.dp),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(2.dp)
+                            .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+                    )
+                    val playheadFrac = (localTimeUs.toFloat() / clipDurUs.toFloat()).coerceIn(0f, 1f)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(playheadFrac.coerceAtLeast(0.005f))
+                            .height(2.dp)
+                            .background(MaterialTheme.colorScheme.primary)
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (propKeyframes.isEmpty()) {
+                            Text(
+                                text = "Tap + Keyframe or pinch/drag preview to animate",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        } else {
+                            propKeyframes.forEachIndexed { idx, kf ->
+                                val isSelectedDiamond = kf.id == activeSelectedKf?.id
+                                Surface(
+                                    onClick = {
+                                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                        selectedKfId = kf.id
+                                        onSeekToUs?.invoke(selectedClip.timelineStartUs + kf.timeOffsetUs)
+                                    },
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (isSelectedDiamond) {
+                                        KimoDesign.colors.keyframeActive.copy(alpha = 0.22f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                                    },
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (isSelectedDiamond) KimoDesign.colors.keyframeActive else KimoDesign.colors.keyframeIdle
+                                    ),
+                                    modifier = Modifier.testTag("motion_kf_item_$idx")
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(7.dp)
+                                                .rotate(45f)
+                                                .background(if (isSelectedDiamond) KimoDesign.colors.keyframeActive else KimoDesign.colors.keyframeIdle)
+                                        )
+                                        Text(
+                                            text = String.format("%.1fs", kf.timeOffsetUs / 1_000_000f),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             val evaluatedValue = when (selectedPropertyChoice.property) {
                 KeyframeProperty.SCALE -> evaluatedTransform.scaleX
                 KeyframeProperty.TRANSLATE_X -> evaluatedTransform.translateX
                 KeyframeProperty.TRANSLATE_Y -> evaluatedTransform.translateY
                 KeyframeProperty.ROTATION -> evaluatedTransform.rotationDegrees
                 KeyframeProperty.OPACITY -> evaluatedTransform.opacity
+                KeyframeProperty.BLUR -> MotionCurveEvaluator.evaluateBlurAt(selectedClip, localTimeUs)
+                KeyframeProperty.VOLUME -> MotionCurveEvaluator.evaluateVolumeAt(selectedClip, localTimeUs)
+                KeyframeProperty.ANCHOR_X -> evaluatedTransform.anchorX
+                KeyframeProperty.ANCHOR_Y -> evaluatedTransform.anchorY
                 else -> 1f
             }
             val valueRange = when (selectedPropertyChoice.property) {
-                KeyframeProperty.SCALE -> 0.4f..2.5f
-                KeyframeProperty.TRANSLATE_X, KeyframeProperty.TRANSLATE_Y -> -0.6f..0.6f
+                KeyframeProperty.SCALE -> 0.25f..3.0f
+                KeyframeProperty.TRANSLATE_X, KeyframeProperty.TRANSLATE_Y -> -0.95f..0.95f
                 KeyframeProperty.ROTATION -> -180f..180f
                 KeyframeProperty.OPACITY -> 0f..1f
+                KeyframeProperty.BLUR -> 0f..12f
+                KeyframeProperty.VOLUME -> 0f..2f
+                KeyframeProperty.ANCHOR_X, KeyframeProperty.ANCHOR_Y -> 0f..1f
                 else -> 0f..1f
             }
-            var draftKfValue by remember(selectedClip.id, selectedPropertyChoice.property, localTimeUs) {
+            var draftKfValue by remember(selectedClip.id, selectedPropertyChoice.property, localTimeUs, evaluatedValue) {
                 mutableFloatStateOf(evaluatedValue.coerceIn(valueRange.start, valueRange.endInclusive))
             }
             val formattedValue = when (selectedPropertyChoice.property) {
                 KeyframeProperty.OPACITY -> "${(draftKfValue * 100).toInt()}%"
+                KeyframeProperty.VOLUME -> "${(draftKfValue * 100).toInt()}%"
                 KeyframeProperty.SCALE -> String.format("%.2fx", draftKfValue)
                 KeyframeProperty.ROTATION -> "${draftKfValue.toInt()}°"
+                KeyframeProperty.BLUR -> String.format("%.1fpx", draftKfValue)
+                KeyframeProperty.ANCHOR_X, KeyframeProperty.ANCHOR_Y -> "${(draftKfValue * 100).toInt()}%"
                 else -> String.format("%.2f", draftKfValue)
             }
             StudioSlider(
@@ -262,6 +398,13 @@ fun StudioMotionPanel(
                 value = draftKfValue,
                 valueRange = valueRange,
                 onValueChange = { draftKfValue = it },
+                onValueChangeFinished = {
+                    onAddKeyframeAtPlayhead(
+                        selectedPropertyChoice.property,
+                        draftKfValue,
+                        selectedCurve.easing
+                    )
+                },
                 testTag = "motion_kf_value_slider"
             )
 
@@ -269,40 +412,109 @@ fun StudioMotionPanel(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                StudioIconButton(
+                    icon = Icons.Default.ChevronLeft,
+                    contentDescription = "Previous keyframe",
+                    enabled = prevKfUs != null && onSeekToUs != null,
+                    onClick = { prevKfUs?.let { onSeekToUs?.invoke(it) } },
+                    hapticsEnabled = hapticsEnabled,
+                    testTag = "motion_kf_prev_button"
+                )
                 StudioBorderlessButton(
-                    text = stringResource(R.string.studio_add_keyframe),
-                    leadingIcon = Icons.Default.Add,
+                    text = if (kfState == KeyframeButtonState.KEYFRAME_AT_CURRENT_TIME) "Remove ◆" else "+ Keyframe",
+                    leadingIcon = if (kfState == KeyframeButtonState.KEYFRAME_AT_CURRENT_TIME) Icons.Default.DeleteSweep else Icons.Default.Add,
                     selected = true,
+                    tint = if (kfState == KeyframeButtonState.KEYFRAME_AT_CURRENT_TIME) KimoDesign.colors.destructive else null,
                     onClick = {
-                        onAddKeyframeAtPlayhead(
-                            selectedPropertyChoice.property,
-                            draftKfValue,
-                            selectedCurve.easing
-                        )
+                        if (kfState == KeyframeButtonState.KEYFRAME_AT_CURRENT_TIME) {
+                            onRemoveKeyframesNearPlayhead()
+                        } else if (onToggleKeyframeAtPlayhead != null) {
+                            onToggleKeyframeAtPlayhead()
+                        } else {
+                            onAddKeyframeAtPlayhead(
+                                selectedPropertyChoice.property,
+                                draftKfValue,
+                                selectedCurve.easing
+                            )
+                        }
                     },
                     hapticsEnabled = hapticsEnabled,
                     testTag = "motion_add_keyframe_button"
                 )
-                StudioBorderlessButton(
-                    text = "- Keyframe",
-                    leadingIcon = Icons.Default.DeleteSweep,
-                    enabled = hasKeyframeNearPlayhead,
-                    tint = if (hasKeyframeNearPlayhead) KimoPalette.ErrorCoral else null,
-                    onClick = onRemoveKeyframesNearPlayhead,
+                StudioIconButton(
+                    icon = Icons.Default.ChevronRight,
+                    contentDescription = "Next keyframe",
+                    enabled = nextKfUs != null && onSeekToUs != null,
+                    onClick = { nextKfUs?.let { onSeekToUs?.invoke(it) } },
                     hapticsEnabled = hapticsEnabled,
-                    testTag = "motion_remove_keyframe_button"
+                    testTag = "motion_kf_next_button"
                 )
+                if (onCopyKeyframesAtPlayhead != null) {
+                    StudioBorderlessButton(
+                        text = "Copy",
+                        leadingIcon = Icons.Default.ContentCopy,
+                        enabled = hasKeyframeNearPlayhead,
+                        onClick = onCopyKeyframesAtPlayhead,
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "motion_kf_copy_button"
+                    )
+                }
+                if (onPasteKeyframesAtPlayhead != null) {
+                    StudioBorderlessButton(
+                        text = if (copiedKeyframesCount > 0) "Paste ($copiedKeyframesCount)" else "Paste",
+                        leadingIcon = Icons.Default.ContentPaste,
+                        enabled = copiedKeyframesCount > 0,
+                        onClick = onPasteKeyframesAtPlayhead,
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "motion_kf_paste_button"
+                    )
+                }
+                if (activeSelectedKf != null && onDeleteKeyframeById != null) {
+                    StudioBorderlessButton(
+                        text = "Delete",
+                        leadingIcon = Icons.Default.DeleteOutline,
+                        tint = KimoDesign.colors.destructive,
+                        onClick = {
+                            onDeleteKeyframeById(activeSelectedKf.id)
+                            selectedKfId = null
+                        },
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "motion_kf_delete_selected_button"
+                    )
+                }
+                if (onResetKeyframeProperty != null) {
+                    StudioBorderlessButton(
+                        text = "Reset ${selectedPropertyChoice.label}",
+                        leadingIcon = Icons.Default.RestartAlt,
+                        onClick = { onResetKeyframeProperty(selectedPropertyChoice.property) },
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "motion_kf_reset_property_button"
+                    )
+                }
             }
 
-            // 3. Motion Smoothness Selector
-            Text(
-                text = "Motion Smoothness",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurface
-            )
+            // 3. Interpolation Selector + Optional Collapsible Advanced Curve Controls
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Interpolation",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                StudioBorderlessButton(
+                    text = if (showAdvancedCurve) "Hide Curve" else "Curve Graph",
+                    leadingIcon = if (showAdvancedCurve) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    onClick = { showAdvancedCurve = !showAdvancedCurve },
+                    hapticsEnabled = hapticsEnabled,
+                    testTag = "motion_toggle_advanced_curve"
+                )
+            }
 
             StudioExpressiveButtonGroup(
                 items = MotionCurveEvaluator.namedCurves,
@@ -316,10 +528,12 @@ fun StudioMotionPanel(
                 testTagPrefix = "easing_curve"
             )
 
-            MotionCurveGraphCard(
-                curve = selectedCurve,
-                modifier = Modifier.fillMaxWidth()
-            )
+            if (showAdvancedCurve) {
+                MotionCurveGraphCard(
+                    curve = selectedCurve,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
         }
 
         if (showEffectsSection) {
@@ -412,7 +626,7 @@ private fun MotionCurveGraphCard(
 
     Surface(
         shape = MaterialTheme.shapes.medium,
-        color = KimoPalette.StudioVoid,
+        color = KimoDesign.colors.mediaStageBackground,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)),
         modifier = modifier.testTag("motion_curve_graph")
     ) {
@@ -436,7 +650,7 @@ private fun MotionCurveGraphCard(
                         text = curve.label,
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = KimoPalette.TextPrimary,
+                        color = KimoDesign.colors.mediaStageOnSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -505,12 +719,12 @@ private fun MotionCurveGraphCard(
 
                 // Start & End anchor dots
                 drawCircle(
-                    color = KimoPalette.TextSecondary,
+                    color = gridColor.copy(alpha = 0.75f),
                     radius = 3.5.dp.toPx(),
                     center = Offset(mapX(0f), mapY(0f))
                 )
                 drawCircle(
-                    color = KimoPalette.TextSecondary,
+                    color = gridColor.copy(alpha = 0.75f),
                     radius = 3.5.dp.toPx(),
                     center = Offset(mapX(1f), mapY(1f))
                 )
@@ -567,10 +781,10 @@ private fun LiveMotionPresetPreviewTile(
 
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = KimoPalette.StudioVoid,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
         border = BorderStroke(
             width = if (selected) 2.dp else 1.dp,
-            color = if (selected) KimoPalette.IceCyan else MaterialTheme.colorScheme.outline.copy(alpha = 0.32f)
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.32f)
         ),
         modifier = Modifier
             .width(92.dp)
@@ -619,14 +833,14 @@ private fun LiveMotionPresetPreviewTile(
                                 alpha = animAlpha
                             }
                             .clip(RoundedCornerShape(8.dp))
-                            .background(KimoPalette.IceCyan.copy(alpha = 0.65f))
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.65f))
                     )
                 }
 
                 if (selected) {
                     Surface(
                         shape = CircleShape,
-                        color = KimoPalette.IceCyan,
+                        color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .padding(4.dp)
@@ -636,7 +850,7 @@ private fun LiveMotionPresetPreviewTile(
                             Icon(
                                 imageVector = Icons.Default.Check,
                                 contentDescription = null,
-                                tint = KimoPalette.StudioVoid,
+                                tint = MaterialTheme.colorScheme.onPrimary,
                                 modifier = Modifier.size(11.dp)
                             )
                         }
@@ -653,14 +867,14 @@ private fun LiveMotionPresetPreviewTile(
                     text = preset.label,
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.SemiBold,
-                    color = if (selected) KimoPalette.IceCyan else KimoPalette.TextPrimary,
+                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = preset.subtitle,
                     style = MaterialTheme.typography.labelSmall,
-                    color = KimoPalette.TextSecondary.copy(alpha = 0.78f),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -718,10 +932,10 @@ private fun LiveVisualEffectPreviewTile(
 
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = KimoPalette.StudioVoid,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
         border = BorderStroke(
             width = if (selected) 2.dp else 1.dp,
-            color = if (selected) KimoPalette.IceCyan else MaterialTheme.colorScheme.outline.copy(alpha = 0.32f)
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.32f)
         ),
         modifier = Modifier
             .width(92.dp)
@@ -760,7 +974,7 @@ private fun LiveVisualEffectPreviewTile(
                 if (selected) {
                     Surface(
                         shape = CircleShape,
-                        color = KimoPalette.IceCyan,
+                        color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .padding(4.dp)
@@ -770,7 +984,7 @@ private fun LiveVisualEffectPreviewTile(
                             Icon(
                                 imageVector = Icons.Default.Check,
                                 contentDescription = null,
-                                tint = KimoPalette.StudioVoid,
+                                tint = MaterialTheme.colorScheme.onPrimary,
                                 modifier = Modifier.size(11.dp)
                             )
                         }
@@ -781,7 +995,7 @@ private fun LiveVisualEffectPreviewTile(
                 text = preset.label,
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.SemiBold,
-                color = if (selected) KimoPalette.IceCyan else KimoPalette.TextPrimary,
+                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp)

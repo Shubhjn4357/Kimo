@@ -61,8 +61,8 @@ import com.kimo.design.components.StudioExpressiveSwitch
 import com.kimo.design.components.StudioPrimaryPillButton
 import com.kimo.design.components.StudioSecondaryButton
 import com.kimo.design.components.StudioSlider
+import com.kimo.design.tokens.KimoDesign
 import com.kimo.design.tokens.KimoHaptics
-import com.kimo.design.tokens.KimoPalette
 import com.kimo.design.tokens.KimoSpacing
 import java.io.File
 
@@ -172,7 +172,7 @@ fun StudioBrandKitDrawer(
                 val logoFile = logoAssetPath?.let { File(it) }?.takeIf { it.exists() }
                 Surface(
                     shape = MaterialTheme.shapes.medium,
-                    color = KimoPalette.StudioVoid,
+                    color = KimoDesign.colors.mediaStageBackground,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)),
                     modifier = Modifier.size(60.dp)
                 ) {
@@ -211,7 +211,7 @@ fun StudioBrandKitDrawer(
                 if (logoFile != null) {
                     StudioBorderlessButton(
                         text = "Clear",
-                        tint = KimoPalette.ErrorCoral,
+                        tint = KimoDesign.colors.destructive,
                         onClick = { logoAssetPath = null },
                         hapticsEnabled = hapticsEnabled,
                         testTag = "brand_kit_clear_logo"
@@ -390,7 +390,7 @@ private fun ColorSwatchRow(
                         Icon(
                             imageVector = Icons.Default.Check,
                             contentDescription = swatch.label,
-                            tint = KimoPalette.OnAccentDark,
+                            tint = MaterialTheme.colorScheme.onPrimary,
                             modifier = Modifier.size(18.dp)
                         )
                     }

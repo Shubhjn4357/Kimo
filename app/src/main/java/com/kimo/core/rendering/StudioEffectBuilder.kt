@@ -9,14 +9,17 @@ import androidx.media3.common.util.Size
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.Brightness
 import androidx.media3.effect.Contrast
+import androidx.media3.effect.Crop
 import androidx.media3.effect.GaussianBlur
 import androidx.media3.effect.HslAdjustment
 import androidx.media3.effect.MatrixTransformation
 import androidx.media3.effect.Presentation
 import androidx.media3.effect.RgbAdjustment
 import androidx.media3.effect.RgbFilter
+import androidx.media3.effect.RgbMatrix
 import androidx.media3.effect.StaticOverlaySettings
 import com.kimo.core.model.EditorClip
+import com.kimo.core.model.KeyframeProperty
 import com.kimo.core.motion.MotionCurveEvaluator
 import com.kimo.core.motion.VisualEffectPresetId
 import com.kimo.core.timeline.TimelineEngine
@@ -31,16 +34,32 @@ object StudioEffectBuilder {
     fun buildClipVideoEffects(
         clip: EditorClip,
         targetWidth: Int? = null,
-        targetHeight: Int? = null
+        targetHeight: Int? = null,
+        includeSingleTrackOpacity: Boolean = true
     ): List<Effect> {
         val effects = mutableListOf<Effect>()
 
-        val hasMotion = clip.keyframes.isNotEmpty() ||
+        // Apply non-destructive crop in NDC [-1, 1] when configured on base transform
+        val cropLeft = clip.transform.cropLeft.coerceIn(0f, 0.45f)
+        val cropRight = clip.transform.cropRight.coerceIn(0f, 0.45f)
+        val cropTop = clip.transform.cropTop.coerceIn(0f, 0.45f)
+        val cropBottom = clip.transform.cropBottom.coerceIn(0f, 0.45f)
+        if (cropLeft > 0.001f || cropRight > 0.001f || cropTop > 0.001f || cropBottom > 0.001f) {
+            val ndcLeft = (-1f + cropLeft * 2f).coerceIn(-1f, 0.9f)
+            val ndcRight = (1f - cropRight * 2f).coerceIn(ndcLeft + 0.05f, 1f)
+            val ndcBottom = (-1f + cropBottom * 2f).coerceIn(-1f, 0.9f)
+            val ndcTop = (1f - cropTop * 2f).coerceIn(ndcBottom + 0.05f, 1f)
+            effects.add(Crop(ndcLeft, ndcRight, ndcBottom, ndcTop))
+        }
+
+        val hasMotion = clip.keyframes.any { it.enabled } ||
             clip.transform.translateX != 0f ||
             clip.transform.translateY != 0f ||
             clip.transform.scaleX != 1f ||
             clip.transform.scaleY != 1f ||
             clip.transform.rotationDegrees != 0f ||
+            clip.transform.anchorX != 0.5f ||
+            clip.transform.anchorY != 0.5f ||
             clip.transform.flipHorizontal ||
             clip.transform.flipVertical
 
@@ -49,17 +68,42 @@ object StudioEffectBuilder {
                 MatrixTransformation { presentationTimeUs ->
                     val t = MotionCurveEvaluator.evaluateTransformAt(clip, presentationTimeUs)
                     val matrix = Matrix()
+                    val pivotX = (t.anchorX - 0.5f) * 2f
+                    val pivotY = (0.5f - t.anchorY) * 2f
                     val sx = if (t.flipHorizontal) -t.scaleX else t.scaleX
                     val sy = if (t.flipVertical) -t.scaleY else t.scaleY
-                    matrix.postScale(sx, sy)
+                    matrix.postScale(sx, sy, pivotX, pivotY)
                     if (t.rotationDegrees != 0f) {
-                        matrix.postRotate(-t.rotationDegrees)
+                        matrix.postRotate(-t.rotationDegrees, pivotX, pivotY)
                     }
                     if (t.translateX != 0f || t.translateY != 0f) {
                         // Media3 MatrixTransformation operates in NDC [-1, 1]
                         matrix.postTranslate(t.translateX * 2f, -t.translateY * 2f)
                     }
                     matrix
+                }
+            )
+        }
+
+        // Single-track opacity & fade transition rendering (matches live Canvas alpha)
+        val hasOpacityMod = clip.transform.opacity < 0.999f ||
+            clip.keyframes.any { it.enabled && it.property == KeyframeProperty.OPACITY } ||
+            clip.effects.any { it.enabled && it.effectType.startsWith("transition_") }
+        if (includeSingleTrackOpacity && hasOpacityMod) {
+            val clipDurUs = TimelineEngine.clipDurationUs(clip)
+            effects.add(
+                RgbMatrix { presentationTimeUs, _ ->
+                    val alpha = MotionCurveEvaluator.evaluateEffectiveOpacityAt(
+                        clip = clip,
+                        localTimeOffsetUs = presentationTimeUs.coerceAtLeast(0L),
+                        clipDurationUs = clipDurUs
+                    ).coerceIn(0f, 1f)
+                    floatArrayOf(
+                        alpha, 0f, 0f, 0f,
+                        0f, alpha, 0f, 0f,
+                        0f, 0f, alpha, 0f,
+                        0f, 0f, 0f, 1f
+                    )
                 }
             )
         }
@@ -133,6 +177,23 @@ object StudioEffectBuilder {
                     effects.add(Contrast(0.08f * intensity))
                 }
             }
+        }
+
+        if (clip.colorGrade.enabled) {
+            effects.addAll(com.kimo.core.color.ColorGradingEngine.buildMedia3ColorEffects(clip.colorGrade))
+        }
+
+        clip.blendTintHex?.let { argb ->
+            val r = (((argb ushr 16) and 0xFF) / 255f).coerceIn(0f, 1f)
+            val g = (((argb ushr 8) and 0xFF) / 255f).coerceIn(0f, 1f)
+            val b = ((argb and 0xFF) / 255f).coerceIn(0f, 1f)
+            effects.add(
+                RgbAdjustment.Builder()
+                    .setRedScale((0.78f + r * 0.42f).coerceIn(0.6f, 1.35f))
+                    .setGreenScale((0.78f + g * 0.42f).coerceIn(0.6f, 1.35f))
+                    .setBlueScale((0.78f + b * 0.42f).coerceIn(0.6f, 1.35f))
+                    .build()
+            )
         }
 
         if (targetWidth != null && targetHeight != null) {

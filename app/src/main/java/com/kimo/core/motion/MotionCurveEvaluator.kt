@@ -4,6 +4,7 @@ import com.kimo.core.model.EasingSpec
 import com.kimo.core.model.EasingType
 import com.kimo.core.model.EditorClip
 import com.kimo.core.model.Keyframe
+import com.kimo.core.model.KeyframeButtonState
 import com.kimo.core.model.KeyframeProperty
 import com.kimo.core.model.TransformSpec
 import kotlin.math.PI
@@ -28,11 +29,13 @@ object MotionCurveEvaluator {
 
     val namedCurves: List<NamedMotionCurve> = listOf(
         NamedMotionCurve("linear", "Linear", EasingSpec(EasingType.LINEAR)),
+        NamedMotionCurve("ease_in", "Ease In", EasingSpec(EasingType.EASE_IN, 0.42f, 0f, 1f, 1f)),
         NamedMotionCurve("ease_out", "Ease Out", EasingSpec(EasingType.EASE_OUT, 0.16f, 1f, 0.3f, 1f)),
         NamedMotionCurve("ease_in_out", "Smooth", EasingSpec(EasingType.EASE_IN_OUT, 0.42f, 0f, 0.58f, 1f)),
         NamedMotionCurve("snappy", "Snappy", EasingSpec(EasingType.CUBIC_BEZIER, 0.2f, 0.9f, 0.2f, 1f)),
         NamedMotionCurve("back_out", "Overshoot", EasingSpec(EasingType.CUBIC_BEZIER, 0.34f, 1.56f, 0.64f, 1f)),
         NamedMotionCurve("cinematic", "Cinematic", EasingSpec(EasingType.CUBIC_BEZIER, 0.22f, 0.61f, 0.36f, 1f)),
+        NamedMotionCurve("hold", "Hold / Step", EasingSpec(EasingType.HOLD)),
         NamedMotionCurve("spring_snappy", "Spring", EasingSpec(EasingType.SPRING, stiffness = 210f, damping = 18f, mass = 1f)),
         NamedMotionCurve("spring_bouncy", "Bounce", EasingSpec(EasingType.SPRING, stiffness = 260f, damping = 11f, mass = 1f))
     )
@@ -48,6 +51,7 @@ object MotionCurveEvaluator {
             EasingType.EASE_OUT -> solveCubicBezier(0f, 0f, 0.58f, 1f, t)
             EasingType.EASE_IN_OUT -> solveCubicBezier(0.42f, 0f, 0.58f, 1f, t)
             EasingType.CUBIC_BEZIER -> solveCubicBezier(spec.p1x, spec.p1y, spec.p2x, spec.p2y, t)
+            EasingType.HOLD -> if (t >= 1f) 1f else 0f
             EasingType.SPRING -> evaluateSpring(
                 t = t,
                 stiffness = spec.stiffness.coerceIn(20f, 1000f),
@@ -143,7 +147,7 @@ object MotionCurveEvaluator {
         defaultValue: Float
     ): Float {
         val matching = keyframes
-            .filter { it.property == property }
+            .filter { it.enabled && it.property == property }
             .sortedBy { it.timeOffsetUs }
         if (matching.isEmpty()) return defaultValue
         if (timeOffsetUs <= matching.first().timeOffsetUs) return matching.first().value
@@ -164,17 +168,36 @@ object MotionCurveEvaluator {
 
     fun evaluateTransformAt(clip: EditorClip, localTimeOffsetUs: Long): TransformSpec {
         val base = clip.transform
-        if (clip.keyframes.isEmpty()) return base
+        val activeKfs = clip.keyframes.filter { it.enabled }
+        if (activeKfs.isEmpty()) return base
         val t = localTimeOffsetUs.coerceAtLeast(0L)
-        val uniformScale = evaluateProperty(clip.keyframes, KeyframeProperty.SCALE, t, base.scaleX)
-        val hasScaleKfs = clip.keyframes.any { it.property == KeyframeProperty.SCALE }
+        val hasScaleUniform = activeKfs.any { it.property == KeyframeProperty.SCALE }
+        val hasScaleX = activeKfs.any { it.property == KeyframeProperty.SCALE_X }
+        val hasScaleY = activeKfs.any { it.property == KeyframeProperty.SCALE_Y }
+        val uniformScale = evaluateProperty(activeKfs, KeyframeProperty.SCALE, t, base.scaleX)
+        val resolvedScaleX = when {
+            hasScaleX -> evaluateProperty(activeKfs, KeyframeProperty.SCALE_X, t, base.scaleX)
+            hasScaleUniform -> uniformScale
+            else -> base.scaleX
+        }
+        val resolvedScaleY = when {
+            hasScaleY -> evaluateProperty(activeKfs, KeyframeProperty.SCALE_Y, t, base.scaleY)
+            hasScaleUniform -> uniformScale * (base.scaleY / base.scaleX.coerceAtLeast(0.01f))
+            else -> base.scaleY
+        }
         return base.copy(
-            translateX = evaluateProperty(clip.keyframes, KeyframeProperty.TRANSLATE_X, t, base.translateX),
-            translateY = evaluateProperty(clip.keyframes, KeyframeProperty.TRANSLATE_Y, t, base.translateY),
-            scaleX = if (hasScaleKfs) uniformScale else base.scaleX,
-            scaleY = if (hasScaleKfs) uniformScale * (base.scaleY / base.scaleX.coerceAtLeast(0.01f)) else base.scaleY,
-            rotationDegrees = evaluateProperty(clip.keyframes, KeyframeProperty.ROTATION, t, base.rotationDegrees),
-            opacity = evaluateProperty(clip.keyframes, KeyframeProperty.OPACITY, t, base.opacity).coerceIn(0f, 1f)
+            translateX = evaluateProperty(activeKfs, KeyframeProperty.TRANSLATE_X, t, base.translateX),
+            translateY = evaluateProperty(activeKfs, KeyframeProperty.TRANSLATE_Y, t, base.translateY),
+            scaleX = resolvedScaleX.coerceIn(0.1f, 5.0f),
+            scaleY = resolvedScaleY.coerceIn(0.1f, 5.0f),
+            rotationDegrees = evaluateProperty(activeKfs, KeyframeProperty.ROTATION, t, base.rotationDegrees),
+            opacity = evaluateProperty(activeKfs, KeyframeProperty.OPACITY, t, base.opacity).coerceIn(0f, 1f),
+            cropLeft = evaluateProperty(activeKfs, KeyframeProperty.CROP_LEFT, t, base.cropLeft).coerceIn(0f, 0.45f),
+            cropTop = evaluateProperty(activeKfs, KeyframeProperty.CROP_TOP, t, base.cropTop).coerceIn(0f, 0.45f),
+            cropRight = evaluateProperty(activeKfs, KeyframeProperty.CROP_RIGHT, t, base.cropRight).coerceIn(0f, 0.45f),
+            cropBottom = evaluateProperty(activeKfs, KeyframeProperty.CROP_BOTTOM, t, base.cropBottom).coerceIn(0f, 0.45f),
+            anchorX = evaluateProperty(activeKfs, KeyframeProperty.ANCHOR_X, t, base.anchorX).coerceIn(0f, 1f),
+            anchorY = evaluateProperty(activeKfs, KeyframeProperty.ANCHOR_Y, t, base.anchorY).coerceIn(0f, 1f)
         )
     }
 
@@ -191,13 +214,65 @@ object MotionCurveEvaluator {
             .coerceIn(0f, 2f)
     }
 
+    fun evaluateAudioEnvelopeVolumeAt(
+        clip: EditorClip,
+        localTimeOffsetUs: Long,
+        clipDurationUs: Long
+    ): Float {
+        if (clip.audioEnhancement.muted) return 0f
+        val safeDur = clipDurationUs.coerceAtLeast(1L)
+        val t = localTimeOffsetUs.coerceIn(0L, safeDur)
+        val kfVol = evaluateVolumeAt(clip, t)
+        val fadeInUs = clip.audioEnhancement.fadeInUs.coerceIn(0L, safeDur / 2L)
+        val fadeOutUs = clip.audioEnhancement.fadeOutUs.coerceIn(0L, safeDur / 2L)
+        var fadeGain = 1f
+        if (fadeInUs > 10_000L && t < fadeInUs) {
+            fadeGain *= (t.toFloat() / fadeInUs.toFloat()).coerceIn(0f, 1f)
+        }
+        val remaining = safeDur - t
+        if (fadeOutUs > 10_000L && remaining < fadeOutUs) {
+            fadeGain *= (remaining.toFloat() / fadeOutUs.toFloat()).coerceIn(0f, 1f)
+        }
+        return (kfVol * fadeGain).coerceIn(0f, 2f)
+    }
+
+    /**
+     * Evaluates state-aware keyframe control state for the active clip at [playheadUs].
+     */
+    fun evaluateKeyframeButtonState(
+        clip: EditorClip?,
+        playheadUs: Long,
+        toleranceUs: Long = 150_000L
+    ): KeyframeButtonState {
+        if (clip == null) return KeyframeButtonState.NO_KEYFRAME
+        val activeKfs = clip.keyframes.filter { it.enabled }
+        if (activeKfs.isEmpty()) return KeyframeButtonState.NO_KEYFRAME
+        val localUs = (playheadUs - clip.timelineStartUs).coerceAtLeast(0L)
+        val hasAtCurrent = activeKfs.any { abs(it.timeOffsetUs - localUs) <= toleranceUs }
+        return if (hasAtCurrent) {
+            KeyframeButtonState.KEYFRAME_AT_CURRENT_TIME
+        } else {
+            KeyframeButtonState.KEYFRAME_EXISTS_ELSEWHERE
+        }
+    }
+
+    fun keyframesNearPlayhead(
+        clip: EditorClip,
+        playheadUs: Long,
+        toleranceUs: Long = 150_000L
+    ): List<Keyframe> {
+        val localUs = (playheadUs - clip.timelineStartUs).coerceAtLeast(0L)
+        return clip.keyframes.filter { it.enabled && abs(it.timeOffsetUs - localUs) <= toleranceUs }
+    }
+
     /**
      * Returns deduplicated sorted local keyframe timestamps (in microseconds) for rendering
      * keyframe diamond markers directly on timeline clips.
      */
     fun distinctKeyframeTimesUs(clip: EditorClip, mergeWindowUs: Long = 50_000L): List<Long> {
-        if (clip.keyframes.isEmpty()) return emptyList()
-        val sorted = clip.keyframes.map { it.timeOffsetUs.coerceAtLeast(0L) }.sorted()
+        val activeKfs = clip.keyframes.filter { it.enabled }
+        if (activeKfs.isEmpty()) return emptyList()
+        val sorted = activeKfs.map { it.timeOffsetUs.coerceAtLeast(0L) }.sorted()
         val distinct = mutableListOf<Long>()
         for (t in sorted) {
             if (distinct.isEmpty() || (t - distinct.last()) > mergeWindowUs) {

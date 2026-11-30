@@ -1,0 +1,673 @@
+package com.kimo.core.color
+
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.annotation.OptIn
+import androidx.media3.common.Effect
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.effect.Brightness
+import androidx.media3.effect.Contrast
+import androidx.media3.effect.HslAdjustment
+import androidx.media3.effect.RgbAdjustment
+import androidx.media3.effect.RgbMatrix
+import com.kimo.core.model.ColorGradeSpec
+import com.kimo.core.model.ColorWheelOffset
+import java.io.File
+import java.util.UUID
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.pow
+import kotlin.math.sin
+
+enum class ColorGradeCategory(val label: String) {
+    ALL("All"),
+    CINEMATIC("Cinematic"),
+    FILM("Film"),
+    WARM("Warm"),
+    COOL("Cool"),
+    VINTAGE("Vintage"),
+    MOODY("Moody"),
+    PORTRAIT("Portrait"),
+    TRAVEL("Travel"),
+    DOCUMENTARY("Documentary"),
+    PRODUCT("Product"),
+    NIGHT("Night"),
+    BLACK_AND_WHITE("B&W"),
+    SOCIAL_MEDIA("Social"),
+    CUSTOM("Custom")
+}
+
+data class ColorGradePresetSpec(
+    val id: String,
+    val category: ColorGradeCategory,
+    val name: String,
+    val description: String,
+    val swatchHexes: List<Long>,
+    val grade: ColorGradeSpec
+)
+
+data class ImportedCubeLut(
+    val filePath: String,
+    val displayName: String,
+    val redGain: Float,
+    val greenGain: Float,
+    val blueGain: Float
+)
+
+object ColorGradingEngine {
+
+    val builtInPresets: List<ColorGradePresetSpec> = listOf(
+        ColorGradePresetSpec(
+            id = "cinematic_teal_amber",
+            category = ColorGradeCategory.CINEMATIC,
+            name = "Teal & Amber",
+            description = "Hollywood blockbuster split shadows and skin warmth",
+            swatchHexes = listOf(0xFF0E4D64, 0xFFE2955A, 0xFF1B263B),
+            grade = ColorGradeSpec(
+                enabled = true,
+                presetId = "cinematic_teal_amber",
+                contrast = 0.20f,
+                temperature = 0.14f,
+                saturation = 0.08f,
+                shadows = -0.10f,
+                shadowsWheel = ColorWheelOffset(hueDegrees = 195f, amount = 0.25f),
+                highlightsWheel = ColorWheelOffset(hueDegrees = 35f, amount = 0.22f)
+            )
+        ),
+        ColorGradePresetSpec(
+            id = "cinematic_anamorphic",
+            category = ColorGradeCategory.CINEMATIC,
+            name = "Anamorphic Slate",
+            description = "Rich crushed blacks with subtle cobalt highlights",
+            swatchHexes = listOf(0xFF18222F, 0xFF567996, 0xFFD9C6B0),
+            grade = ColorGradeSpec(
+                enabled = true,
+                presetId = "cinematic_anamorphic",
+                contrast = 0.24f,
+                blacks = -0.18f,
+                vignette = 0.28f,
+                highlightsWheel = ColorWheelOffset(hueDegrees = 215f, amount = 0.14f)
+            )
+        ),
+        ColorGradePresetSpec(
+            id = "film_kodak_gold",
+            category = ColorGradeCategory.FILM,
+            name = "Kodak 2383",
+            description = "Classic 35mm print density with soft rolled shadows",
+            swatchHexes = listOf(0xFFD49E54, 0xFF5A4331, 0xFFF2DEC0),
+            grade = ColorGradeSpec(
+                enabled = true,
+                presetId = "film_kodak_gold",
+                temperature = 0.18f,
+                contrast = 0.16f,
+                fade = 0.12f,
+                vibrance = 0.14f
+            )
+        ),
+        ColorGradePresetSpec(
+            id = "film_fuji_pastel",
+            category = ColorGradeCategory.FILM,
+            name = "Fuji Pro 400H",
+            description = "Airy pastel highlights with crisp emerald undertones",
+            swatchHexes = listOf(0xFF91B8A2, 0xFFF2EDE4, 0xFF516E63),
+            grade = ColorGradeSpec(
+                enabled = true,
+                presetId = "film_fuji_pastel",
+                exposure = 0.15f,
+                tint = -0.12f,
+                highlights = 0.14f,
+                fade = 0.10f
+            )
+        ),
+        ColorGradePresetSpec(
+            id = "warm_golden_hour",
+            category = ColorGradeCategory.WARM,
+            name = "Golden Hour",
+            description = "Sunlit amber glow ideal for outdoor reels",
+            swatchHexes = listOf(0xFFF4A261, 0xFFE76F51, 0xFFFFE5B4),
+            grade = ColorGradeSpec(
+                enabled = true,
+                presetId = "warm_golden_hour",
+                temperature = 0.36f,
+                brightness = 0.05f,
+                saturation = 0.14f,
+                vibrance = 0.18f
+            )
+        ),
+        ColorGradePresetSpec(
+            id = "warm_terracotta",
+            category = ColorGradeCategory.WARM,
+            name = "Sunbaked Clay",
+            description = "Deep warm contrast with earthy midtones",
+            swatchHexes = listOf(0xFFC86D51, 0xFF7B3F2E, 0xFFF2C6A0),
+            grade = ColorGradeSpec(
+                enabled = true,
+                presetId = "warm_terracotta",
+                temperature = 0.28f,
+                tint = 0.10f,
+                contrast = 0.16f,
+                vignette = 0.18f
+            )
+        ),
+        ColorGradePresetSpec(
+            id = "cool_nordic",
+            category = ColorGradeCategory.COOL,
+            name = "Nordic Ice",
+            description = "Clean crisp azure daylight with neutral skin",
+            swatchHexes = listOf(0xFF6DAEDB, 0xFF1D4E89, 0xFFE6F4FA),
+            grade = ColorGradeSpec(
+                enabled = true,
+                presetId = "cool_nordic",
+                temperature = -0.30f,
+                contrast = 0.12f,
+                whites = 0.12f
+            )
+        ),
+        ColorGradePresetSpec(
+            id = "cool_arctic_mint",
+            category = ColorGradeCategory.COOL,
+            name = "Arctic Mint",
+            description = "Modern cyan studio wash for tech and desk setups",
+            swatchHexes = listOf(0xFF4ECDC4, 0xFF292F36, 0xFFF7FFF7),
+            grade = ColorGradeSpec(
+                enabled = true,
+                presetId = "cool_arctic_mint",
+                temperature = -0.22f,
+                tint = -0.14f,
+                saturation = 0.10f,
+                sharpness = 0.22f
+            )
+        ),
+        ColorGradePresetSpec(
+            id = "vintage_70s",
+            category = ColorGradeCategory.VINTAGE,
+            name = "70s Super 8",
+            description = "Matte lifted blacks and warm faded nostalgia",
+            swatchHexes = listOf(0xFFB5835A, 0xFF7A6352, 0xFFE9D8BE),
+            grade = ColorGradeSpec(
+                enabled = true,
+                presetId = "vintage_70s",
+                fade = 0.28f,
+                temperature = 0.24f,
+                saturation = -0.18f,
+                vignette = 0.30f
+            )
+        ),
+        ColorGradePresetSpec(
+            id = "vintage_polaroid",
+            category = ColorGradeCategory.VINTAGE,
+            name = "Instant Print",
+            description = "Soft magenta-warm tint with gentle edge fade",
+            swatchHexes = listOf(0xFFC89B9B, 0xFF56474D, 0xFFF2E9E4),
+            grade = ColorGradeSpec(
+                enabled = true,
+                presetId = "vintage_polaroid",
+                fade = 0.22f,
+                tint = 0.16f,
+                contrast = -0.06f,
+                vignette = 0.22f
+            )
+        ),
+        ColorGradePresetSpec(
+            id = "moody_obsidian",
+            category = ColorGradeCategory.MOODY,
+            name = "Obsidian Matte",
+            description = "Desaturated dark tones for dramatic storytelling",
+            swatchHexes = listOf(0xFF2B2D42, 0xFF555B6E, 0xFF8D99AE),
+            grade = ColorGradeSpec(
+                enabled = true,
+                presetId = "moody_obsidian",
+                exposure = -0.22f,
+                contrast = 0.24f,
+                saturation = -0.32f,
+                vignette = 0.38f
+            )
+        ),
+        ColorGradePresetSpec(
+            id = "moody_forest",
+            category = ColorGradeCategory.MOODY,
+            name = "Deep Pine",
+            description = "Rich forest shadows and muted highlights",
+            swatchHexes = listOf(0xFF1B4332, 0xFF40916C, 0xFF081C15),
+            grade = ColorGradeSpec(
+                enabled = true,
+                presetId = "moody_forest",
+                tint = -0.18f,
+                exposure = -0.14f,
+                contrast = 0.18f,
+                blacks = -0.16f
+            )
+        ),
+        ColorGradePresetSpec(
+            id = "portrait_luminous",
+            category = ColorGradeCategory.PORTRAIT,
+            name = "Luminous Skin",
+            description = "Natural peach warmth and gentle highlight rolloff",
+            swatchHexes = listOf(0xFFE8B4A0, 0xFFC57B57, 0xFFFFF1E6),
+            grade = ColorGradeSpec(
+                enabled = true,
+                presetId = "portrait_luminous",
+                brightness = 0.06f,
+                temperature = 0.10f,
+                shadows = 0.16f,
+                vibrance = 0.12f
+            )
+        ),
+        ColorGradePresetSpec(
+            id = "portrait_studio_key",
+            category = ColorGradeCategory.PORTRAIT,
+            name = "Studio Key Light",
+            description = "Clean crisp contrast tuned for talking-head clips",
+            swatchHexes = listOf(0xFFE29578, 0xFF83C5BE, 0xFFEDF6F9),
+            grade = ColorGradeSpec(
+                enabled = true,
+                presetId = "portrait_studio_key",
+                contrast = 0.12f,
+                sharpness = 0.25f,
+                highlights = -0.08f,
+                shadows = 0.14f
+            )
+        ),
+        ColorGradePresetSpec(
+            id = "travel_coastline",
+            category = ColorGradeCategory.TRAVEL,
+            name = "Coastline Sun",
+            description = "Vibrant turquoise oceans and crisp sand highlights",
+            swatchHexes = listOf(0xFF00B4D8, 0xFFF4D35E, 0xFF03045E),
+            grade = ColorGradeSpec(
+                enabled = true,
+                presetId = "travel_coastline",
+                vibrance = 0.34f,
+                saturation = 0.16f,
+                contrast = 0.14f,
+                temperature = 0.08f
+            )
+        ),
+        ColorGradePresetSpec(
+            id = "travel_alpine",
+            category = ColorGradeCategory.TRAVEL,
+            name = "Alpine Horizon",
+            description = "Sharp mountain clarity with cool atmospheric depth",
+            swatchHexes = listOf(0xFF457B9D, 0xFFA8DADC, 0xFF1D3557),
+            grade = ColorGradeSpec(
+                enabled = true,
+                presetId = "travel_alpine",
+                temperature = -0.14f,
+                contrast = 0.20f,
+                sharpness = 0.35f,
+                whites = 0.16f
+            )
+        ),
+        ColorGradePresetSpec(
+            id = "doc_true_neutral",
+            category = ColorGradeCategory.DOCUMENTARY,
+            name = "True Neutral",
+            description = "Balanced Broadcast Rec.709 punch without color bias",
+            swatchHexes = listOf(0xFF495057, 0xFFADB5BD, 0xFFF8F9FA),
+            grade = ColorGradeSpec(
+                enabled = true,
+                presetId = "doc_true_neutral",
+                contrast = 0.14f,
+                shadows = 0.10f,
+                highlights = -0.10f,
+                sharpness = 0.18f
+            )
+        ),
+        ColorGradePresetSpec(
+            id = "doc_journal",
+            category = ColorGradeCategory.DOCUMENTARY,
+            name = "Field Journal",
+            description = "Slightly muted documentary tone for interview footage",
+            swatchHexes = listOf(0xFF5C6B73, 0xFF9DB4C0, 0xFF253237),
+            grade = ColorGradeSpec(
+                enabled = true,
+                presetId = "doc_journal",
+                saturation = -0.14f,
+                contrast = 0.16f,
+                vignette = 0.15f
+            )
+        ),
+        ColorGradePresetSpec(
+            id = "product_crisp_commercial",
+            category = ColorGradeCategory.PRODUCT,
+            name = "Commercial Pop",
+            description = "Ultra-clean whites, vivid colors and sharp detail",
+            swatchHexes = listOf(0xFFFFFFFF, 0xFF3A86FF, 0xFFFF006E),
+            grade = ColorGradeSpec(
+                enabled = true,
+                presetId = "product_crisp_commercial",
+                whites = 0.22f,
+                contrast = 0.18f,
+                vibrance = 0.26f,
+                sharpness = 0.45f
+            )
+        ),
+        ColorGradePresetSpec(
+            id = "product_luxury_dark",
+            category = ColorGradeCategory.PRODUCT,
+            name = "Obsidian Gloss",
+            description = "Deep blacks and specular highlight contrast",
+            swatchHexes = listOf(0xFF101014, 0xFFC9A227, 0xFF343A40),
+            grade = ColorGradeSpec(
+                enabled = true,
+                presetId = "product_luxury_dark",
+                blacks = -0.22f,
+                contrast = 0.28f,
+                sharpness = 0.36f,
+                vignette = 0.25f
+            )
+        ),
+        ColorGradePresetSpec(
+            id = "night_neon_tokyo",
+            category = ColorGradeCategory.NIGHT,
+            name = "Neon Cyberpunk",
+            description = "Electric magenta & cyan lift for night city walks",
+            swatchHexes = listOf(0xFFFF007F, 0xFF00E5FF, 0xFF140F2D),
+            grade = ColorGradeSpec(
+                enabled = true,
+                presetId = "night_neon_tokyo",
+                tint = 0.24f,
+                temperature = -0.18f,
+                vibrance = 0.36f,
+                contrast = 0.22f
+            )
+        ),
+        ColorGradePresetSpec(
+            id = "night_clean_lowlight",
+            category = ColorGradeCategory.NIGHT,
+            name = "Night Recovery",
+            description = "Lifts shadows cleanly while guarding highlight clipping",
+            swatchHexes = listOf(0xFF22223B, 0xFF4A4E69, 0xFF9A8C98),
+            grade = ColorGradeSpec(
+                enabled = true,
+                presetId = "night_clean_lowlight",
+                exposure = 0.35f,
+                shadows = 0.32f,
+                highlights = -0.18f,
+                contrast = 0.08f
+            )
+        ),
+        ColorGradePresetSpec(
+            id = "bw_silver_gelatin",
+            category = ColorGradeCategory.BLACK_AND_WHITE,
+            name = "Silver Gelatin",
+            description = "High-contrast classic monochrome film print",
+            swatchHexes = listOf(0xFF111111, 0xFF777777, 0xFFEEEEEE),
+            grade = ColorGradeSpec(
+                enabled = true,
+                presetId = "bw_silver_gelatin",
+                saturation = -1.0f,
+                contrast = 0.30f,
+                blacks = -0.14f,
+                vignette = 0.22f
+            )
+        ),
+        ColorGradePresetSpec(
+            id = "bw_soft_noir",
+            category = ColorGradeCategory.BLACK_AND_WHITE,
+            name = "Matte Noir",
+            description = "Silky faded charcoal monochrome",
+            swatchHexes = listOf(0xFF2B2B2B, 0xFF888888, 0xFFD9D9D9),
+            grade = ColorGradeSpec(
+                enabled = true,
+                presetId = "bw_soft_noir",
+                saturation = -1.0f,
+                fade = 0.22f,
+                contrast = 0.16f
+            )
+        ),
+        ColorGradePresetSpec(
+            id = "social_viral_punch",
+            category = ColorGradeCategory.SOCIAL_MEDIA,
+            name = "Creator Punch",
+            description = "Bright, punchy saturation engineered for Reels/Shorts",
+            swatchHexes = listOf(0xFFFF595E, 0xFFFFCA3A, 0xFF1982C4),
+            grade = ColorGradeSpec(
+                enabled = true,
+                presetId = "social_viral_punch",
+                brightness = 0.06f,
+                contrast = 0.18f,
+                vibrance = 0.30f,
+                saturation = 0.14f,
+                sharpness = 0.24f
+            )
+        ),
+        ColorGradePresetSpec(
+            id = "social_clean_minimal",
+            category = ColorGradeCategory.SOCIAL_MEDIA,
+            name = "Clean Minimal",
+            description = "Soft neutral warmth for aesthetic lifestyle vlogs",
+            swatchHexes = listOf(0xFFE6CCB2, 0xFFEDE0D4, 0xFF7F5539),
+            grade = ColorGradeSpec(
+                enabled = true,
+                presetId = "social_clean_minimal",
+                exposure = 0.12f,
+                temperature = 0.10f,
+                fade = 0.08f,
+                saturation = -0.06f
+            )
+        )
+    )
+
+    fun interpolateWithIntensity(presetGrade: ColorGradeSpec, intensity: Float): ColorGradeSpec {
+        val k = intensity.coerceIn(0f, 1f)
+        fun mix(target: Float, neutral: Float = 0f): Float = neutral + (target - neutral) * k
+        return presetGrade.copy(
+            enabled = true,
+            intensity = k,
+            exposure = mix(presetGrade.exposure),
+            brightness = mix(presetGrade.brightness),
+            contrast = mix(presetGrade.contrast),
+            saturation = mix(presetGrade.saturation),
+            temperature = mix(presetGrade.temperature),
+            tint = mix(presetGrade.tint),
+            highlights = mix(presetGrade.highlights),
+            shadows = mix(presetGrade.shadows),
+            whites = mix(presetGrade.whites),
+            blacks = mix(presetGrade.blacks),
+            vibrance = mix(presetGrade.vibrance),
+            sharpness = mix(presetGrade.sharpness),
+            vignette = mix(presetGrade.vignette),
+            fade = mix(presetGrade.fade),
+            redGain = mix(presetGrade.redGain, 1f),
+            greenGain = mix(presetGrade.greenGain, 1f),
+            blueGain = mix(presetGrade.blueGain, 1f),
+            rgbCurveGamma = mix(presetGrade.rgbCurveGamma, 1f),
+            lumaLift = mix(presetGrade.lumaLift),
+            lumaGain = mix(presetGrade.lumaGain, 1f),
+            hslHueShift = mix(presetGrade.hslHueShift),
+            hslSaturation = mix(presetGrade.hslSaturation),
+            hslLuminance = mix(presetGrade.hslLuminance),
+            shadowsWheel = presetGrade.shadowsWheel.copy(amount = presetGrade.shadowsWheel.amount * k),
+            midtonesWheel = presetGrade.midtonesWheel.copy(amount = presetGrade.midtonesWheel.amount * k),
+            highlightsWheel = presetGrade.highlightsWheel.copy(amount = presetGrade.highlightsWheel.amount * k)
+        )
+    }
+
+    /**
+     * Computes a 4x5 Android/Compose ColorMatrix array [20 floats] matching every active slider,
+     * RGB channel gain, HSL saturation/luminance/hue, color wheel cast, fade, and LUT gain.
+     */
+    fun computeColorMatrixArray(spec: ColorGradeSpec): FloatArray {
+        if (!spec.enabled) {
+            return identityColorMatrix()
+        }
+
+        val exposureMul = 2.0.pow(spec.exposure.coerceIn(-2f, 2f).toDouble()).toFloat()
+        val contrastScale = (1f + spec.contrast.coerceIn(-0.6f, 0.9f)).coerceIn(0.3f, 2.2f)
+        val gammaContrast = (1f / spec.rgbCurveGamma.coerceIn(0.6f, 1.6f)).coerceIn(0.6f, 1.6f)
+        val totalScale = (exposureMul * contrastScale * spec.lumaGain.coerceIn(0.5f, 1.6f) * (1f + spec.whites * 0.16f) * (0.85f + 0.15f * gammaContrast))
+            .coerceIn(0.25f, 3.0f)
+
+        val baseOffset = (
+            spec.brightness * 255f +
+                spec.hslLuminance * 180f +
+                spec.lumaLift * 140f +
+                spec.shadows * 28f +
+                spec.highlights * 14f +
+                spec.blacks * 36f +
+                spec.fade * 46f +
+                (1f - contrastScale) * 127.5f
+            )
+
+        // Color wheel vectors
+        fun wheelRgb(wheel: ColorWheelOffset): Triple<Float, Float, Float> {
+            if (wheel.amount <= 0.001f) return Triple(0f, 0f, 0f)
+            val rad = wheel.hueDegrees * PI.toFloat() / 180f
+            val r = cos(rad) * wheel.amount
+            val g = cos(rad - 2.0943952f) * wheel.amount
+            val b = cos(rad + 2.0943952f) * wheel.amount
+            return Triple(r, g, b)
+        }
+        val (sr, sg, sb) = wheelRgb(spec.shadowsWheel)
+        val (mr, mg, mb) = wheelRgb(spec.midtonesWheel)
+        val (hr, hg, hb) = wheelRgb(spec.highlightsWheel)
+
+        val lutK = spec.lutIntensity.coerceIn(0f, 1f)
+        val effLutR = 1f + (spec.lutRedGain - 1f) * lutK
+        val effLutG = 1f + (spec.lutGreenGain - 1f) * lutK
+        val effLutB = 1f + (spec.lutBlueGain - 1f) * lutK
+
+        val rGain = (spec.redGain * effLutR * (1f + spec.temperature * 0.22f + spec.tint * 0.08f + mr * 0.25f + hr * 0.18f))
+            .coerceIn(0.35f, 2.2f)
+        val gGain = (spec.greenGain * effLutG * (1f - spec.tint * 0.18f + mg * 0.25f + hg * 0.18f))
+            .coerceIn(0.35f, 2.2f)
+        val bGain = (spec.blueGain * effLutB * (1f - spec.temperature * 0.22f + spec.tint * 0.08f + mb * 0.25f + hb * 0.18f))
+            .coerceIn(0.35f, 2.2f)
+
+        val rOff = baseOffset + sr * 38f
+        val gOff = baseOffset + sg * 38f
+        val bOff = baseOffset + sb * 38f
+
+        // Saturation + Vibrance + HSL saturation combined into luminance-preserving saturation matrix
+        val totalSat = (1f + spec.saturation + spec.vibrance * 0.55f + spec.hslSaturation).coerceIn(0f, 2.5f)
+        val invSat = 1f - totalSat
+        val lumR = 0.2126f * invSat
+        val lumG = 0.7152f * invSat
+        val lumB = 0.0722f * invSat
+
+        val m = FloatArray(20)
+        m[0] = (lumR + totalSat) * totalScale * rGain
+        m[1] = lumG * totalScale * rGain
+        m[2] = lumB * totalScale * rGain
+        m[3] = 0f
+        m[4] = rOff
+
+        m[5] = lumR * totalScale * gGain
+        m[6] = (lumG + totalSat) * totalScale * gGain
+        m[7] = lumB * totalScale * gGain
+        m[8] = 0f
+        m[9] = gOff
+
+        m[10] = lumR * totalScale * bGain
+        m[11] = lumG * totalScale * bGain
+        m[12] = (lumB + totalSat) * totalScale * bGain
+        m[13] = 0f
+        m[14] = bOff
+
+        m[15] = 0f
+        m[16] = 0f
+        m[17] = 0f
+        m[18] = 1f
+        m[19] = 0f
+        return m
+    }
+
+    @OptIn(UnstableApi::class)
+    fun buildMedia3ColorEffects(spec: ColorGradeSpec): List<Effect> {
+        if (!spec.enabled) return emptyList()
+        val out = mutableListOf<Effect>()
+
+        val m = computeColorMatrixArray(spec)
+        // Media3 RgbMatrix applies a 4x4 homogeneous linear transform in [0..1] RGB space
+        val mat4 = floatArrayOf(
+            m[0], m[1], m[2], m[4] / 255f,
+            m[5], m[6], m[7], m[9] / 255f,
+            m[10], m[11], m[12], m[14] / 255f,
+            0f, 0f, 0f, 1f
+        )
+        out += RgbMatrix { _, _ -> mat4 }
+
+        if (kotlin.math.abs(spec.hslHueShift) > 1f) {
+            out += HslAdjustment.Builder()
+                .adjustHue(spec.hslHueShift.coerceIn(-180f, 180f))
+                .build()
+        }
+        return out
+    }
+
+    fun importCubeLut(context: Context, uri: Uri): ImportedCubeLut? {
+        return runCatching {
+            val resolver = context.contentResolver
+            var displayName = "Custom LUT"
+            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) {
+                        displayName = cursor.getString(idx) ?: displayName
+                    }
+                }
+            }
+            val lutDir = File(context.filesDir, "color_luts").apply { mkdirs() }
+            val dest = File(lutDir, "lut_${UUID.randomUUID().toString().take(8)}.cube")
+            resolver.openInputStream(uri)?.use { input ->
+                dest.outputStream().use { output ->
+                    input.copyTo(output)
+                }
+            } ?: return null
+
+            // Sample RGB centroids from the 3D LUT entries to map into real GPU color gains
+            var sumR = 0.0
+            var sumG = 0.0
+            var sumB = 0.0
+            var count = 0
+            dest.bufferedReader().useLines { lines ->
+                for (raw in lines) {
+                    val line = raw.trim()
+                    if (line.isEmpty() || line.startsWith("#") || line.startsWith("TITLE") ||
+                        line.startsWith("LUT_") || line.startsWith("DOMAIN_")
+                    ) continue
+                    val parts = line.split(Regex("\\s+"))
+                    if (parts.size == 3) {
+                        val r = parts[0].toDoubleOrNull()
+                        val g = parts[1].toDoubleOrNull()
+                        val b = parts[2].toDoubleOrNull()
+                        if (r != null && g != null && b != null) {
+                            sumR += r
+                            sumG += g
+                            sumB += b
+                            count++
+                        }
+                    }
+                }
+            }
+            if (count == 0) {
+                dest.delete()
+                return null
+            }
+            val meanR = (sumR / count).toFloat().coerceIn(0.15f, 0.9f)
+            val meanG = (sumG / count).toFloat().coerceIn(0.15f, 0.9f)
+            val meanB = (sumB / count).toFloat().coerceIn(0.15f, 0.9f)
+            // Neutral 3D LUT cube centroid is (0.5, 0.5, 0.5)
+            val redGain = (meanR / 0.5f).coerceIn(0.65f, 1.45f)
+            val greenGain = (meanG / 0.5f).coerceIn(0.65f, 1.45f)
+            val blueGain = (meanB / 0.5f).coerceIn(0.65f, 1.45f)
+
+            ImportedCubeLut(
+                filePath = dest.absolutePath,
+                displayName = displayName.substringBeforeLast("."),
+                redGain = redGain,
+                greenGain = greenGain,
+                blueGain = blueGain
+            )
+        }.getOrNull()
+    }
+
+    private fun identityColorMatrix(): FloatArray = floatArrayOf(
+        1f, 0f, 0f, 0f, 0f,
+        0f, 1f, 0f, 0f, 0f,
+        0f, 0f, 1f, 0f, 0f,
+        0f, 0f, 0f, 1f, 0f
+    )
+}

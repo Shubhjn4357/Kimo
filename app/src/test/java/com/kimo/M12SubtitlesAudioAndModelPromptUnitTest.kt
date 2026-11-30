@@ -120,7 +120,7 @@ class M12SubtitlesAudioAndModelPromptUnitTest {
         val proc16 = KimoSpeechAudioProcessor(spec = spec, alwaysActivateFormat = true)
         val fmt16 = proc16.configure(AudioProcessor.AudioFormat(sampleRate, 1, C.ENCODING_PCM_16BIT))
         assertEquals(C.ENCODING_PCM_16BIT, fmt16.encoding)
-        proc16.flush()
+        proc16.flush(AudioProcessor.StreamMetadata.DEFAULT)
 
         val in16 = ByteBuffer.allocateDirect(frames * 2).order(ByteOrder.LITTLE_ENDIAN)
         for (i in 0 until frames) {
@@ -136,7 +136,7 @@ class M12SubtitlesAudioAndModelPromptUnitTest {
         val procFloat = KimoSpeechAudioProcessor(spec = spec, alwaysActivateFormat = true)
         val fmtFloat = procFloat.configure(AudioProcessor.AudioFormat(sampleRate, 1, C.ENCODING_PCM_FLOAT))
         assertEquals(C.ENCODING_PCM_FLOAT, fmtFloat.encoding)
-        procFloat.flush()
+        procFloat.flush(AudioProcessor.StreamMetadata.DEFAULT)
 
         val inFloat = ByteBuffer.allocateDirect(frames * 4).order(ByteOrder.LITTLE_ENDIAN)
         for (i in 0 until frames) {

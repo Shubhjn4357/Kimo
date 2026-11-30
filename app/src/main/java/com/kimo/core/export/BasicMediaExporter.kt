@@ -223,7 +223,7 @@ class BasicMediaExporter(private val context: Context) {
                     scope.launch {
                         val verified = ExportOutputVerifier.verifyMp4(
                             filePath = outputFile.absolutePath,
-                            expectedDurationMs = exportResult.durationMs.coerceAtLeast(expectedDurationMs)
+                            expectedDurationMs = expectedDurationMs
                         )
                         val fileLen = outputFile.length().coerceAtLeast(exportResult.fileSizeBytes)
                         if (outputFile.exists() && fileLen > 0L && verified.isValid) {
@@ -242,7 +242,7 @@ class BasicMediaExporter(private val context: Context) {
                             _exportState.value = ExportState.Completed(
                                 outputFilePath = outputFile.absolutePath,
                                 fileSizeBytes = fileLen,
-                                durationMs = verified.durationMs.coerceAtLeast(exportResult.durationMs.coerceAtLeast(0L)),
+                                durationMs = verified.durationMs.takeIf { it > 0L } ?: expectedDurationMs.coerceAtLeast(0L),
                                 verifiedReport = verified,
                                 appliedProfile = effectiveProfile,
                                 savedToGallery = savedToGallery

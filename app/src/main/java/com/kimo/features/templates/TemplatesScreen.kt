@@ -87,7 +87,6 @@ import com.kimo.design.components.StudioExpressiveButtonGroup
 import com.kimo.design.components.StudioPrimaryPillButton
 import com.kimo.design.components.StudioSurfaceCard
 import com.kimo.design.tokens.KimoHaptics
-import com.kimo.design.tokens.KimoPalette
 import com.kimo.design.tokens.KimoSpacing
 import com.kimo.design.tokens.NotoDevanagariFontFamily
 import kotlin.math.PI
@@ -461,56 +460,62 @@ private data class TemplateVisualStyle(
     val secondaryCaption: String? = null
 )
 
-private fun templateVisualStyleFor(preset: MotionTemplatePreset): TemplateVisualStyle = when (preset.id) {
-    "preset_brand_reveal" -> TemplateVisualStyle(
-        primary = KimoPalette.IceCyan,
-        accent = KimoPalette.MintGlow,
-        bgTint = Color(0xFF0E2336),
-        logoTag = "BRAND",
-        headline = "KIMO STUDIO",
-        captionWords = listOf("Launch", "your", "brand", "story")
-    )
-    "preset_ken_burns_story" -> TemplateVisualStyle(
-        primary = Color(0xFF81D4FA),
-        accent = Color(0xFFFFD54F),
-        bgTint = Color(0xFF1A2332),
-        logoTag = "PHOTO",
-        headline = "CINEMA PAN",
-        captionWords = listOf("Smooth", "24fps", "photo", "motion")
-    )
-    "preset_product_hero" -> TemplateVisualStyle(
-        primary = KimoPalette.LavenderAccent,
-        accent = KimoPalette.MintGlow,
-        bgTint = Color(0xFF1F1836),
-        logoTag = "HERO",
-        headline = "SPOTLIGHT 3D",
-        captionWords = listOf("New", "drop", "in", "4K")
-    )
-    "preset_bilingual_reel" -> TemplateVisualStyle(
-        primary = KimoPalette.MintGlow,
-        accent = KimoPalette.IceCyan,
-        bgTint = Color(0xFF0F2B28),
-        logoTag = "REEL",
-        headline = "कहानी • STORY",
-        captionWords = listOf("Create", "fast", "offline"),
-        secondaryCaption = "ऑफ़लाइन कहानी बनाएं"
-    )
-    "preset_doc_interview" -> TemplateVisualStyle(
-        primary = Color(0xFF80CBC4),
-        accent = Color(0xFFFFCC80),
-        bgTint = Color(0xFF15252A),
-        logoTag = "VOICE",
-        headline = "CLEAN INTERVIEW",
-        captionWords = listOf("Crystal", "clear", "studio", "voice")
-    )
-    else -> TemplateVisualStyle(
-        primary = KimoPalette.IceCyan,
-        accent = KimoPalette.LavenderAccent,
-        bgTint = Color(0xFF181D33),
-        logoTag = "TYPE",
-        headline = "CREATE • MOTION",
-        captionWords = listOf("Bold", "kinetic", "captions")
-    )
+@Composable
+private fun templateVisualStyleFor(preset: MotionTemplatePreset): TemplateVisualStyle {
+    val primary = MaterialTheme.colorScheme.primary
+    val secondary = MaterialTheme.colorScheme.secondary
+    val tertiary = MaterialTheme.colorScheme.tertiary
+    return when (preset.id) {
+        "preset_brand_reveal" -> TemplateVisualStyle(
+            primary = primary,
+            accent = secondary,
+            bgTint = Color(0xFF0E2336),
+            logoTag = "BRAND",
+            headline = "KIMO STUDIO",
+            captionWords = listOf("Launch", "your", "brand", "story")
+        )
+        "preset_ken_burns_story" -> TemplateVisualStyle(
+            primary = Color(0xFF81D4FA),
+            accent = Color(0xFFFFD54F),
+            bgTint = Color(0xFF1A2332),
+            logoTag = "PHOTO",
+            headline = "CINEMA PAN",
+            captionWords = listOf("Smooth", "24fps", "photo", "motion")
+        )
+        "preset_product_hero" -> TemplateVisualStyle(
+            primary = tertiary,
+            accent = secondary,
+            bgTint = Color(0xFF1F1836),
+            logoTag = "HERO",
+            headline = "SPOTLIGHT 3D",
+            captionWords = listOf("New", "drop", "in", "4K")
+        )
+        "preset_bilingual_reel" -> TemplateVisualStyle(
+            primary = secondary,
+            accent = primary,
+            bgTint = Color(0xFF0F2B28),
+            logoTag = "REEL",
+            headline = "कहानी • STORY",
+            captionWords = listOf("Create", "fast", "offline"),
+            secondaryCaption = "ऑफ़लाइन कहानी बनाएं"
+        )
+        "preset_doc_interview" -> TemplateVisualStyle(
+            primary = Color(0xFF80CBC4),
+            accent = Color(0xFFFFCC80),
+            bgTint = Color(0xFF15252A),
+            logoTag = "VOICE",
+            headline = "CLEAN INTERVIEW",
+            captionWords = listOf("Crystal", "clear", "studio", "voice")
+        )
+        else -> TemplateVisualStyle(
+            primary = primary,
+            accent = tertiary,
+            bgTint = Color(0xFF181D33),
+            logoTag = "TYPE",
+            headline = "CREATE • MOTION",
+            captionWords = listOf("Bold", "kinetic", "captions")
+        )
+    }
 }
 
 @Composable
@@ -519,7 +524,7 @@ private fun AnimatedTemplatePreview(
     isLarge: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val style = remember(preset.id) { templateVisualStyleFor(preset) }
+    val style = templateVisualStyleFor(preset)
     val transition = rememberInfiniteTransition(label = "tpl_anim_${preset.id}")
     val phase by transition.animateFloat(
         initialValue = 0f,

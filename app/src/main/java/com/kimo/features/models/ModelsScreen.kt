@@ -45,8 +45,8 @@ import com.kimo.design.components.StudioNotificationBanner
 import com.kimo.design.components.StudioNotificationType
 import com.kimo.design.components.StudioSelectableChip
 import com.kimo.design.components.StudioSurfaceCard
+import com.kimo.design.tokens.KimoDesign
 import com.kimo.design.tokens.KimoHaptics
-import com.kimo.design.tokens.KimoPalette
 import com.kimo.design.tokens.KimoSpacing
 import com.kimo.features.StudioNotificationMessage
 
@@ -170,7 +170,7 @@ fun ModelsScreen(
                         Icon(
                             imageVector = if (wifiOnlyDownloads) Icons.Default.Wifi else Icons.Default.CloudOff,
                             contentDescription = null,
-                            tint = if (wifiOnlyDownloads) KimoPalette.IceCyan else KimoPalette.MintGlow,
+                            tint = if (wifiOnlyDownloads) MaterialTheme.colorScheme.primary else KimoDesign.colors.success,
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
@@ -270,7 +270,7 @@ fun ModelsScreen(
             Text(
                 text = when {
                     !entity?.verifiedSha256.isNullOrBlank() ->
-                        "Verified SHA-256: ${entity?.verifiedSha256?.take(24)}…"
+                        "Verified SHA-256: ${entity.verifiedSha256.take(24)}…"
                     spec.expectedSha256 != null ->
                         "Expected SHA-256: ${spec.expectedSha256.take(24)}…"
                     else ->

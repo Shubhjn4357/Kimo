@@ -1,12 +1,15 @@
 package com.kimo.core.audio
 
+import com.kimo.core.model.AudioChannelMode
 import com.kimo.core.model.AudioEnhancementSpec
+import com.kimo.core.model.VoiceCharacterPreset
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.ln
 import kotlin.math.log10
 import kotlin.math.pow
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.math.tanh
@@ -18,77 +21,145 @@ data class WaveformComparison(
 )
 
 /**
- * Pure-Kotlin non-destructive offline speech noise-reduction & sound optimization DSP chain:
- * 1. High-pass rumble filter (~95 Hz) removing handling noise, wind, and AC hum
- * 2. VAD-guided adaptive noise-floor & background-voice gate/attenuator
- * 3. Vocal presence peaking EQ (~2.8 kHz) scaled by voiceClarityBoost
- * 4. Soft-knee dynamics compressor & brickwall tanh limiter (zero NaN/clipping)
- * 5. Adaptive LUFS loudness normalization + clip volume/ducking/fade gain
- *
- * Used identically in both ExoPlayer/CompositionPlayer preview and Media3 Transformer export.
+ * Pure-Kotlin OLA/Hanning duration-preserving pitch shifter for offline audio processing & tests.
+ * Resamples the signal by `pitchFactor` to shift pitch, then overlaps Hanning-windowed grains
+ * to stretch/compress back to the exact original sample count without altering clip duration.
+ */
+object DurationPreservingPitchShifter {
+    fun shiftPitchPreserveDuration(input: ShortArray, pitchFactor: Float, sampleRateHz: Int = 44_100): ShortArray {
+        val factor = pitchFactor.coerceIn(0.5f, 2.0f)
+        if (input.isEmpty() || abs(factor - 1.0f) < 0.01f) return input.copyOf()
+
+        val n = input.size
+        val stretchedSize = (n * factor).roundToInt().coerceAtLeast(256)
+        val winSize = (sampleRateHz / 22).coerceIn(256, 2048).let { it - (it % 2) }
+        val hopAnalysis = (winSize / 4).coerceAtLeast(32)
+        val hopSynth = (hopAnalysis * factor).roundToInt().coerceAtLeast(16)
+
+        val timeStretched = FloatArray(stretchedSize)
+        val normAcc = FloatArray(stretchedSize)
+        val window = FloatArray(winSize) { i ->
+            (0.5f * (1f - cos(2.0 * PI * i / (winSize - 1)))).toFloat()
+        }
+
+        var inPos = 0
+        var outPos = 0
+        while (inPos + winSize <= n && outPos + winSize <= stretchedSize) {
+            for (k in 0 until winSize) {
+                val w = window[k]
+                timeStretched[outPos + k] += (input[inPos + k] / 32768f) * w
+                normAcc[outPos + k] += w
+            }
+            inPos += hopAnalysis
+            outPos += hopSynth
+        }
+        // Fallback tail copy if short
+        if (outPos == 0) {
+            for (i in 0 until minOf(n, stretchedSize)) {
+                timeStretched[i] = input[i] / 32768f
+                normAcc[i] = 1f
+            }
+        }
+        for (i in 0 until stretchedSize) {
+            if (normAcc[i] > 1e-4f) timeStretched[i] /= normAcc[i]
+        }
+
+        // Linearly resample back from stretchedSize -> exact original length `n`
+        val output = ShortArray(n)
+        for (i in 0 until n) {
+            val srcIdx = i.toFloat() * (stretchedSize - 1).coerceAtLeast(1) / (n - 1).coerceAtLeast(1)
+            val i0 = srcIdx.toInt().coerceIn(0, stretchedSize - 1)
+            val i1 = (i0 + 1).coerceIn(0, stretchedSize - 1)
+            val frac = srcIdx - i0
+            val sample = timeStretched[i0] * (1f - frac) + timeStretched[i1] * frac
+            output[i] = (sample.coerceIn(-0.999f, 0.999f) * 32767f)
+                .roundToInt()
+                .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                .toShort()
+        }
+        return output
+    }
+}
+
+/**
+ * Pure-Kotlin non-destructive speech noise-reduction, hum/hiss/wind removal & sound customization DSP chain:
+ * 1. Adaptive Wind High-Pass Filter (~90–165 Hz scaled by windReduction)
+ * 2. 50/60Hz Hum Notch Biquad Filter (scaled by humReduction)
+ * 3. VAD-guided adaptive noise-floor & background-voice attenuator (supports capturedNoiseFloorRms)
+ * 4. 3-Band Voice & User Equalizer (Low ~185 Hz, Mid ~2.8 kHz, High ~6.2 kHz)
+ * 5. High-frequency Hiss Lowpass Filter (scaled by hissReduction)
+ * 6. Soft-knee Compressor, LUFS Normalize, Subtle Algorithmic Reverb, Stereo Pan & Channel Matrix
  */
 class SpeechNoiseCleanDsp(
     private val sampleRateHz: Int = 48_000,
     private val channelCount: Int = 1,
     private var spec: AudioEnhancementSpec = AudioEnhancementSpec(),
     private var duckingMultiplier: Float = 1.0f,
-    private var bypassNoiseClean: Boolean = false
+    private var bypassNoiseClean: Boolean = false,
+    private var clipDurationUs: Long = 0L,
+    private var volumeKeyframes: List<com.kimo.core.model.Keyframe> = emptyList()
 ) {
     private val safeChannels = channelCount.coerceIn(1, 8)
+    private var processedFrames: Long = 0L
     private val safeSampleRate = sampleRateHz.coerceIn(8_000, 192_000).toFloat()
 
-    // Stage 1: First-order High-Pass Rumble Filter (~95 Hz) per channel
-    private val hpfAlpha: Float
-    private val hpfPrevIn = FloatArray(safeChannels)
-    private val hpfPrevOut = FloatArray(safeChannels)
+    // Stage 1: Adaptive 2nd-Order Butterworth High-Pass De-Reverb / Wind & Room-Boom Filter per channel
+    private var hpfB0 = 1f
+    private var hpfB1 = 0f
+    private var hpfB2 = 0f
+    private var hpfA1 = 0f
+    private var hpfA2 = 0f
+    private val hpfZ1 = FloatArray(safeChannels)
+    private val hpfZ2 = FloatArray(safeChannels)
+
+    // Stage 1b: 55Hz Hum Notch Filter per channel
+    private var notchB0 = 1f
+    private var notchB1 = 0f
+    private var notchB2 = 0f
+    private var notchA1 = 0f
+    private var notchA2 = 0f
+    private val notchZ1 = FloatArray(safeChannels)
+    private val notchZ2 = FloatArray(safeChannels)
 
     // Stage 2: Adaptive Noise Floor + Symmetric Short-Window Speech Envelope (VAD Gate)
     private var noiseFloorInitialized = false
-    private var noiseFloorRms = 0.0045f
+    private var noiseFloorRms = spec.capturedNoiseFloorRms ?: 0.0045f
     private var speechEnvelope = 0.0f
     private var gateGain = 1.0f
     private val envAlpha: Float
     private val gateAttackAlpha: Float
     private val gateReleaseAlpha: Float
 
-    // Stage 3a: Vocal Presence Peaking Biquad Filter (~2.8 kHz) per channel
-    private var b0 = 1f
-    private var b1 = 0f
-    private var b2 = 0f
-    private var a1 = 0f
-    private var a2 = 0f
+    // Stage 3a: Mid Presence Biquad (~2.8 kHz)
+    private var b0 = 1f; private var b1 = 0f; private var b2 = 0f; private var a1 = 0f; private var a2 = 0f
     private val eqZ1 = FloatArray(safeChannels)
     private val eqZ2 = FloatArray(safeChannels)
 
-    // Stage 3b: Low Warmth Shelf (~185 Hz) for Voice Character customization
-    private var lowB0 = 1f
-    private var lowB1 = 0f
-    private var lowB2 = 0f
-    private var lowA1 = 0f
-    private var lowA2 = 0f
+    // Stage 3b: Low Warmth Shelf (~185 Hz)
+    private var lowB0 = 1f; private var lowB1 = 0f; private var lowB2 = 0f; private var lowA1 = 0f; private var lowA2 = 0f
     private val lowZ1 = FloatArray(safeChannels)
     private val lowZ2 = FloatArray(safeChannels)
 
-    // Stage 3c: High Air Shelf (~6.2 kHz) for Voice Character customization
-    private var highB0 = 1f
-    private var highB1 = 0f
-    private var highB2 = 0f
-    private var highA1 = 0f
-    private var highA2 = 0f
+    // Stage 3c: High Air Shelf (~6.2 kHz)
+    private var highB0 = 1f; private var highB1 = 0f; private var highB2 = 0f; private var highA1 = 0f; private var highA2 = 0f
     private val highZ1 = FloatArray(safeChannels)
     private val highZ2 = FloatArray(safeChannels)
 
-    // Stage 5: Smooth Adaptive Loudness Gain Tracker
+    // Stage 3d: De-Hiss gentle 1st-order LPF
+    private var hissAlpha = 1f
+    private val hissPrevOut = FloatArray(safeChannels)
+
+    // Stage 5: Adaptive Loudness Gain Tracker & Subtle Algorithmic Delay Buffer (Reverb)
     private var loudnessGain = 1.0f
+    private val delaySamples = (safeSampleRate * 0.037f).roundToInt().coerceIn(128, 4096)
+    private val reverbRing = FloatArray(delaySamples * safeChannels)
+    private var reverbCursor = 0
 
     init {
-        val rc = 1f / (2f * PI.toFloat() * 95f)
-        val dt = 1f / safeSampleRate
-        hpfAlpha = rc / (rc + dt)
         envAlpha = (1f / (0.012f * safeSampleRate)).coerceIn(0.0005f, 0.05f)
         gateAttackAlpha = (1f / (0.006f * safeSampleRate)).coerceIn(0.002f, 0.15f)
         gateReleaseAlpha = (1f / (0.045f * safeSampleRate)).coerceIn(0.0005f, 0.04f)
-        recomputeAllEq()
+        recomputeFilters()
     }
 
     fun updateSpec(
@@ -99,28 +170,85 @@ class SpeechNoiseCleanDsp(
         spec = newSpec
         duckingMultiplier = duckingGain.coerceIn(0.15f, 1.0f)
         bypassNoiseClean = bypass
-        recomputeAllEq()
+        newSpec.capturedNoiseFloorRms?.let { captured ->
+            noiseFloorRms = captured.coerceIn(0.001f, 0.14f)
+            noiseFloorInitialized = true
+        }
+        recomputeFilters()
     }
 
     fun reset() {
-        hpfPrevIn.fill(0f)
-        hpfPrevOut.fill(0f)
+        hpfZ1.fill(0f)
+        hpfZ2.fill(0f)
+        notchZ1.fill(0f)
+        notchZ2.fill(0f)
         eqZ1.fill(0f)
         eqZ2.fill(0f)
         lowZ1.fill(0f)
         lowZ2.fill(0f)
         highZ1.fill(0f)
         highZ2.fill(0f)
-        noiseFloorInitialized = false
-        noiseFloorRms = 0.0045f
+        hissPrevOut.fill(0f)
+        reverbRing.fill(0f)
+        reverbCursor = 0
+        noiseFloorInitialized = spec.capturedNoiseFloorRms != null
+        noiseFloorRms = spec.capturedNoiseFloorRms ?: 0.0045f
         speechEnvelope = 0f
         gateGain = 1f
         loudnessGain = 1f
+        processedFrames = 0L
+    }
+
+    private fun recomputeFilters() {
+        // 2nd-order Butterworth HPF (85 Hz -> 165 Hz based on windReduction) cuts hollow room boom & wind rumble
+        val windCutoff = (85f + spec.windReduction.coerceIn(0f, 1f) * 80f).coerceAtMost(safeSampleRate * 0.15f)
+        val omegaH = 2f * PI.toFloat() * windCutoff / safeSampleRate
+        val cosH = cos(omegaH)
+        val alphaH = sin(omegaH) / (2f * 0.70710677f)
+        val a0H = 1f + alphaH
+        hpfB0 = ((1f + cosH) * 0.5f) / a0H
+        hpfB1 = -(1f + cosH) / a0H
+        hpfB2 = ((1f + cosH) * 0.5f) / a0H
+        hpfA1 = (-2f * cosH) / a0H
+        hpfA2 = (1f - alphaH) / a0H
+
+        val dt = 1f / safeSampleRate
+
+        // 55 Hz AC Hum Notch
+        val humAmt = spec.humReduction.coerceIn(0f, 1f)
+        if (humAmt <= 0.02f) {
+            notchB0 = 1f; notchB1 = 0f; notchB2 = 0f; notchA1 = 0f; notchA2 = 0f
+        } else {
+            val fc = 55f.coerceAtMost(safeSampleRate * 0.1f)
+            val omega = 2f * PI.toFloat() * fc / safeSampleRate
+            val sinW = sin(omega)
+            val cosW = cos(omega)
+            val q = (3.5f - 2.2f * humAmt).coerceIn(0.8f, 4f)
+            val alpha = sinW / (2f * q)
+            val gainDip = 1f - humAmt * 0.88f
+            val a0 = 1f + alpha
+            notchB0 = (1f + alpha * gainDip) / a0
+            notchB1 = (-2f * cosW) / a0
+            notchB2 = (1f - alpha * gainDip) / a0
+            notchA1 = (-2f * cosW) / a0
+            notchA2 = (1f - alpha) / a0
+        }
+
+        // Hiss reduction gentle 1st-order LPF (18 kHz -> 5.5 kHz as hissReduction increases)
+        val hiss = spec.hissReduction.coerceIn(0f, 1f)
+        hissAlpha = if (hiss <= 0.03f) {
+            1f
+        } else {
+            val cutoff = (17_500f - hiss * 11_800f).coerceIn(3_500f, safeSampleRate * 0.45f)
+            val rcH = 1f / (2f * PI.toFloat() * cutoff)
+            (dt / (rcH + dt)).coerceIn(0.15f, 1f)
+        }
+
+        recomputeAllEq()
     }
 
     private fun recomputeAllEq() {
-        // Presence peaking (~2.8 kHz) combines user clarity boost + voice profile mid presence
-        val gainDb = (spec.voiceClarityBoost.coerceIn(0f, 1f) * 4.5f) + spec.voiceProfile.midPresenceDb
+        val gainDb = (spec.voiceClarityBoost.coerceIn(0f, 1f) * 4.5f) + spec.voiceProfile.midPresenceDb + spec.eqMidDb.coerceIn(-12f, 12f)
         if (abs(gainDb) <= 0.05f) {
             b0 = 1f; b1 = 0f; b2 = 0f; a1 = 0f; a2 = 0f
         } else {
@@ -131,7 +259,6 @@ class SpeechNoiseCleanDsp(
             val sinW = sin(omega)
             val cosW = cos(omega)
             val alpha = sinW / (2f * q)
-
             val a0 = 1f + alpha / a
             b0 = (1f + alpha * a) / a0
             b1 = (-2f * cosW) / a0
@@ -140,8 +267,7 @@ class SpeechNoiseCleanDsp(
             a2 = (1f - alpha / a) / a0
         }
 
-        // Low warmth shelf (~185 Hz)
-        val lowDb = spec.voiceProfile.lowShelfDb
+        val lowDb = spec.voiceProfile.lowShelfDb + spec.eqLowDb.coerceIn(-12f, 12f)
         if (abs(lowDb) <= 0.05f) {
             lowB0 = 1f; lowB1 = 0f; lowB2 = 0f; lowA1 = 0f; lowA2 = 0f
         } else {
@@ -151,7 +277,6 @@ class SpeechNoiseCleanDsp(
             val sinW = sin(omega)
             val cosW = cos(omega)
             val beta = sqrt(a.toDouble()).toFloat() * 1.414f * sinW * 0.5f
-
             val a0 = (a + 1f) + (a - 1f) * cosW + 2f * beta
             lowB0 = (a * ((a + 1f) - (a - 1f) * cosW + 2f * beta)) / a0
             lowB1 = (2f * a * ((a - 1f) - (a + 1f) * cosW)) / a0
@@ -160,8 +285,7 @@ class SpeechNoiseCleanDsp(
             lowA2 = ((a + 1f) + (a - 1f) * cosW - 2f * beta) / a0
         }
 
-        // High air shelf (~6.2 kHz)
-        val highDb = spec.voiceProfile.highAirDb
+        val highDb = spec.voiceProfile.highAirDb + spec.eqHighDb.coerceIn(-12f, 12f)
         if (abs(highDb) <= 0.05f) {
             highB0 = 1f; highB1 = 0f; highB2 = 0f; highA1 = 0f; highA2 = 0f
         } else {
@@ -171,7 +295,6 @@ class SpeechNoiseCleanDsp(
             val sinW = sin(omega)
             val cosW = cos(omega)
             val beta = sqrt(a.toDouble()).toFloat() * 1.414f * sinW * 0.5f
-
             val a0 = (a + 1f) - (a - 1f) * cosW + 2f * beta
             highB0 = (a * ((a + 1f) + (a - 1f) * cosW + 2f * beta)) / a0
             highB1 = (-2f * a * ((a - 1f) + (a + 1f) * cosW)) / a0
@@ -181,10 +304,6 @@ class SpeechNoiseCleanDsp(
         }
     }
 
-    /**
-     * Processes interleaved normalized float samples in [-1f, 1f] in-place.
-     * Guarantees finite samples strictly bounded inside [-0.999f, 0.999f].
-     */
     fun processInterleavedInPlace(buffer: FloatArray, sampleCount: Int = buffer.size) {
         val count = sampleCount.coerceIn(0, buffer.size)
         if (count == 0) return
@@ -195,7 +314,10 @@ class SpeechNoiseCleanDsp(
         val muted = spec.muted
         val outputVolume = spec.volume.coerceIn(0f, 2f) * duckingMultiplier
         val runClean = spec.noiseCleanEnabled && !bypassNoiseClean
-        val applyVoiceEq = !bypassNoiseClean && (runClean || spec.voiceProfile != com.kimo.core.model.VoiceCharacterPreset.NATURAL)
+        val hasUserEq = abs(spec.eqLowDb) > 0.1f || abs(spec.eqMidDb) > 0.1f || abs(spec.eqHighDb) > 0.1f
+        val applyVoiceEq = !bypassNoiseClean && (runClean || hasUserEq || spec.voiceProfile != VoiceCharacterPreset.NATURAL)
+        val wetReverb = if (bypassNoiseClean) 0f else spec.reverbWetMix.coerceIn(0f, 0.75f)
+        val compAmt = spec.compressionAmount.coerceIn(0f, 1f)
 
         if (muted || outputVolume <= 0.0001f) {
             for (i in 0 until count) buffer[i] = 0f
@@ -204,50 +326,89 @@ class SpeechNoiseCleanDsp(
 
         val suppression = spec.suppressionStrength.coerceIn(0f, 1f)
         val voiceIso = spec.voiceIsolationLevel.coerceIn(0f, 1f)
-        val minGateAttenuation = (1f - (0.55f * suppression + 0.37f * voiceIso)).coerceIn(0.06f, 0.95f)
+        val minGateAttenuation = (1f - (0.55f * suppression + 0.37f * voiceIso)).coerceIn(0.05f, 0.95f)
         val targetRms = dbToLinear(spec.loudnessTargetLufs.coerceIn(-24f, -10f))
+        val manualFloorLocked = !spec.denoiseModeAuto && spec.capturedNoiseFloorRms != null
+
+        val pan = spec.pan.coerceIn(-1f, 1f)
+        val leftPanGain = (1f - pan).coerceIn(0f, 1.4f)
+        val rightPanGain = (1f + pan).coerceIn(0f, 1.4f)
+        val hasFadeOrVolumeKeyframes = (clipDurationUs > 0L && (spec.fadeInUs > 10_000L || spec.fadeOutUs > 10_000L || volumeKeyframes.isNotEmpty())) ||
+            spec.fadeInUs > 10_000L
 
         for (frame in 0 until totalFrames) {
+            val frameEnvelopeGain = if (hasFadeOrVolumeKeyframes) {
+                val frameUs = (processedFrames * 1_000_000L) / safeSampleRate.toLong().coerceAtLeast(8_000L)
+                var fg = 1f
+                if (spec.fadeInUs > 10_000L && frameUs < spec.fadeInUs) {
+                    fg *= (frameUs.toFloat() / spec.fadeInUs.toFloat()).coerceIn(0f, 1f)
+                }
+                if (clipDurationUs > 0L && spec.fadeOutUs > 10_000L) {
+                    val rem = clipDurationUs - frameUs
+                    if (rem < spec.fadeOutUs) {
+                        fg *= (rem.toFloat() / spec.fadeOutUs.toFloat()).coerceIn(0f, 1f)
+                    }
+                }
+                if (volumeKeyframes.isNotEmpty()) {
+                    val kfGain = com.kimo.core.motion.MotionCurveEvaluator.evaluateProperty(
+                        keyframes = volumeKeyframes,
+                        property = com.kimo.core.model.KeyframeProperty.VOLUME,
+                        timeOffsetUs = frameUs,
+                        defaultValue = spec.volume
+                    )
+                    val baseVol = spec.volume.coerceAtLeast(0.001f)
+                    fg *= (kfGain / baseVol).coerceIn(0f, 2.5f)
+                }
+                fg
+            } else {
+                1f
+            }
+            processedFrames++
             val baseIdx = frame * safeChannels
 
-            // Compute mono energy estimate for shared stereo-linked VAD gate
             var monoAbsSum = 0f
             for (ch in 0 until safeChannels) {
-                val raw = sanitize(buffer[baseIdx + ch])
-                // Stage 1: High-Pass Rumble Filter
-                val hp = if (runClean) {
-                    val out = hpfAlpha * (hpfPrevOut[ch] + raw - hpfPrevIn[ch])
-                    hpfPrevIn[ch] = raw
-                    hpfPrevOut[ch] = out
-                    out
-                } else {
-                    raw
+                var raw = sanitize(buffer[baseIdx + ch])
+                if (runClean) {
+                    // Stage 1: 2nd-order Butterworth De-Reverb / Wind & Room-Boom HPF
+                    val hOut = hpfB0 * raw + hpfZ1[ch]
+                    hpfZ1[ch] = hpfB1 * raw - hpfA1 * hOut + hpfZ2[ch]
+                    hpfZ2[ch] = hpfB2 * raw - hpfA2 * hOut
+                    raw = hOut
+
+                    // Stage 1b: Hum Notch
+                    if (spec.humReduction > 0.02f) {
+                        val nOut = notchB0 * raw + notchZ1[ch]
+                        notchZ1[ch] = notchB1 * raw - notchA1 * nOut + notchZ2[ch]
+                        notchZ2[ch] = notchB2 * raw - notchA2 * nOut
+                        raw = nOut
+                    }
                 }
-                buffer[baseIdx + ch] = hp
-                monoAbsSum += abs(hp)
+                buffer[baseIdx + ch] = raw
+                monoAbsSum += abs(raw)
             }
 
             val monoLevel = monoAbsSum / safeChannels
 
             if (runClean) {
-                // Stage 2: Symmetric short-window level tracker + noise floor tracked against speechEnvelope
                 if (!noiseFloorInitialized) {
                     speechEnvelope = monoLevel.coerceAtLeast(0.002f)
-                    noiseFloorRms = speechEnvelope.coerceIn(0.002f, 0.10f)
+                    noiseFloorRms = spec.capturedNoiseFloorRms ?: speechEnvelope.coerceIn(0.002f, 0.10f)
                     noiseFloorInitialized = true
                 } else {
                     speechEnvelope += envAlpha * (monoLevel - speechEnvelope)
                 }
 
-                val floorCoeff = when {
-                    speechEnvelope < noiseFloorRms -> (envAlpha * 1.4f).coerceAtMost(0.06f)
-                    speechEnvelope < noiseFloorRms * 1.9f -> (envAlpha * 0.65f).coerceAtMost(0.03f)
-                    else -> 0.000015f // Hold stationary floor during speech bursts
+                if (!manualFloorLocked) {
+                    val floorCoeff = when {
+                        speechEnvelope < noiseFloorRms -> (envAlpha * 1.4f).coerceAtMost(0.06f)
+                        speechEnvelope < noiseFloorRms * 1.9f -> (envAlpha * 0.65f).coerceAtMost(0.03f)
+                        else -> 0.000015f
+                    }
+                    noiseFloorRms = (noiseFloorRms + floorCoeff * (speechEnvelope - noiseFloorRms))
+                        .coerceIn(0.001f, 0.14f)
                 }
-                noiseFloorRms = (noiseFloorRms + floorCoeff * (speechEnvelope - noiseFloorRms))
-                    .coerceIn(0.001f, 0.14f)
 
-                // Speech-to-noise threshold increases with voiceIsolationLevel
                 val threshold = noiseFloorRms * (1.75f + 1.85f * voiceIso)
                 val snrRatio = (speechEnvelope / threshold.coerceAtLeast(0.0005f))
                 val targetGate = when {
@@ -262,10 +423,11 @@ class SpeechNoiseCleanDsp(
                 val gateSpeed = if (targetGate > gateGain) gateAttackAlpha else gateReleaseAlpha
                 gateGain += gateSpeed * (targetGate - gateGain)
 
-                // Stage 5 tracker: Gentle loudness normalization toward target LUFS during active speech
-                if (targetGate > 0.78f && speechEnvelope > 0.015f) {
+                if (spec.normalizeEnabled && targetGate > 0.78f && speechEnvelope > 0.015f) {
                     val desired = (targetRms / speechEnvelope.coerceAtLeast(0.015f)).coerceIn(0.85f, 2.2f)
                     loudnessGain += 0.0004f * (desired - loudnessGain)
+                } else if (!spec.normalizeEnabled) {
+                    loudnessGain = 1.0f
                 }
             } else {
                 gateGain = 1.0f
@@ -274,56 +436,78 @@ class SpeechNoiseCleanDsp(
 
             for (ch in 0 until safeChannels) {
                 var s = buffer[baseIdx + ch]
-                if (runClean) {
-                    // Apply VAD gate
-                    s *= gateGain
-                }
+                if (runClean) s *= gateGain
 
                 if (applyVoiceEq) {
-                    // Stage 3b: Low Warmth Shelf (~185 Hz)
                     val lOut = lowB0 * s + lowZ1[ch]
                     lowZ1[ch] = lowB1 * s - lowA1 * lOut + lowZ2[ch]
                     lowZ2[ch] = lowB2 * s - lowA2 * lOut
                     s = lOut
 
-                    // Stage 3a: Vocal Presence Biquad EQ (~2.8 kHz)
                     val eqOut = b0 * s + eqZ1[ch]
                     eqZ1[ch] = b1 * s - a1 * eqOut + eqZ2[ch]
                     eqZ2[ch] = b2 * s - a2 * eqOut
                     s = eqOut
 
-                    // Stage 3c: High Air Shelf (~6.2 kHz)
                     val hOut = highB0 * s + highZ1[ch]
                     highZ1[ch] = highB1 * s - highA1 * hOut + highZ2[ch]
                     highZ2[ch] = highB2 * s - highA2 * hOut
                     s = hOut
                 }
 
-                if (runClean) {
-                    // Stage 4: Soft-knee speech compressor + LUFS makeup gain
+                if (runClean && hissAlpha < 0.999f) {
+                    val lp = hissPrevOut[ch] + hissAlpha * (s - hissPrevOut[ch])
+                    hissPrevOut[ch] = lp
+                    s = lp
+                }
+
+                if (runClean || compAmt > 0.05f) {
                     val compIn = s * loudnessGain
                     val absIn = abs(compIn)
-                    val compressed = if (absIn > 0.55f) {
-                        val excess = absIn - 0.55f
-                        val shaped = 0.55f + (excess / (1f + excess * 2.2f))
+                    val thresholdComp = (0.72f - compAmt * 0.32f).coerceIn(0.32f, 0.75f)
+                    val slope = 1.0f + compAmt * 3.0f
+                    s = if (absIn > thresholdComp) {
+                        val excess = absIn - thresholdComp
+                        val shaped = thresholdComp + (excess / (1f + excess * slope))
                         if (compIn >= 0f) shaped else -shaped
                     } else {
                         compIn
                     }
-                    s = compressed
                 }
 
-                // Master volume + ducking + brickwall soft limiter
-                val limited = tanh((s * outputVolume).toDouble()).toFloat()
+                if (wetReverb > 0.01f) {
+                    val ringIdx = reverbCursor * safeChannels + ch
+                    val delayed = reverbRing[ringIdx]
+                    reverbRing[ringIdx] = (s + delayed * 0.42f).coerceIn(-0.98f, 0.98f)
+                    s = s * (1f - wetReverb * 0.45f) + delayed * wetReverb
+                }
+
+                val limited = tanh((s * outputVolume * frameEnvelopeGain).toDouble()).toFloat()
                 buffer[baseIdx + ch] = sanitize(limited).coerceIn(-0.999f, 0.999f)
+            }
+
+            if (safeChannels >= 2) {
+                var l = buffer[baseIdx]
+                var r = buffer[baseIdx + 1]
+                when (spec.channelMode) {
+                    AudioChannelMode.STEREO -> Unit
+                    AudioChannelMode.MONO -> {
+                        val mid = (l + r) * 0.5f
+                        l = mid; r = mid
+                    }
+                    AudioChannelMode.LEFT_ONLY -> r = l
+                    AudioChannelMode.RIGHT_ONLY -> l = r
+                }
+                buffer[baseIdx] = (l * leftPanGain).coerceIn(-0.999f, 0.999f)
+                buffer[baseIdx + 1] = (r * rightPanGain).coerceIn(-0.999f, 0.999f)
+            }
+
+            if (wetReverb > 0.01f) {
+                reverbCursor = (reverbCursor + 1) % delaySamples
             }
         }
     }
 
-    /**
-     * Convenience helper for 16-bit PCM buffers (used in unit tests, offline waveform preview,
-     * and pre-ASR speech cleaning).
-     */
     fun processPcm16(input: ShortArray): ShortArray {
         val floats = FloatArray(input.size) { idx -> input[idx] / 32768f }
         processInterleavedInPlace(floats, floats.size)
@@ -362,24 +546,19 @@ class SpeechNoiseCleanDsp(
             return speechDb - noiseDb
         }
 
-        /**
-         * Generates a visual Raw vs Cleaned waveform preview bar pair for the Studio Audio drawer.
-         */
         fun buildPreviewWaveformComparison(
             spec: AudioEnhancementSpec,
             barCount: Int = 28
         ): WaveformComparison {
             val sampleRate = 16_000
-            val totalSamples = sampleRate * 2 // 2s representative preview window
+            val totalSamples = sampleRate * 2
             val raw = FloatArray(totalSamples)
             var rng = 0x51A7BEEFL
             for (i in 0 until totalSamples) {
-                // Deterministic pseudo-random room & chatter noise
                 rng = (rng * 1664525L + 1013904223L) and 0xFFFFFFFFL
                 val white = ((rng.toFloat() / 0xFFFFFFFFL.toFloat()) * 2f - 1f) * 0.09f
                 val rumble = sin(2.0 * PI * 55.0 * i / sampleRate).toFloat() * 0.06f
 
-                // Speech bursts in [0.35s..0.95s] and [1.25s..1.75s]
                 val t = i.toFloat() / sampleRate
                 val inSpeech = (t in 0.35f..0.95f) || (t in 1.25f..1.75f)
                 val speech = if (inSpeech) {

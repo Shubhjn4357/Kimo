@@ -160,11 +160,19 @@ fun KimoApp(viewModel: MainViewModel) {
     val isImportingMedia by viewModel.isImportingMedia.collectAsStateWithLifecycle()
     val uploadProcessingState by viewModel.uploadProcessingState.collectAsStateWithLifecycle()
     val thumbnailsByAssetId by viewModel.thumbnailsByAssetId.collectAsStateWithLifecycle()
+    val waveformsByKey by viewModel.waveformsByKey.collectAsStateWithLifecycle()
+    val fillerRemovalUiState by viewModel.fillerRemovalUiState.collectAsStateWithLifecycle()
+    val copiedKeyframes by viewModel.copiedKeyframes.collectAsStateWithLifecycle()
     val missingAssetIds by viewModel.missingAssetIds.collectAsStateWithLifecycle()
     val selectedTrackId by viewModel.selectedTrackId.collectAsStateWithLifecycle()
     val selectedClipId by viewModel.selectedClipId.collectAsStateWithLifecycle()
+    val mediaLibraryState by viewModel.mediaLibraryState.collectAsStateWithLifecycle()
+    val selectedMediaState by viewModel.selectedMediaState.collectAsStateWithLifecycle()
+    val previewSelectionState by viewModel.previewSelectionState.collectAsStateWithLifecycle()
     val canUndo by viewModel.canUndo.collectAsStateWithLifecycle()
     val canRedo by viewModel.canRedo.collectAsStateWithLifecycle()
+    val editHistoryEntries by viewModel.editHistoryEntries.collectAsStateWithLifecycle()
+    val pendingRecoveryDraft by viewModel.pendingRecoveryDraft.collectAsStateWithLifecycle()
     val timelineZoom by viewModel.timelineZoom.collectAsStateWithLifecycle()
     val studioNotification by viewModel.studioNotification.collectAsStateWithLifecycle()
     val exportState by viewModel.exportState.collectAsStateWithLifecycle()
@@ -175,12 +183,14 @@ fun KimoApp(viewModel: MainViewModel) {
     val aiAnalysisState by viewModel.aiAnalysisState.collectAsStateWithLifecycle()
     val asrMode by viewModel.asrMode.collectAsStateWithLifecycle()
     val asrLanguage by viewModel.asrLanguage.collectAsStateWithLifecycle()
+    val captionConfig by viewModel.captionConfig.collectAsStateWithLifecycle()
     val asrState by viewModel.asrUiState.collectAsStateWithLifecycle()
     val translationMode by viewModel.translationMode.collectAsStateWithLifecycle()
     val targetTranslationLanguage by viewModel.targetTranslationLanguage.collectAsStateWithLifecycle()
     val subtitleDisplayMode by viewModel.subtitleDisplayMode.collectAsStateWithLifecycle()
     val translationState by viewModel.translationUiState.collectAsStateWithLifecycle()
     val voiceoverState by viewModel.voiceoverUiState.collectAsStateWithLifecycle()
+    val voiceoverRecordingState by viewModel.voiceoverRecordingState.collectAsStateWithLifecycle()
     val onDemandModelPrompt by viewModel.onDemandModelPrompt.collectAsStateWithLifecycle()
 
     var showBulkUploadSheet by remember { mutableStateOf(false) }
@@ -241,7 +251,7 @@ fun KimoApp(viewModel: MainViewModel) {
                         modifier = Modifier.statusBarsPadding()
                     ) {
                         TOP_LEVEL_ITEMS.forEach { item ->
-                            val selected = currentDestination?.hasRoute(item.route::class) == true
+                            val selected = currentDestination.hasRoute(item.route::class) == true
                             NavigationRailItem(
                                 selected = selected,
                                 onClick = { navigateTopLevel(item.route) },
@@ -356,6 +366,11 @@ fun KimoApp(viewModel: MainViewModel) {
                             onOpenProject = { projectId ->
                                 navController.navigate(StudioRoute(projectId))
                             },
+                            onOpenThumbnailStudio = { projectId ->
+                                viewModel.loadProject(projectId)
+                                navController.navigate(ThumbnailStudioRoute(projectId = projectId, playheadUs = 0L))
+                            },
+                            onToggleFavorite = viewModel::toggleProjectFavorite,
                             onRenameProject = viewModel::renameProject,
                             onDuplicateProject = viewModel::duplicateProject,
                             onDeleteProject = viewModel::deleteProject,
@@ -457,6 +472,7 @@ fun KimoApp(viewModel: MainViewModel) {
                             projectId = route.projectId,
                             projectState = activeProjectState,
                             thumbnailsByAssetId = thumbnailsByAssetId,
+                            waveformsByKey = waveformsByKey,
                             missingAssetIds = missingAssetIds,
                             selectedTrackId = selectedTrackId,
                             selectedClipId = selectedClipId,
@@ -476,6 +492,7 @@ fun KimoApp(viewModel: MainViewModel) {
                             subtitleDisplayMode = subtitleDisplayMode,
                             translationState = translationState,
                             voiceoverState = voiceoverState,
+                            voiceoverRecordingState = voiceoverRecordingState,
                             defaultNoiseCleanEnabled = settings.defaultNoiseCleanEnabled,
                             defaultNoiseCleanPreset = settings.defaultNoiseCleanPreset,
                             defaultBrandKit = defaultBrandKit,
@@ -497,6 +514,23 @@ fun KimoApp(viewModel: MainViewModel) {
                             onUpdateNotes = viewModel::updateActiveProjectNotes,
                             onUpdateNoiseClean = viewModel::updateActiveProjectNoiseClean,
                             onUpdateAudioEnhancement = viewModel::updateActiveProjectAudioEnhancement,
+                            onCaptureNoiseProfile = viewModel::captureNoiseProfileForActiveAudio,
+                            onResetAudioDenoise = viewModel::resetAudioDenoiseSpec,
+                            onStartVoiceoverRecord = viewModel::startLiveVoiceoverRecording,
+                            onPauseVoiceoverRecord = viewModel::pauseLiveVoiceoverRecording,
+                            onResumeVoiceoverRecord = viewModel::resumeLiveVoiceoverRecording,
+                            onStopVoiceoverRecord = viewModel::stopLiveVoiceoverRecording,
+                            onToggleVoiceoverRecordPreview = viewModel::toggleLiveVoiceoverPreview,
+                            onDiscardVoiceoverRecord = viewModel::discardLiveVoiceoverRecording,
+                            onSaveVoiceoverRecordingToTimeline = viewModel::saveRecordedVoiceoverToTimeline,
+                            fillerRemovalUiState = fillerRemovalUiState,
+                            onAnalyzeFillers = viewModel::analyzeFillersForProject,
+                            onToggleFillerCandidateAccepted = viewModel::toggleFillerCandidateAccepted,
+                            onSetAllFillerCandidatesAccepted = viewModel::setAllFillerCandidatesAccepted,
+                            onTogglePreserveMusicAndVoiceoverForFillers = viewModel::setPreserveMusicAndVoiceoverForFillers,
+                            onApplyAcceptedFillerCuts = viewModel::applyAcceptedFillerCuts,
+                            onUndoAllFillerCuts = viewModel::undoAllFillerCuts,
+                            onAddSoundLibraryItem = viewModel::addSoundLibraryItemToTimeline,
                             onUpdateTrackVolume = viewModel::updateTrackVolume,
                             onGenerateVoiceover = viewModel::generateOfflineVoiceover,
                             onSelectClip = viewModel::selectClip,
@@ -520,12 +554,29 @@ fun KimoApp(viewModel: MainViewModel) {
                             onBeginTransformEdit = viewModel::pushTransformUndoSnapshot,
                             onUpdateSelectedTransform = viewModel::updateSelectedClipTransform,
                             onResetSelectedTransform = viewModel::resetSelectedClipTransform,
+                            onResetTransformProperty = viewModel::resetSelectedClipTransformProperty,
+                            onUpdateSelectedImageDurationUs = viewModel::updateSelectedClipImageDurationUs,
+                            onUpdateSelectedImageStyle = viewModel::updateSelectedClipImageStyle,
+                            onApplyKenBurnsPreset = viewModel::applyKenBurnsPresetToSelectedClip,
+                            onAddStickerGraphic = viewModel::addStickerGraphicToTimeline,
+                            onResetClipEffects = viewModel::resetSelectedClipEffects,
+                            onUpdateColorGrade = viewModel::updateSelectedClipColorGrade,
+                            onResetColorGrade = viewModel::resetSelectedClipColorGrade,
+                            onSaveCustomColorPreset = viewModel::saveCustomColorPreset,
+                            onImportCubeLut = viewModel::importCubeLutToSelectedClip,
+                            onFlushPendingSave = viewModel::flushPendingProjectSave,
                             onToggleTrackVisibility = viewModel::toggleTrackVisibility,
                             onToggleTrackMute = viewModel::toggleTrackMute,
                             onToggleTrackLock = viewModel::toggleTrackLock,
                             onApplyMotionPreset = viewModel::applyMotionPresetToSelectedClip,
+                            onToggleKeyframeAtPlayhead = viewModel::toggleKeyframeAtPlayhead,
                             onAddKeyframeAtPlayhead = viewModel::addKeyframeAtPlayhead,
                             onRemoveKeyframesNearPlayhead = viewModel::removeKeyframesNearPlayhead,
+                            onCopyKeyframesAtPlayhead = viewModel::copyKeyframesAtPlayhead,
+                            onPasteKeyframesAtPlayhead = viewModel::pasteKeyframesAtPlayhead,
+                            onDeleteKeyframeById = viewModel::deleteKeyframeById,
+                            onResetKeyframeProperty = viewModel::resetKeyframeProperty,
+                            copiedKeyframesCount = copiedKeyframes.size,
                             onUpdateSelectedClipEasing = viewModel::updateSelectedClipEasingCurve,
                             onToggleVisualEffect = viewModel::toggleVisualEffectOnSelectedClip,
                             onUpdateVisualEffectIntensity = viewModel::updateVisualEffectIntensity,
@@ -537,6 +588,8 @@ fun KimoApp(viewModel: MainViewModel) {
                             onApplyAiSmartCut = viewModel::applyAiSmartCut,
                             onSetAsrMode = viewModel::setAsrMode,
                             onSetAsrLanguage = viewModel::setAsrLanguage,
+                            captionConfig = captionConfig,
+                            onCaptionConfigChange = viewModel::updateCaptionConfig,
                             onGenerateSubtitles = viewModel::generateAutoSubtitles,
                             onAddManualSubtitleCue = viewModel::addManualSubtitleCue,
                             onImportSubtitleCues = viewModel::importSubtitleCues,
@@ -558,10 +611,60 @@ fun KimoApp(viewModel: MainViewModel) {
                             onBuildShareIntent = viewModel::buildShareExportIntent,
                             shrutiModelInstalled = viewModel.hasAnyAsrModelInstalled(),
                             translationModelInstalled = viewModel.hasTranslationModelInstalled(),
+                            mediaLibraryState = mediaLibraryState,
+                            selectedMediaState = selectedMediaState,
+                            previewSelectionState = previewSelectionState,
+                            onImportUrisToLibrary = viewModel::importPickedUrisToProjectLibrary,
+                            onToggleMediaAssetSelection = viewModel::toggleMediaAssetSelection,
+                            onSelectAllMediaAssets = viewModel::selectAllMediaAssets,
+                            onClearMediaAssetSelection = viewModel::clearMediaAssetSelection,
+                            onPreviewLibraryAsset = viewModel::previewLibraryAsset,
+                            onAddSelectedLibraryAssetsToTimeline = { stack ->
+                                viewModel.addSelectedLibraryAssetsToTimeline(stackAsNewLayer = stack)
+                            },
+                            onReplaceSelectedClipWithLibraryAsset = { assetId ->
+                                viewModel.replaceSelectedTimelineClipWithLibraryAsset(assetId)
+                            },
+                            editHistoryEntries = editHistoryEntries,
+                            onRestoreHistoryEntry = viewModel::restoreHistoryEntry,
+                            pendingRecoveryDraft = pendingRecoveryDraft,
+                            onRestoreRecoveryDraft = viewModel::restoreRecoveryDraft,
+                            onDiscardRecoveryDraft = viewModel::discardRecoveryDraft,
+                            onRemoveLibraryAssets = { ids, removeClips ->
+                                viewModel.removeLibraryAssets(ids, removeClips)
+                            },
                             onOpenAsrModelDownload = viewModel::openOnDemandModelPromptForAsr,
                             onOpenTranslationModelDownload = viewModel::openOnDemandModelPromptForTranslation,
+                            onOpenAiModels = {
+                                navController.navigate(ModelsRoute) {
+                                    launchSingleTop = true
+                                }
+                            },
+                            onOpenThumbnailStudio = { playheadUs ->
+                                navController.navigate(ThumbnailStudioRoute(projectId = route.projectId, playheadUs = playheadUs))
+                            },
+                            onRelinkOrDetachAudio = { viewModel.relinkOrDetachSelectedClipAudio() },
                             onPlayheadChanged = viewModel::updateStudioPlayheadUs,
                             onDismissNotification = viewModel::dismissStudioNotification
+                        )
+                    }
+
+                    composable<ThumbnailStudioRoute> { backStackEntry ->
+                        val route = backStackEntry.toRoute<ThumbnailStudioRoute>()
+                        val loadedProject = (activeProjectState as? com.kimo.features.ProjectLoadState.Ready)?.project
+                            ?.takeIf { it.id == route.projectId }
+                        androidx.compose.runtime.LaunchedEffect(route.projectId, loadedProject == null) {
+                            if (loadedProject == null) {
+                                viewModel.loadProject(route.projectId)
+                            }
+                        }
+                        com.kimo.features.thumbnail.ThumbnailStudioScreen(
+                            project = loadedProject,
+                            initialPlayheadUs = route.playheadUs,
+                            hapticsEnabled = settings.hapticsEnabled,
+                            onCaptureTimelineFrame = viewModel::captureTimelineFrameForThumbnail,
+                            onSaveThumbnailResult = viewModel::saveThumbnailForProject,
+                            onBack = { navController.popBackStack() }
                         )
                     }
                 }
@@ -571,10 +674,10 @@ fun KimoApp(viewModel: MainViewModel) {
         // Compact frosted dynamic-color bottom bar (Create + Projects) + adjacent More circular menu
         if (showTopLevelChrome && !useNavigationRail) {
             val activePrimaryIndex = PRIMARY_NAV_ITEMS.indexOfFirst { item ->
-                currentDestination?.hasRoute(item.route::class) == true
+                currentDestination.hasRoute(item.route::class) == true
             }
             val activeMoreItem = MORE_NAV_ITEMS.firstOrNull { item ->
-                currentDestination?.hasRoute(item.route::class) == true
+                currentDestination.hasRoute(item.route::class) == true
             }
             val primaryNavItems = PRIMARY_NAV_ITEMS.map { item ->
                 FloatingGlassNavItem(

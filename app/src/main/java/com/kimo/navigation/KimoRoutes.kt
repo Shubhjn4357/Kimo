@@ -28,3 +28,6 @@ data object ClipStudioRoute
 
 @Serializable
 data class StudioRoute(val projectId: String)
+
+@Serializable
+data class ThumbnailStudioRoute(val projectId: String, val playheadUs: Long = 0L)

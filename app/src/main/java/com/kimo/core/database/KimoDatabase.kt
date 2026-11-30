@@ -20,7 +20,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ExportHistoryEntity::class,
         AnalysisCheckpointEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class KimoDatabase : RoomDatabase() {
@@ -171,6 +171,15 @@ abstract class KimoDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE projects ADD COLUMN exportThumbnailPath TEXT")
+                db.execSQL("ALTER TABLE projects ADD COLUMN isFavorite INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE projects ADD COLUMN status TEXT NOT NULL DEFAULT 'DRAFT'")
+                db.execSQL("ALTER TABLE projects ADD COLUMN frameRate INTEGER NOT NULL DEFAULT 30")
+            }
+        }
+
         fun getInstance(context: Context): KimoDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -178,7 +187,7 @@ abstract class KimoDatabase : RoomDatabase() {
                     KimoDatabase::class.java,
                     "kimo_editor.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { INSTANCE = it }
             }

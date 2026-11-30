@@ -1,0 +1,473 @@
+package com.kimo.core.audio
+
+import android.content.Context
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import com.kimo.core.model.AudioEnhancementSpec
+import com.kimo.core.model.EditorClip
+import com.kimo.core.model.EditorProject
+import com.kimo.core.model.EditorTrack
+import com.kimo.core.model.MediaAsset
+import com.kimo.core.model.MediaType
+import com.kimo.core.model.TrackType
+import com.kimo.core.timeline.TimelineEngine
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.io.File
+import java.io.FileOutputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.UUID
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.exp
+import kotlin.math.sin
+import kotlin.math.sqrt
+import kotlin.random.Random
+
+@Serializable
+enum class SoundCategory(val label: String, val defaultTrackType: TrackType) {
+    MUSIC("Music", TrackType.MUSIC),
+    CINEMATIC("Cinematic", TrackType.SFX),
+    AMBIENT("Ambient", TrackType.MUSIC),
+    TRANSITIONS("Transitions", TrackType.SFX),
+    IMPACTS("Impacts", TrackType.SFX),
+    WHOOSHES("Whooshes", TrackType.SFX),
+    UI_SOUNDS("UI Sounds", TrackType.SFX),
+    NATURE("Nature", TrackType.MUSIC),
+    HUMAN_SOUNDS("Human", TrackType.SFX),
+    ATMOSPHERE("Atmosphere", TrackType.MUSIC)
+}
+
+enum class SoundSortMode(val label: String) {
+    FEATURED("Featured"),
+    DURATION_ASC("Shortest"),
+    DURATION_DESC("Longest"),
+    NAME("A–Z")
+}
+
+@Serializable
+data class SoundLibraryItem(
+    val id: String,
+    val name: String,
+    val category: SoundCategory,
+    val durationMs: Long,
+    val waveformBars: List<Float>,
+    val licenseAttribution: String = "Kimo Offline Synth • CC0 1.0 Public Domain",
+    val targetTrackType: TrackType = category.defaultTrackType,
+    val localPath: String? = null,
+    val uriString: String? = null,
+    val isUserImported: Boolean = false,
+    val synthPresetKey: String = id
+)
+
+@Serializable
+data class SoundLibraryPrefsSnapshot(
+    val favoriteIds: Set<String> = emptySet(),
+    val recentIds: List<String> = emptyList(),
+    val userImportedItems: List<SoundLibraryItem> = emptyList()
+)
+
+/**
+ * Offline Sound & SFX Library with documented CC0 1.0 procedural PCM WAV synthesis,
+ * persisted favorites/recents, and local audio Document Picker import.
+ */
+object SoundLibraryCatalog {
+
+    private val json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+    }
+
+    private const val SAMPLE_RATE_HZ = 44_100
+
+    val builtInSounds: List<SoundLibraryItem> by lazy {
+        listOf(
+            builtIn("snd_music_lofi", "Warm Lofi Chords", SoundCategory.MUSIC, 8000L),
+            builtIn("snd_music_pulse", "Creator Tech Groove", SoundCategory.MUSIC, 6500L),
+            builtIn("snd_cine_sub", "Cinematic Sub Braam", SoundCategory.CINEMATIC, 3200L),
+            builtIn("snd_cine_tension", "Tension Drone Swell", SoundCategory.CINEMATIC, 4500L),
+            builtIn("snd_amb_pad", "Velvet Horizon Pad", SoundCategory.AMBIENT, 7000L),
+            builtIn("snd_amb_glass", "Glass Shimmer Bed", SoundCategory.AMBIENT, 6000L),
+            builtIn("snd_trans_riser", "Upward Tension Riser", SoundCategory.TRANSITIONS, 2200L),
+            builtIn("snd_trans_reverse", "Reverse Chime Sweep", SoundCategory.TRANSITIONS, 1600L),
+            builtIn("snd_imp_boom", "Deep Studio Thud", SoundCategory.IMPACTS, 1400L),
+            builtIn("snd_imp_metal", "Anvil Metal Hit", SoundCategory.IMPACTS, 1800L),
+            builtIn("snd_whoosh_air", "Fast Air Whoosh", SoundCategory.WHOOSHES, 900L),
+            builtIn("snd_whoosh_swipe", "Crisp Whip Pan", SoundCategory.WHOOSHES, 650L),
+            builtIn("snd_ui_pop", "Soft Bubble Pop", SoundCategory.UI_SOUNDS, 320L),
+            builtIn("snd_ui_chime", "Notification Ding", SoundCategory.UI_SOUNDS, 850L),
+            builtIn("snd_ui_shutter", "Camera Click", SoundCategory.UI_SOUNDS, 280L),
+            builtIn("snd_nat_rain", "Gentle Rain Shower", SoundCategory.NATURE, 6000L),
+            builtIn("snd_nat_wind", "Mountain Breeze", SoundCategory.NATURE, 5500L),
+            builtIn("snd_hum_heartbeat", "Heartbeat Double Pulse", SoundCategory.HUMAN_SOUNDS, 2400L),
+            builtIn("snd_hum_clap", "Crowd Clap Burst", SoundCategory.HUMAN_SOUNDS, 1500L),
+            builtIn("snd_atm_vinyl", "Warm Vinyl Crackle", SoundCategory.ATMOSPHERE, 6500L),
+            builtIn("snd_atm_neon", "Night City Hum", SoundCategory.ATMOSPHERE, 5000L)
+        )
+    }
+
+    private fun builtIn(
+        id: String,
+        name: String,
+        category: SoundCategory,
+        durationMs: Long
+    ): SoundLibraryItem {
+        val samples = synthesizePcmPreviewBars(id, durationMs, 32)
+        return SoundLibraryItem(
+            id = id,
+            name = name,
+            category = category,
+            durationMs = durationMs,
+            waveformBars = samples,
+            licenseAttribution = "Kimo Offline Synth • CC0 1.0 Public Domain",
+            targetTrackType = category.defaultTrackType,
+            synthPresetKey = id
+        )
+    }
+
+    fun loadPrefs(context: Context): SoundLibraryPrefsSnapshot {
+        val file = File(context.filesDir, "sound_library_prefs.json")
+        if (!file.exists()) return SoundLibraryPrefsSnapshot()
+        return runCatching {
+            json.decodeFromString<SoundLibraryPrefsSnapshot>(file.readText())
+        }.getOrDefault(SoundLibraryPrefsSnapshot())
+    }
+
+    fun savePrefs(context: Context, prefs: SoundLibraryPrefsSnapshot) {
+        val file = File(context.filesDir, "sound_library_prefs.json")
+        runCatching {
+            file.writeText(json.encodeToString(prefs))
+        }
+    }
+
+    suspend fun ensureSoundFileReady(
+        context: Context,
+        item: SoundLibraryItem
+    ): SoundLibraryItem = withContext(Dispatchers.IO) {
+        val existingPath = item.localPath
+        if (!existingPath.isNullOrBlank() && File(existingPath).exists()) {
+            return@withContext item
+        }
+        val dir = File(context.filesDir, "sound_library").apply { mkdirs() }
+        val targetFile = File(dir, "${item.id}.wav")
+        if (!targetFile.exists() || targetFile.length() < 128L) {
+            val pcm = synthesizePcm(item.synthPresetKey, item.durationMs)
+            writeMonoWav(targetFile, pcm, SAMPLE_RATE_HZ)
+        }
+        item.copy(
+            localPath = targetFile.absolutePath,
+            uriString = Uri.fromFile(targetFile).toString()
+        )
+    }
+
+    suspend fun importUserSoundFromUri(
+        context: Context,
+        uri: Uri,
+        displayNameHint: String? = null
+    ): SoundLibraryItem? = withContext(Dispatchers.IO) {
+        runCatching {
+            val resolver = context.contentResolver
+            val resolvedName = displayNameHint ?: resolver.query(uri, null, null, null, null)?.use { c ->
+                val idx = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0 && c.moveToFirst()) c.getString(idx) else null
+            } ?: "Imported Sound"
+
+            val dir = File(context.filesDir, "sound_library").apply { mkdirs() }
+            val ext = resolvedName.substringAfterLast('.', "wav").lowercase().take(5).ifBlank { "wav" }
+            val id = "usr_snd_${UUID.randomUUID().toString().take(8)}"
+            val destFile = File(dir, "$id.$ext")
+            resolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(destFile).use { output ->
+                    input.copyTo(output)
+                }
+            } ?: return@runCatching null
+
+            val retriever = MediaMetadataRetriever()
+            val durationMs = try {
+                retriever.setDataSource(destFile.absolutePath)
+                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 3000L
+            } catch (_: Exception) {
+                3000L
+            } finally {
+                runCatching { retriever.release() }
+            }
+
+            val bars = List(32) { i ->
+                val phase = (i / 32f) * PI.toFloat() * 2f
+                (0.28f + 0.55f * abs(sin(phase * 1.7f + (id.hashCode() % 7)))).coerceIn(0.15f, 0.96f)
+            }
+
+            val item = SoundLibraryItem(
+                id = id,
+                name = resolvedName.substringBeforeLast('.').ifBlank { resolvedName },
+                category = SoundCategory.MUSIC,
+                durationMs = durationMs.coerceAtLeast(300L),
+                waveformBars = bars,
+                licenseAttribution = "Local User Audio • User-provided file",
+                targetTrackType = TrackType.SFX,
+                localPath = destFile.absolutePath,
+                uriString = Uri.fromFile(destFile).toString(),
+                isUserImported = true
+            )
+
+            val prev = loadPrefs(context)
+            savePrefs(
+                context,
+                prev.copy(
+                    userImportedItems = (listOf(item) + prev.userImportedItems).distinctBy { it.id },
+                    recentIds = (listOf(item.id) + prev.recentIds).distinct().take(20)
+                )
+            )
+            item
+        }.getOrNull()
+    }
+
+    fun attachSoundToProject(
+        project: EditorProject,
+        item: SoundLibraryItem,
+        startUs: Long,
+        targetClipIdToReplace: String? = null
+    ): EditorProject {
+        val durUs = (item.durationMs * 1000L).coerceAtLeast(TimelineEngine.MIN_CLIP_DURATION_US)
+        val assetId = "snd_asset_${UUID.randomUUID().toString().take(8)}"
+        val asset = MediaAsset(
+            id = assetId,
+            uri = item.uriString ?: item.localPath?.let { Uri.fromFile(File(it)).toString() }.orEmpty(),
+            localPath = item.localPath,
+            displayName = item.name,
+            mediaType = MediaType.AUDIO,
+            durationUs = durUs
+        )
+
+        if (targetClipIdToReplace != null) {
+            val updatedTracks = project.tracks.map { track ->
+                track.copy(
+                    clips = track.clips.map { clip ->
+                        if (clip.id == targetClipIdToReplace) {
+                            clip.copy(
+                                assetId = assetId,
+                                label = item.name,
+                                sourceStartUs = 0L,
+                                sourceEndUs = durUs,
+                                waveformCacheKey = "snd_${item.id}"
+                            )
+                        } else {
+                            clip
+                        }
+                    }
+                )
+            }
+            val next = project.copy(assets = project.assets + asset, tracks = updatedTracks)
+            return next.copy(durationUs = TimelineEngine.computeProjectDurationUs(next))
+        }
+
+        val targetType = item.targetTrackType
+        val newClip = EditorClip(
+            id = "snd_clip_${UUID.randomUUID().toString().take(8)}",
+            assetId = assetId,
+            label = item.name,
+            timelineStartUs = startUs.coerceAtLeast(0L),
+            sourceStartUs = 0L,
+            sourceEndUs = durUs,
+            waveformCacheKey = "snd_${item.id}",
+            audioEnhancement = AudioEnhancementSpec(
+                volume = if (targetType == TrackType.MUSIC) 0.72f else 0.95f
+            )
+        )
+
+        val hasTrack = project.tracks.any { it.type == targetType }
+        val nextTracks = if (hasTrack) {
+            var added = false
+            project.tracks.map { t ->
+                if (!added && t.type == targetType && !t.locked) {
+                    added = true
+                    t.copy(clips = (t.clips + newClip).sortedBy { it.timelineStartUs })
+                } else {
+                    t
+                }
+            }.let { list ->
+                if (added) list else list + EditorTrack(
+                    id = "track_${targetType.name.lowercase()}_${UUID.randomUUID().toString().take(6)}",
+                    name = targetType.displayLabel,
+                    type = targetType,
+                    clips = listOf(newClip)
+                )
+            }
+        } else {
+            project.tracks + EditorTrack(
+                id = "track_${targetType.name.lowercase()}_${UUID.randomUUID().toString().take(6)}",
+                name = targetType.displayLabel,
+                type = targetType,
+                clips = listOf(newClip)
+            )
+        }
+
+        val next = project.copy(assets = project.assets + asset, tracks = nextTracks)
+        return next.copy(durationUs = TimelineEngine.computeProjectDurationUs(next))
+    }
+
+    private fun synthesizePcmPreviewBars(presetKey: String, durationMs: Long, barCount: Int): List<Float> {
+        val stepCount = barCount.coerceAtLeast(8)
+        val previewSamples = synthesizePcm(presetKey, durationMs.coerceAtMost(2400L), sampleRate = 8000)
+        if (previewSamples.isEmpty()) return List(stepCount) { 0.4f }
+        val window = (previewSamples.size / stepCount).coerceAtLeast(1)
+        val raw = List(stepCount) { idx ->
+            val start = idx * window
+            val end = ((idx + 1) * window).coerceAtMost(previewSamples.size)
+            var sumSq = 0.0
+            for (s in start until end) {
+                val n = previewSamples[s] / 32768.0
+                sumSq += n * n
+            }
+            sqrt(sumSq / (end - start).coerceAtLeast(1)).toFloat()
+        }
+        val maxPeak = raw.maxOrNull()?.coerceAtLeast(0.01f) ?: 1f
+        return raw.map { (it / maxPeak).coerceIn(0.12f, 1.0f) }
+    }
+
+    private fun synthesizePcm(
+        presetKey: String,
+        durationMs: Long,
+        sampleRate: Int = SAMPLE_RATE_HZ
+    ): ShortArray {
+        val totalSamples = ((durationMs.coerceIn(180L, 12_000L) * sampleRate) / 1000L).toInt()
+        val out = ShortArray(totalSamples)
+        val rng = Random(presetKey.hashCode())
+        val twoPi = 2.0 * PI
+
+        for (i in 0 until totalSamples) {
+            val t = i.toDouble() / sampleRate.toDouble()
+            val progress = i.toDouble() / totalSamples.coerceAtLeast(1).toDouble()
+            val attackFade = (progress / 0.04).coerceIn(0.0, 1.0)
+            val releaseFade = ((1.0 - progress) / 0.08).coerceIn(0.0, 1.0)
+            val baseEnv = attackFade * releaseFade
+
+            val sampleNorm: Double = when (presetKey) {
+                "snd_music_lofi" -> {
+                    val chordBeat = ((t * 1.25).toInt() % 4)
+                    val root = when (chordBeat) { 0 -> 220.0; 1 -> 174.61; 2 -> 196.0; else -> 164.81 }
+                    val envBeat = exp(-((t * 1.25) % 1.0) * 2.1)
+                    (sin(twoPi * root * t) * 0.42 +
+                        sin(twoPi * (root * 1.25) * t) * 0.30 +
+                        sin(twoPi * (root * 1.5) * t) * 0.25) * envBeat * baseEnv
+                }
+                "snd_music_pulse" -> {
+                    val beatPhase = (t * 2.0) % 1.0
+                    val kick = sin(twoPi * (110.0 - 65.0 * beatPhase) * beatPhase) * exp(-beatPhase * 9.0)
+                    val bassFreq = if (((t * 2.0).toInt() % 2) == 0) 110.0 else 130.81
+                    val bass = sin(twoPi * bassFreq * t) * 0.35
+                    (kick * 0.55 + bass) * baseEnv
+                }
+                "snd_cine_sub" -> {
+                    val f = 92.0 * (1.0 - progress * 0.55)
+                    (sin(twoPi * f * t) * 0.72 + sin(twoPi * f * 2.0 * t) * 0.22) * exp(-progress * 2.2) * baseEnv
+                }
+                "snd_cine_tension" -> {
+                    val f1 = 110.0 + progress * 22.0
+                    (sin(twoPi * f1 * t) * 0.45 + sin(twoPi * (f1 * 1.06) * t) * 0.45) * (0.2 + 0.8 * progress) * releaseFade
+                }
+                "snd_amb_pad", "snd_amb_glass" -> {
+                    val f = if (presetKey == "snd_amb_pad") 196.0 else 523.25
+                    (sin(twoPi * f * t) * 0.38 +
+                        sin(twoPi * (f * 1.5) * t) * 0.28 +
+                        sin(twoPi * (f * 2.0) * t) * 0.14) * baseEnv
+                }
+                "snd_trans_riser" -> {
+                    val sweep = 140.0 + progress * progress * 980.0
+                    val noise = (rng.nextDouble() * 2.0 - 1.0) * 0.22 * progress
+                    (sin(twoPi * sweep * t) * 0.60 + noise) * progress * releaseFade
+                }
+                "snd_trans_reverse" -> {
+                    val env = progress * progress
+                    (sin(twoPi * 660.0 * t) * 0.45 + sin(twoPi * 990.0 * t) * 0.35) * env * releaseFade
+                }
+                "snd_imp_boom" -> {
+                    val freq = 140.0 * exp(-t * 14.0) + 42.0
+                    val thud = sin(twoPi * freq * t) * exp(-t * 3.8)
+                    val crunch = (rng.nextDouble() * 2.0 - 1.0) * 0.35 * exp(-t * 25.0)
+                    (thud * 0.75 + crunch) * releaseFade
+                }
+                "snd_imp_metal" -> {
+                    val hit = sin(twoPi * 440.0 * t) + sin(twoPi * 698.0 * t) * 0.7 + sin(twoPi * 1185.0 * t) * 0.5
+                    (hit * 0.34) * exp(-t * 4.5) * releaseFade
+                }
+                "snd_whoosh_air", "snd_whoosh_swipe" -> {
+                    val bellEnv = sin(PI * progress) * sin(PI * progress)
+                    val band = sin(twoPi * (280.0 + 900.0 * bellEnv) * t) * 0.35
+                    val air = (rng.nextDouble() * 2.0 - 1.0) * 0.55
+                    (band + air) * bellEnv
+                }
+                "snd_ui_pop" -> {
+                    val f = 320.0 + progress * 460.0
+                    sin(twoPi * f * t) * sin(PI * progress) * 0.80
+                }
+                "snd_ui_chime" -> {
+                    val decay = exp(-t * 5.2)
+                    (sin(twoPi * 880.0 * t) * 0.55 + sin(twoPi * 1318.5 * t) * 0.35) * decay * baseEnv
+                }
+                "snd_ui_shutter" -> {
+                    val clickEnv = exp(-t * 48.0) + exp(-abs(t - 0.08) * 55.0)
+                    (rng.nextDouble() * 2.0 - 1.0) * 0.65 * clickEnv.coerceAtMost(1.0)
+                }
+                "snd_nat_rain", "snd_nat_wind" -> {
+                    val mod = if (presetKey == "snd_nat_wind") (0.35 + 0.55 * sin(twoPi * 0.25 * t)) else 0.75
+                    val rawNoise = rng.nextDouble() * 2.0 - 1.0
+                    (rawNoise * 0.36 * mod + sin(twoPi * 180.0 * t) * 0.08) * baseEnv
+                }
+                "snd_hum_heartbeat" -> {
+                    val local = t % 0.9
+                    val p1 = exp(-local * 26.0)
+                    val p2 = exp(-abs(local - 0.22) * 28.0)
+                    sin(twoPi * 58.0 * t) * (p1 + p2 * 0.75).coerceAtMost(1.0) * 0.85 * baseEnv
+                }
+                "snd_hum_clap" -> {
+                    val burst = exp(-t * 10.0) + exp(-abs(t - 0.15) * 14.0) * 0.7 + exp(-abs(t - 0.32) * 14.0) * 0.5
+                    (rng.nextDouble() * 2.0 - 1.0) * 0.5 * burst.coerceAtMost(1.0) * baseEnv
+                }
+                "snd_atm_vinyl" -> {
+                    val crack = if (rng.nextFloat() < 0.004f) (rng.nextDouble() * 2.0 - 1.0) * 0.7 else 0.0
+                    val warmth = sin(twoPi * 90.0 * t) * 0.05 + (rng.nextDouble() * 2.0 - 1.0) * 0.09
+                    (crack + warmth) * baseEnv
+                }
+                else -> {
+                    (sin(twoPi * 120.0 * t) * 0.25 + (rng.nextDouble() * 2.0 - 1.0) * 0.14) * baseEnv
+                }
+            }
+
+            out[i] = (sampleNorm.coerceIn(-0.96, 0.96) * 32767.0).toInt().toShort()
+        }
+        return out
+    }
+
+    private fun writeMonoWav(file: File, pcm: ShortArray, sampleRateHz: Int) {
+        val dataSize = pcm.size * 2
+        val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN).apply {
+            put("RIFF".toByteArray(Charsets.US_ASCII))
+            putInt(36 + dataSize)
+            put("WAVE".toByteArray(Charsets.US_ASCII))
+            put("fmt ".toByteArray(Charsets.US_ASCII))
+            putInt(16)
+            putShort(1) // PCM
+            putShort(1) // mono
+            putInt(sampleRateHz)
+            putInt(sampleRateHz * 2)
+            putShort(2)
+            putShort(16)
+            put("data".toByteArray(Charsets.US_ASCII))
+            putInt(dataSize)
+        }.array()
+
+        val pcmBytes = ByteBuffer.allocate(dataSize).order(ByteOrder.LITTLE_ENDIAN).apply {
+            pcm.forEach { putShort(it) }
+        }.array()
+
+        FileOutputStream(file).use { out ->
+            out.write(header)
+            out.write(pcmBytes)
+        }
+    }
+}

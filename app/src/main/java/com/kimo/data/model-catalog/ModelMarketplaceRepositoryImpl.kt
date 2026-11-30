@@ -67,6 +67,25 @@ class ModelMarketplaceRepositoryImpl(
             description = "Compact offline speech recognition tuned for Hindi, Indian English, and Hinglish."
         ),
         MarketplaceModelSpec(
+            id = "whisper_tiny_multi_onnx",
+            name = "Whisper Tiny Neural ASR (Hindi + English + 99 Langs)",
+            provider = "k2-fsa / OpenAI Whisper MIT",
+            version = "1.10-tiny-int8",
+            downloadUrl = "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-tiny/resolve/main/tiny-encoder.int8.onnx",
+            pinnedRevision = "v1.10-tiny-multi",
+            expectedSha256 = null,
+            sizeBytes = 45_298_483L,
+            licenseName = "MIT",
+            runtime = ModelRuntimeKind.ONNX_RUNTIME,
+            supportedAbis = listOf("arm64-v8a"),
+            supportedTasks = listOf(ModelTask.AUTO_SUBTITLES),
+            supportedLanguages = listOf("auto", "en", "hi", "hi-Latn", "mr", "ta", "bn", "es", "fr"),
+            ramRequirementMb = 210,
+            storageRequirementMb = 46,
+            minAndroidSdk = 24,
+            description = "100% offline multilingual Whisper INT8 neural ASR running natively on ONNX Runtime."
+        ),
+        MarketplaceModelSpec(
             id = "sherpa_whisper_tiny_en",
             name = "Sherpa Whisper Tiny (EN)",
             provider = "k2-fsa / OpenAI Whisper MIT",
@@ -223,6 +242,25 @@ class ModelMarketplaceRepositoryImpl(
             storageRequirementMb = 2,
             minAndroidSdk = 24,
             description = "Compact person foreground segmentation mask for background blur & cutout."
+        ),
+        MarketplaceModelSpec(
+            id = "mediapipe_efficientdet_lite0",
+            name = "EfficientDet Neural Object & Person Detector",
+            provider = "Google MediaPipe (Apache-2.0)",
+            version = "1.0-int8",
+            downloadUrl = "https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/int8/1/efficientdet_lite0.tflite",
+            pinnedRevision = "mp-effdet-v1",
+            expectedSha256 = null,
+            sizeBytes = 4_613_734L,
+            licenseName = "Apache-2.0",
+            runtime = ModelRuntimeKind.MEDIA_PIPE,
+            supportedAbis = listOf("arm64-v8a", "armeabi-v7a"),
+            supportedTasks = listOf(ModelTask.MULTI_PERSON_TRACKING, ModelTask.VISION_ANALYSIS),
+            supportedLanguages = listOf("multi"),
+            ramRequirementMb = 140,
+            storageRequirementMb = 6,
+            minAndroidSdk = 24,
+            description = "Real neural multi-person & object detector running on MediaPipe Tasks Vision."
         ),
         MarketplaceModelSpec(
             id = "yolov8n_person_int8",

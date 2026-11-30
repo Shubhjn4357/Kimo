@@ -54,7 +54,7 @@ import com.kimo.design.components.StudioModelCard
 import com.kimo.design.components.StudioPrimaryPillButton
 import com.kimo.design.components.StudioStepIndicator
 import com.kimo.design.components.StudioSurfaceCard
-import com.kimo.design.tokens.KimoPalette
+import com.kimo.design.tokens.KimoDesign
 import com.kimo.design.tokens.KimoSpacing
 
 @Composable
@@ -62,10 +62,12 @@ fun OnboardingScreen(
     onGetStarted: () -> Unit,
     onExploreModels: () -> Unit
 ) {
+    val stageBg = KimoDesign.colors.mediaStageBackground
+    val stageOnSurface = KimoDesign.colors.mediaStageOnSurface
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(KimoPalette.StudioCharcoal)
+            .background(stageBg)
     ) {
         Image(
             painter = painterResource(id = R.drawable.img_onboarding_hero),
@@ -80,9 +82,9 @@ fun OnboardingScreen(
                 .background(
                     Brush.verticalGradient(
                         0.0f to Color.Transparent,
-                        0.45f to KimoPalette.StudioCharcoal.copy(alpha = 0.25f),
-                        0.72f to KimoPalette.StudioCharcoal.copy(alpha = 0.92f),
-                        1.0f to KimoPalette.StudioVoid
+                        0.45f to stageBg.copy(alpha = 0.28f),
+                        0.72f to stageBg.copy(alpha = 0.92f),
+                        1.0f to stageBg
                     )
                 )
         )
@@ -112,20 +114,20 @@ fun OnboardingScreen(
                 Text(
                     text = buildAnnotatedString {
                         append(stringResource(R.string.onboarding_title_prefix))
-                        withStyle(SpanStyle(color = KimoPalette.IceCyan)) {
+                        withStyle(SpanStyle(color = MaterialTheme.colorScheme.primary)) {
                             append(stringResource(R.string.onboarding_title_highlight))
                         }
                         append(stringResource(R.string.onboarding_title_suffix))
                     },
                     style = MaterialTheme.typography.displaySmall,
-                    color = KimoPalette.TextPrimary,
+                    color = stageOnSurface,
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(modifier = Modifier.height(KimoSpacing.xs))
                 Text(
                     text = stringResource(R.string.onboarding_subtitle),
                     style = MaterialTheme.typography.bodyMedium,
-                    color = KimoPalette.TextSecondary,
+                    color = stageOnSurface.copy(alpha = 0.78f),
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -145,7 +147,7 @@ fun OnboardingScreen(
                     Text(
                         text = stringResource(R.string.onboarding_cta_secondary),
                         style = MaterialTheme.typography.labelLarge,
-                        color = KimoPalette.IceCyan
+                        color = MaterialTheme.colorScheme.primary
                     )
                 }
             }
