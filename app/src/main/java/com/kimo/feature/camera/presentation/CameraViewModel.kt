@@ -1,0 +1,959 @@
+package com.kimo.feature.camera.presentation
+
+import android.content.Context
+import android.media.AudioManager
+import android.media.MediaPlayer
+import android.media.ToneGenerator
+import android.net.Uri
+import android.speech.SpeechRecognizer
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.kimo.application.KimoContainer
+import com.kimo.core.audio.SoundLibraryCatalog
+import com.kimo.core.audio.SoundLibraryItem
+import com.kimo.core.model.AspectRatioPreset
+import com.kimo.core.model.EditorProject
+import com.kimo.feature.camera.data.camera.CameraXController
+import com.kimo.feature.camera.data.recording.CameraRecordingProcessor
+import com.kimo.feature.camera.data.repository.CameraStudioRepository
+import com.kimo.feature.camera.domain.model.CameraAudioMixMode
+import com.kimo.feature.camera.domain.model.CameraCapabilities
+import com.kimo.feature.camera.domain.model.CameraColorMode
+import com.kimo.feature.camera.domain.model.CameraEffectKind
+import com.kimo.feature.camera.domain.model.CameraEffectSpec
+import com.kimo.feature.camera.domain.model.CameraFilterCatalog
+import com.kimo.feature.camera.domain.model.CameraFlashMode
+import com.kimo.feature.camera.domain.model.CameraLensFacing
+import com.kimo.feature.camera.domain.model.CameraMicSource
+import com.kimo.feature.camera.domain.model.CameraMusicConfig
+import com.kimo.feature.camera.domain.model.CameraQualityConfig
+import com.kimo.feature.camera.domain.model.CameraResolution
+import com.kimo.feature.camera.domain.model.CameraSpeedMode
+import com.kimo.feature.camera.domain.model.CameraTool
+import com.kimo.feature.camera.domain.model.CameraUiState
+import com.kimo.feature.camera.domain.model.FocusTapIndicator
+import com.kimo.feature.camera.domain.model.GreenScreenConfig
+import com.kimo.feature.camera.domain.model.GreenScreenKeyColor
+import com.kimo.feature.camera.domain.model.RecordedTake
+import com.kimo.feature.camera.domain.model.RecordingPhase
+import com.kimo.feature.camera.domain.model.RetouchConfig
+import com.kimo.feature.camera.domain.model.StoryboardScene
+import com.kimo.feature.camera.domain.model.TeleprompterConfig
+import com.kimo.feature.camera.domain.model.TeleprompterScript
+import com.kimo.feature.camera.domain.model.TimerCountdownMode
+import com.kimo.feature.camera.permissions.CameraPermissionManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileOutputStream
+import java.util.UUID
+
+class CameraViewModel(
+    private val appContext: Context,
+    private val repository: CameraStudioRepository,
+    private val recordingProcessor: CameraRecordingProcessor,
+    private val isSegmentationModelInstalled: () -> Boolean
+) : ViewModel() {
+
+    val cameraController = CameraXController(appContext)
+
+    private val _uiState = MutableStateFlow(CameraUiState())
+    val uiState: StateFlow<CameraUiState> = _uiState.asStateFlow()
+
+    private var countdownJob: Job? = null
+    private var musicPlayer: MediaPlayer? = null
+    private var isPreviewingMusicOnly = false
+    private var toneGenerator: ToneGenerator? = null
+
+    init {
+        refreshPermissionsAndHardware()
+        observePersistedData()
+    }
+
+    private fun observePersistedData() {
+        viewModelScope.launch {
+            repository.preferencesFlow.collect { prefs ->
+                _uiState.update { cur ->
+                    cur.copy(
+                        quality = prefs.quality,
+                        teleprompter = cur.teleprompter.copy(
+                            scrollSpeedPxPerSec = prefs.teleprompter.scrollSpeedPxPerSec,
+                            fontSizeSp = prefs.teleprompter.fontSizeSp,
+                            alignment = prefs.teleprompter.alignment,
+                            textColorHex = prefs.teleprompter.textColorHex,
+                            backgroundOpacity = prefs.teleprompter.backgroundOpacity,
+                            verticalPositionFraction = prefs.teleprompter.verticalPositionFraction,
+                            lineSpacingMultiplier = prefs.teleprompter.lineSpacingMultiplier,
+                            widthFraction = prefs.teleprompter.widthFraction,
+                            scrollDirection = prefs.teleprompter.scrollDirection,
+                            mirrorMode = prefs.teleprompter.mirrorMode,
+                            countdownBeforeScrollSec = prefs.teleprompter.countdownBeforeScrollSec,
+                            autoScrollDuringRecording = prefs.teleprompter.autoScrollDuringRecording,
+                            voiceFollowingEnabled = prefs.teleprompter.voiceFollowingEnabled,
+                            highlightReadingLine = prefs.teleprompter.highlightReadingLine
+                        ),
+                        favoriteFilterIds = prefs.favoriteFilterIds,
+                        activeScriptId = cur.activeScriptId ?: prefs.lastActiveScriptId
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            repository.scriptsFlow.collect { scripts ->
+                _uiState.update { cur ->
+                    cur.copy(
+                        scripts = scripts,
+                        activeScriptId = cur.activeScriptId?.takeIf { id -> scripts.any { it.id == id } }
+                            ?: scripts.firstOrNull()?.id
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            repository.storyboardFlow.collect { scenes ->
+                _uiState.update { it.copy(storyboardScenes = scenes) }
+            }
+        }
+    }
+
+    fun refreshPermissionsAndHardware() {
+        val storage = CameraPermissionManager.queryStorageStatus(recordingProcessor.recordingsDirectory())
+        val speechOffline = runCatching { SpeechRecognizer.isRecognitionAvailable(appContext) }.getOrDefault(false)
+        _uiState.update {
+            it.copy(
+                cameraPermissionGranted = CameraPermissionManager.hasCameraPermission(appContext),
+                audioPermissionGranted = CameraPermissionManager.hasAudioPermission(appContext),
+                cameraAvailable = CameraPermissionManager.hasAnyCameraHardware(appContext),
+                micAvailable = CameraPermissionManager.hasMicrophoneHardware(appContext),
+                availableStorageMb = storage.availableMb,
+                isLowStorage = storage.isLowStorage,
+                segmentationModelInstalled = runCatching { isSegmentationModelInstalled() }.getOrDefault(false),
+                voiceFollowingAvailableOffline = speechOffline
+            )
+        }
+    }
+
+    fun onCameraPermissionResult(granted: Boolean, permanentlyDenied: Boolean) {
+        _uiState.update {
+            it.copy(
+                cameraPermissionGranted = granted,
+                cameraPermissionPermanentlyDenied = !granted && permanentlyDenied
+            )
+        }
+    }
+
+    fun onAudioPermissionResult(granted: Boolean) {
+        _uiState.update { it.copy(audioPermissionGranted = granted) }
+    }
+
+    fun onCapabilitiesReady(capabilities: CameraCapabilities) {
+        _uiState.update { cur ->
+            val clampedRes = if (cur.quality.resolution in capabilities.supportedResolutions) {
+                cur.quality.resolution
+            } else {
+                capabilities.supportedResolutions.lastOrNull() ?: CameraResolution.FHD_1080P
+            }
+            val clampedFps = if (cur.quality.fps in capabilities.supportedFps) cur.quality.fps else 30
+            val clampedColor = if (cur.quality.colorMode == CameraColorMode.HDR && !capabilities.supportsHdr) {
+                CameraColorMode.SDR
+            } else cur.quality.colorMode
+            cur.copy(
+                capabilities = capabilities,
+                quality = cur.quality.copy(
+                    resolution = clampedRes,
+                    fps = clampedFps,
+                    colorMode = clampedColor
+                )
+            )
+        }
+    }
+
+    fun onCameraReady() {
+        _uiState.update { it.copy(isCameraReady = true, errorBanner = null) }
+    }
+
+    fun onCameraError(message: String) {
+        _uiState.update { it.copy(errorBanner = message) }
+    }
+
+    fun clearBanners() {
+        _uiState.update { it.copy(statusBanner = null, errorBanner = null) }
+    }
+
+    fun toggleLensFacing() {
+        val state = _uiState.value
+        if (state.recordingPhase == RecordingPhase.RECORDING || state.recordingPhase == RecordingPhase.PAUSED) return
+        val next = if (state.lensFacing == CameraLensFacing.FRONT) CameraLensFacing.BACK else CameraLensFacing.FRONT
+        if (next == CameraLensFacing.FRONT && !state.capabilities.hasFrontCamera) return
+        if (next == CameraLensFacing.BACK && !state.capabilities.hasBackCamera) return
+        _uiState.update { it.copy(lensFacing = next, zoomRatio = 1.0f, exposureIndex = 0) }
+    }
+
+    fun cycleFlashMode() {
+        val next = when (_uiState.value.flashMode) {
+            CameraFlashMode.OFF -> CameraFlashMode.ON
+            CameraFlashMode.ON -> CameraFlashMode.AUTO
+            CameraFlashMode.AUTO -> CameraFlashMode.TORCH
+            CameraFlashMode.TORCH -> CameraFlashMode.OFF
+        }
+        _uiState.update { it.copy(flashMode = next) }
+        cameraController.applyFlashMode(next, _uiState.value.lensFacing)
+    }
+
+    fun setZoomRatio(ratio: Float) {
+        val caps = _uiState.value.capabilities
+        val clamped = ratio.coerceIn(caps.minZoomRatio, caps.maxZoomRatio)
+        _uiState.update { it.copy(zoomRatio = clamped) }
+        cameraController.setZoomRatio(clamped)
+    }
+
+    fun onZoomObserved(ratio: Float) {
+        _uiState.update { it.copy(zoomRatio = ratio) }
+    }
+
+    fun setExposureIndex(index: Int) {
+        val caps = _uiState.value.capabilities
+        val clamped = index.coerceIn(caps.exposureRangeMin, caps.exposureRangeMax)
+        _uiState.update { it.copy(exposureIndex = clamped) }
+        cameraController.setExposureIndex(clamped)
+    }
+
+    fun onFocusTap(xFraction: Float, yFraction: Float) {
+        _uiState.update {
+            it.copy(focusIndicator = FocusTapIndicator(xFraction, yFraction, System.currentTimeMillis()))
+        }
+    }
+
+    fun updateDeviceTilt(degrees: Float) {
+        _uiState.update { it.copy(deviceTiltDegrees = degrees) }
+    }
+
+    // Tool Rail selection
+    fun selectTool(tool: CameraTool?) {
+        _uiState.update { cur ->
+            val next = if (cur.activeTool == tool) null else tool
+            val showTeleprompter = if (tool == CameraTool.TELEPROMPTER) {
+                !cur.teleprompter.visible
+            } else {
+                cur.teleprompter.visible
+            }
+            cur.copy(
+                activeTool = if (tool == CameraTool.TELEPROMPTER) null else next,
+                teleprompter = cur.teleprompter.copy(visible = showTeleprompter),
+                showSettingsSheet = false
+            )
+        }
+    }
+
+    fun setShowSettingsSheet(show: Boolean) {
+        _uiState.update { it.copy(showSettingsSheet = show, activeTool = if (show) null else it.activeTool) }
+    }
+
+    fun setShowStoryboardSheet(show: Boolean) {
+        _uiState.update { it.copy(showStoryboardSheet = show) }
+    }
+
+    fun setShowClipReviewSheet(show: Boolean) {
+        _uiState.update { it.copy(showClipReviewSheet = show) }
+    }
+
+    // Quality & Settings
+    fun updateQuality(transform: (CameraQualityConfig) -> CameraQualityConfig) {
+        val updated = transform(_uiState.value.quality)
+        _uiState.update { it.copy(quality = updated) }
+        viewModelScope.launch { repository.saveQuality(updated) }
+    }
+
+    // Timer & Speed
+    fun setTimerMode(mode: TimerCountdownMode) {
+        _uiState.update { it.copy(timerMode = mode) }
+    }
+
+    fun setCustomTimerSeconds(sec: Int) {
+        _uiState.update { it.copy(customTimerSeconds = sec.coerceIn(1, 30), timerMode = TimerCountdownMode.CUSTOM) }
+    }
+
+    fun setTimerAudioTick(enabled: Boolean) {
+        _uiState.update { it.copy(timerAudioTickEnabled = enabled) }
+    }
+
+    fun setTimerHapticTick(enabled: Boolean) {
+        _uiState.update { it.copy(timerHapticTickEnabled = enabled) }
+    }
+
+    fun setSpeedMode(mode: CameraSpeedMode) {
+        _uiState.update { it.copy(speedMode = mode) }
+    }
+
+    // Filters, Retouch, Effects
+    fun selectFilter(filterId: String) {
+        _uiState.update { it.copy(activeFilterId = filterId) }
+    }
+
+    fun setFilterIntensity(intensity: Float) {
+        _uiState.update { it.copy(filterIntensity = intensity.coerceIn(0f, 1f)) }
+    }
+
+    fun toggleFavoriteFilter(filterId: String) {
+        val next = _uiState.value.favoriteFilterIds.toMutableSet().apply {
+            if (!add(filterId)) remove(filterId)
+        }
+        _uiState.update { it.copy(favoriteFilterIds = next) }
+        viewModelScope.launch { repository.saveFavoriteFilters(next) }
+    }
+
+    fun resetFilter() {
+        _uiState.update { it.copy(activeFilterId = CameraFilterCatalog.NONE.id, filterIntensity = 0.85f) }
+    }
+
+    fun updateRetouch(transform: (RetouchConfig) -> RetouchConfig) {
+        _uiState.update { it.copy(retouch = transform(it.retouch)) }
+    }
+
+    fun resetRetouch() {
+        _uiState.update { it.copy(retouch = RetouchConfig()) }
+    }
+
+    fun selectEffect(kind: CameraEffectKind) {
+        _uiState.update {
+            it.copy(
+                activeEffect = CameraEffectSpec(
+                    id = kind.name.lowercase(),
+                    kind = kind,
+                    enabled = kind != CameraEffectKind.NONE,
+                    intensity = if (it.activeEffect.kind == kind) it.activeEffect.intensity else 0.55f
+                )
+            )
+        }
+    }
+
+    fun setEffectIntensity(intensity: Float) {
+        _uiState.update { it.copy(activeEffect = it.activeEffect.copy(intensity = intensity.coerceIn(0f, 1f))) }
+    }
+
+    fun resetEffect() {
+        _uiState.update { it.copy(activeEffect = CameraEffectSpec()) }
+    }
+
+    // Green Screen
+    fun updateGreenScreen(transform: (GreenScreenConfig) -> GreenScreenConfig) {
+        _uiState.update { it.copy(greenScreen = transform(it.greenScreen)) }
+    }
+
+    fun setGreenScreenColor(color: GreenScreenKeyColor) {
+        _uiState.update { it.copy(greenScreen = it.greenScreen.copy(keyColor = color, enabled = true)) }
+    }
+
+    fun attachGreenScreenBackgroundUri(uri: Uri, isVideo: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val ext = if (isVideo) "mp4" else "jpg"
+            val target = File(recordingProcessor.recordingsDirectory(), "gs_bg_${System.currentTimeMillis()}.$ext")
+            val ok = runCatching {
+                appContext.contentResolver.openInputStream(uri)?.use { input ->
+                    FileOutputStream(target).use { out -> input.copyTo(out) }
+                }
+                target.exists() && target.length() > 0L
+            }.getOrDefault(false)
+            if (ok) {
+                _uiState.update {
+                    it.copy(
+                        greenScreen = it.greenScreen.copy(
+                            enabled = true,
+                            backgroundUri = uri.toString(),
+                            backgroundLocalPath = target.absolutePath,
+                            backgroundIsVideo = isVideo,
+                            backgroundLabel = if (isVideo) "Custom Video BG" else "Custom Image BG"
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    // Music
+    fun selectLocalSoundLibraryItem(item: SoundLibraryItem) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val ready = SoundLibraryCatalog.ensureSoundFileReady(appContext, item)
+            val durMs = ready.durationMs.coerceAtLeast(1_000L)
+            _uiState.update {
+                it.copy(
+                    music = it.music.copy(
+                        enabled = true,
+                        trackId = ready.id,
+                        title = ready.name,
+                        localPath = ready.localPath,
+                        durationMs = durMs,
+                        trimStartMs = 0L,
+                        trimEndMs = durMs
+                    )
+                )
+            }
+        }
+    }
+
+    fun importMusicUri(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val target = File(recordingProcessor.recordingsDirectory(), "cam_music_${System.currentTimeMillis()}.m4a")
+            val ok = runCatching {
+                appContext.contentResolver.openInputStream(uri)?.use { input ->
+                    FileOutputStream(target).use { out -> input.copyTo(out) }
+                }
+                target.exists() && target.length() > 0L
+            }.getOrDefault(false)
+            if (ok) {
+                val label = uri.lastPathSegment?.substringAfterLast('/')?.substringBeforeLast('.') ?: "Imported Audio"
+                _uiState.update {
+                    it.copy(
+                        music = it.music.copy(
+                            enabled = true,
+                            trackId = "imp_${System.currentTimeMillis()}",
+                            title = label,
+                            localPath = target.absolutePath,
+                            sourceUri = uri.toString(),
+                            durationMs = 30_000L,
+                            trimStartMs = 0L,
+                            trimEndMs = 30_000L
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun updateMusic(transform: (CameraMusicConfig) -> CameraMusicConfig) {
+        _uiState.update { it.copy(music = transform(it.music)) }
+    }
+
+    fun toggleMusicPreview() {
+        val m = _uiState.value.music
+        if (isPreviewingMusicOnly) {
+            stopMusicPlayback()
+            return
+        }
+        val path = m.localPath ?: return
+        if (!File(path).exists()) return
+        isPreviewingMusicOnly = true
+        startMusicPlayback(path, m)
+    }
+
+    private fun startMusicPlayback(path: String, config: CameraMusicConfig) {
+        stopMusicPlayback()
+        runCatching {
+            val mp = MediaPlayer().apply {
+                setDataSource(path)
+                isLooping = config.loop
+                val v = config.volume.coerceIn(0f, 1f)
+                setVolume(v, v)
+                setOnPreparedListener { player ->
+                    if (config.trimStartMs > 0L) {
+                        runCatching { player.seekTo(config.trimStartMs.toInt()) }
+                    }
+                    player.start()
+                }
+                setOnErrorListener { _, _, _ ->
+                    isPreviewingMusicOnly = false
+                    true
+                }
+                prepareAsync()
+            }
+            musicPlayer = mp
+        }
+    }
+
+    private fun pauseMusicPlayback() {
+        runCatching { if (musicPlayer?.isPlaying == true) musicPlayer?.pause() }
+    }
+
+    private fun resumeMusicPlayback() {
+        runCatching { musicPlayer?.start() }
+    }
+
+    fun stopMusicPlayback() {
+        isPreviewingMusicOnly = false
+        runCatching {
+            musicPlayer?.let { mp ->
+                if (mp.isPlaying) mp.stop()
+                mp.release()
+            }
+        }
+        musicPlayer = null
+    }
+
+    // Teleprompter Studio
+    fun updateTeleprompter(transform: (TeleprompterConfig) -> TeleprompterConfig) {
+        val updated = transform(_uiState.value.teleprompter)
+        _uiState.update { it.copy(teleprompter = updated) }
+        viewModelScope.launch { repository.saveTeleprompter(updated) }
+    }
+
+    fun setTeleprompterScrolling(scrolling: Boolean) {
+        _uiState.update { it.copy(teleprompterScrolling = scrolling) }
+    }
+
+    fun resetTeleprompterScroll() {
+        _uiState.update {
+            it.copy(
+                teleprompterScrolling = false,
+                teleprompterScrollResetNonce = it.teleprompterScrollResetNonce + 1
+            )
+        }
+    }
+
+    fun selectScript(scriptId: String) {
+        _uiState.update { it.copy(activeScriptId = scriptId) }
+        viewModelScope.launch { repository.saveLastActiveScriptId(scriptId) }
+    }
+
+    fun saveScript(title: String, body: String, category: String, scriptId: String? = null) {
+        viewModelScope.launch {
+            val saved = repository.upsertScript(
+                TeleprompterScript(
+                    id = scriptId.orEmpty(),
+                    title = title,
+                    body = body,
+                    category = category
+                )
+            )
+            _uiState.update { it.copy(activeScriptId = saved.id, statusBanner = "Script saved") }
+            repository.saveLastActiveScriptId(saved.id)
+        }
+    }
+
+    fun deleteScript(scriptId: String) {
+        viewModelScope.launch { repository.deleteScript(scriptId) }
+    }
+
+    fun importScriptFromUri(uri: Uri) {
+        viewModelScope.launch {
+            val imported = repository.importScriptFromTextUri(uri)
+            if (imported != null) {
+                _uiState.update {
+                    it.copy(
+                        activeScriptId = imported.id,
+                        teleprompter = it.teleprompter.copy(visible = true),
+                        statusBanner = "Imported \"${imported.title}\""
+                    )
+                }
+            } else {
+                _uiState.update { it.copy(errorBanner = "Could not read text file.") }
+            }
+        }
+    }
+
+    fun setVoiceFollowingListening(listening: Boolean) {
+        _uiState.update { it.copy(voiceFollowingListening = listening) }
+    }
+
+    // Recording Lifecycle (with Timer Countdown, Storage Check, Teleprompter Sync, Music Sync)
+    fun onRecordButtonTapped(onTickHaptic: () -> Unit) {
+        val state = _uiState.value
+        when (state.recordingPhase) {
+            RecordingPhase.COUNTDOWN -> cancelCountdown()
+            RecordingPhase.RECORDING, RecordingPhase.PAUSED -> stopRecording()
+            RecordingPhase.PROCESSING -> Unit
+            RecordingPhase.IDLE -> {
+                if (!state.cameraPermissionGranted) {
+                    _uiState.update { it.copy(errorBanner = "Camera permission is required to record.") }
+                    return
+                }
+                refreshPermissionsAndHardware()
+                if (!CameraPermissionManager.hasEnoughStorageForRecording(
+                        recordingProcessor.recordingsDirectory(),
+                        state.estimatedRecordingMb
+                    )
+                ) {
+                    _uiState.update {
+                        it.copy(
+                            isLowStorage = true,
+                            errorBanner = "Low storage (${state.availableStorageMb} MB free). Free space before recording."
+                        )
+                    }
+                    return
+                }
+                val timerSec = state.effectiveTimerSeconds
+                if (timerSec > 0) {
+                    startCountdownThenRecord(timerSec, onTickHaptic)
+                } else {
+                    beginHardwareRecording()
+                }
+            }
+        }
+    }
+
+    private fun startCountdownThenRecord(seconds: Int, onTickHaptic: () -> Unit) {
+        countdownJob?.cancel()
+        _uiState.update { it.copy(recordingPhase = RecordingPhase.COUNTDOWN, countdownRemainingSec = seconds) }
+        countdownJob = viewModelScope.launch {
+            for (rem in seconds downTo 1) {
+                _uiState.update { it.copy(countdownRemainingSec = rem) }
+                if (_uiState.value.timerHapticTickEnabled) onTickHaptic()
+                if (_uiState.value.timerAudioTickEnabled) playCountdownBeep(isFinal = rem == 1)
+                delay(1_000L)
+            }
+            _uiState.update { it.copy(countdownRemainingSec = 0) }
+            beginHardwareRecording()
+        }
+    }
+
+    fun cancelCountdown() {
+        countdownJob?.cancel()
+        countdownJob = null
+        _uiState.update { it.copy(recordingPhase = RecordingPhase.IDLE, countdownRemainingSec = 0) }
+    }
+
+    private fun playCountdownBeep(isFinal: Boolean) {
+        runCatching {
+            val tg = toneGenerator ?: ToneGenerator(AudioManager.STREAM_MUSIC, 65).also { toneGenerator = it }
+            tg.startTone(
+                if (isFinal) ToneGenerator.TONE_PROP_ACK else ToneGenerator.TONE_PROP_BEEP,
+                if (isFinal) 180 else 90
+            )
+        }
+    }
+
+    private fun beginHardwareRecording() {
+        val state = _uiState.value
+        val outputFile = recordingProcessor.createNewRawRecordingFile()
+        val enableAudio = state.quality.recordAudio &&
+            state.audioPermissionGranted &&
+            state.micAvailable &&
+            !(state.music.enabled && state.music.mixMode == CameraAudioMixMode.MUSIC_ONLY)
+
+        val useFrontScreenFlash = state.lensFacing == CameraLensFacing.FRONT &&
+            (state.flashMode == CameraFlashMode.ON || state.flashMode == CameraFlashMode.TORCH)
+
+        val maxMs = state.quality.maxDurationSeconds.coerceAtLeast(5) * 1000L
+
+        cameraController.startRecording(
+            outputFile = outputFile,
+            withAudio = enableAudio,
+            maxDurationMs = maxMs,
+            onStarted = {
+                _uiState.update {
+                    it.copy(
+                        recordingPhase = RecordingPhase.RECORDING,
+                        recordingDurationMs = 0L,
+                        screenFlashActive = useFrontScreenFlash,
+                        activeTool = null,
+                        errorBanner = null,
+                        teleprompterScrolling = if (it.teleprompter.visible && it.teleprompter.autoScrollDuringRecording) {
+                            true
+                        } else it.teleprompterScrolling
+                    )
+                }
+                val music = _uiState.value.music
+                if (music.enabled && !music.localPath.isNullOrBlank()) {
+                    startMusicPlayback(music.localPath, music)
+                }
+            },
+            onDurationTick = { ms ->
+                _uiState.update { it.copy(recordingDurationMs = ms) }
+            },
+            onPaused = {
+                _uiState.update {
+                    it.copy(
+                        recordingPhase = RecordingPhase.PAUSED,
+                        teleprompterScrolling = false
+                    )
+                }
+                pauseMusicPlayback()
+            },
+            onResumed = {
+                _uiState.update {
+                    it.copy(
+                        recordingPhase = RecordingPhase.RECORDING,
+                        teleprompterScrolling = if (it.teleprompter.visible && it.teleprompter.autoScrollDuringRecording) {
+                            true
+                        } else it.teleprompterScrolling
+                    )
+                }
+                resumeMusicPlayback()
+            },
+            onFinalized = { file, err ->
+                stopMusicPlayback()
+                _uiState.update {
+                    it.copy(
+                        screenFlashActive = false,
+                        teleprompterScrolling = false
+                    )
+                }
+                if (file == null) {
+                    _uiState.update {
+                        it.copy(
+                            recordingPhase = RecordingPhase.IDLE,
+                            recordingDurationMs = 0L,
+                            errorBanner = err ?: "Recording failed."
+                        )
+                    }
+                    return@startRecording
+                }
+                finalizeRecordedFile(file)
+            }
+        )
+    }
+
+    fun togglePauseResumeRecording() {
+        when (_uiState.value.recordingPhase) {
+            RecordingPhase.RECORDING -> cameraController.pauseRecording()
+            RecordingPhase.PAUSED -> cameraController.resumeRecording()
+            else -> Unit
+        }
+    }
+
+    fun stopRecording() {
+        cameraController.stopRecording()
+    }
+
+    private fun finalizeRecordedFile(rawFile: File) {
+        val snapshot = _uiState.value
+        _uiState.update { it.copy(recordingPhase = RecordingPhase.PROCESSING) }
+        viewModelScope.launch {
+            val take = runCatching {
+                recordingProcessor.finalizeRecordingTake(
+                    rawFile = rawFile,
+                    lensFacing = snapshot.lensFacing,
+                    quality = snapshot.quality,
+                    speedMode = snapshot.speedMode,
+                    filter = snapshot.activeFilter,
+                    filterIntensity = snapshot.filterIntensity,
+                    retouch = snapshot.retouch,
+                    effect = snapshot.activeEffect,
+                    greenScreen = snapshot.greenScreen,
+                    music = snapshot.music
+                )
+            }.getOrNull()
+
+            if (take != null) {
+                repository.saveRecording(take)
+                _uiState.update { cur ->
+                    cur.copy(
+                        recordingPhase = RecordingPhase.IDLE,
+                        recordingDurationMs = 0L,
+                        sessionTakes = cur.sessionTakes + take,
+                        statusBanner = "Clip ${cur.sessionTakes.size + 1} saved (${take.durationMs / 1000}s) • Tap Review or Edit"
+                    )
+                }
+            } else {
+                _uiState.update {
+                    it.copy(
+                        recordingPhase = RecordingPhase.IDLE,
+                        recordingDurationMs = 0L,
+                        errorBanner = "Could not finalize recorded clip."
+                    )
+                }
+            }
+            refreshPermissionsAndHardware()
+        }
+    }
+
+    // Multi-take Review, Delete, Reorder, Retake, Bridge to Full Editor
+    fun deleteSessionTake(takeId: String) {
+        val take = _uiState.value.sessionTakes.firstOrNull { it.id == takeId } ?: return
+        _uiState.update { cur -> cur.copy(sessionTakes = cur.sessionTakes.filterNot { it.id == takeId }) }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { File(take.filePath).delete() }
+            take.thumbnailPath?.let { runCatching { File(it).delete() } }
+            repository.deleteRecording(takeId)
+        }
+    }
+
+    fun retakeLastClip() {
+        val last = _uiState.value.sessionTakes.lastOrNull() ?: return
+        deleteSessionTake(last.id)
+        _uiState.update { it.copy(showClipReviewSheet = false, statusBanner = "Last take discarded. Ready to retake.") }
+    }
+
+    fun reorderSessionTake(fromIndex: Int, toIndex: Int) {
+        _uiState.update { cur ->
+            if (fromIndex !in cur.sessionTakes.indices || toIndex !in cur.sessionTakes.indices) return@update cur
+            val mutable = cur.sessionTakes.toMutableList()
+            val moved = mutable.removeAt(fromIndex)
+            mutable.add(toIndex, moved)
+            cur.copy(sessionTakes = mutable)
+        }
+    }
+
+    fun openTakesInFullEditor(onProjectReady: (EditorProject) -> Unit) {
+        val takes = _uiState.value.sessionTakes
+        if (takes.isEmpty()) return
+        val state = _uiState.value
+        _uiState.update { it.copy(recordingPhase = RecordingPhase.PROCESSING, showClipReviewSheet = false) }
+        viewModelScope.launch {
+            val project = recordingProcessor.buildEditorProjectFromTakes(
+                projectName = state.activeScript?.title?.takeIf { it.isNotBlank() } ?: "Studio Recording",
+                takes = takes,
+                aspectRatio = state.quality.aspectRatio,
+                resolution = state.quality.resolution,
+                fps = state.quality.fps,
+                notes = state.activeScript?.body.orEmpty()
+            )
+            _uiState.update { it.copy(recordingPhase = RecordingPhase.IDLE) }
+            withContext(Dispatchers.Main) {
+                onProjectReady(project)
+            }
+        }
+    }
+
+    // Storyboard
+    fun addStoryboardScene(title: String, notes: String, scriptText: String, instructions: String, durationSec: Int) {
+        viewModelScope.launch {
+            val idx = _uiState.value.storyboardScenes.size
+            repository.upsertStoryboardScene(
+                StoryboardScene(
+                    id = "sb_${UUID.randomUUID().toString().take(8)}",
+                    orderIndex = idx,
+                    title = title,
+                    notes = notes,
+                    scriptText = scriptText,
+                    recordingInstructions = instructions,
+                    targetDurationSec = durationSec
+                )
+            )
+        }
+    }
+
+    fun toggleStoryboardSceneComplete(scene: StoryboardScene) {
+        viewModelScope.launch {
+            repository.upsertStoryboardScene(scene.copy(isCompleted = !scene.isCompleted))
+        }
+    }
+
+    fun moveStoryboardScene(fromIndex: Int, toIndex: Int) {
+        val list = _uiState.value.storyboardScenes.toMutableList()
+        if (fromIndex !in list.indices || toIndex !in list.indices) return
+        val item = list.removeAt(fromIndex)
+        list.add(toIndex, item)
+        viewModelScope.launch { repository.reorderStoryboardScenes(list) }
+    }
+
+    fun deleteStoryboardScene(id: String) {
+        viewModelScope.launch { repository.deleteStoryboardScene(id) }
+    }
+
+    fun loadSceneIntoTeleprompter(scene: StoryboardScene) {
+        viewModelScope.launch {
+            val saved = repository.upsertScript(
+                TeleprompterScript(
+                    id = "scr_sb_${scene.id}",
+                    title = scene.title,
+                    body = scene.scriptText.ifBlank { scene.notes.ifBlank { scene.recordingInstructions } },
+                    category = "Storyboard"
+                )
+            )
+            _uiState.update {
+                it.copy(
+                    activeScriptId = saved.id,
+                    teleprompter = it.teleprompter.copy(visible = true, isExpanded = true),
+                    showStoryboardSheet = false
+                )
+            }
+        }
+    }
+
+    fun openScriptInTeleprompter(scriptId: String) {
+        _uiState.update {
+            it.copy(
+                activeScriptId = scriptId,
+                teleprompter = it.teleprompter.copy(visible = true, isExpanded = true)
+            )
+        }
+        viewModelScope.launch { repository.saveLastActiveScriptId(scriptId) }
+    }
+
+    fun applyRecordingPreset(
+        resolution: CameraResolution,
+        fps: Int,
+        speed: CameraSpeedMode,
+        filterId: String,
+        label: String
+    ) {
+        val state = _uiState.value
+        val nextQuality = state.quality.copy(
+            resolution = if (resolution in state.capabilities.supportedResolutions) resolution else state.quality.resolution,
+            fps = if (fps in state.capabilities.supportedFps) fps else 30
+        )
+        _uiState.update {
+            it.copy(
+                quality = nextQuality,
+                speedMode = speed,
+                activeFilterId = filterId,
+                statusBanner = "Preset applied: $label"
+            )
+        }
+        viewModelScope.launch { repository.saveQuality(nextQuality) }
+    }
+
+    fun loadStoryboardTemplate(templateTitle: String, sceneSpecs: List<Triple<String, String, Int>>) {
+        viewModelScope.launch {
+            val baseOrder = _uiState.value.storyboardScenes.size
+            val created = sceneSpecs.mapIndexed { idx, (title, script, durationSec) ->
+                repository.upsertStoryboardScene(
+                    StoryboardScene(
+                        id = "sb_${UUID.randomUUID().toString().take(8)}",
+                        orderIndex = baseOrder + idx,
+                        title = title,
+                        notes = templateTitle,
+                        scriptText = script,
+                        recordingInstructions = "Hold steady & speak clearly",
+                        targetDurationSec = durationSec
+                    )
+                )
+            }
+            created.firstOrNull()?.let { firstScene ->
+                loadSceneIntoTeleprompter(firstScene)
+            }
+            _uiState.update {
+                it.copy(statusBanner = "Storyboard \"$templateTitle\" loaded (${created.size} scenes)")
+            }
+        }
+    }
+
+    fun openSavedTakeInEditor(take: RecordedTake, onProjectReady: (EditorProject) -> Unit) {
+        viewModelScope.launch {
+            val project = recordingProcessor.buildEditorProjectFromTakes(
+                projectName = "Take ${take.id.takeLast(4)}",
+                takes = listOf(take),
+                aspectRatio = AspectRatioPreset.PORTRAIT_9_16,
+                resolution = if (take.height >= 2160) CameraResolution.UHD_4K else CameraResolution.FHD_1080P,
+                fps = take.fps,
+                notes = ""
+            )
+            withContext(Dispatchers.Main) {
+                onProjectReady(project)
+            }
+        }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        countdownJob?.cancel()
+        stopMusicPlayback()
+        runCatching { toneGenerator?.release() }
+        cameraController.shutdown()
+    }
+
+    companion object {
+        fun factory(container: KimoContainer): ViewModelProvider.Factory =
+            object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                    return CameraViewModel(
+                        appContext = container.appContext,
+                        repository = container.cameraStudioRepository,
+                        recordingProcessor = container.cameraRecordingProcessor,
+                        isSegmentationModelInstalled = {
+                            container.mediaPipeNeuralVisionRuntime.hasAnyInstalledVisionModel()
+                        }
+                    ) as T
+                }
+            }
+    }
+}

@@ -1,4 +1,6 @@
 package com.kimo.features.models
+import com.kimo.core.ui.icons.AppIcons
+import com.kimo.core.ui.icons.MediaIcons
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -14,10 +16,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CloudOff
-import androidx.compose.material.icons.filled.Storage
-import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -145,7 +143,7 @@ fun ModelsScreen(
                         modifier = Modifier.weight(1f)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Storage,
+                            imageVector = AppIcons.Storage,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(20.dp)
@@ -168,7 +166,7 @@ fun ModelsScreen(
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Icon(
-                            imageVector = if (wifiOnlyDownloads) Icons.Default.Wifi else Icons.Default.CloudOff,
+                            imageVector = if (wifiOnlyDownloads) AppIcons.Wifi else MediaIcons.Offline,
                             contentDescription = null,
                             tint = if (wifiOnlyDownloads) MaterialTheme.colorScheme.primary else KimoDesign.colors.success,
                             modifier = Modifier.size(16.dp)

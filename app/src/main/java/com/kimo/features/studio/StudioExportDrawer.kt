@@ -1,4 +1,9 @@
 package com.kimo.features.studio
+import com.kimo.core.ui.icons.AppIcons
+import com.kimo.core.ui.icons.AudioIcons
+import com.kimo.core.ui.icons.EditorIcons
+import com.kimo.core.ui.icons.MediaIcons
+import com.kimo.core.ui.icons.NavigationIcons
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -30,21 +35,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.Memory
-import androidx.compose.material.icons.filled.Movie
-import androidx.compose.material.icons.filled.SaveAlt
-import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Subtitles
-import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.Verified
-import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -227,7 +217,7 @@ fun StudioExportDrawer(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Default.Memory,
+                    imageVector = NavigationIcons.AiModels,
                     contentDescription = null,
                     tint = KimoDesign.colors.info,
                     modifier = Modifier.size(16.dp)
@@ -255,7 +245,7 @@ fun StudioExportDrawer(
                             modifier = Modifier.weight(1f)
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Movie,
+                                imageVector = MediaIcons.FilmSlate,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary
                             )
@@ -340,7 +330,7 @@ fun StudioExportDrawer(
 
                 StudioSettingSwitchRow(
                     title = "Clean background noise",
-                    leadingIcon = Icons.Default.GraphicEq,
+                    leadingIcon = AudioIcons.Waveform,
                     leadingIconTint = KimoDesign.colors.trackAudio,
                     checked = renderProfile.includeCleanedAudio,
                     onCheckedChange = { enabled ->
@@ -354,7 +344,7 @@ fun StudioExportDrawer(
                 if (project.subtitles.isNotEmpty()) {
                     StudioSettingSwitchRow(
                         title = "Show captions on video (${project.subtitles.size})",
-                        leadingIcon = Icons.Default.Subtitles,
+                        leadingIcon = EditorIcons.Subtitles,
                         leadingIconTint = KimoDesign.colors.trackSubtitle,
                         checked = renderProfile.burnInSubtitles,
                         onCheckedChange = { enabled ->
@@ -369,7 +359,7 @@ fun StudioExportDrawer(
 
                 StudioSettingSwitchRow(
                     title = "Save to phone gallery automatically",
-                    leadingIcon = Icons.Default.SaveAlt,
+                    leadingIcon = MediaIcons.Download,
                     leadingIconTint = KimoDesign.colors.success,
                     checked = renderProfile.autoSaveToGallery,
                     onCheckedChange = { enabled ->
@@ -382,7 +372,7 @@ fun StudioExportDrawer(
                 Spacer(modifier = Modifier.height(KimoSpacing.xs))
                 StudioBorderlessButton(
                     text = if (showAdvancedOptions) "Hide advanced options" else "Advanced options",
-                    leadingIcon = if (showAdvancedOptions) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    leadingIcon = if (showAdvancedOptions) AppIcons.ExpandLess else AppIcons.ExpandMore,
                     onClick = { showAdvancedOptions = !showAdvancedOptions },
                     hapticsEnabled = hapticsEnabled,
                     modifier = Modifier.fillMaxWidth(),
@@ -446,7 +436,7 @@ fun StudioExportDrawer(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Default.Tune,
+                                        imageVector = EditorIcons.Tune,
                                         contentDescription = null,
                                         tint = KimoDesign.colors.info,
                                         modifier = Modifier.size(16.dp)
@@ -536,7 +526,7 @@ fun StudioExportDrawer(
                     }
                     StudioPrimaryPillButton(
                         text = stringResource(R.string.studio_export_start),
-                        leadingIcon = Icons.Default.Movie,
+                        leadingIcon = MediaIcons.FilmSlate,
                         onClick = { onStartExport(safePreviewProfile) },
                         hapticsEnabled = hapticsEnabled,
                         modifier = Modifier.fillMaxWidth(),
@@ -557,7 +547,7 @@ fun StudioExportDrawer(
                     Spacer(modifier = Modifier.height(KimoSpacing.md))
                     StudioBorderlessButton(
                         text = stringResource(R.string.studio_export_cancel),
-                        leadingIcon = Icons.Default.Close,
+                        leadingIcon = AppIcons.Close,
                         tint = KimoDesign.colors.destructive,
                         onClick = onCancelExport,
                         hapticsEnabled = hapticsEnabled,
@@ -573,7 +563,7 @@ fun StudioExportDrawer(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Verified,
+                                imageVector = AppIcons.Verified,
                                 contentDescription = null,
                                 tint = KimoDesign.colors.success,
                                 modifier = Modifier.size(22.dp)
@@ -613,7 +603,7 @@ fun StudioExportDrawer(
                     ) {
                         StudioSecondaryButton(
                             text = if (exportState.savedToGallery) "Save Copy" else stringResource(R.string.studio_export_save_gallery),
-                            leadingIcon = Icons.Default.SaveAlt,
+                            leadingIcon = MediaIcons.Download,
                             onClick = { onSaveToGallery(exportState.outputFilePath) },
                             hapticsEnabled = hapticsEnabled,
                             modifier = Modifier.weight(1f),
@@ -621,7 +611,7 @@ fun StudioExportDrawer(
                         )
                         StudioPrimaryPillButton(
                             text = stringResource(R.string.studio_export_share),
-                            leadingIcon = Icons.Default.Share,
+                            leadingIcon = MediaIcons.Share,
                             onClick = { onShareExport(exportState.outputFilePath) },
                             hapticsEnabled = hapticsEnabled,
                             modifier = Modifier.weight(1f),
@@ -637,7 +627,7 @@ fun StudioExportDrawer(
                         ) {
                             StudioSecondaryButton(
                                 text = "Save .SRT",
-                                leadingIcon = Icons.Default.Subtitles,
+                                leadingIcon = EditorIcons.Subtitles,
                                 onClick = { exportSrtLauncher.launch("$baseName.srt") },
                                 hapticsEnabled = hapticsEnabled,
                                 modifier = Modifier.weight(1f),
@@ -645,7 +635,7 @@ fun StudioExportDrawer(
                             )
                             StudioSecondaryButton(
                                 text = "Save .VTT",
-                                leadingIcon = Icons.Default.Subtitles,
+                                leadingIcon = EditorIcons.Subtitles,
                                 onClick = { exportVttLauncher.launch("$baseName.vtt") },
                                 hapticsEnabled = hapticsEnabled,
                                 modifier = Modifier.weight(1f),
@@ -661,7 +651,7 @@ fun StudioExportDrawer(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.WarningAmber,
+                            imageVector = AppIcons.Warning,
                             contentDescription = null,
                             tint = KimoDesign.colors.destructive
                         )
@@ -675,7 +665,7 @@ fun StudioExportDrawer(
                     if (exportState.canRetryWithSafeFallback) {
                         StudioPrimaryPillButton(
                             text = "Try Safe Mode (Compatible 1080p)",
-                            leadingIcon = Icons.Default.CheckCircle,
+                            leadingIcon = AppIcons.CheckCircleFilled,
                             onClick = {
                                 val safe = DeviceCodecProber.safeFallbackProfile(renderProfile)
                                 renderProfile = safe

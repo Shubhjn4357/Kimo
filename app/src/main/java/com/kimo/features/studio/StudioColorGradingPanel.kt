@@ -1,4 +1,7 @@
 package com.kimo.features.studio
+import com.kimo.core.ui.icons.AppIcons
+import com.kimo.core.ui.icons.EditorIcons
+import com.kimo.core.ui.icons.MediaIcons
 
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -19,12 +22,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Compare
-import androidx.compose.material.icons.filled.FileUpload
-import androidx.compose.material.icons.filled.RestartAlt
-import androidx.compose.material.icons.filled.Save
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -140,7 +137,7 @@ fun StudioColorGradingPanel(
         ) {
             StudioBorderlessButton(
                 text = if (compareBefore) "Viewing Original" else "Before / After",
-                leadingIcon = Icons.Default.Compare,
+                leadingIcon = EditorIcons.Compare,
                 selected = compareBefore,
                 onClick = { onCompareBeforeChange(!compareBefore) },
                 hapticsEnabled = hapticsEnabled,
@@ -148,14 +145,14 @@ fun StudioColorGradingPanel(
             )
             StudioBorderlessButton(
                 text = "Save Preset",
-                leadingIcon = Icons.Default.Save,
+                leadingIcon = AppIcons.Save,
                 onClick = { showSaveDialog = true },
                 hapticsEnabled = hapticsEnabled,
                 testTag = "color_save_preset_button"
             )
             StudioBorderlessButton(
                 text = "Reset Color",
-                leadingIcon = Icons.Default.RestartAlt,
+                leadingIcon = AppIcons.Reset,
                 onClick = {
                     onBeginEdit()
                     onResetColorGrade()
@@ -521,7 +518,7 @@ fun StudioColorGradingPanel(
                         }
                         StudioBorderlessButton(
                             text = if (colorGrade.lutPath == null) "Import .cube" else "Replace LUT",
-                            leadingIcon = Icons.Default.FileUpload,
+                            leadingIcon = MediaIcons.Upload,
                             onClick = { lutLauncher.launch(arrayOf("*/*")) },
                             hapticsEnabled = hapticsEnabled,
                             testTag = "color_import_lut_button"

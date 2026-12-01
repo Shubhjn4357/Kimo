@@ -1,4 +1,8 @@
 package com.kimo.features.projects
+import com.kimo.core.ui.icons.AppIcons
+import com.kimo.core.ui.icons.AudioIcons
+import com.kimo.core.ui.icons.EditorIcons
+import com.kimo.core.ui.icons.MediaIcons
 
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
@@ -24,23 +28,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.Movie
-import androidx.compose.material.icons.filled.PhotoLibrary
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.material.icons.filled.FilterList
-import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -176,7 +164,7 @@ fun ProjectsScreen(
                 )
                 StudioSecondaryButton(
                     text = stringResource(R.string.projects_new_project),
-                    leadingIcon = Icons.Default.Add,
+                    leadingIcon = AppIcons.Add,
                     onClick = {
                         KimoHaptics.performPrimaryAction(view, hapticsEnabled)
                         onNewProject()
@@ -197,7 +185,7 @@ fun ProjectsScreen(
                     onValueChange = { searchQuery = it },
                     leadingIcon = {
                         Icon(
-                            imageVector = Icons.Default.Search,
+                            imageVector = AppIcons.Search,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -216,7 +204,7 @@ fun ProjectsScreen(
                         .testTag("projects_search_input")
                 )
                 StudioIconButton(
-                    icon = Icons.Default.FilterList,
+                    icon = AppIcons.Filter,
                     contentDescription = if (showFilters) "Hide filters" else "Show filters",
                     onClick = { showFilters = !showFilters },
                     containerColor = if (showFilters || filterMode != ProjectFilterMode.ALL || sortMode != ProjectSortMode.RECENT) {
@@ -272,7 +260,7 @@ fun ProjectsScreen(
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Icon(
-                            imageVector = Icons.Default.FolderOpen,
+                            imageVector = MediaIcons.FolderOpen,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(44.dp)
@@ -292,7 +280,7 @@ fun ProjectsScreen(
                         Spacer(modifier = Modifier.height(KimoSpacing.md))
                         StudioPrimaryPillButton(
                             text = stringResource(R.string.projects_new_project),
-                            leadingIcon = Icons.Default.Add,
+                            leadingIcon = AppIcons.Add,
                             onClick = onNewProject,
                             testTag = "projects_empty_create_button"
                         )
@@ -433,9 +421,9 @@ private fun ProjectListCard(
                     )
                 } else {
                     val icon = when (project.creationMode) {
-                        CreationMode.IMAGE_MOTION.name -> Icons.Default.PhotoLibrary
-                        CreationMode.MULTI_CLIP.name -> Icons.Default.Movie
-                        else -> Icons.Default.Videocam
+                        CreationMode.IMAGE_MOTION.name -> MediaIcons.Gallery
+                        CreationMode.MULTI_CLIP.name -> MediaIcons.FilmSlate
+                        else -> MediaIcons.VideoCamera
                     }
                     Icon(
                         imageVector = icon,
@@ -476,7 +464,7 @@ private fun ProjectListCard(
                         modifier = Modifier.weight(1f)
                     )
                     StudioIconButton(
-                        icon = if (project.isFavorite) Icons.Default.Star else Icons.Default.StarBorder,
+                        icon = if (project.isFavorite) AppIcons.StarFilled else AppIcons.Star,
                         contentDescription = if (project.isFavorite) "Remove favorite" else "Favorite project",
                         tint = if (project.isFavorite) KimoDesign.colors.warning else MaterialTheme.colorScheme.onSurfaceVariant,
                         onClick = onToggleFavorite,
@@ -539,7 +527,7 @@ private fun ProjectListCard(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
-                            imageVector = Icons.Default.GraphicEq,
+                            imageVector = AudioIcons.Waveform,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.secondary,
                             modifier = Modifier.size(12.dp)
@@ -578,7 +566,7 @@ private fun ProjectListCard(
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 StudioBorderlessButton(
                     text = "Resume",
-                    leadingIcon = Icons.Default.PlayArrow,
+                    leadingIcon = EditorIcons.Play,
                     selected = true,
                     onClick = onOpen,
                     hapticsEnabled = hapticsEnabled,
@@ -586,7 +574,7 @@ private fun ProjectListCard(
                 )
                 StudioBorderlessButton(
                     text = "Cover",
-                    leadingIcon = Icons.Default.Image,
+                    leadingIcon = MediaIcons.Image,
                     onClick = onOpenThumbnailStudio,
                     hapticsEnabled = hapticsEnabled,
                     testTag = "project_cover_${project.id}"
@@ -595,19 +583,19 @@ private fun ProjectListCard(
 
             Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 StudioIconButton(
-                    icon = Icons.Default.Edit,
+                    icon = AppIcons.Edit,
                     contentDescription = stringResource(R.string.projects_action_rename),
                     onClick = onRename,
                     testTag = "project_rename_${project.id}"
                 )
                 StudioIconButton(
-                    icon = Icons.Default.ContentCopy,
+                    icon = AppIcons.Copy,
                     contentDescription = stringResource(R.string.projects_action_duplicate),
                     onClick = onDuplicate,
                     testTag = "project_duplicate_${project.id}"
                 )
                 StudioIconButton(
-                    icon = Icons.Default.DeleteOutline,
+                    icon = AppIcons.Delete,
                     contentDescription = stringResource(R.string.projects_action_delete),
                     onClick = onDelete,
                     tint = MaterialTheme.colorScheme.error,

@@ -1,4 +1,5 @@
 package com.kimo.features.studio
+import com.kimo.core.ui.icons.AppIcons
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -12,10 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Restore
-import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -53,7 +50,7 @@ fun StudioEditHistoryDialog(
         onDismissRequest = onDismiss,
         icon = {
             Icon(
-                imageVector = Icons.Default.History,
+                imageVector = AppIcons.History,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary
             )
@@ -113,7 +110,7 @@ fun StudioEditHistoryDialog(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Default.Restore,
+                                            imageVector = AppIcons.Restore,
                                             contentDescription = null,
                                             tint = MaterialTheme.colorScheme.primary,
                                             modifier = Modifier.size(16.dp)
@@ -168,7 +165,7 @@ fun StudioRecoveryDraftDialog(
         onDismissRequest = onDiscardDraft,
         icon = {
             Icon(
-                imageVector = Icons.Default.WarningAmber,
+                imageVector = AppIcons.Warning,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.tertiary
             )

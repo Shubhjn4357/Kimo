@@ -1,4 +1,8 @@
 package com.kimo.features.templates
+import com.kimo.core.ui.icons.AppIcons
+import com.kimo.core.ui.icons.AudioIcons
+import com.kimo.core.ui.icons.EditorIcons
+import com.kimo.core.ui.icons.MediaIcons
 
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -36,13 +40,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AspectRatio
-import androidx.compose.material.icons.filled.AutoAwesomeMotion
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.PlayCircleOutline
-import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -93,14 +90,121 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sin
 
+import com.kimo.core.ui.icons.CameraIcons
+import com.kimo.feature.camera.domain.model.CameraFilterCatalog
+import com.kimo.feature.camera.domain.model.CameraResolution
+import com.kimo.feature.camera.domain.model.CameraSpeedMode
+
+data class RecordingPresetTemplate(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val resolution: CameraResolution,
+    val fps: Int,
+    val speed: CameraSpeedMode,
+    val filterId: String
+)
+
+data class StoryboardTemplatePack(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val scenes: List<Triple<String, String, Int>>
+)
+
+private val BUILT_IN_RECORDING_PRESETS = listOf(
+    RecordingPresetTemplate(
+        id = "rec_talking_head",
+        title = "Talking Head 1080p",
+        subtitle = "1080p • 30fps • Studio Skin look",
+        resolution = CameraResolution.FHD_1080P,
+        fps = 30,
+        speed = CameraSpeedMode.NORMAL_1X,
+        filterId = "port_glow"
+    ),
+    RecordingPresetTemplate(
+        id = "rec_cinematic_60",
+        title = "Smooth B-Roll 60fps",
+        subtitle = "1080p • 60fps • 0.5x Slow-Mo • Teal & Amber",
+        resolution = CameraResolution.FHD_1080P,
+        fps = 60,
+        speed = CameraSpeedMode.SLOW_0_5X,
+        filterId = "cin_teal"
+    ),
+    RecordingPresetTemplate(
+        id = "rec_4k_vlog",
+        title = "Crisp 4K Creator",
+        subtitle = "4K • 30fps • Crisp Day natural look",
+        resolution = CameraResolution.UHD_4K,
+        fps = 30,
+        speed = CameraSpeedMode.NORMAL_1X,
+        filterId = "nat_crisp"
+    ),
+    RecordingPresetTemplate(
+        id = "rec_timelapse",
+        title = "3x Hyperlapse Studio",
+        subtitle = "1080p • 30fps • 3x Fast • Golden Hour",
+        resolution = CameraResolution.FHD_1080P,
+        fps = 30,
+        speed = CameraSpeedMode.FAST_3X,
+        filterId = "warm_golden"
+    )
+)
+
+private val BUILT_IN_STORYBOARD_PACKS = listOf(
+    StoryboardTemplatePack(
+        id = "sb_tutorial",
+        title = "30s Quick Tutorial",
+        subtitle = "Hook -> 3 Steps -> Result CTA",
+        scenes = listOf(
+            Triple("Hook (3s)", "Stop scrolling! Here is the fastest way to level up your edit in 30 seconds.", 5),
+            Triple("Step 1", "First, frame your shot at eye level and lock focus on your subject.", 8),
+            Triple("Step 2", "Next, switch on the teleprompter so your delivery stays crisp and natural.", 8),
+            Triple("CTA Outro", "Save this workflow for your next shoot and try it right now!", 6)
+        )
+    ),
+    StoryboardTemplatePack(
+        id = "sb_product",
+        title = "Product Showcase Reel",
+        subtitle = "Problem -> Reveal -> Demo -> Verdict",
+        scenes = listOf(
+            Triple("Problem Hook", "If you still struggle with flat lighting on mobile video, watch this.", 5),
+            Triple("Reveal Shot", "Show the hero product close-up at 2x zoom with smooth panning.", 6),
+            Triple("Live Demo", "Demonstrate the key benefit in one unbroken take.", 10),
+            Triple("Verdict", "Drop a comment if you want the full preset settings.", 5)
+        )
+    ),
+    StoryboardTemplatePack(
+        id = "sb_day_vlog",
+        title = "Mini Vlog Story",
+        subtitle = "Morning -> Action -> Behind the Scenes -> Wrap",
+        scenes = listOf(
+            Triple("Opening Vibe", "Good morning! Come with me behind the scenes on today's shoot.", 5),
+            Triple("Main Highlight", "Capture the centerpiece moment with clean natural audio.", 10),
+            Triple("Takeaway", "Here is the one lesson I am taking into tomorrow's session.", 8)
+        )
+    )
+)
+
+private enum class TemplateHubSection(val label: String) {
+    VIDEO("Video Templates"),
+    CAMERA("Camera Presets"),
+    STORYBOARDS("Storyboards"),
+    COLORS("Color Looks")
+}
+
 @Composable
 fun TemplatesScreen(
     presets: List<MotionTemplatePreset>,
     hapticsEnabled: Boolean,
     onUsePreset: (MotionTemplatePreset) -> Unit,
+    onUseRecordingPreset: (RecordingPresetTemplate) -> Unit = {},
+    onUseStoryboardPack: (StoryboardTemplatePack) -> Unit = {},
+    onUseColorPreset: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
+    var activeSection by rememberSaveable { mutableStateOf(TemplateHubSection.VIDEO) }
     val categories = remember(presets) {
         listOf("All") + presets.map { it.category }.distinct()
     }
@@ -137,30 +241,154 @@ fun TemplatesScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
-            Spacer(modifier = Modifier.height(KimoSpacing.md))
+            Spacer(modifier = Modifier.height(KimoSpacing.sm))
 
-            // Material 3 Expressive connected scrollable button group (zero text wrap)
+            // Top Studio Template Section Switcher (Video Templates | Camera Presets | Storyboards | Color Looks)
             StudioExpressiveButtonGroup(
-                items = categories,
-                selectedItem = selectedCategory,
-                labelFor = { it },
-                onSelect = { selectedCategory = it },
+                items = TemplateHubSection.entries,
+                selectedItem = activeSection,
+                labelFor = { it.label },
+                onSelect = { activeSection = it },
                 scrollable = true,
                 hapticsEnabled = hapticsEnabled,
-                testTagPrefix = "template_category"
+                testTagPrefix = "template_section"
             )
 
-            Spacer(modifier = Modifier.height(KimoSpacing.md))
+            Spacer(modifier = Modifier.height(KimoSpacing.sm))
 
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(columns),
-                verticalArrangement = Arrangement.spacedBy(KimoSpacing.sm),
-                horizontalArrangement = Arrangement.spacedBy(KimoSpacing.sm),
-                contentPadding = PaddingValues(bottom = 104.dp),
-                modifier = Modifier.fillMaxSize()
-            ) {
-                items(visiblePresets, key = { it.id }) { preset ->
-                    StudioSurfaceCard(
+            when (activeSection) {
+                TemplateHubSection.CAMERA -> {
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(columns),
+                        verticalArrangement = Arrangement.spacedBy(KimoSpacing.sm),
+                        horizontalArrangement = Arrangement.spacedBy(KimoSpacing.sm),
+                        contentPadding = PaddingValues(bottom = 110.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        items(BUILT_IN_RECORDING_PRESETS, key = { it.id }) { rec ->
+                            StudioSurfaceCard(modifier = Modifier.fillMaxWidth().testTag("rec_preset_${rec.id}")) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(CameraIcons.VideoCamera, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(rec.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                        Text(rec.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    StudioPrimaryPillButton(
+                                        text = "Shoot",
+                                        onClick = { onUseRecordingPreset(rec) },
+                                        hapticsEnabled = hapticsEnabled,
+                                        testTag = "shoot_preset_${rec.id}"
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                TemplateHubSection.STORYBOARDS -> {
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(columns),
+                        verticalArrangement = Arrangement.spacedBy(KimoSpacing.sm),
+                        horizontalArrangement = Arrangement.spacedBy(KimoSpacing.sm),
+                        contentPadding = PaddingValues(bottom = 110.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        items(BUILT_IN_STORYBOARD_PACKS, key = { it.id }) { pack ->
+                            StudioSurfaceCard(modifier = Modifier.fillMaxWidth().testTag("storyboard_pack_${pack.id}")) {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Icon(CameraIcons.Storyboard, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                            Column {
+                                                Text(pack.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                                Text("${pack.scenes.size} scenes • ${pack.subtitle}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                        }
+                                        StudioPrimaryPillButton(
+                                            text = "Load",
+                                            onClick = { onUseStoryboardPack(pack) },
+                                            hapticsEnabled = hapticsEnabled,
+                                            testTag = "load_storyboard_${pack.id}"
+                                        )
+                                    }
+                                    pack.scenes.forEachIndexed { idx, (sceneTitle, _, sec) ->
+                                        Text(
+                                            text = "${idx + 1}. $sceneTitle (${sec}s)",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                TemplateHubSection.COLORS -> {
+                    val colorPresets = remember { CameraFilterCatalog.presets.filter { it.id != "none" } }
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(if (columns == 2) 3 else 2),
+                        verticalArrangement = Arrangement.spacedBy(KimoSpacing.sm),
+                        horizontalArrangement = Arrangement.spacedBy(KimoSpacing.sm),
+                        contentPadding = PaddingValues(bottom = 110.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        items(colorPresets, key = { it.id }) { look ->
+                            StudioSurfaceCard(modifier = Modifier.fillMaxWidth().testTag("color_preset_${look.id}")) {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(54.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(Color(look.previewSwatchHex))
+                                    )
+                                    Text(look.name, style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                                    Text(look.category.label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    StudioBorderlessButton(
+                                        text = "Try in Camera",
+                                        onClick = { onUseColorPreset(look.id) },
+                                        hapticsEnabled = hapticsEnabled,
+                                        testTag = "try_color_${look.id}"
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                TemplateHubSection.VIDEO -> {
+                    // Material 3 Expressive connected scrollable button group (zero text wrap)
+                    StudioExpressiveButtonGroup(
+                        items = categories,
+                        selectedItem = selectedCategory,
+                        labelFor = { it },
+                        onSelect = { selectedCategory = it },
+                        scrollable = true,
+                        hapticsEnabled = hapticsEnabled,
+                        testTagPrefix = "template_category"
+                    )
+
+                    Spacer(modifier = Modifier.height(KimoSpacing.md))
+
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(columns),
+                        verticalArrangement = Arrangement.spacedBy(KimoSpacing.sm),
+                        horizontalArrangement = Arrangement.spacedBy(KimoSpacing.sm),
+                        contentPadding = PaddingValues(bottom = 104.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        items(visiblePresets, key = { it.id }) { preset ->
+                            StudioSurfaceCard(
                         onClick = {
                             KimoHaptics.performSnapTick(view, hapticsEnabled)
                             inspectedPreset = preset
@@ -253,14 +481,14 @@ fun TemplatesScreen(
                         ) {
                             StudioBorderlessButton(
                                 text = stringResource(R.string.templates_preview_label),
-                                leadingIcon = Icons.Default.PlayCircleOutline,
+                                leadingIcon = EditorIcons.PlayCircle,
                                 onClick = { inspectedPreset = preset },
                                 hapticsEnabled = hapticsEnabled,
                                 testTag = "preview_preset_${preset.id}"
                             )
                             StudioBorderlessButton(
                                 text = stringResource(R.string.templates_use_preset),
-                                leadingIcon = Icons.Default.AutoAwesomeMotion,
+                                leadingIcon = MediaIcons.FilmSlate,
                                 selected = true,
                                 onClick = { onUsePreset(preset) },
                                 hapticsEnabled = hapticsEnabled,
@@ -268,6 +496,8 @@ fun TemplatesScreen(
                             )
                         }
                     }
+                }
+            }
                 }
             }
         }
@@ -313,7 +543,7 @@ fun TemplatesScreen(
                         modifier = Modifier.testTag("template_drawer_close")
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Close,
+                            imageVector = AppIcons.Close,
                             contentDescription = stringResource(R.string.action_cancel)
                         )
                     }
@@ -355,15 +585,15 @@ fun TemplatesScreen(
                             horizontalArrangement = Arrangement.spacedBy(KimoSpacing.sm)
                         ) {
                             DetailSpecBadge(
-                                icon = Icons.Default.AspectRatio,
+                                icon = EditorIcons.AspectRatio,
                                 label = "Aspect ${activePreset.defaultAspect.label}"
                             )
                             DetailSpecBadge(
-                                icon = Icons.Default.Schedule,
+                                icon = AppIcons.Clock,
                                 label = "${activePreset.defaultDurationSec}s Timeline"
                             )
                             DetailSpecBadge(
-                                icon = Icons.Default.GraphicEq,
+                                icon = AudioIcons.Waveform,
                                 label = "Auto Noise Clean"
                             )
                         }
@@ -403,7 +633,7 @@ fun TemplatesScreen(
 
                 StudioPrimaryPillButton(
                     text = stringResource(R.string.templates_use_preset),
-                    leadingIcon = Icons.Default.AutoAwesomeMotion,
+                    leadingIcon = MediaIcons.FilmSlate,
                     onClick = {
                         inspectedPreset = null
                         onUsePreset(activePreset)

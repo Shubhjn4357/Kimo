@@ -1,4 +1,7 @@
 package com.kimo.features.studio
+import com.kimo.core.ui.icons.AppIcons
+import com.kimo.core.ui.icons.AudioIcons
+import com.kimo.core.ui.icons.EditorIcons
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -16,13 +19,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.VolumeOff
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
-import androidx.compose.material.icons.filled.Audiotrack
-import androidx.compose.material.icons.filled.ContentCut
-import androidx.compose.material.icons.filled.Diamond
-import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -125,7 +121,7 @@ fun StudioAudioCustomPanel(
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 StudioBorderlessButton(
                     text = if (spec.muted) "Muted" else "Mute",
-                    leadingIcon = if (spec.muted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                    leadingIcon = if (spec.muted) AudioIcons.VolumeMute else AudioIcons.VolumeOn,
                     selected = spec.muted,
                     onClick = {
                         onBeginEdit()
@@ -136,7 +132,7 @@ fun StudioAudioCustomPanel(
                 )
                 StudioBorderlessButton(
                     text = "Reset",
-                    leadingIcon = Icons.Default.RestartAlt,
+                    leadingIcon = AppIcons.Reset,
                     onClick = onResetAudioFx,
                     hapticsEnabled = hapticsEnabled,
                     testTag = "audio_custom_reset_button"
@@ -255,7 +251,7 @@ fun StudioAudioCustomPanel(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Diamond,
+                                imageVector = EditorIcons.KeyframeFilled,
                                 contentDescription = "Add Volume Keyframe",
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(13.dp)
@@ -583,14 +579,14 @@ fun StudioAudioCustomPanel(
                 ) {
                     StudioBorderlessButton(
                         text = "Split at Playhead",
-                        leadingIcon = Icons.Default.ContentCut,
+                        leadingIcon = EditorIcons.Split,
                         onClick = onSplitAtPlayhead,
                         hapticsEnabled = hapticsEnabled,
                         testTag = "audio_custom_split_button"
                     )
                     StudioBorderlessButton(
                         text = "Replace Audio",
-                        leadingIcon = Icons.Default.Audiotrack,
+                        leadingIcon = AudioIcons.MusicNote,
                         selected = true,
                         onClick = onReplaceAudio,
                         hapticsEnabled = hapticsEnabled,

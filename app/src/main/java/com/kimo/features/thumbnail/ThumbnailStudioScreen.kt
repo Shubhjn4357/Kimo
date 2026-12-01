@@ -1,4 +1,8 @@
 package com.kimo.features.thumbnail
+import com.kimo.core.ui.icons.AppIcons
+import com.kimo.core.ui.icons.CameraIcons
+import com.kimo.core.ui.icons.EditorIcons
+import com.kimo.core.ui.icons.MediaIcons
 
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -30,16 +34,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.AddPhotoAlternate
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Category
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Face
-import androidx.compose.material.icons.filled.PhotoCamera
-import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -226,7 +220,7 @@ fun ThumbnailStudioScreen(
                     modifier = Modifier.weight(1f)
                 ) {
                     StudioIconButton(
-                        icon = Icons.AutoMirrored.Filled.ArrowBack,
+                        icon = AppIcons.Back,
                         contentDescription = "Back",
                         onClick = onBack,
                         hapticsEnabled = hapticsEnabled,
@@ -289,7 +283,7 @@ fun ThumbnailStudioScreen(
                             color = MaterialTheme.colorScheme.onPrimary
                         )
                     } else {
-                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(AppIcons.Check, contentDescription = null, modifier = Modifier.size(18.dp))
                     }
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Save Cover")
@@ -541,7 +535,7 @@ fun ThumbnailStudioScreen(
                         ) {
                             StudioBorderlessButton(
                                 text = "Capture Frame",
-                                leadingIcon = Icons.Default.PhotoCamera,
+                                leadingIcon = CameraIcons.Camera,
                                 onClick = {
                                     val target = project ?: return@StudioBorderlessButton
                                     scope.launch {
@@ -559,7 +553,7 @@ fun ThumbnailStudioScreen(
                             )
                             StudioBorderlessButton(
                                 text = "Bg Photo",
-                                leadingIcon = Icons.Default.AddPhotoAlternate,
+                                leadingIcon = MediaIcons.Gallery,
                                 onClick = {
                                     pendingPhotoTargetMode = "background"
                                     photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
@@ -568,7 +562,7 @@ fun ThumbnailStudioScreen(
                             )
                             StudioBorderlessButton(
                                 text = "Cutout Subject",
-                                leadingIcon = Icons.Default.Face,
+                                leadingIcon = CameraIcons.FaceRetouch,
                                 onClick = {
                                     pendingPhotoTargetMode = "cutout"
                                     photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
@@ -578,7 +572,7 @@ fun ThumbnailStudioScreen(
                             )
                             StudioBorderlessButton(
                                 text = "+ Text",
-                                leadingIcon = Icons.Default.TextFields,
+                                leadingIcon = EditorIcons.Text,
                                 onClick = {
                                     val l = ThumbnailLayer(
                                         type = ThumbnailLayerType.TEXT,
@@ -596,7 +590,7 @@ fun ThumbnailStudioScreen(
                             )
                             StudioBorderlessButton(
                                 text = "+ Badge",
-                                leadingIcon = Icons.Default.AutoAwesome,
+                                leadingIcon = AppIcons.Sparkle,
                                 onClick = {
                                     val l = ThumbnailLayer(
                                         type = ThumbnailLayerType.STICKER,
@@ -614,7 +608,7 @@ fun ThumbnailStudioScreen(
                             )
                             StudioBorderlessButton(
                                 text = "+ Shape",
-                                leadingIcon = Icons.Default.Category,
+                                leadingIcon = AppIcons.Category,
                                 onClick = {
                                     val l = ThumbnailLayer(
                                         type = ThumbnailLayerType.SHAPE,
@@ -654,7 +648,7 @@ fun ThumbnailStudioScreen(
                                         )
                                     }
                                     StudioIconButton(
-                                        icon = Icons.Default.DeleteOutline,
+                                        icon = AppIcons.Delete,
                                         contentDescription = "Delete layer",
                                         tint = MaterialTheme.colorScheme.error,
                                         onClick = {

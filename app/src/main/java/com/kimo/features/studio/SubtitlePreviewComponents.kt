@@ -1,4 +1,6 @@
 package com.kimo.features.studio
+import com.kimo.core.ui.icons.AppIcons
+import com.kimo.core.ui.icons.EditorIcons
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
@@ -29,9 +31,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -390,7 +389,7 @@ fun AnimatedSubtitleTemplateCarousel(
                         ) {
                             if (selected) {
                                 Icon(
-                                    imageVector = Icons.Rounded.CheckCircle,
+                                    imageVector = AppIcons.CheckCircleFilled,
                                     contentDescription = "Selected template",
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(14.dp)
@@ -416,7 +415,7 @@ fun AnimatedSubtitleTemplateCarousel(
                                 modifier = Modifier.testTag("subtitle_template_edit_${preset.id}")
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Tune,
+                                    imageVector = EditorIcons.Tune,
                                     contentDescription = "Customize ${preset.label}",
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier

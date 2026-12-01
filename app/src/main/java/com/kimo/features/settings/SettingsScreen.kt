@@ -1,4 +1,5 @@
 package com.kimo.features.settings
+import com.kimo.core.ui.icons.AppIcons
 
 import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
@@ -16,9 +17,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -81,7 +79,7 @@ private fun CollapsibleSettingsCard(
                 )
             }
             Icon(
-                imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                imageVector = if (expanded) AppIcons.ExpandLess else AppIcons.ExpandMore,
                 contentDescription = if (expanded) "Collapse $title" else "Expand $title",
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(22.dp)
@@ -304,7 +302,7 @@ fun SettingsScreen(
                 Spacer(modifier = Modifier.height(KimoSpacing.xs))
                 StudioBorderlessButton(
                     text = if (showAdvancedPerformance) "Hide advanced performance" else "Advanced performance",
-                    leadingIcon = if (showAdvancedPerformance) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    leadingIcon = if (showAdvancedPerformance) AppIcons.ExpandLess else AppIcons.ExpandMore,
                     onClick = { showAdvancedPerformance = !showAdvancedPerformance },
                     hapticsEnabled = settings.hapticsEnabled,
                     modifier = Modifier.fillMaxWidth(),

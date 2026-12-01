@@ -1,0 +1,382 @@
+package com.kimo.feature.camera.effects
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.opengl.GLES20
+import android.opengl.GLUtils
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.media3.common.VideoFrameProcessingException
+import androidx.media3.common.util.GlProgram
+import androidx.media3.common.util.GlUtil
+import androidx.media3.common.util.Size
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.effect.BaseGlShaderProgram
+import androidx.media3.effect.GlEffect
+import androidx.media3.effect.GlShaderProgram
+import com.kimo.feature.camera.domain.model.CameraEffectKind
+import com.kimo.feature.camera.domain.model.CameraEffectSpec
+import com.kimo.feature.camera.domain.model.CameraFilterCatalog
+import com.kimo.feature.camera.domain.model.CameraFilterPreset
+import com.kimo.feature.camera.domain.model.GreenScreenConfig
+import com.kimo.feature.camera.domain.model.RetouchConfig
+import java.io.File
+import kotlin.math.pow
+
+/**
+ * Real OpenGL ES 2.0 GPU shader pipeline for Green Screen Chroma-Keying,
+ * Camera Filters, Subtle Retouching, and Modular Camera Effects.
+ *
+ * Used during post-capture Media3 Transformer rendering so recorded MP4 output
+ * faithfully reflects the exact visual effects chosen in the camera workspace.
+ */
+@UnstableApi
+class ChromaKeyGlEffect(
+    private val config: GreenScreenConfig,
+    private val backgroundBitmap: Bitmap? = null
+) : GlEffect {
+
+    override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram {
+        return ChromaKeyShaderProgram(config, backgroundBitmap, useHdr)
+    }
+
+    override fun isNoOp(inputWidth: Int, inputHeight: Int): Boolean = !config.enabled
+}
+
+@UnstableApi
+private class ChromaKeyShaderProgram(
+    private val config: GreenScreenConfig,
+    private val backgroundBitmap: Bitmap?,
+    useHdr: Boolean
+) : BaseGlShaderProgram(useHdr, 1) {
+
+    private var glProgram: GlProgram? = null
+    private var bgTexId: Int = 0
+    private var hasBgTex: Float = 0f
+
+    init {
+        try {
+            val program = GlProgram(VERTEX_SHADER, FRAGMENT_SHADER)
+            program.setBufferAttribute(
+                "aFramePosition",
+                GlUtil.getNormalizedCoordinateBounds(),
+                GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE
+            )
+            program.setFloatsUniform("uTexTransformationMatrix", GlUtil.create4x4IdentityMatrix())
+            glProgram = program
+
+            if (backgroundBitmap != null && !backgroundBitmap.isRecycled) {
+                val tex = IntArray(1)
+                GLES20.glGenTextures(1, tex, 0)
+                bgTexId = tex[0]
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, bgTexId)
+                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+                GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, backgroundBitmap, 0)
+                hasBgTex = 1f
+            }
+        } catch (e: Exception) {
+            throw VideoFrameProcessingException(e)
+        }
+    }
+
+    override fun configure(inputWidth: Int, inputHeight: Int): Size = Size(inputWidth, inputHeight)
+
+    override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
+        val program = glProgram ?: return
+        try {
+            program.use()
+            program.setSamplerTexIdUniform("uTexSampler", inputTexId, 0)
+            program.setSamplerTexIdUniform("uBgSampler", if (bgTexId != 0) bgTexId else inputTexId, 1)
+            program.setFloatUniform("uHasBg", hasBgTex)
+            program.setFloatsUniform(
+                "uKeyColor",
+                floatArrayOf(config.keyColor.r, config.keyColor.g, config.keyColor.b)
+            )
+            program.setFloatUniform("uThreshold", config.threshold.coerceIn(0.05f, 0.85f))
+            program.setFloatUniform("uSoftness", config.edgeSoftness.coerceIn(0.01f, 0.45f))
+            program.setFloatUniform("uSpill", config.spillSuppression.coerceIn(0f, 1f))
+            program.setFloatUniform("uBgScale", config.backgroundScale.coerceIn(0.5f, 2.5f))
+            program.setFloatsUniform(
+                "uBgOffset",
+                floatArrayOf(config.backgroundOffsetX, config.backgroundOffsetY)
+            )
+            program.bindAttributesAndUniforms()
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+        } catch (e: Exception) {
+            throw VideoFrameProcessingException(e, presentationTimeUs)
+        }
+    }
+
+    override fun release() {
+        super.release()
+        runCatching { glProgram?.delete() }
+        if (bgTexId != 0) {
+            GLES20.glDeleteTextures(1, intArrayOf(bgTexId), 0)
+            bgTexId = 0
+        }
+    }
+
+    companion object {
+        private const val VERTEX_SHADER = """
+            attribute vec4 aFramePosition;
+            uniform mat4 uTexTransformationMatrix;
+            varying vec2 vTexSamplingCoord;
+            void main() {
+                gl_Position = aFramePosition;
+                vec4 texCoord = vec4(aFramePosition.x * 0.5 + 0.5, aFramePosition.y * 0.5 + 0.5, 0.0, 1.0);
+                vTexSamplingCoord = (uTexTransformationMatrix * texCoord).xy;
+            }
+        """
+
+        private const val FRAGMENT_SHADER = """
+            precision mediump float;
+            uniform sampler2D uTexSampler;
+            uniform sampler2D uBgSampler;
+            uniform float uHasBg;
+            uniform vec3 uKeyColor;
+            uniform float uThreshold;
+            uniform float uSoftness;
+            uniform float uSpill;
+            uniform float uBgScale;
+            uniform vec2 uBgOffset;
+            varying vec2 vTexSamplingCoord;
+
+            vec2 rgbToCbCr(vec3 rgb) {
+                float cb = -0.168736 * rgb.r - 0.331264 * rgb.g + 0.5 * rgb.b;
+                float cr = 0.5 * rgb.r - 0.418688 * rgb.g - 0.081312 * rgb.b;
+                return vec2(cb, cr);
+            }
+
+            void main() {
+                vec4 fg = texture2D(uTexSampler, vTexSamplingCoord);
+                vec2 fgChroma = rgbToCbCr(fg.rgb);
+                vec2 keyChroma = rgbToCbCr(uKeyColor);
+                float dist = distance(fgChroma, keyChroma);
+                float mask = smoothstep(uThreshold, uThreshold + uSoftness, dist);
+
+                // Spill suppression reduces green/blue edge reflection on subject
+                vec3 fgClean = fg.rgb;
+                float keyDominance = max(0.0, dot(fg.rgb, normalize(uKeyColor)) - max(fg.r, min(fg.g, fg.b)));
+                fgClean = mix(fgClean, vec3(dot(fgClean, vec3(0.299, 0.587, 0.114))), keyDominance * uSpill * (1.0 - mask * 0.6));
+
+                vec2 bgUv = (vTexSamplingCoord - vec2(0.5)) / uBgScale + vec2(0.5) - uBgOffset;
+                vec3 studioGradient = mix(vec3(0.06, 0.09, 0.16), vec3(0.14, 0.19, 0.30), clamp(vTexSamplingCoord.y, 0.0, 1.0));
+                vec3 bgColor = uHasBg > 0.5
+                    ? texture2D(uBgSampler, clamp(bgUv, vec2(0.0), vec2(1.0))).rgb
+                    : studioGradient;
+
+                vec3 finalRgb = mix(bgColor, fgClean, mask);
+                gl_FragColor = vec4(finalRgb, 1.0);
+            }
+        """
+    }
+}
+
+@UnstableApi
+class CameraLookRetouchGlEffect(
+    private val filter: CameraFilterPreset,
+    private val filterIntensity: Float,
+    private val retouch: RetouchConfig,
+    private val effect: CameraEffectSpec
+) : GlEffect {
+
+    override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram {
+        return CameraLookRetouchShaderProgram(filter, filterIntensity, retouch, effect, useHdr)
+    }
+
+    override fun isNoOp(inputWidth: Int, inputHeight: Int): Boolean {
+        val noFilter = filter.id == CameraFilterCatalog.NONE.id || filterIntensity <= 0.01f
+        val noRetouch = retouch.isDefault
+        val noEffect = !effect.enabled || effect.kind == CameraEffectKind.NONE || effect.intensity <= 0.01f
+        return noFilter && noRetouch && noEffect
+    }
+}
+
+@UnstableApi
+private class CameraLookRetouchShaderProgram(
+    private val filter: CameraFilterPreset,
+    private val filterIntensity: Float,
+    private val retouch: RetouchConfig,
+    private val effect: CameraEffectSpec,
+    useHdr: Boolean
+) : BaseGlShaderProgram(useHdr, 1) {
+
+    private var glProgram: GlProgram? = null
+
+    init {
+        try {
+            val program = GlProgram(VERTEX_SHADER, FRAGMENT_SHADER)
+            program.setBufferAttribute(
+                "aFramePosition",
+                GlUtil.getNormalizedCoordinateBounds(),
+                GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE
+            )
+            program.setFloatsUniform("uTexTransformationMatrix", GlUtil.create4x4IdentityMatrix())
+            glProgram = program
+        } catch (e: Exception) {
+            throw VideoFrameProcessingException(e)
+        }
+    }
+
+    override fun configure(inputWidth: Int, inputHeight: Int): Size = Size(inputWidth, inputHeight)
+
+    override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
+        val program = glProgram ?: return
+        try {
+            val fi = if (filter.id == CameraFilterCatalog.NONE.id) 0f else filterIntensity.coerceIn(0f, 1f)
+            val exposure = filter.exposure * fi + if (retouch.enabled) retouch.exposure + retouch.brightness * 0.6f else 0f
+            val contrast = 1f + (filter.contrast - 1f) * fi + if (retouch.enabled) retouch.contrast else 0f
+            val saturation = 1f + (filter.saturation - 1f) * fi
+            val warmth = filter.warmth * fi + if (retouch.enabled) retouch.colorBalance else 0f
+            val vignette = (filter.vignette * fi + if (effect.enabled && effect.kind == CameraEffectKind.SOFT_VIGNETTE) effect.intensity * 0.55f else 0f)
+                .coerceIn(0f, 0.85f)
+            val smooth = if (retouch.enabled) retouch.skinSmoothing.coerceIn(0f, 1f) else 0f
+            val glow = if (effect.enabled && effect.kind == CameraEffectKind.GLOW_HALATION) effect.intensity.coerceIn(0f, 1f) else 0f
+
+            program.use()
+            program.setSamplerTexIdUniform("uTexSampler", inputTexId, 0)
+            program.setFloatUniform("uExposure", exposure)
+            program.setFloatUniform("uContrast", contrast.coerceIn(0.4f, 2.0f))
+            program.setFloatUniform("uSaturation", saturation.coerceIn(0f, 2.0f))
+            program.setFloatUniform("uWarmth", warmth.coerceIn(-0.6f, 0.6f))
+            program.setFloatUniform("uVignette", vignette)
+            program.setFloatUniform("uSkinSmooth", smooth)
+            program.setFloatUniform("uGlow", glow)
+            program.bindAttributesAndUniforms()
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+        } catch (e: Exception) {
+            throw VideoFrameProcessingException(e, presentationTimeUs)
+        }
+    }
+
+    override fun release() {
+        super.release()
+        runCatching { glProgram?.delete() }
+    }
+
+    companion object {
+        private const val VERTEX_SHADER = """
+            attribute vec4 aFramePosition;
+            uniform mat4 uTexTransformationMatrix;
+            varying vec2 vTexSamplingCoord;
+            void main() {
+                gl_Position = aFramePosition;
+                vec4 texCoord = vec4(aFramePosition.x * 0.5 + 0.5, aFramePosition.y * 0.5 + 0.5, 0.0, 1.0);
+                vTexSamplingCoord = (uTexTransformationMatrix * texCoord).xy;
+            }
+        """
+
+        private const val FRAGMENT_SHADER = """
+            precision mediump float;
+            uniform sampler2D uTexSampler;
+            uniform float uExposure;
+            uniform float uContrast;
+            uniform float uSaturation;
+            uniform float uWarmth;
+            uniform float uVignette;
+            uniform float uSkinSmooth;
+            uniform float uGlow;
+            varying vec2 vTexSamplingCoord;
+
+            void main() {
+                vec4 base = texture2D(uTexSampler, vTexSamplingCoord);
+                vec3 col = base.rgb;
+
+                // Subtle bilateral-like skin smoothing when retouch enabled
+                if (uSkinSmooth > 0.01) {
+                    vec2 stepUv = vec2(0.0025, 0.0025);
+                    vec3 avg = (
+                        texture2D(uTexSampler, vTexSamplingCoord + vec2(stepUv.x, 0.0)).rgb +
+                        texture2D(uTexSampler, vTexSamplingCoord - vec2(stepUv.x, 0.0)).rgb +
+                        texture2D(uTexSampler, vTexSamplingCoord + vec2(0.0, stepUv.y)).rgb +
+                        texture2D(uTexSampler, vTexSamplingCoord - vec2(0.0, stepUv.y)).rgb
+                    ) * 0.25;
+                    float edgeDiff = length(col - avg);
+                    float skinLike = smoothstep(0.02, 0.14, col.r - col.b);
+                    float weight = clamp(1.0 - edgeDiff * 6.0, 0.0, 1.0) * skinLike * uSkinSmooth * 0.55;
+                    col = mix(col, avg, weight);
+                }
+
+                // Exposure & contrast
+                col = col * pow(2.0, uExposure);
+                col = (col - 0.5) * uContrast + 0.5;
+
+                // Saturation
+                float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+                col = mix(vec3(luma), col, uSaturation);
+
+                // Warmth / Color balance
+                col.r += uWarmth * 0.16;
+                col.b -= uWarmth * 0.16;
+
+                // Soft film halation glow
+                if (uGlow > 0.01) {
+                    float bright = smoothstep(0.65, 1.0, luma);
+                    col += vec3(1.0, 0.88, 0.76) * bright * uGlow * 0.18;
+                }
+
+                // Cinema vignette
+                if (uVignette > 0.01) {
+                    float d = distance(vTexSamplingCoord, vec2(0.5));
+                    float v = smoothstep(0.35, 0.88, d);
+                    col *= (1.0 - v * uVignette);
+                }
+
+                gl_FragColor = vec4(clamp(col, 0.0, 1.0), base.a);
+            }
+        """
+    }
+}
+
+object CameraVisualPreviewHelper {
+    fun loadBackgroundBitmap(path: String?): Bitmap? {
+        if (path.isNullOrBlank()) return null
+        val file = File(path)
+        if (!file.exists() || file.length() <= 0L) return null
+        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, opts)
+        var sample = 1
+        while (opts.outWidth / sample > 1280 || opts.outHeight / sample > 1280) {
+            sample *= 2
+        }
+        return BitmapFactory.decodeFile(
+            file.absolutePath,
+            BitmapFactory.Options().apply { inSampleSize = sample }
+        )
+    }
+
+    /**
+     * Builds a lightweight Compose ColorFilter approximation for filter swatches & thumbnail previews.
+     */
+    fun buildColorFilter(
+        filter: CameraFilterPreset,
+        intensity: Float,
+        retouch: RetouchConfig
+    ): ColorFilter? {
+        val fi = if (filter.id == CameraFilterCatalog.NONE.id) 0f else intensity.coerceIn(0f, 1f)
+        if (fi <= 0.01f && retouch.isDefault) return null
+
+        val expGain = 2f.pow(filter.exposure * fi + if (retouch.enabled) retouch.exposure + retouch.brightness * 0.5f else 0f)
+        val contrast = (1f + (filter.contrast - 1f) * fi + if (retouch.enabled) retouch.contrast else 0f).coerceIn(0.5f, 1.8f)
+        val sat = (1f + (filter.saturation - 1f) * fi).coerceIn(0f, 2f)
+        val warm = (filter.warmth * fi + if (retouch.enabled) retouch.colorBalance else 0f).coerceIn(-0.5f, 0.5f)
+
+        val satMatrix = ColorMatrix().apply { setToSaturation(sat) }
+        val scale = expGain * contrast
+        val translate = 128f * (1f - contrast)
+        val adj = ColorMatrix(
+            floatArrayOf(
+                scale * (1f + warm * 0.18f), 0f, 0f, 0f, translate + warm * 14f,
+                0f, scale, 0f, 0f, translate,
+                0f, 0f, scale * (1f - warm * 0.18f), 0f, translate - warm * 14f,
+                0f, 0f, 0f, 1f, 0f
+            )
+        )
+        satMatrix.timesAssign(adj)
+        return ColorFilter.colorMatrix(satMatrix)
+    }
+}

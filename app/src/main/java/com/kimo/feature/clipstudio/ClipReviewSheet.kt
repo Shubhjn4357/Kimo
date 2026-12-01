@@ -1,4 +1,5 @@
 package com.kimo.feature.clipstudio
+import com.kimo.core.ui.icons.AppIcons
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -9,10 +10,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -160,7 +157,7 @@ fun ClipReviewSheet(
                 ) {
                     StudioBorderlessButton(
                         text = "Start -1s",
-                        leadingIcon = Icons.Default.Remove,
+                        leadingIcon = AppIcons.Remove,
                         onClick = { onNudgeStartMs(-1_000L) },
                         hapticsEnabled = hapticsEnabled,
                         modifier = Modifier.weight(1f),
@@ -168,7 +165,7 @@ fun ClipReviewSheet(
                     )
                     StudioBorderlessButton(
                         text = "Start +1s",
-                        leadingIcon = Icons.Default.Add,
+                        leadingIcon = AppIcons.Add,
                         onClick = { onNudgeStartMs(1_000L) },
                         hapticsEnabled = hapticsEnabled,
                         modifier = Modifier.weight(1f),
@@ -182,7 +179,7 @@ fun ClipReviewSheet(
                 ) {
                     StudioBorderlessButton(
                         text = "End -1s",
-                        leadingIcon = Icons.Default.Remove,
+                        leadingIcon = AppIcons.Remove,
                         onClick = { onNudgeEndMs(-1_000L) },
                         hapticsEnabled = hapticsEnabled,
                         modifier = Modifier.weight(1f),
@@ -190,7 +187,7 @@ fun ClipReviewSheet(
                     )
                     StudioBorderlessButton(
                         text = "End +1s",
-                        leadingIcon = Icons.Default.Add,
+                        leadingIcon = AppIcons.Add,
                         onClick = { onNudgeEndMs(1_000L) },
                         hapticsEnabled = hapticsEnabled,
                         modifier = Modifier.weight(1f),
@@ -201,7 +198,7 @@ fun ClipReviewSheet(
 
             StudioPrimaryPillButton(
                 text = if (isSelectedForMontage) "Included in Montage (Tap to Remove)" else "Include in Montage",
-                leadingIcon = Icons.Default.CheckCircle,
+                leadingIcon = AppIcons.CheckCircleFilled,
                 onClick = onToggleSelect,
                 hapticsEnabled = hapticsEnabled,
                 modifier = Modifier

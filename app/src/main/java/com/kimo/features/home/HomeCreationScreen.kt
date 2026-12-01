@@ -1,4 +1,7 @@
 package com.kimo.features.home
+import com.kimo.core.ui.icons.AppIcons
+import com.kimo.core.ui.icons.AudioIcons
+import com.kimo.core.ui.icons.MediaIcons
 
 import android.Manifest
 import android.app.Activity
@@ -36,17 +39,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.Movie
-import androidx.compose.material.icons.filled.PhotoLibrary
-import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -331,7 +323,7 @@ fun HomeCreationScreen(
                     ) {
                         Box {
                             StudioIconButton(
-                                icon = Icons.Default.Add,
+                                icon = AppIcons.Add,
                                 contentDescription = stringResource(R.string.home_upload_media_cta),
                                 onClick = {
                                     KimoHaptics.performPrimaryAction(view, settings.hapticsEnabled)
@@ -363,7 +355,7 @@ fun HomeCreationScreen(
                         }
 
                         StudioIconButton(
-                            icon = Icons.Default.Mic,
+                            icon = AudioIcons.Microphone,
                             contentDescription = stringResource(R.string.home_voice_script_cd),
                             onClick = {
                                 KimoHaptics.performSnapTick(view, settings.hapticsEnabled)
@@ -411,7 +403,7 @@ fun HomeCreationScreen(
                     StudioSelectableChip(
                         label = stringResource(R.string.home_noise_clean_chip),
                         selected = noiseCleanEnabled,
-                        leadingIcon = Icons.Default.GraphicEq,
+                        leadingIcon = AudioIcons.Waveform,
                         onClick = { noiseCleanEnabled = !noiseCleanEnabled },
                         hapticsEnabled = settings.hapticsEnabled,
                         testTag = "home_noise_clean_toggle"
@@ -419,7 +411,7 @@ fun HomeCreationScreen(
                     StudioSelectableChip(
                         label = if (stagedMediaCount > 0) "$stagedMediaCount Media Ready" else "Upload Media",
                         selected = stagedMediaCount > 0,
-                        leadingIcon = Icons.Default.PhotoLibrary,
+                        leadingIcon = MediaIcons.Gallery,
                         onClick = onOpenBulkUpload,
                         hapticsEnabled = settings.hapticsEnabled,
                         testTag = "home_upload_media_chip"
@@ -454,7 +446,7 @@ fun HomeCreationScreen(
                         )
                     }
                     Icon(
-                        imageVector = if (showFormatQualityOptions) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        imageVector = if (showFormatQualityOptions) AppIcons.ExpandLess else AppIcons.ExpandMore,
                         contentDescription = if (showFormatQualityOptions) "Hide format and quality" else "Show format and quality",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(20.dp)
@@ -508,7 +500,7 @@ fun HomeCreationScreen(
             }
             StudioPrimaryPillButton(
                 text = ctaLabel,
-                leadingIcon = Icons.Default.AutoAwesome,
+                leadingIcon = AppIcons.Sparkle,
                 enabled = canCreateVideo,
                 onClick = {
                     if (!canCreateVideo) return@StudioPrimaryPillButton
@@ -709,7 +701,7 @@ private fun AspectPresetTile(
                 ) {
                     if (selected) {
                         Icon(
-                            imageVector = Icons.Default.CheckCircle,
+                            imageVector = AppIcons.CheckCircleFilled,
                             contentDescription = "Selected ${preset.label}",
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(16.dp)
@@ -751,9 +743,9 @@ private fun RecentProjectCard(
                 horizontalArrangement = Arrangement.spacedBy(KimoSpacing.xs)
             ) {
                 val icon = when (project.creationMode) {
-                    CreationMode.IMAGE_MOTION.name -> Icons.Default.PhotoLibrary
-                    CreationMode.MULTI_CLIP.name -> Icons.Default.Movie
-                    else -> Icons.Default.Videocam
+                    CreationMode.IMAGE_MOTION.name -> MediaIcons.Gallery
+                    CreationMode.MULTI_CLIP.name -> MediaIcons.FilmSlate
+                    else -> MediaIcons.VideoCamera
                 }
                 Icon(
                     imageVector = icon,

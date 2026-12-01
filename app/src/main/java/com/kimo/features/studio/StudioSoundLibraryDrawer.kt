@@ -1,4 +1,8 @@
 package com.kimo.features.studio
+import com.kimo.core.ui.icons.AppIcons
+import com.kimo.core.ui.icons.AudioIcons
+import com.kimo.core.ui.icons.EditorIcons
+import com.kimo.core.ui.icons.MediaIcons
 
 import android.media.MediaPlayer
 import android.net.Uri
@@ -20,15 +24,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Audiotrack
-import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.StarBorder
-import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -216,7 +211,7 @@ fun StudioSoundLibraryDrawer(
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Audiotrack,
+                        imageVector = AudioIcons.MusicNote,
                         contentDescription = "Sound Library",
                         tint = MaterialTheme.colorScheme.primary
                     )
@@ -238,7 +233,7 @@ fun StudioSoundLibraryDrawer(
                 }
                 StudioBorderlessButton(
                     text = "Import",
-                    leadingIcon = Icons.Default.FolderOpen,
+                    leadingIcon = MediaIcons.FolderOpen,
                     onClick = { importSoundLauncher.launch(arrayOf("audio/*")) },
                     hapticsEnabled = hapticsEnabled,
                     testTag = "sound_library_import_button"
@@ -248,7 +243,7 @@ fun StudioSoundLibraryDrawer(
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                leadingIcon = { Icon(AppIcons.Search, contentDescription = null) },
                 label = { Text("Search sounds, SFX, music…") },
                 singleLine = true,
                 modifier = Modifier
@@ -374,7 +369,7 @@ private fun SoundLibraryRowCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 StudioIconButton(
-                    icon = if (isPlaying) Icons.Default.Stop else Icons.Default.PlayArrow,
+                    icon = if (isPlaying) EditorIcons.Stop else EditorIcons.Play,
                     contentDescription = if (isPlaying) "Stop preview" else "Preview ${item.name}",
                     onClick = onTogglePreview,
                     hapticsEnabled = hapticsEnabled,
@@ -398,7 +393,7 @@ private fun SoundLibraryRowCard(
                     )
                 }
                 StudioIconButton(
-                    icon = if (isFavorite) Icons.Default.Star else Icons.Default.StarBorder,
+                    icon = if (isFavorite) AppIcons.StarFilled else AppIcons.Star,
                     contentDescription = if (isFavorite) "Remove favorite" else "Favorite sound",
                     onClick = onToggleFavorite,
                     hapticsEnabled = hapticsEnabled,
@@ -435,7 +430,7 @@ private fun SoundLibraryRowCard(
                 }
                 StudioBorderlessButton(
                     text = if (isReplaceMode) "Replace" else "Add",
-                    leadingIcon = Icons.Default.Add,
+                    leadingIcon = AppIcons.Add,
                     selected = true,
                     onClick = onAddToTimeline,
                     hapticsEnabled = hapticsEnabled,

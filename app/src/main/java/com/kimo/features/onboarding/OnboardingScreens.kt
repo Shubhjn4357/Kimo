@@ -1,4 +1,5 @@
 package com.kimo.features.onboarding
+import com.kimo.core.ui.icons.AppIcons
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -20,12 +21,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.OfflineBolt
-import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -179,7 +174,7 @@ fun ModelSetupScreen(
                 horizontalArrangement = Arrangement.spacedBy(KimoSpacing.sm)
             ) {
                 StudioIconButton(
-                    icon = Icons.AutoMirrored.Filled.ArrowBack,
+                    icon = AppIcons.Back,
                     contentDescription = stringResource(R.string.cd_back),
                     onClick = onBack,
                     testTag = "model_setup_back_button"
@@ -204,7 +199,7 @@ fun ModelSetupScreen(
                     horizontalArrangement = Arrangement.spacedBy(KimoSpacing.sm)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.CheckCircle,
+                        imageVector = AppIcons.CheckCircleFilled,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.secondary
                     )

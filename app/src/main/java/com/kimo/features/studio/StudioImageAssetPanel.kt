@@ -1,4 +1,8 @@
 package com.kimo.features.studio
+import com.kimo.core.ui.icons.AppIcons
+import com.kimo.core.ui.icons.CameraIcons
+import com.kimo.core.ui.icons.EditorIcons
+import com.kimo.core.ui.icons.MediaIcons
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -16,12 +20,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AddPhotoAlternate
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.CropFree
-import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -90,7 +88,7 @@ fun StudioImageAssetPanel(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Icon(
-                imageVector = Icons.Default.Timer,
+                imageVector = CameraIcons.Timer,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary
             )
@@ -117,7 +115,7 @@ fun StudioImageAssetPanel(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Icon(
-                imageVector = Icons.Default.AutoAwesome,
+                imageVector = AppIcons.Sparkle,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.secondary
             )
@@ -143,7 +141,7 @@ fun StudioImageAssetPanel(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Icon(
-                imageVector = Icons.Default.CropFree,
+                imageVector = EditorIcons.Crop,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary
             )
@@ -247,7 +245,7 @@ fun StudioImageAssetPanel(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Icon(
-                imageVector = Icons.Default.AddPhotoAlternate,
+                imageVector = MediaIcons.Gallery,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.tertiary
             )
@@ -369,7 +367,7 @@ private fun SwatchPickerRow(
                     if (isSelected) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
-                                imageVector = Icons.Default.Check,
+                                imageVector = AppIcons.Check,
                                 contentDescription = "Selected",
                                 tint = if (hex == 0xFFFFFFFFL || hex == 0xFFFFB703L) Color.Black else Color.White,
                                 modifier = Modifier.size(14.dp)

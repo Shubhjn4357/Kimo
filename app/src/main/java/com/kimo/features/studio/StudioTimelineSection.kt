@@ -1,4 +1,8 @@
 package com.kimo.features.studio
+import com.kimo.core.ui.icons.AppIcons
+import com.kimo.core.ui.icons.AudioIcons
+import com.kimo.core.ui.icons.EditorIcons
+import com.kimo.core.ui.icons.MediaIcons
 
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -28,28 +32,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.VolumeOff
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AddPhotoAlternate
-import androidx.compose.material.icons.filled.AutoFixHigh
-import androidx.compose.material.icons.filled.ChevronLeft
-import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.DeleteSweep
-import androidx.compose.material.icons.filled.DragIndicator
-import androidx.compose.material.icons.filled.EmojiEmotions
-import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.Layers
-import androidx.compose.material.icons.filled.Link
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.LockOpen
-import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.PushPin
-import androidx.compose.material.icons.filled.TextFields
-import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -85,9 +67,6 @@ import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
 import android.net.Uri
 import androidx.compose.foundation.Canvas
-import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.Subtitles
-import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
 import com.kimo.core.model.EasingSpec
@@ -282,7 +261,7 @@ fun StudioTimelineSection(
                 Box {
                     StudioBorderlessButton(
                         text = "Stack",
-                        leadingIcon = Icons.Default.Layers,
+                        leadingIcon = EditorIcons.Layers,
                         selected = true,
                         onClick = { showStackMenu = true },
                         hapticsEnabled = hapticsEnabled,
@@ -294,7 +273,7 @@ fun StudioTimelineSection(
                     ) {
                         DropdownMenuItem(
                             text = { Text("Stack Media Layer on Top") },
-                            leadingIcon = { Icon(Icons.Default.AddPhotoAlternate, contentDescription = null) },
+                            leadingIcon = { Icon(MediaIcons.Gallery, contentDescription = null) },
                             onClick = {
                                 showStackMenu = false
                                 onStackMediaOnNewLayer()
@@ -302,7 +281,7 @@ fun StudioTimelineSection(
                         )
                         DropdownMenuItem(
                             text = { Text("Stack Text Overlay") },
-                            leadingIcon = { Icon(Icons.Default.TextFields, contentDescription = null) },
+                            leadingIcon = { Icon(EditorIcons.Text, contentDescription = null) },
                             onClick = {
                                 showStackMenu = false
                                 onAddTextClick()
@@ -310,7 +289,7 @@ fun StudioTimelineSection(
                         )
                         DropdownMenuItem(
                             text = { Text("Add Audio / Voiceover") },
-                            leadingIcon = { Icon(Icons.Default.GraphicEq, contentDescription = null) },
+                            leadingIcon = { Icon(AudioIcons.Waveform, contentDescription = null) },
                             onClick = {
                                 showStackMenu = false
                                 onOpenAudioDrawer()
@@ -330,10 +309,28 @@ fun StudioTimelineSection(
             }
         }
 
-        // Contextual Selected Clip / Asset Action Bar directly ON TOP of timeline tracks (never obstructing canvas!)
-        if (selectedClip != null && selectionActionBar != null) {
-            Spacer(modifier = Modifier.height(4.dp))
-            selectionActionBar()
+        // Floating Context Bar anchored specifically above selected clips (replaces static top-bar clutter)
+        androidx.compose.animation.AnimatedVisibility(
+            visible = selectedClip != null && selectionActionBar != null,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("timeline_selected_clip_floating_bar")
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    tonalElevation = 4.dp,
+                    shadowElevation = 4.dp,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Box(modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)) {
+                        selectionActionBar?.invoke()
+                    }
+                }
+            }
         }
 
         // Live floating drag feedback banner when user touches & holds a clip
@@ -683,7 +680,7 @@ fun StudioTimelineSection(
             ) {
                 StudioBorderlessButton(
                     text = if (showKeyframeStrip) "Hide Keyframes" else "Keyframes ($totalKfTimes)",
-                    leadingIcon = Icons.Default.Tune,
+                    leadingIcon = EditorIcons.Tune,
                     selected = showKeyframeStrip || totalKfTimes > 0,
                     onClick = { showKeyframeStrip = !showKeyframeStrip },
                     hapticsEnabled = hapticsEnabled,
@@ -708,7 +705,7 @@ fun StudioTimelineSection(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     StudioIconButton(
-                        icon = Icons.Default.ChevronLeft,
+                        icon = AppIcons.ChevronLeft,
                         contentDescription = "Previous keyframe",
                         enabled = prevKfUs != null,
                         onClick = { prevKfUs?.let(onSeekToUs) },
@@ -722,9 +719,9 @@ fun StudioTimelineSection(
                             KeyframeButtonState.KEYFRAME_EXISTS_ELSEWHERE -> "+ ◆ ($totalKfTimes)"
                         },
                         leadingIcon = if (kfButtonState == KeyframeButtonState.KEYFRAME_AT_CURRENT_TIME) {
-                            Icons.Default.DeleteSweep
+                            AppIcons.Sweep
                         } else {
-                            Icons.Default.Add
+                            AppIcons.Add
                         },
                         selected = kfButtonState != KeyframeButtonState.NO_KEYFRAME,
                         tint = if (kfButtonState == KeyframeButtonState.KEYFRAME_AT_CURRENT_TIME) {
@@ -742,7 +739,7 @@ fun StudioTimelineSection(
                         testTag = "timeline_kf_toggle"
                     )
                     StudioIconButton(
-                        icon = Icons.Default.ChevronRight,
+                        icon = AppIcons.ChevronRight,
                         contentDescription = "Next keyframe",
                         enabled = nextKfUs != null,
                         onClick = { nextKfUs?.let(onSeekToUs) },
@@ -768,7 +765,7 @@ fun StudioTimelineSection(
                     }
                     StudioBorderlessButton(
                         text = "Pin ${quickKfProperty.second}",
-                        leadingIcon = Icons.Default.Add,
+                        leadingIcon = AppIcons.Add,
                         onClick = {
                             KimoHaptics.performSnapTick(view, hapticsEnabled)
                             onAddKeyframeAtPlayhead(
@@ -851,7 +848,7 @@ private fun CompactTrackHeaderBadge(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
-                    imageVector = if (track.locked) Icons.Default.Lock else Icons.Default.LockOpen,
+                    imageVector = if (track.locked) EditorIcons.Lock else EditorIcons.LockOpen,
                     contentDescription = "Toggle ${track.name} lock",
                     tint = if (track.locked) KimoDesign.colors.warning else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier
@@ -864,7 +861,7 @@ private fun CompactTrackHeaderBadge(
                 )
                 if (track.type.isAudioTrack || track.type == TrackType.VIDEO) {
                     Icon(
-                        imageVector = if (track.muted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                        imageVector = if (track.muted) AudioIcons.VolumeMute else AudioIcons.VolumeOn,
                         contentDescription = "Toggle ${track.name} mute",
                         tint = if (track.muted) KimoDesign.colors.destructive else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier
@@ -878,7 +875,7 @@ private fun CompactTrackHeaderBadge(
                 }
                 if (!track.type.isAudioTrack) {
                     Icon(
-                        imageVector = if (track.visible) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                        imageVector = if (track.visible) EditorIcons.Visible else EditorIcons.Hidden,
                         contentDescription = "Toggle ${track.name} visibility",
                         tint = if (!track.visible) KimoDesign.colors.warning else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier
@@ -892,7 +889,7 @@ private fun CompactTrackHeaderBadge(
                 }
                 if (isExpanded || isPinned) {
                     Icon(
-                        imageVector = Icons.Default.PushPin,
+                        imageVector = AppIcons.PinFilled,
                         contentDescription = if (isPinned) "Unpin ${track.name}" else "Pin ${track.name} expanded",
                         tint = if (isPinned) accent else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
                         modifier = Modifier
@@ -1036,7 +1033,7 @@ private fun TimelineTrackRow(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = Icons.Default.Add,
+                            imageVector = AppIcons.Add,
                             contentDescription = "Add inline to ${track.name}",
                             tint = laneAccent,
                             modifier = Modifier.size(20.dp)
@@ -1281,22 +1278,22 @@ private fun TimelineDraggableClipItem(
                     horizontalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.DragIndicator,
+                        imageVector = AppIcons.DragHandle,
                         contentDescription = null,
                         tint = if (isDragging) KimoDesign.colors.info else laneAccent,
                         modifier = Modifier.size(11.dp)
                     )
                     Icon(
                         imageVector = when {
-                            trackType == TrackType.TEXT -> Icons.Default.TextFields
-                            trackType == TrackType.SUBTITLE -> Icons.Default.Subtitles
-                            trackType == TrackType.MUSIC -> Icons.Default.MusicNote
-                            trackType == TrackType.STICKER -> Icons.Default.EmojiEmotions
-                            trackType == TrackType.ADJUSTMENT -> Icons.Default.Tune
-                            trackType == TrackType.EFFECT -> Icons.Default.AutoFixHigh
-                            trackType.isAudioTrack -> Icons.Default.GraphicEq
-                            asset?.mediaType == MediaType.IMAGE -> Icons.Default.Image
-                            else -> Icons.Default.Videocam
+                            trackType == TrackType.TEXT -> EditorIcons.Text
+                            trackType == TrackType.SUBTITLE -> EditorIcons.Subtitles
+                            trackType == TrackType.MUSIC -> AudioIcons.MusicNote
+                            trackType == TrackType.STICKER -> MediaIcons.Sticker
+                            trackType == TrackType.ADJUSTMENT -> EditorIcons.Tune
+                            trackType == TrackType.EFFECT -> EditorIcons.Effects
+                            trackType.isAudioTrack -> AudioIcons.Waveform
+                            asset?.mediaType == MediaType.IMAGE -> MediaIcons.Image
+                            else -> MediaIcons.VideoCamera
                         },
                         contentDescription = null,
                         tint = laneAccent,
@@ -1304,7 +1301,7 @@ private fun TimelineDraggableClipItem(
                     )
                     if ((!clip.audioDetached && clip.linkedAudioClipId != null) || clip.sourceVideoClipId != null) {
                         Icon(
-                            imageVector = Icons.Default.Link,
+                            imageVector = AppIcons.Link,
                             contentDescription = "Audio linked to video",
                             tint = laneAccent,
                             modifier = Modifier.size(10.dp)

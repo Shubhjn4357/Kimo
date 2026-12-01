@@ -1,4 +1,8 @@
 package com.kimo.features.studio
+import com.kimo.core.ui.icons.AppIcons
+import com.kimo.core.ui.icons.AudioIcons
+import com.kimo.core.ui.icons.EditorIcons
+import com.kimo.core.ui.icons.MediaIcons
 
 import android.Manifest
 import android.content.pm.PackageManager
@@ -19,24 +23,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.TextSnippet
-import androidx.compose.material.icons.automirrored.filled.VolumeOff
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Compare
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.RecordVoiceOver
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.RestartAlt
-import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.filled.Subtitles
-import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -201,9 +187,9 @@ fun StudioAudioVoiceoverDrawer(
             ) {
                 Icon(
                     imageVector = when (activeTab) {
-                        AudioStudioTab.DENOISE -> Icons.Default.GraphicEq
-                        AudioStudioTab.RECORD_MIC -> Icons.Default.Mic
-                        AudioStudioTab.AI_VOICE -> Icons.Default.RecordVoiceOver
+                        AudioStudioTab.DENOISE -> AudioIcons.Waveform
+                        AudioStudioTab.RECORD_MIC -> AudioIcons.Microphone
+                        AudioStudioTab.AI_VOICE -> AudioIcons.Voiceover
                     },
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary
@@ -343,7 +329,7 @@ private fun DenoiseStudioTab(
 
     StudioSettingSwitchRow(
         title = "Enable Audio Denoise Studio",
-        leadingIcon = Icons.Default.GraphicEq,
+        leadingIcon = AudioIcons.Waveform,
         leadingIconTint = KimoDesign.colors.trackAudio,
         checked = audioSpec.noiseCleanEnabled,
         onCheckedChange = { enabled ->
@@ -355,7 +341,7 @@ private fun DenoiseStudioTab(
 
     StudioSettingSwitchRow(
         title = "DeepFilterNet AI Noise & Echo Suppressor",
-        leadingIcon = Icons.Default.AutoAwesome,
+        leadingIcon = AppIcons.Sparkle,
         leadingIconTint = KimoDesign.colors.info,
         checked = audioSpec.deepFilterEnabled,
         onCheckedChange = { neuralOn ->
@@ -386,7 +372,7 @@ private fun DenoiseStudioTab(
             ) {
                 StudioBorderlessButton(
                     text = "Preview 5s Neural Sample",
-                    leadingIcon = Icons.Default.PlayArrow,
+                    leadingIcon = EditorIcons.Play,
                     selected = true,
                     onClick = {
                         StudioAudioCleanupChainFactory.previewFiveSecondNeuralSample(context, audioSpec)
@@ -397,7 +383,7 @@ private fun DenoiseStudioTab(
             }
             StudioSettingSwitchRow(
                 title = "Force Live Neural Preview",
-                leadingIcon = Icons.Default.Tune,
+                leadingIcon = EditorIcons.Tune,
                 checked = audioSpec.forceLiveNeuralPreview,
                 onCheckedChange = { forced ->
                     onUpdateAudioSpec(audioSpec.copy(forceLiveNeuralPreview = forced))
@@ -443,7 +429,7 @@ private fun DenoiseStudioTab(
     ) {
         StudioBorderlessButton(
             text = if (audioSpec.capturedNoiseFloorRms != null) "Recalibrate Noise" else "Capture Noise Profile",
-            leadingIcon = Icons.Default.Tune,
+            leadingIcon = EditorIcons.Tune,
             selected = audioSpec.capturedNoiseFloorRms != null,
             onClick = onCaptureNoiseProfile,
             hapticsEnabled = hapticsEnabled,
@@ -451,7 +437,7 @@ private fun DenoiseStudioTab(
         )
         StudioBorderlessButton(
             text = "Reset",
-            leadingIcon = Icons.Default.RestartAlt,
+            leadingIcon = AppIcons.Reset,
             onClick = onResetDenoise,
             hapticsEnabled = hapticsEnabled,
             testTag = "audio_reset_denoise_button"
@@ -472,7 +458,7 @@ private fun DenoiseStudioTab(
 
     StudioSettingSwitchRow(
         title = stringResource(R.string.studio_audio_ab_compare),
-        leadingIcon = Icons.Default.Compare,
+        leadingIcon = EditorIcons.Compare,
         leadingIconTint = if (audioCompareBypass) KimoDesign.colors.warning else KimoDesign.colors.info,
         checked = audioCompareBypass,
         onCheckedChange = onToggleAbCompareBypass,
@@ -582,7 +568,7 @@ private fun DenoiseStudioTab(
 
         StudioBorderlessButton(
             text = if (showAdvancedDsp) "Hide Spectral Hum / Hiss / Wind" else "Hum, Hiss, Wind & Pitch Controls",
-            leadingIcon = Icons.Default.Tune,
+            leadingIcon = EditorIcons.Tune,
             selected = showAdvancedDsp,
             onClick = onToggleAdvancedDsp,
             hapticsEnabled = hapticsEnabled,
@@ -647,7 +633,7 @@ private fun DenoiseStudioTab(
 
     StudioBorderlessButton(
         text = "Optional Neural Audio Packs (AI Models)",
-        leadingIcon = Icons.Default.AutoAwesome,
+        leadingIcon = AppIcons.Sparkle,
         onClick = onOpenAiModels,
         hapticsEnabled = hapticsEnabled,
         testTag = "audio_denoise_open_models_button"
@@ -678,7 +664,7 @@ private fun DenoiseStudioTab(
                     )
                 }
                 StudioIconButton(
-                    icon = if (layer.muted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                    icon = if (layer.muted) AudioIcons.VolumeMute else AudioIcons.VolumeOn,
                     contentDescription = if (layer.muted) "Unmute ${layer.name}" else "Mute ${layer.name}",
                     tint = if (layer.muted) KimoDesign.colors.destructive else KimoDesign.colors.info,
                     onClick = { onToggleTrackMute(layer.trackId) },
@@ -827,7 +813,7 @@ private fun RecordVoiceoverTab(
                             .fillMaxWidth()
                             .testTag("voiceover_start_record_button")
                     ) {
-                        Icon(Icons.Default.Mic, contentDescription = null)
+                        Icon(AudioIcons.Microphone, contentDescription = null)
                         Spacer(modifier = Modifier.size(8.dp))
                         Text("Record Voiceover")
                     }
@@ -840,7 +826,7 @@ private fun RecordVoiceoverTab(
                             .weight(1f)
                             .testTag("voiceover_pause_record_button")
                     ) {
-                        Icon(Icons.Default.Pause, contentDescription = null)
+                        Icon(EditorIcons.Pause, contentDescription = null)
                         Spacer(modifier = Modifier.size(6.dp))
                         Text("Pause")
                     }
@@ -854,7 +840,7 @@ private fun RecordVoiceoverTab(
                             .weight(1f)
                             .testTag("voiceover_stop_record_button")
                     ) {
-                        Icon(Icons.Default.Stop, contentDescription = null)
+                        Icon(EditorIcons.Stop, contentDescription = null)
                         Spacer(modifier = Modifier.size(6.dp))
                         Text("Stop")
                     }
@@ -867,7 +853,7 @@ private fun RecordVoiceoverTab(
                             .weight(1f)
                             .testTag("voiceover_resume_record_button")
                     ) {
-                        Icon(Icons.Default.Mic, contentDescription = null)
+                        Icon(AudioIcons.Microphone, contentDescription = null)
                         Spacer(modifier = Modifier.size(6.dp))
                         Text("Resume")
                     }
@@ -880,7 +866,7 @@ private fun RecordVoiceoverTab(
                             .weight(1f)
                             .testTag("voiceover_stop_record_button")
                     ) {
-                        Icon(Icons.Default.Stop, contentDescription = null)
+                        Icon(EditorIcons.Stop, contentDescription = null)
                         Spacer(modifier = Modifier.size(6.dp))
                         Text("Stop")
                     }
@@ -892,7 +878,7 @@ private fun RecordVoiceoverTab(
                         modifier = Modifier.testTag("voiceover_preview_take_button")
                     ) {
                         Icon(
-                            imageVector = if (recordingState.isPreviewPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                            imageVector = if (recordingState.isPreviewPlaying) EditorIcons.Pause else EditorIcons.Play,
                             contentDescription = "Preview Take"
                         )
                     }
@@ -900,7 +886,7 @@ private fun RecordVoiceoverTab(
                         onClick = onStartOrRetryRecord,
                         modifier = Modifier.testTag("voiceover_retake_button")
                     ) {
-                        Icon(Icons.Default.Refresh, contentDescription = null)
+                        Icon(AppIcons.Refresh, contentDescription = null)
                         Spacer(modifier = Modifier.size(4.dp))
                         Text("Retake")
                     }
@@ -908,7 +894,7 @@ private fun RecordVoiceoverTab(
                         onClick = onDiscardRecording,
                         modifier = Modifier.testTag("voiceover_delete_take_button")
                     ) {
-                        Icon(Icons.Default.Delete, contentDescription = "Delete Take", tint = MaterialTheme.colorScheme.error)
+                        Icon(AppIcons.Delete, contentDescription = "Delete Take", tint = MaterialTheme.colorScheme.error)
                     }
                     Button(
                         onClick = onSaveToTimeline,
@@ -916,7 +902,7 @@ private fun RecordVoiceoverTab(
                             .weight(1f)
                             .testTag("voiceover_save_take_button")
                     ) {
-                        Icon(Icons.Default.CheckCircle, contentDescription = null)
+                        Icon(AppIcons.CheckCircleFilled, contentDescription = null)
                         Spacer(modifier = Modifier.size(6.dp))
                         Text("Add Track")
                     }
@@ -927,7 +913,7 @@ private fun RecordVoiceoverTab(
 
     StudioSettingSwitchRow(
         title = "Monitor Timeline Video While Recording",
-        leadingIcon = Icons.Default.PlayArrow,
+        leadingIcon = EditorIcons.Play,
         leadingIconTint = KimoDesign.colors.info,
         checked = monitorVideoWhileRecording,
         onCheckedChange = onMonitorVideoChange,
@@ -937,7 +923,7 @@ private fun RecordVoiceoverTab(
 
     StudioSettingSwitchRow(
         title = "Auto-Duck Background Music Track",
-        leadingIcon = Icons.AutoMirrored.Filled.VolumeUp,
+        leadingIcon = AudioIcons.VolumeOn,
         leadingIconTint = KimoDesign.colors.trackAudio,
         checked = autoDuckMusic,
         onCheckedChange = onAutoDuckChange,
@@ -1009,7 +995,7 @@ private fun RecordVoiceoverTab(
         )
         StudioSettingSwitchRow(
             title = "Loudness Normalize (-14 LUFS)",
-            leadingIcon = Icons.Default.GraphicEq,
+            leadingIcon = AudioIcons.Waveform,
             leadingIconTint = KimoDesign.colors.trackAudio,
             checked = audioSpec.normalizeEnabled,
             onCheckedChange = { onUpdateAudioSpec(audioSpec.copy(normalizeEnabled = it)) },
@@ -1046,7 +1032,7 @@ private fun OfflineTtsVoiceoverTab(
         if (projectNotes.isNotBlank()) {
             StudioBorderlessButton(
                 text = "Use Notes",
-                leadingIcon = Icons.AutoMirrored.Filled.TextSnippet,
+                leadingIcon = MediaIcons.Document,
                 onClick = { onVoiceScriptChange(projectNotes.take(400)) },
                 hapticsEnabled = hapticsEnabled,
                 testTag = "voiceover_fill_notes_button"
@@ -1055,7 +1041,7 @@ private fun OfflineTtsVoiceoverTab(
         if (subtitleScriptSummary.isNotBlank()) {
             StudioBorderlessButton(
                 text = "Use Subtitles",
-                leadingIcon = Icons.Default.Subtitles,
+                leadingIcon = EditorIcons.Subtitles,
                 onClick = { onVoiceScriptChange(subtitleScriptSummary.take(400)) },
                 hapticsEnabled = hapticsEnabled,
                 testTag = "voiceover_fill_subtitles_button"
@@ -1119,7 +1105,7 @@ private fun OfflineTtsVoiceoverTab(
 
     StudioSettingSwitchRow(
         title = "Auto-Duck Background Audio Track",
-        leadingIcon = Icons.AutoMirrored.Filled.VolumeUp,
+        leadingIcon = AudioIcons.VolumeOn,
         leadingIconTint = KimoDesign.colors.info,
         checked = autoDuckMusic,
         onCheckedChange = onAutoDuckChange,
@@ -1129,7 +1115,7 @@ private fun OfflineTtsVoiceoverTab(
 
     StudioPrimaryPillButton(
         text = stringResource(R.string.studio_voiceover_generate_cta),
-        leadingIcon = Icons.Default.RecordVoiceOver,
+        leadingIcon = AudioIcons.Voiceover,
         enabled = voiceScript.isNotBlank() && voiceoverState !is VoiceoverUiState.Generating,
         onClick = onGenerateVoiceover,
         hapticsEnabled = hapticsEnabled,

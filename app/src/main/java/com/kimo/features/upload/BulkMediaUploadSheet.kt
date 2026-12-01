@@ -1,4 +1,7 @@
 package com.kimo.features.upload
+import com.kimo.core.ui.icons.AppIcons
+import com.kimo.core.ui.icons.AudioIcons
+import com.kimo.core.ui.icons.MediaIcons
 
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -29,16 +32,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
-import androidx.compose.material.icons.filled.AudioFile
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.CloudUpload
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.FileDownload
-import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -88,7 +81,6 @@ import com.kimo.design.tokens.KimoSpacing
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.offset
-import androidx.compose.material.icons.filled.DragIndicator
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.geometry.Offset
@@ -243,7 +235,7 @@ fun BulkMediaUploadSheet(
                     modifier = Modifier.testTag("upload_sheet_close")
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Close,
+                        imageVector = AppIcons.Close,
                         contentDescription = stringResource(R.string.action_cancel),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -376,7 +368,7 @@ fun BulkMediaUploadSheet(
                 ) {
                     StudioSecondaryButton(
                         text = "Import",
-                        leadingIcon = Icons.Default.FileDownload,
+                        leadingIcon = MediaIcons.Download,
                         enabled = stagedItems.isNotEmpty(),
                         onClick = {
                             armedDeleteUri = null
@@ -388,7 +380,7 @@ fun BulkMediaUploadSheet(
                     )
                     StudioPrimaryPillButton(
                         text = "Clip Video",
-                        leadingIcon = Icons.Default.AutoAwesome,
+                        leadingIcon = AppIcons.Sparkle,
                         enabled = stagedItems.isNotEmpty(),
                         onClick = {
                             armedDeleteUri = null
@@ -457,7 +449,7 @@ private fun DashedUploadDropCard(
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        imageVector = Icons.Default.CloudUpload,
+                        imageVector = MediaIcons.CloudUpload,
                         contentDescription = "Upload media",
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(28.dp)
@@ -493,7 +485,7 @@ private fun DashedUploadDropCard(
                     .testTag("upload_audio_files_link")
             ) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Filled.InsertDriveFile,
+                    imageVector = MediaIcons.Document,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(14.dp)
@@ -622,7 +614,7 @@ private fun StagedCarouselItemCard(
                         }
                     }
                     Icon(
-                        imageVector = Icons.Default.AudioFile,
+                        imageVector = AudioIcons.AudioFile,
                         contentDescription = item.displayName,
                         tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f),
                         modifier = Modifier.size(20.dp)
@@ -647,7 +639,7 @@ private fun StagedCarouselItemCard(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = if (item.mediaType == MediaType.VIDEO) Icons.Default.Videocam else Icons.Default.Image,
+                        imageVector = if (item.mediaType == MediaType.VIDEO) MediaIcons.VideoCamera else MediaIcons.Image,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
                         modifier = Modifier.size(28.dp)
@@ -685,7 +677,7 @@ private fun StagedCarouselItemCard(
                 ) {
                     if (totalCount > 1) {
                         Icon(
-                            imageVector = Icons.Default.DragIndicator,
+                            imageVector = AppIcons.DragHandle,
                             contentDescription = "Hold and drag to reorder",
                             tint = if (isDragging) MaterialTheme.colorScheme.onPrimary else Color.White.copy(alpha = 0.8f),
                             modifier = Modifier.size(10.dp)
@@ -714,9 +706,9 @@ private fun StagedCarouselItemCard(
                 ) {
                     Icon(
                         imageVector = when (item.mediaType) {
-                            MediaType.VIDEO -> Icons.Default.Videocam
-                            MediaType.IMAGE -> Icons.Default.Image
-                            MediaType.AUDIO -> Icons.Default.AudioFile
+                            MediaType.VIDEO -> MediaIcons.VideoCamera
+                            MediaType.IMAGE -> MediaIcons.Image
+                            MediaType.AUDIO -> AudioIcons.AudioFile
                         },
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
@@ -774,7 +766,7 @@ private fun StagedCarouselItemCard(
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
-                                imageVector = Icons.Default.DeleteOutline,
+                                imageVector = AppIcons.Delete,
                                 contentDescription = "Remove ${item.displayName}",
                                 tint = Color.White,
                                 modifier = Modifier.size(24.dp)
@@ -814,9 +806,9 @@ private fun UploadProcessingProgressCard(
             ) {
                 Icon(
                     imageVector = if (state.mode == UploadActionMode.CLIP_VIDEO_AUTO) {
-                        Icons.Default.AutoAwesome
+                        AppIcons.Sparkle
                     } else {
-                        Icons.Default.FileDownload
+                        MediaIcons.Download
                     },
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
@@ -881,7 +873,7 @@ private fun UploadProcessingProgressCard(
 
         StudioBorderlessButton(
             text = "Cancel Processing",
-            leadingIcon = Icons.Default.Close,
+            leadingIcon = AppIcons.Close,
             tint = MaterialTheme.colorScheme.error,
             onClick = onCancel,
             hapticsEnabled = hapticsEnabled,

@@ -46,6 +46,7 @@ exifinterface = "1.4.0"
 onnxruntimeAndroid = "1.22.0"
 mediapipeTasksVision = "0.10.21"
 androidDeepfilternet = "0.0.8"
+phosphorIcon = "1.0.0"
 
 
 [libraries]
@@ -86,6 +87,7 @@ androidx-camera-camera2 = { group = "androidx.camera", name = "camera-camera2", 
 androidx-camera-lifecycle = { group = "androidx.camera", name = "camera-lifecycle", version.ref = "cameraLifecycle" }
 androidx-camera-view = { group = "androidx.camera", name = "camera-view", version.ref = "cameraView" }
 androidx-camera-core = { group = "androidx.camera", name = "camera-core", version.ref = "cameraCore" }
+androidx-camera-video = { group = "androidx.camera", name = "camera-video", version.ref = "cameraCore" }
 logging-interceptor = { group = "com.squareup.okhttp3", name = "logging-interceptor", version.ref = "loggingInterceptor" }
 okhttp = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhttp" }
 moshi-kotlin = { group = "com.squareup.moshi", name = "moshi-kotlin", version.ref = "moshiKotlin" }
@@ -112,6 +114,7 @@ androidx-work-testing = { group = "androidx.work", name = "work-testing", versio
 onnxruntime-android = { group = "com.microsoft.onnxruntime", name = "onnxruntime-android", version.ref = "onnxruntimeAndroid" }
 mediapipe-tasks-vision = { group = "com.google.mediapipe", name = "tasks-vision", version.ref = "mediapipeTasksVision" }
 android-deepfilternet = { group = "io.github.kaleyravideo", name = "android-deepfilternet", version.ref = "androidDeepfilternet" }
+phosphor-icon = { group = "com.adamglin", name = "phosphor-icon", version.ref = "phosphorIcon" }
 
 
 [plugins]

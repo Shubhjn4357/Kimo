@@ -1,0 +1,501 @@
+package com.kimo.feature.camera.data.recording
+
+import android.content.ContentValues
+import android.content.Context
+import android.graphics.Bitmap
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import androidx.annotation.OptIn
+import androidx.media3.common.Effect
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.audio.ChannelMixingAudioProcessor
+import androidx.media3.common.audio.ChannelMixingMatrix
+import androidx.media3.common.audio.SonicAudioProcessor
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.effect.SpeedChangeEffect
+import androidx.media3.transformer.Composition
+import androidx.media3.transformer.EditedMediaItem
+import androidx.media3.transformer.EditedMediaItemSequence
+import androidx.media3.transformer.Effects
+import androidx.media3.transformer.ExportException
+import androidx.media3.transformer.ExportResult
+import androidx.media3.common.C
+import androidx.media3.common.audio.BaseAudioProcessor
+import androidx.media3.transformer.Transformer
+import com.kimo.core.filesystem.AppPrivateStorageLayout
+import com.kimo.core.model.AspectRatioPreset
+import com.kimo.core.model.AudioEnhancementSpec
+import com.kimo.core.model.CreationMode
+import com.kimo.core.model.EditorClip
+import com.kimo.core.model.EditorProject
+import com.kimo.core.model.EditorTrack
+import com.kimo.core.model.ExportResolution
+import com.kimo.core.model.MediaAsset
+import com.kimo.core.model.MediaType
+import com.kimo.core.model.NoiseCleanPreset
+import com.kimo.core.model.TrackType
+import com.kimo.core.storage.ProjectRepository
+import com.kimo.feature.camera.domain.model.CameraAudioMixMode
+import com.kimo.feature.camera.domain.model.CameraEffectKind
+import com.kimo.feature.camera.domain.model.CameraEffectSpec
+import com.kimo.feature.camera.domain.model.CameraFilterCatalog
+import com.kimo.feature.camera.domain.model.CameraFilterPreset
+import com.kimo.feature.camera.domain.model.CameraLensFacing
+import com.kimo.feature.camera.domain.model.CameraMusicConfig
+import com.kimo.feature.camera.domain.model.CameraQualityConfig
+import com.kimo.feature.camera.domain.model.CameraResolution
+import com.kimo.feature.camera.domain.model.CameraSpeedMode
+import com.kimo.feature.camera.domain.model.GreenScreenConfig
+import com.kimo.feature.camera.domain.model.RecordedTake
+import com.kimo.feature.camera.domain.model.RetouchConfig
+import com.kimo.feature.camera.effects.CameraLookRetouchGlEffect
+import com.kimo.feature.camera.effects.CameraVisualPreviewHelper
+import com.kimo.feature.camera.effects.ChromaKeyGlEffect
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.util.UUID
+import kotlin.coroutines.resume
+
+/**
+ * Processes raw CameraX recordings via Media3 Transformer when GPU Green Screen,
+ * Filters/Retouch, Speed (0.25x..3x), or explicit Mic + Music audio mixing are active,
+ * extracts metadata + thumbnails, and integrates takes cleanly into ProjectRepository.
+ */
+class CameraRecordingProcessor(
+    private val context: Context,
+    private val storageLayout: AppPrivateStorageLayout,
+    private val projectRepository: ProjectRepository
+) {
+    fun recordingsDirectory(): File {
+        return File(context.filesDir, "kimo_camera_recordings").apply { mkdirs() }
+    }
+
+    fun createNewRawRecordingFile(): File {
+        return File(recordingsDirectory(), "raw_take_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}.mp4")
+    }
+
+    @OptIn(UnstableApi::class)
+    suspend fun finalizeRecordingTake(
+        rawFile: File,
+        lensFacing: CameraLensFacing,
+        quality: CameraQualityConfig,
+        speedMode: CameraSpeedMode,
+        filter: CameraFilterPreset,
+        filterIntensity: Float,
+        retouch: RetouchConfig,
+        effect: CameraEffectSpec,
+        greenScreen: GreenScreenConfig,
+        music: CameraMusicConfig
+    ): RecordedTake = withContext(Dispatchers.IO) {
+        val needsVideoTransform = greenScreen.enabled ||
+            (filter.id != CameraFilterCatalog.NONE.id && filterIntensity > 0.01f) ||
+            !retouch.isDefault ||
+            (effect.enabled && effect.kind != CameraEffectKind.NONE) ||
+            kotlin.math.abs(speedMode.multiplier - 1.0f) > 0.01f
+
+        val hasMusicFile = music.enabled && !music.localPath.isNullOrBlank() && File(music.localPath).exists()
+        val needsAudioMix = hasMusicFile && !music.preserveSeparateAudioTrack
+        val needsAudioMute = music.enabled && music.mixMode == CameraAudioMixMode.MUSIC_ONLY
+
+        val finalFile = if (needsVideoTransform || needsAudioMix || needsAudioMute) {
+            val processedFile = File(recordingsDirectory(), "take_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}.mp4")
+            val success = runMedia3Bake(
+                inputVideo = rawFile,
+                outputVideo = processedFile,
+                speedMode = speedMode,
+                filter = filter,
+                filterIntensity = filterIntensity,
+                retouch = retouch,
+                effect = effect,
+                greenScreen = greenScreen,
+                music = music,
+                bakeMusicIntoTake = needsAudioMix
+            )
+            if (success && processedFile.exists() && processedFile.length() > 8_192L) {
+                runCatching { rawFile.delete() }
+                processedFile
+            } else {
+                runCatching { processedFile.delete() }
+                rawFile
+            }
+        } else {
+            rawFile
+        }
+
+        if (quality.saveToGalleryCopy) {
+            copyToMediaStoreGallery(finalFile)
+        }
+
+        val probe = probeMetadataAndGenerateThumbnail(finalFile)
+        RecordedTake(
+            id = "take_${UUID.randomUUID().toString().take(8)}",
+            filePath = finalFile.absolutePath,
+            rawAudioPath = if (hasMusicFile && music.preserveSeparateAudioTrack) music.localPath else null,
+            thumbnailPath = probe.thumbnailPath,
+            durationMs = probe.durationMs,
+            width = probe.width,
+            height = probe.height,
+            fps = quality.fps,
+            speedMultiplier = speedMode.multiplier,
+            filterId = filter.id.takeIf { it != CameraFilterCatalog.NONE.id },
+            hasGreenScreen = greenScreen.enabled,
+            musicTitle = music.title.takeIf { music.enabled && it.isNotBlank() },
+            musicPath = music.localPath.takeIf { hasMusicFile },
+            musicVolume = music.volume,
+            preserveSeparateAudioTrack = music.preserveSeparateAudioTrack,
+            fileSizeBytes = finalFile.length(),
+            lensFacing = lensFacing,
+            createdAtMs = System.currentTimeMillis()
+        )
+    }
+
+    @OptIn(UnstableApi::class)
+    private suspend fun runMedia3Bake(
+        inputVideo: File,
+        outputVideo: File,
+        speedMode: CameraSpeedMode,
+        filter: CameraFilterPreset,
+        filterIntensity: Float,
+        retouch: RetouchConfig,
+        effect: CameraEffectSpec,
+        greenScreen: GreenScreenConfig,
+        music: CameraMusicConfig,
+        bakeMusicIntoTake: Boolean
+    ): Boolean {
+        val bgBitmap = if (greenScreen.enabled && !greenScreen.backgroundIsVideo) {
+            CameraVisualPreviewHelper.loadBackgroundBitmap(greenScreen.backgroundLocalPath)
+        } else null
+
+        val videoEffects = mutableListOf<Effect>()
+        if (greenScreen.enabled) {
+            videoEffects += ChromaKeyGlEffect(greenScreen, bgBitmap)
+        }
+        val lookEffect = CameraLookRetouchGlEffect(filter, filterIntensity, retouch, effect)
+        if (!lookEffect.isNoOp(1080, 1920)) {
+            videoEffects += lookEffect
+        }
+        val audioProcessors = mutableListOf<AudioProcessor>()
+        if (kotlin.math.abs(speedMode.multiplier - 1.0f) > 0.01f) {
+            videoEffects += SpeedChangeEffect(speedMode.multiplier)
+            audioProcessors += SonicAudioProcessor().apply {
+                setSpeed(speedMode.multiplier)
+                setPitch(1.0f)
+            }
+        }
+
+        val removeVideoAudio = music.enabled && music.mixMode == CameraAudioMixMode.MUSIC_ONLY
+        val mainEdited = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(inputVideo)))
+            .setRemoveAudio(removeVideoAudio)
+            .setEffects(Effects(audioProcessors, videoEffects))
+            .build()
+
+        val sequences = mutableListOf(EditedMediaItemSequence.Builder(mainEdited).build())
+        if (bakeMusicIntoTake && !music.localPath.isNullOrBlank()) {
+            val musicFile = File(music.localPath)
+            if (musicFile.exists() && musicFile.length() > 0L) {
+                val musicMediaItemBuilder = MediaItem.Builder().setUri(Uri.fromFile(musicFile))
+                if (music.trimStartMs > 0L || (music.trimEndMs > music.trimStartMs)) {
+                    musicMediaItemBuilder.setClippingConfiguration(
+                        MediaItem.ClippingConfiguration.Builder()
+                            .setStartPositionMs(music.trimStartMs.coerceAtLeast(0L))
+                            .apply {
+                                if (music.trimEndMs > music.trimStartMs + 250L) {
+                                    setEndPositionMs(music.trimEndMs)
+                                }
+                            }
+                            .build()
+                    )
+                }
+                val musicClipDurationUs = ((music.trimEndMs - music.trimStartMs).takeIf { it > 0L } ?: music.durationMs.coerceAtLeast(1_000L)) * 1000L
+                val musicVolumeProcessor = CameraMusicGainFadeProcessor(
+                    gain = music.volume.coerceIn(0f, 1.5f),
+                    fadeInUs = music.fadeInMs * 1000L,
+                    fadeOutUs = music.fadeOutMs * 1000L,
+                    clipDurationUs = musicClipDurationUs
+                )
+                val musicItem = EditedMediaItem.Builder(musicMediaItemBuilder.build())
+                    .setRemoveVideo(true)
+                    .setEffects(Effects(listOf(musicVolumeProcessor), emptyList()))
+                    .build()
+                sequences += EditedMediaItemSequence.Builder(musicItem)
+                    .setIsLooping(music.loop)
+                    .build()
+            }
+        }
+
+        val composition = Composition.Builder(sequences).build()
+        return withContext(Dispatchers.Main) {
+            suspendCancellableCoroutine { cont ->
+                val transformer = Transformer.Builder(context)
+                    .setVideoMimeType(MimeTypes.VIDEO_H264)
+                    .setAudioMimeType(MimeTypes.AUDIO_AAC)
+                    .addListener(object : Transformer.Listener {
+                        override fun onCompleted(composition: Composition, exportResult: ExportResult) {
+                            bgBitmap?.recycle()
+                            if (cont.isActive) cont.resume(true)
+                        }
+
+                        override fun onError(
+                            composition: Composition,
+                            exportResult: ExportResult,
+                            exportException: ExportException
+                        ) {
+                            bgBitmap?.recycle()
+                            if (cont.isActive) cont.resume(false)
+                        }
+                    })
+                    .build()
+
+                cont.invokeOnCancellation {
+                    runCatching { transformer.cancel() }
+                    bgBitmap?.recycle()
+                }
+                runCatching {
+                    transformer.start(composition, outputVideo.absolutePath)
+                }.onFailure {
+                    bgBitmap?.recycle()
+                    if (cont.isActive) cont.resume(false)
+                }
+            }
+        }
+    }
+
+    private data class ProbedTakeMeta(
+        val durationMs: Long,
+        val width: Int,
+        val height: Int,
+        val thumbnailPath: String?
+    )
+
+    private fun probeMetadataAndGenerateThumbnail(videoFile: File): ProbedTakeMeta {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(videoFile.absolutePath)
+            val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
+                ?.coerceAtLeast(500L) ?: 1_000L
+            val rawW = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 1080
+            val rawH = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 1920
+            val rotation = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+            val (w, h) = if (rotation == 90 || rotation == 270) rawH to rawW else rawW to rawH
+
+            val frame = retriever.getFrameAtTime(200_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                ?: retriever.getFrameAtTime(0L)
+            val thumbPath = if (frame != null) {
+                val thumbFile = File(recordingsDirectory(), "thumb_${videoFile.nameWithoutExtension}.jpg")
+                FileOutputStream(thumbFile).use { out ->
+                    frame.compress(Bitmap.CompressFormat.JPEG, 86, out)
+                }
+                frame.recycle()
+                thumbFile.absolutePath
+            } else null
+
+            ProbedTakeMeta(durationMs, w, h, thumbPath)
+        } catch (_: Exception) {
+            ProbedTakeMeta(1_000L, 1080, 1920, null)
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
+
+    private fun copyToMediaStoreGallery(file: File) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        runCatching {
+            val values = ContentValues().apply {
+                put(MediaStore.Video.Media.DISPLAY_NAME, "Kimo_${file.name}")
+                put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/KimoStudio")
+                put(MediaStore.Video.Media.IS_PENDING, 1)
+            }
+            val resolver = context.contentResolver
+            val uri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values) ?: return
+            resolver.openOutputStream(uri)?.use { out ->
+                FileInputStream(file).use { input -> input.copyTo(out) }
+            }
+            values.clear()
+            values.put(MediaStore.Video.Media.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+        }
+    }
+
+    /**
+     * Bridges one or multiple recorded camera takes directly into an editable EditorProject
+     * inside the existing ProjectRepository — zero duplicate project/media schemas.
+     */
+    suspend fun buildEditorProjectFromTakes(
+        projectName: String,
+        takes: List<RecordedTake>,
+        aspectRatio: AspectRatioPreset,
+        resolution: CameraResolution,
+        fps: Int,
+        notes: String = ""
+    ): EditorProject = withContext(Dispatchers.IO) {
+        val exportRes = when (resolution) {
+            CameraResolution.HD_720P -> ExportResolution.HD_720P
+            CameraResolution.UHD_4K -> ExportResolution.UHD_4K
+            else -> ExportResolution.FHD_1080P
+        }
+        val base = projectRepository.createProject(
+            name = projectName.ifBlank { "Camera Recording" },
+            notes = notes,
+            creationMode = CreationMode.VIDEO_EDIT,
+            aspectRatio = aspectRatio,
+            resolution = exportRes,
+            noiseCleanEnabled = true,
+            noiseCleanPreset = NoiseCleanPreset.STUDIO_SPEECH
+        )
+
+        val assets = mutableListOf<MediaAsset>()
+        val videoClips = mutableListOf<EditorClip>()
+        val audioClips = mutableListOf<EditorClip>()
+        var cursorUs = 0L
+
+        takes.forEachIndexed { idx, take ->
+            val file = File(take.filePath)
+            val durUs = (take.durationMs.coerceAtLeast(500L)) * 1000L
+            val assetId = "cam_ast_${take.id}"
+            assets += MediaAsset(
+                id = assetId,
+                uri = Uri.fromFile(file).toString(),
+                localPath = file.absolutePath,
+                displayName = "Take ${idx + 1}",
+                mediaType = MediaType.VIDEO,
+                durationUs = durUs,
+                width = take.width,
+                height = take.height
+            )
+            videoClips += EditorClip(
+                id = "cam_clip_${take.id}",
+                assetId = assetId,
+                label = "Take ${idx + 1}",
+                timelineStartUs = cursorUs,
+                sourceStartUs = 0L,
+                sourceEndUs = durUs,
+                speed = 1.0f
+            )
+
+            // Preserve separate soundtrack on TrackType.AUDIO when requested
+            val musicPath = take.musicPath
+            if (take.preserveSeparateAudioTrack && !musicPath.isNullOrBlank() && File(musicPath).exists()) {
+                val musicFile = File(musicPath)
+                val musicAssetId = "cam_mus_${take.id}"
+                assets += MediaAsset(
+                    id = musicAssetId,
+                    uri = Uri.fromFile(musicFile).toString(),
+                    localPath = musicFile.absolutePath,
+                    displayName = take.musicTitle ?: musicFile.nameWithoutExtension,
+                    mediaType = MediaType.AUDIO,
+                    durationUs = durUs
+                )
+                audioClips += EditorClip(
+                    id = "cam_aclip_${take.id}",
+                    assetId = musicAssetId,
+                    label = take.musicTitle ?: "Background Music",
+                    timelineStartUs = cursorUs,
+                    sourceStartUs = 0L,
+                    sourceEndUs = durUs,
+                    audioEnhancement = AudioEnhancementSpec(volume = take.musicVolume.coerceIn(0f, 2f))
+                )
+            }
+            cursorUs += durUs
+        }
+
+        val tracks = buildList {
+            add(
+                EditorTrack(
+                    id = "track_video_main",
+                    name = "Main Video",
+                    type = TrackType.VIDEO,
+                    clips = videoClips
+                )
+            )
+            if (audioClips.isNotEmpty()) {
+                add(
+                    EditorTrack(
+                        id = "track_audio_music",
+                        name = "Music",
+                        type = TrackType.AUDIO,
+                        clips = audioClips
+                    )
+                )
+            }
+        }
+
+        val updated = base.copy(
+            frameRateNumerator = fps,
+            durationUs = cursorUs.coerceAtLeast(1_000_000L),
+            assets = assets,
+            tracks = tracks,
+            exportThumbnailPath = takes.firstOrNull()?.thumbnailPath,
+            updatedAt = System.currentTimeMillis()
+        )
+        projectRepository.saveProject(updated)
+        updated
+    }
+}
+
+@UnstableApi
+private class CameraMusicGainFadeProcessor(
+    private val gain: Float,
+    private val fadeInUs: Long,
+    private val fadeOutUs: Long,
+    private val clipDurationUs: Long
+) : BaseAudioProcessor() {
+
+    private var processedFrames: Long = 0L
+
+    override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
+        if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT) {
+            return AudioProcessor.AudioFormat.NOT_SET
+        }
+        return inputAudioFormat
+    }
+
+    override fun onFlush() {
+        processedFrames = 0L
+    }
+
+    override fun onReset() {
+        processedFrames = 0L
+    }
+
+    override fun queueInput(inputBuffer: java.nio.ByteBuffer) {
+        val remaining = inputBuffer.remaining()
+        if (remaining == 0) return
+        val channels = inputAudioFormat.channelCount.coerceAtLeast(1)
+        val sampleRate = inputAudioFormat.sampleRate.coerceAtLeast(1)
+        val out = replaceOutputBuffer(remaining)
+        val bytesPerFrame = channels * 2
+        val frames = remaining / bytesPerFrame
+
+        for (frame in 0 until frames) {
+            val timeUs = (processedFrames * 1_000_000L) / sampleRate
+            val fadeInScale = if (fadeInUs > 0L && timeUs < fadeInUs) {
+                (timeUs.toFloat() / fadeInUs.toFloat()).coerceIn(0f, 1f)
+            } else 1f
+            val fadeOutScale = if (fadeOutUs > 0L && clipDurationUs > 0L && timeUs > (clipDurationUs - fadeOutUs)) {
+                ((clipDurationUs - timeUs).toFloat() / fadeOutUs.toFloat()).coerceIn(0f, 1f)
+            } else 1f
+            val totalGain = gain * fadeInScale * fadeOutScale
+            for (ch in 0 until channels) {
+                val sample = inputBuffer.short.toInt()
+                val scaled = (sample * totalGain).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                out.putShort(scaled.toShort())
+            }
+            processedFrames++
+        }
+        // Drain any leftover odd bytes safely
+        while (inputBuffer.hasRemaining()) {
+            out.put(inputBuffer.get())
+        }
+        out.flip()
+    }
+}

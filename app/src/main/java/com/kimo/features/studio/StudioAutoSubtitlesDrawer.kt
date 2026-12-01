@@ -1,4 +1,7 @@
 package com.kimo.features.studio
+import com.kimo.core.ui.icons.AppIcons
+import com.kimo.core.ui.icons.EditorIcons
+import com.kimo.core.ui.icons.MediaIcons
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -21,19 +24,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.CloudDone
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Movie
-import androidx.compose.material.icons.filled.OfflineBolt
-import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material.icons.filled.Subtitles
-import androidx.compose.material.icons.filled.TextFormat
-import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -263,9 +253,9 @@ fun StudioAutoSubtitlesDrawer(
                 ) {
                     Icon(
                         imageVector = when (activeTab) {
-                            SubtitlesDrawerTab.CAPTIONS -> Icons.Default.Subtitles
-                            SubtitlesDrawerTab.TRANSLATE -> Icons.Default.Translate
-                            SubtitlesDrawerTab.STYLE -> Icons.Default.Palette
+                            SubtitlesDrawerTab.CAPTIONS -> EditorIcons.Subtitles
+                            SubtitlesDrawerTab.TRANSLATE -> EditorIcons.Translate
+                            SubtitlesDrawerTab.STYLE -> EditorIcons.ColorPalette
                         },
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary
@@ -287,7 +277,7 @@ fun StudioAutoSubtitlesDrawer(
             ) {
                 StudioBorderlessButton(
                     text = "Import .SRT / .VTT",
-                    leadingIcon = Icons.Default.Add,
+                    leadingIcon = AppIcons.Add,
                     onClick = { importSubtitleLauncher.launch(arrayOf("text/*", "application/x-subrip", "application/octet-stream")) },
                     hapticsEnabled = hapticsEnabled,
                     testTag = "subtitles_import_file_button"
@@ -295,14 +285,14 @@ fun StudioAutoSubtitlesDrawer(
                 if (subtitles.isNotEmpty()) {
                     StudioBorderlessButton(
                         text = "Export .SRT",
-                        leadingIcon = Icons.Default.Download,
+                        leadingIcon = MediaIcons.Download,
                         onClick = { srtSaveLauncher.launch("$safeBaseName.srt") },
                         hapticsEnabled = hapticsEnabled,
                         testTag = "subtitles_export_srt_button"
                     )
                     StudioBorderlessButton(
                         text = stringResource(R.string.studio_subtitles_export_vtt),
-                        leadingIcon = Icons.Default.Download,
+                        leadingIcon = MediaIcons.Download,
                         onClick = { vttSaveLauncher.launch("$safeBaseName.vtt") },
                         hapticsEnabled = hapticsEnabled,
                         testTag = "subtitles_export_vtt_button"
@@ -429,7 +419,7 @@ fun StudioAutoSubtitlesDrawer(
                             } else {
                                 "Regenerate Cues"
                             },
-                            leadingIcon = Icons.Default.AutoAwesome,
+                            leadingIcon = AppIcons.Sparkle,
                             enabled = asrState !is AsrUiState.Transcribing,
                             onClick = { onGenerateSubtitles(subtitles.isNotEmpty()) },
                             hapticsEnabled = hapticsEnabled,
@@ -438,7 +428,7 @@ fun StudioAutoSubtitlesDrawer(
                         )
                         StudioBorderlessButton(
                             text = "+ Cue",
-                            leadingIcon = Icons.Default.Add,
+                            leadingIcon = AppIcons.Add,
                             onClick = {
                                 val startSec = playheadUs.coerceAtLeast(0L) / 1_000_000.0
                                 editTextInput = ""
@@ -487,7 +477,7 @@ fun StudioAutoSubtitlesDrawer(
                                 }
                                 StudioBorderlessButton(
                                     text = if (shrutiModelInstalled) "Manage" else "Download",
-                                    leadingIcon = Icons.Default.Download,
+                                    leadingIcon = MediaIcons.Download,
                                     onClick = onOpenAsrModelDownload,
                                     hapticsEnabled = hapticsEnabled,
                                     testTag = "subtitles_download_asr_model"
@@ -551,7 +541,7 @@ fun StudioAutoSubtitlesDrawer(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Icon(
-                                    imageVector = if (res.usedCloudGemini) Icons.Default.CloudDone else Icons.Default.OfflineBolt,
+                                    imageVector = if (res.usedCloudGemini) MediaIcons.CloudDone else MediaIcons.OfflineBolt,
                                     contentDescription = null,
                                     tint = if (res.usedCloudGemini) KimoDesign.colors.info else KimoDesign.colors.success,
                                     modifier = Modifier.size(16.dp)
@@ -593,7 +583,7 @@ fun StudioAutoSubtitlesDrawer(
                     ) {
                         StudioPrimaryPillButton(
                             text = stringResource(R.string.studio_translate_cta),
-                            leadingIcon = Icons.Default.Translate,
+                            leadingIcon = EditorIcons.Translate,
                             enabled = subtitles.isNotEmpty() && translationState !is TranslationUiState.Translating,
                             onClick = { onTranslateSubtitles(hasAnyTranslation) },
                             hapticsEnabled = hapticsEnabled,
@@ -603,7 +593,7 @@ fun StudioAutoSubtitlesDrawer(
                         if (hasAnyTranslation) {
                             StudioBorderlessButton(
                                 text = "Clear",
-                                leadingIcon = Icons.Default.DeleteOutline,
+                                leadingIcon = AppIcons.Delete,
                                 tint = KimoDesign.colors.destructive,
                                 onClick = onClearTranslations,
                                 hapticsEnabled = hapticsEnabled,
@@ -639,7 +629,7 @@ fun StudioAutoSubtitlesDrawer(
                                 }
                                 StudioBorderlessButton(
                                     text = "Download",
-                                    leadingIcon = Icons.Default.Download,
+                                    leadingIcon = MediaIcons.Download,
                                     onClick = onOpenTranslationModelDownload,
                                     hapticsEnabled = hapticsEnabled,
                                     testTag = "subtitles_download_translation_model"
@@ -707,7 +697,7 @@ fun StudioAutoSubtitlesDrawer(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Icon(
-                                    imageVector = if (res.usedCloudGemini) Icons.Default.CloudDone else Icons.Default.OfflineBolt,
+                                    imageVector = if (res.usedCloudGemini) MediaIcons.CloudDone else MediaIcons.OfflineBolt,
                                     contentDescription = null,
                                     tint = if (res.usedCloudGemini) KimoDesign.colors.info else KimoDesign.colors.success,
                                     modifier = Modifier.size(16.dp)
@@ -879,7 +869,7 @@ fun StudioAutoSubtitlesDrawer(
 
                     StudioSettingSwitchRow(
                         title = "All Caps Typography",
-                        leadingIcon = Icons.Default.TextFormat,
+                        leadingIcon = EditorIcons.TextStyle,
                         leadingIconTint = KimoDesign.colors.warning,
                         checked = subtitleStyle.uppercase,
                         onCheckedChange = { enabled ->
@@ -891,7 +881,7 @@ fun StudioAutoSubtitlesDrawer(
 
                     StudioSettingSwitchRow(
                         title = "Active Word Highlight Pill",
-                        leadingIcon = Icons.Default.Palette,
+                        leadingIcon = EditorIcons.ColorPalette,
                         leadingIconTint = KimoDesign.colors.success,
                         checked = subtitleStyle.wordHighlightBoxColorHex != null,
                         onCheckedChange = { enabled ->
@@ -907,7 +897,7 @@ fun StudioAutoSubtitlesDrawer(
 
                     StudioSettingSwitchRow(
                         title = "Neon Text Glow",
-                        leadingIcon = Icons.Default.AutoAwesome,
+                        leadingIcon = AppIcons.Sparkle,
                         leadingIconTint = KimoDesign.colors.info,
                         checked = subtitleStyle.glowEnabled,
                         onCheckedChange = { enabled ->
@@ -919,7 +909,7 @@ fun StudioAutoSubtitlesDrawer(
 
                     StudioSettingSwitchRow(
                         title = stringResource(R.string.studio_subtitles_stroke_label),
-                        leadingIcon = Icons.Default.TextFormat,
+                        leadingIcon = EditorIcons.TextStyle,
                         leadingIconTint = KimoDesign.colors.info,
                         checked = subtitleStyle.strokeEnabled,
                         onCheckedChange = { enabled ->
@@ -931,7 +921,7 @@ fun StudioAutoSubtitlesDrawer(
 
                     StudioSettingSwitchRow(
                         title = stringResource(R.string.studio_subtitles_burn_in_label),
-                        leadingIcon = Icons.Default.Movie,
+                        leadingIcon = MediaIcons.FilmSlate,
                         leadingIconTint = KimoDesign.colors.trackAudio,
                         checked = subtitleStyle.burnInOnExport,
                         onCheckedChange = { enabled ->
@@ -1003,7 +993,7 @@ fun StudioAutoSubtitlesDrawer(
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                                     StudioIconButton(
-                                        icon = Icons.Default.Edit,
+                                        icon = AppIcons.Edit,
                                         contentDescription = "Edit subtitle cue",
                                         onClick = {
                                             editingCue = cue
@@ -1016,7 +1006,7 @@ fun StudioAutoSubtitlesDrawer(
                                         testTag = "subtitle_edit_${cue.id}"
                                     )
                                     StudioIconButton(
-                                        icon = Icons.Default.DeleteOutline,
+                                        icon = AppIcons.Delete,
                                         contentDescription = "Delete subtitle cue",
                                         tint = KimoDesign.colors.destructive,
                                         onClick = { onDeleteCue(cue.id) },

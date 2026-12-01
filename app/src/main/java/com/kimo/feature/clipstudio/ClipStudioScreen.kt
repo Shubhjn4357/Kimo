@@ -1,4 +1,6 @@
 package com.kimo.feature.clipstudio
+import com.kimo.core.ui.icons.AppIcons
+import com.kimo.core.ui.icons.MediaIcons
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -19,19 +21,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ArrowDownward
-import androidx.compose.material.icons.filled.ArrowUpward
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.CheckBox
-import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.MovieCreation
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -169,7 +158,7 @@ fun ClipStudioScreen(
                     ) {
                         StudioPrimaryPillButton(
                             text = "Add Videos",
-                            leadingIcon = Icons.Default.VideoLibrary,
+                            leadingIcon = MediaIcons.VideoFile,
                             onClick = {
                                 photoPickerLauncher.launch(
                                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
@@ -182,7 +171,7 @@ fun ClipStudioScreen(
                         )
                         StudioBorderlessButton(
                             text = "Files",
-                            leadingIcon = Icons.Default.FolderOpen,
+                            leadingIcon = MediaIcons.FolderOpen,
                             onClick = { documentsLauncher.launch(arrayOf("video/*")) },
                             hapticsEnabled = hapticsEnabled,
                             testTag = "clip_studio_add_files_button"
@@ -244,7 +233,7 @@ fun ClipStudioScreen(
                                             onClick = { viewModel.moveAsset(asset.id, -1) },
                                             modifier = Modifier.size(40.dp)
                                         ) {
-                                            Icon(Icons.Default.ArrowUpward, contentDescription = "Move up")
+                                            Icon(AppIcons.ArrowUp, contentDescription = "Move up")
                                         }
                                     }
                                     if (idx < uiState.assets.lastIndex) {
@@ -252,14 +241,14 @@ fun ClipStudioScreen(
                                             onClick = { viewModel.moveAsset(asset.id, 1) },
                                             modifier = Modifier.size(40.dp)
                                         ) {
-                                            Icon(Icons.Default.ArrowDownward, contentDescription = "Move down")
+                                            Icon(AppIcons.ArrowDown, contentDescription = "Move down")
                                         }
                                     }
                                     IconButton(
                                         onClick = { viewModel.removeAsset(asset.id) },
                                         modifier = Modifier.size(40.dp)
                                     ) {
-                                        Icon(Icons.Default.DeleteOutline, contentDescription = "Remove video")
+                                        Icon(AppIcons.Delete, contentDescription = "Remove video")
                                     }
                                 }
                             }
@@ -300,7 +289,7 @@ fun ClipStudioScreen(
                                 )
                                 StudioBorderlessButton(
                                     text = "Pause Analysis",
-                                    leadingIcon = Icons.Default.Close,
+                                    leadingIcon = AppIcons.Close,
                                     onClick = viewModel::cancelAnalysis,
                                     hapticsEnabled = hapticsEnabled,
                                     testTag = "clip_studio_cancel_analysis_button"
@@ -309,7 +298,7 @@ fun ClipStudioScreen(
                         } else {
                             StudioPrimaryPillButton(
                                 text = if (uiState.canResumeSession) "Resume Offline Analysis" else "Find Best Moments Offline",
-                                leadingIcon = Icons.Default.AutoAwesome,
+                                leadingIcon = AppIcons.Sparkle,
                                 onClick = { viewModel.startOrResumeOfflineAnalysis(detailedMode = false) },
                                 hapticsEnabled = hapticsEnabled,
                                 modifier = Modifier
@@ -396,7 +385,7 @@ fun ClipStudioScreen(
                                     .testTag("clip_select_${entry.globalRank}")
                             ) {
                                 Icon(
-                                    imageVector = if (selected) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank,
+                                    imageVector = if (selected) AppIcons.CheckboxChecked else AppIcons.CheckboxUnchecked,
                                     contentDescription = if (selected) "Selected for montage" else "Select for montage",
                                     tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -477,7 +466,7 @@ fun ClipStudioScreen(
 
                         StudioBorderlessButton(
                             text = "Create Offline Edit Plan",
-                            leadingIcon = Icons.Default.AutoAwesome,
+                            leadingIcon = AppIcons.Sparkle,
                             onClick = viewModel::generatePromptPlan,
                             hapticsEnabled = hapticsEnabled,
                             modifier = Modifier.fillMaxWidth(),
@@ -497,7 +486,7 @@ fun ClipStudioScreen(
 
                         StudioPrimaryPillButton(
                             text = "Open Montage in Studio",
-                            leadingIcon = Icons.Default.MovieCreation,
+                            leadingIcon = MediaIcons.FilmStrip,
                             onClick = { viewModel.openMontageInStudio(onOpenMontageProject) },
                             hapticsEnabled = hapticsEnabled,
                             modifier = Modifier

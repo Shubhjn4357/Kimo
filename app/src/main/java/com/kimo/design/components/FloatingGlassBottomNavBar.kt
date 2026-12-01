@@ -1,4 +1,5 @@
 package com.kimo.design.components
+import com.kimo.core.ui.icons.AppIcons
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
@@ -27,9 +28,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -330,7 +328,7 @@ fun FloatingGlassBottomNavBar(
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Default.MoreHoriz,
+                            imageVector = AppIcons.More,
                             contentDescription = "More destinations",
                             tint = moreIconTint,
                             modifier = Modifier.size(24.dp)
@@ -365,7 +363,7 @@ fun FloatingGlassBottomNavBar(
                             trailingIcon = if (active) {
                                 {
                                     Icon(
-                                        imageVector = Icons.Default.Check,
+                                        imageVector = AppIcons.Check,
                                         contentDescription = "Active",
                                         tint = scheme.primary,
                                         modifier = Modifier.size(16.dp)

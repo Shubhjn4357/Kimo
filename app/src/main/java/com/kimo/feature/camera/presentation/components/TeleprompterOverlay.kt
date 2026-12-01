@@ -1,0 +1,834 @@
+package com.kimo.feature.camera.presentation.components
+
+import android.content.Intent
+import android.os.Bundle
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.kimo.core.ui.icons.AppIconSize
+import com.kimo.core.ui.icons.AppIcons
+import com.kimo.core.ui.icons.AudioIcons
+import com.kimo.core.ui.icons.CameraIcons
+import com.kimo.core.ui.icons.EditorIcons
+import com.kimo.core.ui.icons.MediaIcons
+import com.kimo.feature.camera.domain.model.TeleprompterConfig
+import com.kimo.feature.camera.domain.model.TeleprompterScript
+import com.kimo.feature.camera.domain.model.TeleprompterScrollDirection
+import com.kimo.feature.camera.domain.model.TeleprompterTextAlign
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
+
+private val SCRIPT_CATEGORIES = listOf("Talking Head", "Tutorial", "Product Hook", "Storyboard", "Imported")
+private val TELEPROMPTER_COLORS = listOf(0xFFFFFFFFL, 0xFFFDE047L, 0xFF38BDF8L, 0xFF86EFACL, 0xFFFCA5A5L)
+
+/**
+ * Floating Teleprompter Studio positioned close to the camera lens over the live camera preview.
+ * Supports editing, multiple scripts, categories, .txt import, clipboard paste, 60fps auto-scroll
+ * synchronized with recording, manual scroll, mirror mode, Bluetooth remote keys, and optional
+ * offline voice-following scroll via on-device SpeechRecognizer.
+ */
+@Composable
+fun TeleprompterOverlay(
+    config: TeleprompterConfig,
+    scripts: List<TeleprompterScript>,
+    activeScript: TeleprompterScript?,
+    isScrolling: Boolean,
+    resetNonce: Int,
+    voiceFollowingAvailableOffline: Boolean,
+    voiceFollowingListening: Boolean,
+    onUpdateConfig: ((TeleprompterConfig) -> TeleprompterConfig) -> Unit,
+    onSetScrolling: (Boolean) -> Unit,
+    onResetScroll: () -> Unit,
+    onSelectScript: (String) -> Unit,
+    onSaveScript: (title: String, body: String, category: String, id: String?) -> Unit,
+    onDeleteScript: (String) -> Unit,
+    onImportTextFile: () -> Unit,
+    onSetVoiceListening: (Boolean) -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    if (!config.visible) return
+
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
+    val scrollState = rememberScrollState()
+
+    var showSettings by remember { mutableStateOf(false) }
+    var showScriptsDrawer by remember { mutableStateOf(false) }
+    var draftTitle by remember(activeScript?.id) { mutableStateOf(activeScript?.title ?: "My Script") }
+    var draftBody by remember(activeScript?.id) {
+        mutableStateOf(
+            activeScript?.body
+                ?: "Tap Edit or Paste to enter your script.\n\nKeep your eyes near the camera lens while Kimo scrolls smoothly in sync with your recording."
+        )
+    }
+    var draftCategory by remember(activeScript?.id) { mutableStateOf(activeScript?.category ?: "Talking Head") }
+    var scrollCountdown by remember { mutableStateOf(0) }
+
+    // Reset scroll offset on explicit reset
+    LaunchedEffect(resetNonce) {
+        if (resetNonce > 0) {
+            scrollState.scrollTo(0)
+        }
+    }
+
+    // Smooth frame-accurate auto-scroll with optional pre-scroll countdown
+    LaunchedEffect(isScrolling, config.scrollSpeedPxPerSec, config.scrollDirection, config.isEditing) {
+        if (!isScrolling || config.isEditing) {
+            scrollCountdown = 0
+            return@LaunchedEffect
+        }
+        if (config.countdownBeforeScrollSec > 0 && scrollState.value == 0) {
+            for (c in config.countdownBeforeScrollSec downTo 1) {
+                scrollCountdown = c
+                delay(1000L)
+            }
+            scrollCountdown = 0
+        }
+        var lastNanos = 0L
+        var accumulator = 0f
+        while (true) {
+            withFrameNanos { frameNanos ->
+                if (lastNanos != 0L) {
+                    val dtSec = ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.1f)
+                    val delta = config.scrollSpeedPxPerSec * dtSec *
+                        if (config.scrollDirection == TeleprompterScrollDirection.UP) 1f else -1f
+                    accumulator += delta
+                }
+                lastNanos = frameNanos
+            }
+            val step = accumulator.roundToInt()
+            if (step != 0) {
+                accumulator -= step
+                val target = (scrollState.value + step).coerceIn(0, scrollState.maxValue)
+                scrollState.scrollTo(target)
+                if ((step > 0 && target >= scrollState.maxValue) || (step < 0 && target <= 0)) {
+                    onSetScrolling(false)
+                    break
+                }
+            }
+        }
+    }
+
+    // Optional offline voice-following scroll via on-device SpeechRecognizer
+    DisposableEffect(config.voiceFollowingEnabled, voiceFollowingAvailableOffline, isScrolling) {
+        if (!config.voiceFollowingEnabled || !voiceFollowingAvailableOffline || !isScrolling) {
+            onSetVoiceListening(false)
+            onDispose { }
+        } else {
+            val recognizer = runCatching { SpeechRecognizer.createSpeechRecognizer(context) }.getOrNull()
+            if (recognizer != null) {
+                val words = draftBody.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+                recognizer.setRecognitionListener(object : RecognitionListener {
+                    override fun onReadyForSpeech(params: Bundle?) = onSetVoiceListening(true)
+                    override fun onBeginningOfSpeech() = Unit
+                    override fun onRmsChanged(rmsdB: Float) = Unit
+                    override fun onBufferReceived(buffer: ByteArray?) = Unit
+                    override fun onEndOfSpeech() = onSetVoiceListening(false)
+                    override fun onError(error: Int) = onSetVoiceListening(false)
+                    override fun onEvent(eventType: Int, params: Bundle?) = Unit
+                    override fun onPartialResults(partialResults: Bundle?) {
+                        val spoken = partialResults
+                            ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                            ?.firstOrNull()
+                            ?.lowercase()
+                            ?: return
+                        val lastSpokenWord = spoken.split(Regex("\\s+")).lastOrNull { it.length >= 3 } ?: return
+                        val matchIdx = words.indexOfFirst { it.lowercase().contains(lastSpokenWord) }
+                        if (matchIdx >= 0 && words.isNotEmpty() && scrollState.maxValue > 0) {
+                            val fraction = matchIdx.toFloat() / words.size.toFloat()
+                            scope.launch {
+                                scrollState.animateScrollTo((fraction * scrollState.maxValue).roundToInt())
+                            }
+                        }
+                    }
+
+                    override fun onResults(results: Bundle?) = onPartialResults(results)
+                })
+                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                    putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+                }
+                runCatching { recognizer.startListening(intent) }
+            }
+            onDispose {
+                onSetVoiceListening(false)
+                runCatching { recognizer?.destroy() }
+            }
+        }
+    }
+
+    val textAlignment = when (config.alignment) {
+        TeleprompterTextAlign.LEFT -> TextAlign.Start
+        TeleprompterTextAlign.CENTER -> TextAlign.Center
+        TeleprompterTextAlign.RIGHT -> TextAlign.End
+    }
+
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = Color(0xFF14161D).copy(alpha = config.backgroundOpacity.coerceIn(0.15f, 0.96f)),
+        modifier = modifier
+            .fillMaxWidth(config.widthFraction.coerceIn(0.55f, 1f))
+            .onPreviewKeyEvent { ev ->
+                // Bluetooth remote / keyboard media keys support
+                if (ev.type == KeyEventType.KeyDown) {
+                    when (ev.key) {
+                        Key.Spacebar, Key.MediaPlayPause -> {
+                            onSetScrolling(!isScrolling)
+                            true
+                        }
+                        Key.VolumeUp -> {
+                            onUpdateConfig { it.copy(scrollSpeedPxPerSec = (it.scrollSpeedPxPerSec + 8f).coerceAtMost(140f)) }
+                            true
+                        }
+                        Key.VolumeDown -> {
+                            onUpdateConfig { it.copy(scrollSpeedPxPerSec = (it.scrollSpeedPxPerSec - 8f).coerceAtLeast(12f)) }
+                            true
+                        }
+                        else -> false
+                    }
+                } else false
+            }
+            .testTag("teleprompter_overlay")
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            // Top Controls Row: Close, Script picker, Settings, Edit, Expand/Collapse
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    IconButton(
+                        onClick = onClose,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .testTag("teleprompter_close_button")
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.Close,
+                            contentDescription = "Close teleprompter",
+                            tint = Color.White,
+                            modifier = Modifier.size(AppIconSize.Sm)
+                        )
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color.White.copy(alpha = 0.12f),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { showScriptsDrawer = !showScriptsDrawer }
+                            .testTag("teleprompter_scripts_toggle")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                        ) {
+                            Text(
+                                text = draftTitle.ifBlank { "Script" },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color.White,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Icon(
+                                imageVector = if (showScriptsDrawer) AppIcons.ExpandLess else AppIcons.ExpandMore,
+                                contentDescription = "Switch script",
+                                tint = Color.White.copy(alpha = 0.8f),
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = { showSettings = !showSettings },
+                        modifier = Modifier
+                            .size(36.dp)
+                            .testTag("teleprompter_settings_button")
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.Settings,
+                            contentDescription = "Teleprompter settings",
+                            tint = if (showSettings) MaterialTheme.colorScheme.primary else Color.White,
+                            modifier = Modifier.size(AppIconSize.Sm)
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            if (config.isEditing) {
+                                onSaveScript(draftTitle, draftBody, draftCategory, activeScript?.id)
+                            }
+                            onUpdateConfig { it.copy(isEditing = !it.isEditing) }
+                        },
+                        modifier = Modifier
+                            .size(36.dp)
+                            .testTag("teleprompter_edit_button")
+                    ) {
+                        Icon(
+                            imageVector = if (config.isEditing) AppIcons.Check else AppIcons.Edit,
+                            contentDescription = if (config.isEditing) "Save script edits" else "Edit script",
+                            tint = if (config.isEditing) Color(0xFF4ADE80) else Color.White,
+                            modifier = Modifier.size(AppIconSize.Sm)
+                        )
+                    }
+                    IconButton(
+                        onClick = { onUpdateConfig { it.copy(isExpanded = !it.isExpanded) } },
+                        modifier = Modifier
+                            .size(36.dp)
+                            .testTag("teleprompter_expand_button")
+                    ) {
+                        Icon(
+                            imageVector = if (config.isExpanded) AppIcons.ExpandLess else AppIcons.ExpandMore,
+                            contentDescription = if (config.isExpanded) "Collapse teleprompter" else "Expand teleprompter",
+                            tint = Color.White,
+                            modifier = Modifier.size(AppIconSize.Sm)
+                        )
+                    }
+                }
+            }
+
+            // Multiple Scripts Library + Import/Paste strip
+            AnimatedVisibility(visible = showScriptsDrawer) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(top = 6.dp, bottom = 6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        TeleprompterMiniChip(
+                            icon = AppIcons.Add,
+                            label = "New",
+                            testTag = "teleprompter_new_script",
+                            onClick = {
+                                draftTitle = "Script ${scripts.size + 1}"
+                                draftBody = ""
+                                draftCategory = "Talking Head"
+                                onSaveScript(draftTitle, draftBody, draftCategory, null)
+                                onUpdateConfig { it.copy(isEditing = true, isExpanded = true) }
+                                showScriptsDrawer = false
+                            }
+                        )
+                        TeleprompterMiniChip(
+                            icon = MediaIcons.Document,
+                            label = "Import .txt",
+                            testTag = "teleprompter_import_txt",
+                            onClick = onImportTextFile
+                        )
+                        TeleprompterMiniChip(
+                            icon = AppIcons.Paste,
+                            label = "Paste",
+                            testTag = "teleprompter_paste",
+                            onClick = {
+                                val pasted = clipboard.getText()?.text.orEmpty()
+                                if (pasted.isNotBlank()) {
+                                    draftBody = pasted
+                                    onSaveScript(draftTitle, draftBody, draftCategory, activeScript?.id)
+                                }
+                            }
+                        )
+                        TeleprompterMiniChip(
+                            icon = AppIcons.Save,
+                            label = "Save",
+                            testTag = "teleprompter_save_script",
+                            onClick = { onSaveScript(draftTitle, draftBody, draftCategory, activeScript?.id) }
+                        )
+                    }
+
+                    if (scripts.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            scripts.forEach { script ->
+                                val selected = script.id == activeScript?.id
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = {
+                                        onSelectScript(script.id)
+                                        showScriptsDrawer = false
+                                    },
+                                    label = {
+                                        Text(
+                                            text = "${script.title} (${script.category})",
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
+                                    trailingIcon = if (scripts.size > 1) {
+                                        {
+                                            Icon(
+                                                imageVector = AppIcons.Close,
+                                                contentDescription = "Delete script",
+                                                modifier = Modifier
+                                                    .size(14.dp)
+                                                    .clickable { onDeleteScript(script.id) }
+                                            )
+                                        }
+                                    } else null
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Main Script Reading / Editing Body
+            if (config.isExpanded) {
+                if (config.isEditing) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    OutlinedTextField(
+                        value = draftTitle,
+                        onValueChange = { draftTitle = it },
+                        label = { Text("Script Title", color = Color.White.copy(alpha = 0.7f)) },
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                            focusedBorderColor = MaterialTheme.colorScheme.primary,
+                            unfocusedBorderColor = Color.White.copy(alpha = 0.25f)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("teleprompter_title_input")
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        SCRIPT_CATEGORIES.forEach { cat ->
+                            FilterChip(
+                                selected = draftCategory == cat,
+                                onClick = { draftCategory = cat },
+                                label = { Text(cat, fontSize = 11.sp) }
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    OutlinedTextField(
+                        value = draftBody,
+                        onValueChange = { draftBody = it },
+                        placeholder = { Text("Write or paste your script...", color = Color.White.copy(alpha = 0.5f)) },
+                        minLines = 4,
+                        maxLines = 7,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                            focusedBorderColor = MaterialTheme.colorScheme.primary,
+                            unfocusedBorderColor = Color.White.copy(alpha = 0.25f)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("teleprompter_body_input")
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 128.dp, max = 210.dp)
+                            .padding(vertical = 4.dp)
+                    ) {
+                        // Highlighted reading guide band near the top lens zone
+                        if (config.highlightReadingLine) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height((config.fontSizeSp * config.lineSpacingMultiplier + 8f).dp)
+                                    .align(Alignment.TopCenter)
+                                    .padding(top = 12.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Color.White.copy(alpha = 0.12f))
+                            )
+                        }
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .verticalScroll(scrollState)
+                                .graphicsLayer {
+                                    scaleX = if (config.mirrorMode) -1f else 1f
+                                }
+                                .padding(horizontal = 8.dp, vertical = 14.dp)
+                        ) {
+                            Text(
+                                text = draftBody.ifBlank { "Tap Edit to write your script." },
+                                color = Color(config.textColorHex),
+                                fontSize = config.fontSizeSp.sp,
+                                lineHeight = (config.fontSizeSp * config.lineSpacingMultiplier).sp,
+                                textAlign = textAlignment,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("teleprompter_script_text")
+                            )
+                            Spacer(modifier = Modifier.height(96.dp))
+                        }
+
+                        if (scrollCountdown > 0) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.align(Alignment.Center)
+                            ) {
+                                Text(
+                                    text = "$scrollCountdown",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    // Compact Teleprompter Playback Bar (Play/Pause, Reset, Speed, Voice-follow status)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TeleprompterMiniChip(
+                                icon = if (isScrolling) EditorIcons.Pause else EditorIcons.Play,
+                                label = if (isScrolling) "Pause" else "Scroll",
+                                highlighted = isScrolling,
+                                testTag = "teleprompter_play_pause_button",
+                                onClick = { onSetScrolling(!isScrolling) }
+                            )
+                            TeleprompterMiniChip(
+                                icon = AppIcons.Reset,
+                                label = "Top",
+                                testTag = "teleprompter_reset_button",
+                                onClick = onResetScroll
+                            )
+                        }
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (voiceFollowingListening) {
+                                Icon(
+                                    imageVector = AudioIcons.MicrophoneActive,
+                                    contentDescription = "Voice-following active",
+                                    tint = Color(0xFF4ADE80),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                            Text(
+                                text = "${config.scrollSpeedPxPerSec.roundToInt()} px/s",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.78f)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Collapsible Full Teleprompter Settings Panel
+            AnimatedVisibility(visible = showSettings) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 260.dp)
+                        .verticalScroll(rememberScrollState())
+                        .padding(top = 10.dp)
+                        .testTag("teleprompter_settings_panel")
+                ) {
+                    TeleprompterSliderRow(
+                        label = "Scroll Speed",
+                        valueText = "${config.scrollSpeedPxPerSec.roundToInt()}",
+                        value = config.scrollSpeedPxPerSec,
+                        range = 12f..140f,
+                        onChange = { v -> onUpdateConfig { it.copy(scrollSpeedPxPerSec = v) } }
+                    )
+                    TeleprompterSliderRow(
+                        label = "Text Size",
+                        valueText = "${config.fontSizeSp.roundToInt()}sp",
+                        value = config.fontSizeSp,
+                        range = 16f..44f,
+                        onChange = { v -> onUpdateConfig { it.copy(fontSizeSp = v) } }
+                    )
+                    TeleprompterSliderRow(
+                        label = "Background Opacity",
+                        valueText = "${(config.backgroundOpacity * 100).roundToInt()}%",
+                        value = config.backgroundOpacity,
+                        range = 0.15f..0.95f,
+                        onChange = { v -> onUpdateConfig { it.copy(backgroundOpacity = v) } }
+                    )
+                    TeleprompterSliderRow(
+                        label = "Lens Position (Y)",
+                        valueText = "${(config.verticalPositionFraction * 100).roundToInt()}%",
+                        value = config.verticalPositionFraction,
+                        range = 0.0f..0.42f,
+                        onChange = { v -> onUpdateConfig { it.copy(verticalPositionFraction = v) } }
+                    )
+                    TeleprompterSliderRow(
+                        label = "Line Spacing",
+                        valueText = String.format("%.2fx", config.lineSpacingMultiplier),
+                        value = config.lineSpacingMultiplier,
+                        range = 1.05f..2.0f,
+                        onChange = { v -> onUpdateConfig { it.copy(lineSpacingMultiplier = v) } }
+                    )
+                    TeleprompterSliderRow(
+                        label = "Text Width",
+                        valueText = "${(config.widthFraction * 100).roundToInt()}%",
+                        value = config.widthFraction,
+                        range = 0.55f..1.0f,
+                        onChange = { v -> onUpdateConfig { it.copy(widthFraction = v) } }
+                    )
+
+                    // Alignment + Text Color + Scroll Direction
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            listOf(
+                                Triple(TeleprompterTextAlign.LEFT, CameraIcons.AlignLeft, "Align left"),
+                                Triple(TeleprompterTextAlign.CENTER, CameraIcons.AlignCenter, "Align center"),
+                                Triple(TeleprompterTextAlign.RIGHT, CameraIcons.AlignRight, "Align right")
+                            ).forEach { (align, icon, cd) ->
+                                IconButton(
+                                    onClick = { onUpdateConfig { it.copy(alignment = align) } },
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(if (config.alignment == align) Color.White.copy(alpha = 0.22f) else Color.Transparent)
+                                ) {
+                                    Icon(icon, contentDescription = cd, tint = Color.White, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            TELEPROMPTER_COLORS.forEach { hex ->
+                                Box(
+                                    modifier = Modifier
+                                        .size(22.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(hex))
+                                        .border(
+                                            width = if (config.textColorHex == hex) 2.dp else 0.5.dp,
+                                            color = if (config.textColorHex == hex) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.4f),
+                                            shape = CircleShape
+                                        )
+                                        .clickable { onUpdateConfig { it.copy(textColorHex = hex) } }
+                                )
+                            }
+                        }
+                    }
+
+                    // Toggles: Auto-scroll during recording, Mirror mode, Scroll Direction, Countdown, Voice-following
+                    TeleprompterToggleRow(
+                        label = "Auto-scroll with recording",
+                        checked = config.autoScrollDuringRecording,
+                        onCheckedChange = { v -> onUpdateConfig { it.copy(autoScrollDuringRecording = v) } }
+                    )
+                    TeleprompterToggleRow(
+                        label = "Mirror mode (beam-splitter rig)",
+                        checked = config.mirrorMode,
+                        onCheckedChange = { v -> onUpdateConfig { it.copy(mirrorMode = v) } }
+                    )
+                    TeleprompterToggleRow(
+                        label = "Reverse scroll direction (Down)",
+                        checked = config.scrollDirection == TeleprompterScrollDirection.DOWN,
+                        onCheckedChange = { down ->
+                            onUpdateConfig {
+                                it.copy(
+                                    scrollDirection = if (down) TeleprompterScrollDirection.DOWN else TeleprompterScrollDirection.UP
+                                )
+                            }
+                        }
+                    )
+                    TeleprompterToggleRow(
+                        label = "3s countdown before scrolling",
+                        checked = config.countdownBeforeScrollSec > 0,
+                        onCheckedChange = { enabled ->
+                            onUpdateConfig { it.copy(countdownBeforeScrollSec = if (enabled) 3 else 0) }
+                        }
+                    )
+                    TeleprompterToggleRow(
+                        label = if (voiceFollowingAvailableOffline) {
+                            "Offline voice-following scroll"
+                        } else {
+                            "Voice-following (install on-device speech pack)"
+                        },
+                        checked = config.voiceFollowingEnabled,
+                        enabled = voiceFollowingAvailableOffline,
+                        onCheckedChange = { v -> onUpdateConfig { it.copy(voiceFollowingEnabled = v) } }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TeleprompterMiniChip(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    highlighted: Boolean = false,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = CircleShape,
+        color = if (highlighted) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.14f),
+        modifier = Modifier
+            .clip(CircleShape)
+            .clickable(onClick = onClick)
+            .testTag(testTag)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = Color.White,
+                modifier = Modifier.size(14.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White,
+                fontWeight = FontWeight.Medium
+            )
+        }
+    }
+}
+
+@Composable
+private fun TeleprompterSliderRow(
+    label: String,
+    valueText: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    onChange: (Float) -> Unit
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(label, style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.85f))
+            Text(valueText, style = MaterialTheme.typography.labelSmall, color = Color.White, fontWeight = FontWeight.SemiBold)
+        }
+        Slider(
+            value = value.coerceIn(range.start, range.endInclusive),
+            onValueChange = onChange,
+            valueRange = range,
+            modifier = Modifier.height(28.dp)
+        )
+    }
+}
+
+@Composable
+private fun TeleprompterToggleRow(
+    label: String,
+    checked: Boolean,
+    enabled: Boolean = true,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = if (enabled) Color.White.copy(alpha = 0.9f) else Color.White.copy(alpha = 0.45f),
+            modifier = Modifier.weight(1f)
+        )
+        Switch(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled)
+    }
+}

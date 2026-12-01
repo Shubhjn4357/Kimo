@@ -1,4 +1,8 @@
 package com.kimo.features.studio
+import com.kimo.core.ui.icons.AppIcons
+import com.kimo.core.ui.icons.AudioIcons
+import com.kimo.core.ui.icons.EditorIcons
+import com.kimo.core.ui.icons.MediaIcons
 
 import android.content.Context
 import android.content.Intent
@@ -39,40 +43,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Redo
-import androidx.compose.material.icons.automirrored.filled.Undo
-import androidx.compose.material.icons.filled.AddPhotoAlternate
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.AutoFixOff
-import androidx.compose.material.icons.filled.CenterFocusStrong
-import androidx.compose.material.icons.filled.ChevronLeft
-import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.ContentCut
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.FastForward
-import androidx.compose.material.icons.filled.FastRewind
-import androidx.compose.material.icons.filled.Flip
-import androidx.compose.material.icons.filled.FullscreenExit
-import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.Layers
-import androidx.compose.material.icons.filled.Link
-import androidx.compose.material.icons.filled.LinkOff
-import androidx.compose.material.icons.filled.MoreHoriz
-import androidx.compose.material.icons.filled.Movie
-import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.RecordVoiceOver
-import androidx.compose.material.icons.filled.RestartAlt
-import androidx.compose.material.icons.filled.SkipNext
-import androidx.compose.material.icons.filled.SkipPrevious
-import androidx.compose.material.icons.filled.Subtitles
-import androidx.compose.material.icons.filled.TextFields
-import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -121,11 +91,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.filled.Audiotrack
-import androidx.compose.material.icons.filled.AutoFixHigh
-import androidx.compose.material.icons.filled.Image
 import kotlin.math.roundToInt
-import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.ui.layout.ContentScale
 import coil.compose.AsyncImage
 import com.kimo.core.model.MediaType
@@ -509,7 +475,7 @@ fun StudioShellScreen(
                                     .padding(vertical = KimoSpacing.sm)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.AddPhotoAlternate,
+                                    imageVector = MediaIcons.Gallery,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(44.dp)
@@ -529,7 +495,7 @@ fun StudioShellScreen(
                                 Spacer(modifier = Modifier.height(4.dp))
                                 StudioPrimaryPillButton(
                                     text = "Upload Media Files",
-                                    leadingIcon = Icons.Default.AddPhotoAlternate,
+                                    leadingIcon = MediaIcons.Gallery,
                                     onClick = { onOpenBulkUploadInline(null) },
                                     hapticsEnabled = hapticsEnabled,
                                     modifier = Modifier.fillMaxWidth(),
@@ -537,7 +503,7 @@ fun StudioShellScreen(
                                 )
                                 StudioSecondaryButton(
                                     text = "Back to Create Hub",
-                                    leadingIcon = Icons.AutoMirrored.Filled.ArrowBack,
+                                    leadingIcon = AppIcons.Back,
                                     onClick = onBack,
                                     hapticsEnabled = hapticsEnabled,
                                     modifier = Modifier.fillMaxWidth(),
@@ -1361,7 +1327,7 @@ fun StudioShellScreen(
                                     modifier = Modifier.weight(1f)
                                 ) {
                                     StudioIconButton(
-                                        icon = Icons.AutoMirrored.Filled.ArrowBack,
+                                        icon = AppIcons.Back,
                                         contentDescription = stringResource(R.string.cd_back),
                                         onClick = onBack,
                                         containerColor = Color.Transparent,
@@ -1439,7 +1405,7 @@ fun StudioShellScreen(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Default.WarningAmber,
+                                            imageVector = AppIcons.Warning,
                                             contentDescription = null,
                                             tint = KimoDesign.colors.warning,
                                             modifier = Modifier.size(18.dp)
@@ -1808,7 +1774,8 @@ fun StudioShellScreen(
                                         )
                                     }
                                 } else {
-                                    // Phone portrait adaptive split: responsive preview & timeline weights
+                                    // Phone portrait adaptive layout: full preview canvas + compact, collapsible bottom-sheet for timeline controls
+                                    var isTimelineSheetCollapsed by remember(project.id) { mutableStateOf(false) }
                                     Column(
                                         modifier = Modifier.fillMaxSize(),
                                         verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -1816,16 +1783,75 @@ fun StudioShellScreen(
                                         CanvasPreviewBlock(
                                             canvasModifier = Modifier
                                                 .fillMaxWidth()
-                                                .weight(previewWeight)
+                                                .weight(if (isTimelineSheetCollapsed) 1f else previewWeight)
                                                 .heightIn(min = 128.dp)
                                         )
-                                        TransportStripBlock()
-                                        TimelineBlock(
-                                            timelineModifier = Modifier
+
+                                        // Compact collapsible bottom-sheet housing transport + multi-track timeline controls
+                                        Surface(
+                                            shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 12.dp, bottomEnd = 12.dp),
+                                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                            tonalElevation = 2.dp,
+                                            modifier = Modifier
                                                 .fillMaxWidth()
-                                                .weight(timelineWeight)
-                                                .heightIn(min = 160.dp)
-                                        )
+                                                .then(
+                                                    if (isTimelineSheetCollapsed) {
+                                                        Modifier
+                                                    } else {
+                                                        Modifier
+                                                            .weight(timelineWeight)
+                                                            .heightIn(min = 196.dp)
+                                                    }
+                                                )
+                                                .testTag("studio_collapsible_timeline_sheet")
+                                        ) {
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                // Sheet drag/tap handle bar to collapse or expand timeline controls
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .clip(RoundedCornerShape(8.dp))
+                                                        .clickable {
+                                                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                                            isTimelineSheetCollapsed = !isTimelineSheetCollapsed
+                                                        }
+                                                        .padding(vertical = 3.dp)
+                                                        .testTag("timeline_sheet_collapse_toggle"),
+                                                    horizontalArrangement = Arrangement.Center,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .width(36.dp)
+                                                            .height(4.dp)
+                                                            .clip(CircleShape)
+                                                            .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f))
+                                                    )
+                                                    Spacer(modifier = Modifier.width(8.dp))
+                                                    Text(
+                                                        text = if (isTimelineSheetCollapsed) "Show Timeline" else "Timeline",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+
+                                                TransportStripBlock()
+
+                                                androidx.compose.animation.AnimatedVisibility(
+                                                    visible = !isTimelineSheetCollapsed,
+                                                    modifier = if (!isTimelineSheetCollapsed) Modifier.weight(1f) else Modifier
+                                                ) {
+                                                    TimelineBlock(
+                                                        timelineModifier = Modifier.fillMaxSize()
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1840,7 +1866,7 @@ fun StudioShellScreen(
                         subtitle = selectedClip?.let {
                             "${StudioContextualTools.contextBadgeLabel(selectedTrackType)} • ${it.label.take(24)}"
                         } ?: "Project Settings",
-                        icon = activeFloatingTool?.icon ?: Icons.Default.Layers,
+                        icon = activeFloatingTool?.icon ?: EditorIcons.Layers,
                         hapticsEnabled = hapticsEnabled,
                         onDismiss = { activeTool = null },
                         testTag = "studio_floating_panel_${activeFloatingTool?.name?.lowercase() ?: "none"}",
@@ -2027,7 +2053,7 @@ fun StudioShellScreen(
                                     ) {
                                         StudioBorderlessButton(
                                             text = "Flip H",
-                                            leadingIcon = Icons.Default.Flip,
+                                            leadingIcon = EditorIcons.Flip,
                                             selected = latestT.flipHorizontal,
                                             onClick = {
                                                 onBeginTransformEdit()
@@ -2038,14 +2064,14 @@ fun StudioShellScreen(
                                         )
                                         StudioBorderlessButton(
                                             text = "Reset Position",
-                                            leadingIcon = Icons.Default.CenterFocusStrong,
+                                            leadingIcon = EditorIcons.FocusCenter,
                                             onClick = { onResetTransformProperty("position") },
                                             hapticsEnabled = hapticsEnabled,
                                             testTag = "transform_reset_position"
                                         )
                                         StudioBorderlessButton(
                                             text = "Reset All",
-                                            leadingIcon = Icons.Default.RestartAlt,
+                                            leadingIcon = AppIcons.Reset,
                                             onClick = onResetSelectedTransform,
                                             hapticsEnabled = hapticsEnabled,
                                             testTag = "studio_action_reset_transform"
@@ -2053,7 +2079,7 @@ fun StudioShellScreen(
                                         if (clip.effects.any { it.enabled }) {
                                             StudioBorderlessButton(
                                                 text = "Clear Filters",
-                                                leadingIcon = Icons.Default.AutoFixOff,
+                                                leadingIcon = EditorIcons.EffectsOff,
                                                 onClick = onResetClipEffects,
                                                 hapticsEnabled = hapticsEnabled,
                                                 testTag = "transform_clear_filters"
@@ -2061,7 +2087,7 @@ fun StudioShellScreen(
                                         }
                                             StudioBorderlessButton(
                                                 text = stringResource(R.string.studio_delete),
-                                                leadingIcon = Icons.Default.DeleteOutline,
+                                                leadingIcon = AppIcons.Delete,
                                                 tint = KimoDesign.colors.destructive,
                                                 onClick = { showDeleteClipConfirm = true },
                                                 hapticsEnabled = hapticsEnabled,
@@ -2115,7 +2141,7 @@ fun StudioShellScreen(
                                         )
                                         StudioBorderlessButton(
                                             text = "+ New Text",
-                                            leadingIcon = Icons.Default.TextFields,
+                                            leadingIcon = EditorIcons.Text,
                                             onClick = {
                                                 addTextInput = ""
                                                 showAddTextDialog = true
@@ -2131,7 +2157,7 @@ fun StudioShellScreen(
                                     ) {
                                         StudioPrimaryPillButton(
                                             text = stringResource(R.string.studio_add_text),
-                                            leadingIcon = Icons.Default.TextFields,
+                                            leadingIcon = EditorIcons.Text,
                                             onClick = {
                                                 addTextInput = ""
                                                 showAddTextDialog = true
@@ -2151,7 +2177,7 @@ fun StudioShellScreen(
                                 ) {
                                     StudioBorderlessButton(
                                         text = stringResource(R.string.studio_ai_analyze_title),
-                                        leadingIcon = Icons.Default.AutoAwesome,
+                                        leadingIcon = AppIcons.Sparkle,
                                         selected = true,
                                         onClick = {
                                             player?.pause()
@@ -2212,7 +2238,7 @@ fun StudioShellScreen(
                                 ) {
                                     StudioBorderlessButton(
                                         text = stringResource(R.string.studio_split),
-                                        leadingIcon = Icons.Default.ContentCut,
+                                        leadingIcon = EditorIcons.Split,
                                         selected = true,
                                         enabled = timelineSnapshot.totalDurationUs > 0L,
                                         onClick = {
@@ -2224,7 +2250,7 @@ fun StudioShellScreen(
                                     )
                                     StudioBorderlessButton(
                                         text = stringResource(R.string.studio_duplicate),
-                                        leadingIcon = Icons.Default.ContentCopy,
+                                        leadingIcon = AppIcons.Copy,
                                         enabled = selectedClip != null,
                                         onClick = onDuplicateSelectedClip,
                                         hapticsEnabled = hapticsEnabled,
@@ -2232,7 +2258,7 @@ fun StudioShellScreen(
                                     )
                                     StudioBorderlessButton(
                                         text = "Smart Cuts",
-                                        leadingIcon = Icons.Default.AutoAwesome,
+                                        leadingIcon = AppIcons.Sparkle,
                                         onClick = {
                                             player?.pause()
                                             activeTool = null
@@ -2243,7 +2269,7 @@ fun StudioShellScreen(
                                     )
                                     StudioBorderlessButton(
                                         text = "-1 Frame",
-                                        leadingIcon = Icons.Default.ChevronLeft,
+                                        leadingIcon = AppIcons.ChevronLeft,
                                         onClick = {
                                             player?.pause()
                                             seekToUs(timelineViewModel.stepFrames(-1))
@@ -2253,7 +2279,7 @@ fun StudioShellScreen(
                                     )
                                     StudioBorderlessButton(
                                         text = "+1 Frame",
-                                        leadingIcon = Icons.Default.ChevronRight,
+                                        leadingIcon = AppIcons.ChevronRight,
                                         onClick = {
                                             player?.pause()
                                             seekToUs(timelineViewModel.stepFrames(1))
@@ -2263,7 +2289,7 @@ fun StudioShellScreen(
                                     )
                                     StudioBorderlessButton(
                                         text = "Nudge -0.5s",
-                                        leadingIcon = Icons.Default.FastRewind,
+                                        leadingIcon = EditorIcons.Rewind,
                                         enabled = selectedClip != null && selectedTrackId != null,
                                         onClick = {
                                             val clip = selectedClip ?: return@StudioBorderlessButton
@@ -2275,7 +2301,7 @@ fun StudioShellScreen(
                                     )
                                     StudioBorderlessButton(
                                         text = "Nudge +0.5s",
-                                        leadingIcon = Icons.Default.FastForward,
+                                        leadingIcon = EditorIcons.FastForward,
                                         enabled = selectedClip != null && selectedTrackId != null,
                                         onClick = {
                                             val clip = selectedClip ?: return@StudioBorderlessButton
@@ -2404,7 +2430,7 @@ fun StudioShellScreen(
                             StudioToolOption.AUDIO -> {
                                 StudioSettingSwitchRow(
                                     title = "Auto Noise Clean & Speech Boost",
-                                    leadingIcon = Icons.Default.GraphicEq,
+                                    leadingIcon = AudioIcons.Waveform,
                                     leadingIconTint = KimoDesign.colors.trackAudio,
                                     checked = noiseCleanEnabled,
                                     onCheckedChange = { checked ->
@@ -2437,7 +2463,7 @@ fun StudioShellScreen(
                                 ) {
                                     StudioBorderlessButton(
                                         text = "Denoise & Mixer",
-                                        leadingIcon = Icons.Default.GraphicEq,
+                                        leadingIcon = AudioIcons.Waveform,
                                         selected = true,
                                         onClick = {
                                             player?.pause()
@@ -2450,7 +2476,7 @@ fun StudioShellScreen(
                                     )
                                     StudioBorderlessButton(
                                         text = "Record Voiceover",
-                                        leadingIcon = Icons.Default.RecordVoiceOver,
+                                        leadingIcon = AudioIcons.Voiceover,
                                         onClick = {
                                             player?.pause()
                                             activeTool = null
@@ -2466,7 +2492,7 @@ fun StudioShellScreen(
                                         } else {
                                             "Subtitles (${project.subtitles.size})"
                                         },
-                                        leadingIcon = Icons.Default.Subtitles,
+                                        leadingIcon = EditorIcons.Subtitles,
                                         selected = project.subtitles.isNotEmpty(),
                                         onClick = {
                                             player?.pause()
@@ -2478,7 +2504,7 @@ fun StudioShellScreen(
                                     )
                                     StudioBorderlessButton(
                                         text = "Remove Fillers",
-                                        leadingIcon = Icons.Default.AutoFixHigh,
+                                        leadingIcon = EditorIcons.Effects,
                                         onClick = {
                                             player?.pause()
                                             activeTool = null
@@ -2489,7 +2515,7 @@ fun StudioShellScreen(
                                     )
                                     StudioBorderlessButton(
                                         text = "Sound & SFX",
-                                        leadingIcon = Icons.Default.Audiotrack,
+                                        leadingIcon = AudioIcons.MusicNote,
                                         onClick = {
                                             player?.pause()
                                             activeTool = null
@@ -2507,7 +2533,7 @@ fun StudioShellScreen(
                                     ) {
                                         StudioBorderlessButton(
                                             text = if (isLinkedNow) "Unlink Audio" else "Link Audio",
-                                            leadingIcon = if (isLinkedNow) Icons.Default.LinkOff else Icons.Default.Link,
+                                            leadingIcon = if (isLinkedNow) AppIcons.LinkOff else AppIcons.Link,
                                             selected = isLinkedNow,
                                             onClick = onRelinkOrDetachAudio,
                                             hapticsEnabled = hapticsEnabled,
@@ -2623,11 +2649,11 @@ fun StudioShellScreen(
                                                         } else {
                                                             Icon(
                                                                 imageVector = when {
-                                                                    track.type == TrackType.TEXT -> Icons.Default.TextFields
-                                                                    track.type == TrackType.SUBTITLE -> Icons.Default.Subtitles
-                                                                    track.type.isAudioTrack -> Icons.Default.GraphicEq
-                                                                    asset?.mediaType == com.kimo.core.model.MediaType.IMAGE -> Icons.Default.Image
-                                                                    else -> Icons.Default.Videocam
+                                                                    track.type == TrackType.TEXT -> EditorIcons.Text
+                                                                    track.type == TrackType.SUBTITLE -> EditorIcons.Subtitles
+                                                                    track.type.isAudioTrack -> AudioIcons.Waveform
+                                                                    asset?.mediaType == com.kimo.core.model.MediaType.IMAGE -> MediaIcons.Image
+                                                                    else -> MediaIcons.VideoCamera
                                                                 },
                                                                 contentDescription = clip.label,
                                                                 tint = MaterialTheme.colorScheme.primary,
@@ -2667,7 +2693,7 @@ fun StudioShellScreen(
                                 ) {
                                     StudioBorderlessButton(
                                         text = "+ Stack Media on Top",
-                                        leadingIcon = Icons.Default.Layers,
+                                        leadingIcon = EditorIcons.Layers,
                                         selected = true,
                                         onClick = {
                                             activeTool = null
@@ -2678,7 +2704,7 @@ fun StudioShellScreen(
                                     )
                                     StudioBorderlessButton(
                                         text = "+ Inline on Row",
-                                        leadingIcon = Icons.Default.AddPhotoAlternate,
+                                        leadingIcon = MediaIcons.Gallery,
                                         onClick = {
                                             activeTool = null
                                             onOpenBulkUploadInline(selectedTrackId)
@@ -2688,7 +2714,7 @@ fun StudioShellScreen(
                                     )
                                     StudioBorderlessButton(
                                         text = stringResource(R.string.studio_add_text),
-                                        leadingIcon = Icons.Default.TextFields,
+                                        leadingIcon = EditorIcons.Text,
                                         onClick = {
                                             activeTool = null
                                             addTextInput = ""
@@ -2807,7 +2833,7 @@ fun StudioShellScreen(
                                         if (!shrutiModelInstalled) {
                                             StudioBorderlessButton(
                                                 text = "Get Shruti",
-                                                leadingIcon = Icons.Default.Download,
+                                                leadingIcon = MediaIcons.Download,
                                                 selected = true,
                                                 onClick = onOpenAsrModelDownload,
                                                 hapticsEnabled = hapticsEnabled,
@@ -2816,7 +2842,7 @@ fun StudioShellScreen(
                                         }
                                         StudioBorderlessButton(
                                             text = "Edit & Captions",
-                                            leadingIcon = Icons.Default.Subtitles,
+                                            leadingIcon = EditorIcons.Subtitles,
                                             onClick = {
                                                 player?.pause()
                                                 activeTool = null

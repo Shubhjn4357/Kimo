@@ -9,6 +9,15 @@ data object OnboardingRoute
 data object ModelSetupRoute
 
 @Serializable
+data object CameraCreateRoute
+
+@Serializable
+data object SavedRoute
+
+@Serializable
+data object InsightsRoute
+
+@Serializable
 data object HomeRoute
 
 @Serializable

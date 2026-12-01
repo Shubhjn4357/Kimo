@@ -1,4 +1,7 @@
 package com.kimo.features.studio
+import com.kimo.core.ui.icons.AppIcons
+import com.kimo.core.ui.icons.EditorIcons
+import com.kimo.core.ui.icons.MediaIcons
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -17,13 +20,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.CenterFocusStrong
-import androidx.compose.material.icons.filled.CloudDone
-import androidx.compose.material.icons.filled.ContentCut
-import androidx.compose.material.icons.filled.OfflineBolt
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -86,7 +82,7 @@ fun StudioAiAnalyzeDrawer(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.AutoAwesome,
+                        imageVector = AppIcons.Sparkle,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary
                     )
@@ -98,7 +94,7 @@ fun StudioAiAnalyzeDrawer(
                 }
                 StudioBorderlessButton(
                     text = "Re-run",
-                    leadingIcon = Icons.Default.Refresh,
+                    leadingIcon = AppIcons.Refresh,
                     enabled = state !is AiAnalysisUiState.Analyzing,
                     onClick = { onRunAnalysis(true) },
                     hapticsEnabled = hapticsEnabled,
@@ -138,7 +134,7 @@ fun StudioAiAnalyzeDrawer(
                         Spacer(modifier = Modifier.height(KimoSpacing.sm))
                         StudioPrimaryPillButton(
                             text = stringResource(R.string.studio_ai_run_cta),
-                            leadingIcon = Icons.Default.AutoAwesome,
+                            leadingIcon = AppIcons.Sparkle,
                             onClick = { onRunAnalysis(false) },
                             hapticsEnabled = hapticsEnabled,
                             modifier = Modifier.fillMaxWidth(),
@@ -201,7 +197,7 @@ fun StudioAiAnalyzeDrawer(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Icon(
-                                imageVector = if (result.usedCloudGemini) Icons.Default.CloudDone else Icons.Default.OfflineBolt,
+                                imageVector = if (result.usedCloudGemini) MediaIcons.CloudDone else MediaIcons.OfflineBolt,
                                 contentDescription = null,
                                 tint = if (result.usedCloudGemini) KimoDesign.colors.info else KimoDesign.colors.success,
                                 modifier = Modifier.size(18.dp)
@@ -255,7 +251,7 @@ fun StudioAiAnalyzeDrawer(
                         Spacer(modifier = Modifier.height(KimoSpacing.sm))
                         StudioPrimaryPillButton(
                             text = stringResource(R.string.studio_ai_apply_framing),
-                            leadingIcon = Icons.Default.CenterFocusStrong,
+                            leadingIcon = EditorIcons.FocusCenter,
                             onClick = { onApplySmartFramingAndMotion(result) },
                             hapticsEnabled = hapticsEnabled,
                             modifier = Modifier.fillMaxWidth(),
@@ -296,7 +292,7 @@ fun StudioAiAnalyzeDrawer(
                                     Spacer(modifier = Modifier.width(8.dp))
                                     StudioBorderlessButton(
                                         text = "Split Beat",
-                                        leadingIcon = Icons.Default.ContentCut,
+                                        leadingIcon = EditorIcons.Split,
                                         selected = true,
                                         onClick = { onApplySmartCut(result, cut) },
                                         hapticsEnabled = hapticsEnabled,

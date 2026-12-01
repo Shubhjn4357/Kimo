@@ -18,9 +18,13 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ClipCandidateEntity::class,
         EditPlanEntity::class,
         ExportHistoryEntity::class,
-        AnalysisCheckpointEntity::class
+        AnalysisCheckpointEntity::class,
+        TeleprompterScriptEntity::class,
+        CameraRecordingEntity::class,
+        StoryboardSceneEntity::class,
+        CreatorIdeaEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class KimoDatabase : RoomDatabase() {
@@ -34,6 +38,10 @@ abstract class KimoDatabase : RoomDatabase() {
     abstract fun editPlanDao(): EditPlanDao
     abstract fun exportHistoryDao(): ExportHistoryDao
     abstract fun analysisCheckpointDao(): AnalysisCheckpointDao
+    abstract fun teleprompterScriptDao(): TeleprompterScriptDao
+    abstract fun cameraRecordingDao(): CameraRecordingDao
+    abstract fun storyboardSceneDao(): StoryboardSceneDao
+    abstract fun creatorIdeaDao(): CreatorIdeaDao
 
     companion object {
         @Volatile
@@ -180,6 +188,89 @@ abstract class KimoDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `teleprompter_scripts` (
+                        `id` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `body` TEXT NOT NULL,
+                        `category` TEXT NOT NULL,
+                        `isFavorite` INTEGER NOT NULL,
+                        `lastScrollOffsetPx` REAL NOT NULL,
+                        `wordCount` Int NOT NULL,
+                        `createdAtMs` INTEGER NOT NULL,
+                        `updatedAtMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent().replace("Int NOT NULL", "INTEGER NOT NULL")
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `camera_recordings` (
+                        `id` TEXT NOT NULL,
+                        `projectId` TEXT,
+                        `filePath` TEXT NOT NULL,
+                        `rawAudioPath` TEXT,
+                        `thumbnailPath` TEXT,
+                        `durationMs` INTEGER NOT NULL,
+                        `width` INTEGER NOT NULL,
+                        `height` INTEGER NOT NULL,
+                        `fps` INTEGER NOT NULL,
+                        `speedMultiplier` REAL NOT NULL,
+                        `filterId` TEXT,
+                        `hasGreenScreen` INTEGER NOT NULL,
+                        `musicTitle` TEXT,
+                        `musicPath` TEXT,
+                        `fileSizeBytes` INTEGER NOT NULL,
+                        `lensFacing` TEXT NOT NULL,
+                        `createdAtMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_camera_recordings_projectId` ON `camera_recordings` (`projectId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_camera_recordings_createdAtMs` ON `camera_recordings` (`createdAtMs`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `storyboard_scenes` (
+                        `id` TEXT NOT NULL,
+                        `projectId` TEXT,
+                        `orderIndex` INTEGER NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `notes` TEXT NOT NULL,
+                        `scriptText` TEXT NOT NULL,
+                        `recordingInstructions` TEXT NOT NULL,
+                        `targetDurationSec` INTEGER NOT NULL,
+                        `isCompleted` INTEGER NOT NULL,
+                        `recordedClipId` TEXT,
+                        `updatedAtMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_storyboard_scenes_projectId` ON `storyboard_scenes` (`projectId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_storyboard_scenes_orderIndex` ON `storyboard_scenes` (`orderIndex`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `creator_ideas` (
+                        `id` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `body` TEXT NOT NULL,
+                        `kind` TEXT NOT NULL,
+                        `isFavorite` INTEGER NOT NULL,
+                        `linkedAssetPath` TEXT,
+                        `updatedAtMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): KimoDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -187,7 +278,7 @@ abstract class KimoDatabase : RoomDatabase() {
                     KimoDatabase::class.java,
                     "kimo_editor.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .build()
                     .also { INSTANCE = it }
             }

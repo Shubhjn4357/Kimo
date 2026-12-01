@@ -1,4 +1,5 @@
 package com.kimo.navigation
+import com.kimo.core.ui.icons.NavigationIcons
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -9,19 +10,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AddCircle
-import androidx.compose.material.icons.filled.AutoAwesomeMotion
-import androidx.compose.material.icons.filled.ContentCut
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.Memory
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.outlined.AddCircleOutline
-import androidx.compose.material.icons.outlined.AutoAwesomeMotion
-import androidx.compose.material.icons.outlined.ContentCut
-import androidx.compose.material.icons.outlined.Folder
-import androidx.compose.material.icons.outlined.Memory
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.material3.CircularProgressIndicator
@@ -66,8 +54,12 @@ import com.kimo.features.onboarding.ModelSetupScreen
 import com.kimo.features.onboarding.OnboardingScreen
 import com.kimo.features.projects.ProjectsScreen
 import com.kimo.features.settings.SettingsScreen
-import com.kimo.design.components.FloatingGlassBottomNavBar
-import com.kimo.design.components.FloatingGlassNavItem
+import com.kimo.feature.camera.presentation.CameraScreen
+import com.kimo.feature.camera.presentation.CameraViewModel
+import com.kimo.feature.camera.presentation.InsightsStudioScreen
+import com.kimo.feature.camera.presentation.SavedStudioScreen
+import com.kimo.feature.camera.presentation.components.CameraBottomDock
+import com.kimo.feature.camera.presentation.components.CreatorStudioTab
 import com.kimo.feature.clipstudio.ClipStudioScreen
 import com.kimo.feature.clipstudio.ClipStudioViewModel
 import com.kimo.features.studio.StudioShellScreen
@@ -99,51 +91,34 @@ private data class TopLevelNavItem(
 
 private val TOP_LEVEL_ITEMS = listOf(
     TopLevelNavItem(
-        route = HomeRoute,
+        route = CameraCreateRoute,
         labelRes = R.string.nav_create,
-        selectedIcon = Icons.Filled.AddCircle,
-        unselectedIcon = Icons.Outlined.AddCircleOutline,
+        selectedIcon = NavigationIcons.CreateSelected,
+        unselectedIcon = NavigationIcons.Create,
         testTag = "nav_tab_create"
     ),
     TopLevelNavItem(
-        route = ProjectsRoute,
+        route = SavedRoute,
         labelRes = R.string.nav_projects,
-        selectedIcon = Icons.Filled.Folder,
-        unselectedIcon = Icons.Outlined.Folder,
-        testTag = "nav_tab_projects"
-    ),
-    TopLevelNavItem(
-        route = ClipStudioRoute,
-        labelRes = R.string.nav_clip_studio,
-        selectedIcon = Icons.Filled.ContentCut,
-        unselectedIcon = Icons.Outlined.ContentCut,
-        testTag = "nav_tab_clip_studio"
+        selectedIcon = NavigationIcons.SavedSelected,
+        unselectedIcon = NavigationIcons.Saved,
+        testTag = "nav_tab_saved"
     ),
     TopLevelNavItem(
         route = TemplatesRoute,
         labelRes = R.string.nav_templates,
-        selectedIcon = Icons.Filled.AutoAwesomeMotion,
-        unselectedIcon = Icons.Outlined.AutoAwesomeMotion,
+        selectedIcon = NavigationIcons.TemplatesSelected,
+        unselectedIcon = NavigationIcons.Templates,
         testTag = "nav_tab_templates"
     ),
     TopLevelNavItem(
-        route = ModelsRoute,
-        labelRes = R.string.nav_models,
-        selectedIcon = Icons.Filled.Memory,
-        unselectedIcon = Icons.Outlined.Memory,
-        testTag = "nav_tab_models"
-    ),
-    TopLevelNavItem(
-        route = SettingsRoute,
-        labelRes = R.string.nav_settings,
-        selectedIcon = Icons.Filled.Settings,
-        unselectedIcon = Icons.Outlined.Settings,
-        testTag = "nav_tab_settings"
+        route = InsightsRoute,
+        labelRes = R.string.nav_clip_studio,
+        selectedIcon = NavigationIcons.InsightsSelected,
+        unselectedIcon = NavigationIcons.Insights,
+        testTag = "nav_tab_insights"
     )
 )
-
-private val PRIMARY_NAV_ITEMS = TOP_LEVEL_ITEMS.take(2) // Create & Projects
-private val MORE_NAV_ITEMS = TOP_LEVEL_ITEMS.drop(2) // Smart Clips, Templates, AI Packs & Settings
 
 @Composable
 fun KimoApp(viewModel: MainViewModel) {
@@ -209,16 +184,22 @@ fun KimoApp(viewModel: MainViewModel) {
         return
     }
 
+    val cameraViewModel: CameraViewModel = androidx.lifecycle.viewmodel.compose.viewModel(
+        factory = CameraViewModel.factory(viewModel.kimoContainer)
+    )
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = navBackStackEntry?.destination
-    val startDestination: Any = if (settings.onboardingCompleted) HomeRoute else OnboardingRoute
+    val startDestination: Any = if (settings.onboardingCompleted) CameraCreateRoute else OnboardingRoute
 
     val showTopLevelChrome = currentDestination?.let { dest ->
-        dest.hasRoute<HomeRoute>() ||
+        dest.hasRoute<CameraCreateRoute>() ||
+            dest.hasRoute<SavedRoute>() ||
+            dest.hasRoute<TemplatesRoute>() ||
+            dest.hasRoute<InsightsRoute>() ||
+            dest.hasRoute<HomeRoute>() ||
             dest.hasRoute<ProjectsRoute>() ||
             dest.hasRoute<ClipStudioRoute>() ||
-            dest.hasRoute<TemplatesRoute>() ||
             dest.hasRoute<ModelsRoute>() ||
             dest.hasRoute<SettingsRoute>()
     } ?: false
@@ -284,7 +265,7 @@ fun KimoApp(viewModel: MainViewModel) {
                         OnboardingScreen(
                             onGetStarted = {
                                 viewModel.completeOnboarding()
-                                navController.navigate(HomeRoute) {
+                                navController.navigate(CameraCreateRoute) {
                                     popUpTo<OnboardingRoute> { inclusive = true }
                                 }
                             },
@@ -300,10 +281,86 @@ fun KimoApp(viewModel: MainViewModel) {
                             onBack = { navController.popBackStack() },
                             onContinue = {
                                 viewModel.completeOnboarding()
-                                navController.navigate(HomeRoute) {
+                                navController.navigate(CameraCreateRoute) {
                                     popUpTo<OnboardingRoute> { inclusive = true }
                                 }
                             }
+                        )
+                    }
+
+                    composable<CameraCreateRoute> {
+                        CameraScreen(
+                            viewModel = cameraViewModel,
+                            hapticsEnabled = settings.hapticsEnabled,
+                            onImportMediaToEditor = {
+                                pendingHomeDraft = PendingHomeDraft(
+                                    aspect = settings.defaultAspectRatio,
+                                    resolution = settings.defaultResolution
+                                )
+                                uploadTargetContext = UploadTargetContext.HomeNewProject
+                                showBulkUploadSheet = true
+                            },
+                            onOpenAiModels = { navigateTopLevel(ModelsRoute) },
+                            onOpenProjectInEditor = { projectId ->
+                                navController.navigate(StudioRoute(projectId))
+                            }
+                        )
+                    }
+
+                    composable<SavedRoute> {
+                        SavedStudioScreen(
+                            projects = projects,
+                            templatePresets = viewModel.templatePresets,
+                            cameraRepository = viewModel.kimoContainer.cameraStudioRepository,
+                            hapticsEnabled = settings.hapticsEnabled,
+                            onOpenProject = { projectId ->
+                                navController.navigate(StudioRoute(projectId))
+                            },
+                            onDeleteProject = viewModel::deleteProject,
+                            onDuplicateProject = viewModel::duplicateProject,
+                            onToggleProjectFavorite = viewModel::toggleProjectFavorite,
+                            onOpenTakeInEditor = { take ->
+                                cameraViewModel.openSavedTakeInEditor(take) { project ->
+                                    navController.navigate(StudioRoute(project.id))
+                                }
+                            },
+                            onLaunchCameraWithScript = { scriptId ->
+                                cameraViewModel.openScriptInTeleprompter(scriptId)
+                                navigateTopLevel(CameraCreateRoute)
+                            },
+                            onLaunchCameraWithFilter = { filterId ->
+                                cameraViewModel.selectFilter(filterId)
+                                navigateTopLevel(CameraCreateRoute)
+                            },
+                            onUseTemplate = { preset ->
+                                uploadTargetContext = UploadTargetContext.TemplateWithMedia(preset)
+                                showBulkUploadSheet = true
+                            },
+                            onOpenImportMedia = {
+                                pendingHomeDraft = PendingHomeDraft(
+                                    aspect = settings.defaultAspectRatio,
+                                    resolution = settings.defaultResolution
+                                )
+                                uploadTargetContext = UploadTargetContext.HomeNewProject
+                                showBulkUploadSheet = true
+                            },
+                            onOpenClipStudio = { navigateTopLevel(ClipStudioRoute) },
+                            onOpenAiModels = { navigateTopLevel(ModelsRoute) },
+                            onOpenSettings = { navigateTopLevel(SettingsRoute) },
+                            modifier = Modifier.statusBarsPadding()
+                        )
+                    }
+
+                    composable<InsightsRoute> {
+                        InsightsStudioScreen(
+                            projects = projects,
+                            exportHistoryFlow = viewModel.kimoContainer.database.exportHistoryDao().observeHistory(),
+                            cameraRepository = viewModel.kimoContainer.cameraStudioRepository,
+                            modelStorageBytes = modelStorageBytes,
+                            onClearCache = { viewModel.clearTemporaryCache {} },
+                            onOpenSettings = { navigateTopLevel(SettingsRoute) },
+                            onOpenAiModels = { navigateTopLevel(ModelsRoute) },
+                            modifier = Modifier.statusBarsPadding()
                         )
                     }
 
@@ -400,6 +457,24 @@ fun KimoApp(viewModel: MainViewModel) {
                                     uploadTargetContext = UploadTargetContext.TemplateWithMedia(preset)
                                     showBulkUploadSheet = true
                                 }
+                            },
+                            onUseRecordingPreset = { rec ->
+                                cameraViewModel.applyRecordingPreset(
+                                    resolution = rec.resolution,
+                                    fps = rec.fps,
+                                    speed = rec.speed,
+                                    filterId = rec.filterId,
+                                    label = rec.title
+                                )
+                                navigateTopLevel(CameraCreateRoute)
+                            },
+                            onUseStoryboardPack = { pack ->
+                                cameraViewModel.loadStoryboardTemplate(pack.title, pack.scenes)
+                                navigateTopLevel(CameraCreateRoute)
+                            },
+                            onUseColorPreset = { filterId ->
+                                cameraViewModel.selectFilter(filterId)
+                                navigateTopLevel(CameraCreateRoute)
                             },
                             modifier = Modifier.statusBarsPadding()
                         )
@@ -671,62 +746,27 @@ fun KimoApp(viewModel: MainViewModel) {
             }
         }
 
-        // Compact frosted dynamic-color bottom bar (Create + Projects) + adjacent More circular menu
+        // 4-destination Creator Studio bottom navigation dock: Create, Saved, Templates, Insights
         if (showTopLevelChrome && !useNavigationRail) {
-            val activePrimaryIndex = PRIMARY_NAV_ITEMS.indexOfFirst { item ->
-                currentDestination.hasRoute(item.route::class) == true
+            val isCameraActive = currentDestination.hasRoute<CameraCreateRoute>()
+            val selectedTab = when {
+                isCameraActive || currentDestination.hasRoute<HomeRoute>() -> CreatorStudioTab.CREATE
+                currentDestination.hasRoute<TemplatesRoute>() -> CreatorStudioTab.TEMPLATES
+                currentDestination.hasRoute<InsightsRoute>() -> CreatorStudioTab.INSIGHTS
+                else -> CreatorStudioTab.SAVED
             }
-            val activeMoreItem = MORE_NAV_ITEMS.firstOrNull { item ->
-                currentDestination.hasRoute(item.route::class) == true
-            }
-            val primaryNavItems = PRIMARY_NAV_ITEMS.map { item ->
-                FloatingGlassNavItem(
-                    id = item.testTag,
-                    label = stringResource(item.labelRes),
-                    selectedIcon = item.selectedIcon,
-                    unselectedIcon = item.unselectedIcon,
-                    testTag = item.testTag
-                )
-            }
-            val moreNavItems = MORE_NAV_ITEMS.map { item ->
-                FloatingGlassNavItem(
-                    id = item.testTag,
-                    label = stringResource(item.labelRes),
-                    selectedIcon = item.selectedIcon,
-                    unselectedIcon = item.unselectedIcon,
-                    testTag = item.testTag
-                )
-            }
-
-            // Subtle bottom fade vignette so scrolling cards glide cleanly under the frosted bar
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .height(96.dp)
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color.Transparent,
-                                MaterialTheme.colorScheme.background.copy(alpha = 0.72f)
-                            )
-                        )
-                    )
-            )
-
-            FloatingGlassBottomNavBar(
-                items = primaryNavItems,
-                selectedIndex = activePrimaryIndex,
+            CameraBottomDock(
+                selectedTab = selectedTab,
                 hapticsEnabled = settings.hapticsEnabled,
-                onSelectIndex = { idx ->
-                    PRIMARY_NAV_ITEMS.getOrNull(idx)?.let { navigateTopLevel(it.route) }
-                },
-                moreItems = moreNavItems,
-                selectedMoreId = activeMoreItem?.testTag,
-                onSelectMoreItem = { navItem ->
-                    MORE_NAV_ITEMS.firstOrNull { it.testTag == navItem.id }?.let { target ->
-                        navigateTopLevel(target.route)
+                darkCameraStyle = isCameraActive,
+                onSelectTab = { tab ->
+                    val targetRoute: Any = when (tab) {
+                        CreatorStudioTab.CREATE -> CameraCreateRoute
+                        CreatorStudioTab.SAVED -> SavedRoute
+                        CreatorStudioTab.TEMPLATES -> TemplatesRoute
+                        CreatorStudioTab.INSIGHTS -> InsightsRoute
                     }
+                    navigateTopLevel(targetRoute)
                 },
                 modifier = Modifier.align(Alignment.BottomCenter)
             )

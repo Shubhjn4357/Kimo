@@ -1,0 +1,486 @@
+package com.kimo.feature.camera.domain.model
+
+import androidx.compose.ui.graphics.Color
+import com.kimo.core.model.AspectRatioPreset
+import kotlinx.serialization.Serializable
+
+enum class CameraLensFacing { FRONT, BACK }
+
+enum class CameraFlashMode(val label: String) {
+    OFF("Off"),
+    ON("On"),
+    AUTO("Auto"),
+    TORCH("Torch")
+}
+
+enum class CameraTool(val label: String) {
+    MUSIC("Music"),
+    GREEN_SCREEN("Green Screen"),
+    TIMER("Timer"),
+    SPEED("Speed"),
+    TELEPROMPTER("Teleprompter"),
+    FILTERS("Filters"),
+    RETOUCH("Retouch"),
+    EFFECTS("Effects")
+}
+
+@Serializable
+enum class CameraResolution(val label: String, val shortHeight: Int, val estimatedMbps: Float) {
+    HD_720P("720p", 720, 8f),
+    FHD_1080P("1080p", 1080, 16f),
+    QHD_1440P("1440p", 1440, 28f),
+    UHD_4K("4K", 2160, 48f)
+}
+
+@Serializable
+enum class CameraColorMode(val label: String) {
+    SDR("SDR"),
+    HDR("HDR10")
+}
+
+@Serializable
+enum class CameraMicSource(val label: String) {
+    DEFAULT("Auto Mic"),
+    UNPROCESSED("Raw / Studio"),
+    VOICE_RECOGNITION("Voice Focus"),
+    CAMCORDER("Camcorder")
+}
+
+@Serializable
+enum class CameraSpeedMode(
+    val multiplier: Float,
+    val label: String,
+    val captureNote: String
+) {
+    SLOW_0_25X(0.25f, "0.25x", "Ultra slow-motion playback (4x slower)"),
+    SLOW_0_5X(0.5f, "0.5x", "Smooth slow-motion (2x slower)"),
+    NORMAL_1X(1.0f, "1x", "Standard real-time speed"),
+    FAST_2X(2.0f, "2x", "Accelerated recording (2x faster)"),
+    FAST_3X(3.0f, "3x", "Hyperlapse speed (3x faster)")
+}
+
+@Serializable
+enum class TimerCountdownMode(val seconds: Int, val label: String) {
+    OFF(0, "Off"),
+    SEC_3(3, "3s"),
+    SEC_5(5, "5s"),
+    SEC_10(10, "10s"),
+    CUSTOM(7, "Custom")
+}
+
+@Serializable
+enum class CameraAudioMixMode(val label: String) {
+    MIC_ONLY("Mic Only"),
+    MIC_AND_MUSIC("Mic + Music"),
+    MUSIC_ONLY("Music Only")
+}
+
+@Serializable
+data class CameraQualityConfig(
+    val resolution: CameraResolution = CameraResolution.FHD_1080P,
+    val fps: Int = 30,
+    val colorMode: CameraColorMode = CameraColorMode.SDR,
+    val videoStabilizationEnabled: Boolean = true,
+    val showGrid: Boolean = true,
+    val showLevelIndicator: Boolean = false,
+    val recordAudio: Boolean = true,
+    val micSource: CameraMicSource = CameraMicSource.UNPROCESSED,
+    val aspectRatio: AspectRatioPreset = AspectRatioPreset.PORTRAIT_9_16,
+    val maxDurationSeconds: Int = 180,
+    val saveToGalleryCopy: Boolean = false,
+    val saveLocationLabel: String = "App Studio Vault"
+) {
+    /**
+     * Estimates megabytes required for a recording of [durationSeconds].
+     */
+    fun estimateMegabytes(durationSeconds: Int = maxDurationSeconds): Long {
+        val fpsScale = when {
+            fps >= 60 -> 1.45f
+            fps <= 24 -> 0.85f
+            else -> 1.0f
+        }
+        val hdrScale = if (colorMode == CameraColorMode.HDR) 1.25f else 1.0f
+        val effectiveMbps = resolution.estimatedMbps * fpsScale * hdrScale
+        val megabytes = (effectiveMbps / 8f) * durationSeconds.coerceAtLeast(1)
+        return megabytes.toLong().coerceAtLeast(2L)
+    }
+}
+
+data class CameraZoomStop(
+    val label: String,
+    val ratio: Float,
+    val isOpticalEquivalent: Boolean
+)
+
+data class CameraCapabilities(
+    val hasBackCamera: Boolean = true,
+    val hasFrontCamera: Boolean = true,
+    val hasFlashUnit: Boolean = false,
+    val supportsScreenFlash: Boolean = true,
+    val minZoomRatio: Float = 1.0f,
+    val maxZoomRatio: Float = 4.0f,
+    val zoomStops: List<CameraZoomStop> = listOf(
+        CameraZoomStop("1x", 1.0f, true),
+        CameraZoomStop("2x", 2.0f, false)
+    ),
+    val supportedResolutions: List<CameraResolution> = listOf(
+        CameraResolution.HD_720P,
+        CameraResolution.FHD_1080P
+    ),
+    val supportedFps: List<Int> = listOf(30),
+    val supportsHdr: Boolean = false,
+    val supportsVideoStabilization: Boolean = false,
+    val exposureRangeMin: Int = -6,
+    val exposureRangeMax: Int = 6,
+    val exposureStepEv: Float = 0.33f
+) {
+    companion object {
+        fun buildZoomStops(minZoom: Float, maxZoom: Float): List<CameraZoomStop> {
+            val candidates = listOf(
+                Triple("0.5x", 0.5f, true),
+                Triple("1x", 1.0f, true),
+                Triple("2x", 2.0f, maxZoom >= 4.0f),
+                Triple("3x", 3.0f, maxZoom >= 6.0f),
+                Triple("5x", 5.0f, maxZoom >= 10.0f)
+            )
+            val stops = mutableListOf<CameraZoomStop>()
+            for ((label, ratio, opticalHint) in candidates) {
+                if (ratio >= minZoom - 0.05f && ratio <= maxZoom + 0.05f) {
+                    val clamped = ratio.coerceIn(minZoom, maxZoom)
+                    if (stops.none { kotlin.math.abs(it.ratio - clamped) < 0.15f }) {
+                        stops.add(CameraZoomStop(label, clamped, opticalHint && ratio <= 1.01f))
+                    }
+                }
+            }
+            if (stops.isEmpty()) {
+                stops.add(CameraZoomStop("1x", 1.0f.coerceIn(minZoom, maxZoom), true))
+            }
+            return stops
+        }
+    }
+}
+
+enum class CameraFilterCategory(val label: String) {
+    NATURAL("Natural"),
+    CINEMATIC("Cinematic"),
+    WARM("Warm"),
+    COOL("Cool"),
+    VINTAGE("Vintage"),
+    PORTRAIT("Portrait"),
+    BLACK_AND_WHITE("B&W"),
+    TRAVEL("Travel"),
+    NIGHT("Night"),
+    PROFESSIONAL("Pro")
+}
+
+data class CameraFilterPreset(
+    val id: String,
+    val name: String,
+    val category: CameraFilterCategory,
+    val exposure: Float = 0f,
+    val contrast: Float = 1f,
+    val saturation: Float = 1f,
+    val warmth: Float = 0f, // -1 cool .. +1 warm
+    val tint: Float = 0f,
+    val vignette: Float = 0f,
+    val previewSwatchHex: Long = 0xFF3A3F4B
+)
+
+object CameraFilterCatalog {
+    val NONE = CameraFilterPreset("none", "Original", CameraFilterCategory.NATURAL, previewSwatchHex = 0xFF2B2F38)
+
+    val presets: List<CameraFilterPreset> = listOf(
+        NONE,
+        CameraFilterPreset("nat_crisp", "Crisp Day", CameraFilterCategory.NATURAL, contrast = 1.06f, saturation = 1.05f, previewSwatchHex = 0xFF4C6E63),
+        CameraFilterPreset("nat_soft", "Soft Daylight", CameraFilterCategory.NATURAL, exposure = 0.06f, contrast = 0.96f, warmth = 0.08f, previewSwatchHex = 0xFF7B8E85),
+        CameraFilterPreset("cin_teal", "Teal & Amber", CameraFilterCategory.CINEMATIC, contrast = 1.16f, saturation = 1.12f, warmth = -0.10f, vignette = 0.25f, previewSwatchHex = 0xFF1D5B6B),
+        CameraFilterPreset("cin_anamorphic", "Blockbuster", CameraFilterCategory.CINEMATIC, exposure = -0.05f, contrast = 1.20f, saturation = 0.92f, warmth = 0.06f, vignette = 0.30f, previewSwatchHex = 0xFF2C3E50),
+        CameraFilterPreset("warm_golden", "Golden Hour", CameraFilterCategory.WARM, exposure = 0.08f, saturation = 1.14f, warmth = 0.32f, previewSwatchHex = 0xFFB8743B),
+        CameraFilterPreset("warm_honey", "Amber Glow", CameraFilterCategory.WARM, contrast = 1.06f, saturation = 1.08f, warmth = 0.24f, vignette = 0.14f, previewSwatchHex = 0xFF9E5A28),
+        CameraFilterPreset("cool_nordic", "Nordic Mist", CameraFilterCategory.COOL, contrast = 1.04f, saturation = 0.88f, warmth = -0.26f, previewSwatchHex = 0xFF3E6482),
+        CameraFilterPreset("cool_arctic", "Cobalt Clean", CameraFilterCategory.COOL, exposure = 0.04f, contrast = 1.10f, warmth = -0.20f, previewSwatchHex = 0xFF29567A),
+        CameraFilterPreset("vint_kodak", "Film 400", CameraFilterCategory.VINTAGE, exposure = 0.03f, contrast = 1.08f, saturation = 0.86f, warmth = 0.18f, vignette = 0.28f, previewSwatchHex = 0xFF8C6B49),
+        CameraFilterPreset("vint_retro", "70s Warmth", CameraFilterCategory.VINTAGE, contrast = 0.94f, saturation = 0.78f, warmth = 0.28f, tint = 0.08f, vignette = 0.32f, previewSwatchHex = 0xFF7D5D46),
+        CameraFilterPreset("port_glow", "Studio Skin", CameraFilterCategory.PORTRAIT, exposure = 0.07f, contrast = 1.03f, saturation = 1.04f, warmth = 0.10f, previewSwatchHex = 0xFF9F7062),
+        CameraFilterPreset("port_editorial", "Editorial", CameraFilterCategory.PORTRAIT, contrast = 1.12f, saturation = 0.90f, vignette = 0.18f, previewSwatchHex = 0xFF6B5350),
+        CameraFilterPreset("bw_noir", "Noir Mono", CameraFilterCategory.BLACK_AND_WHITE, contrast = 1.28f, saturation = 0f, vignette = 0.30f, previewSwatchHex = 0xFF242424),
+        CameraFilterPreset("bw_silver", "Silver Halide", CameraFilterCategory.BLACK_AND_WHITE, exposure = 0.04f, contrast = 1.12f, saturation = 0f, previewSwatchHex = 0xFF525252),
+        CameraFilterPreset("trav_coast", "Coastal Pop", CameraFilterCategory.TRAVEL, contrast = 1.10f, saturation = 1.22f, warmth = 0.06f, previewSwatchHex = 0xFF237A8B),
+        CameraFilterPreset("trav_desert", "Canyon Sun", CameraFilterCategory.TRAVEL, contrast = 1.08f, saturation = 1.14f, warmth = 0.22f, previewSwatchHex = 0xFFA66037),
+        CameraFilterPreset("night_neon", "Midnight Neon", CameraFilterCategory.NIGHT, exposure = 0.12f, contrast = 1.18f, saturation = 1.18f, warmth = -0.14f, previewSwatchHex = 0xFF392B6E),
+        CameraFilterPreset("night_lowlight", "Low-Light Lift", CameraFilterCategory.NIGHT, exposure = 0.18f, contrast = 1.05f, saturation = 0.96f, previewSwatchHex = 0xFF25324B),
+        CameraFilterPreset("pro_rec709", "Rec.709 Neutral", CameraFilterCategory.PROFESSIONAL, contrast = 1.05f, saturation = 1.0f, previewSwatchHex = 0xFF3D4856),
+        CameraFilterPreset("pro_log", "Flat Log Prep", CameraFilterCategory.PROFESSIONAL, contrast = 0.88f, saturation = 0.85f, previewSwatchHex = 0xFF5A616C)
+    )
+
+    fun byId(id: String?): CameraFilterPreset = presets.firstOrNull { it.id == id } ?: NONE
+}
+
+@Serializable
+data class RetouchConfig(
+    val enabled: Boolean = false,
+    val skinSmoothing: Float = 0.25f,  // 0..1
+    val brightness: Float = 0f,        // -0.35..0.35
+    val exposure: Float = 0f,          // -0.35..0.35
+    val contrast: Float = 0f,          // -0.30..0.30
+    val colorBalance: Float = 0f       // -0.40..0.40
+) {
+    val isDefault: Boolean
+        get() = !enabled || (
+            skinSmoothing < 0.01f &&
+                kotlin.math.abs(brightness) < 0.01f &&
+                kotlin.math.abs(exposure) < 0.01f &&
+                kotlin.math.abs(contrast) < 0.01f &&
+                kotlin.math.abs(colorBalance) < 0.01f
+            )
+}
+
+enum class CameraEffectKind(val label: String, val requiresOptionalModel: Boolean = false) {
+    NONE("None"),
+    SOFT_VIGNETTE("Cinema Vignette"),
+    BG_BLUR("Background Blur", requiresOptionalModel = true),
+    GLOW_HALATION("Film Halation"),
+    SUBTLE_GRAIN("35mm Grain"),
+    SPLIT_TONE("Split Tone"),
+    STUDIO_FRAME("Creator Frame")
+}
+
+@Serializable
+data class CameraEffectSpec(
+    val id: String = "none",
+    val kind: CameraEffectKind = CameraEffectKind.NONE,
+    val enabled: Boolean = false,
+    val intensity: Float = 0.55f
+)
+
+enum class GreenScreenKeyColor(val label: String, val r: Float, val g: Float, val b: Float, val swatchHex: Long) {
+    CHROMA_GREEN("Chroma Green", 0.0f, 0.82f, 0.22f, 0xFF00D138),
+    STUDIO_BLUE("Studio Blue", 0.05f, 0.28f, 0.88f, 0xFF0D47E0),
+    DARK_GREEN("Deep Green", 0.04f, 0.52f, 0.16f, 0xFF0A8529),
+    CYAN_SCREEN("Cyan Screen", 0.05f, 0.72f, 0.78f, 0xFF0DB8C7)
+}
+
+@Serializable
+data class GreenScreenConfig(
+    val enabled: Boolean = false,
+    val keyColor: GreenScreenKeyColor = GreenScreenKeyColor.CHROMA_GREEN,
+    val threshold: Float = 0.36f,       // 0.05..0.85
+    val edgeSoftness: Float = 0.14f,    // 0.01..0.45
+    val spillSuppression: Float = 0.45f,// 0..1
+    val useOfflinePersonSegmentation: Boolean = false,
+    val backgroundUri: String? = null,
+    val backgroundLocalPath: String? = null,
+    val backgroundIsVideo: Boolean = false,
+    val backgroundLabel: String = "Studio Gradient",
+    val backgroundScale: Float = 1.0f,  // 0.5..2.5
+    val backgroundOffsetX: Float = 0f,  // -0.5..0.5
+    val backgroundOffsetY: Float = 0f   // -0.5..0.5
+)
+
+@Serializable
+data class CameraMusicConfig(
+    val enabled: Boolean = false,
+    val trackId: String? = null,
+    val title: String = "",
+    val localPath: String? = null,
+    val sourceUri: String? = null,
+    val durationMs: Long = 0L,
+    val trimStartMs: Long = 0L,
+    val trimEndMs: Long = 0L,
+    val volume: Float = 0.65f,
+    val fadeInMs: Long = 400L,
+    val fadeOutMs: Long = 600L,
+    val loop: Boolean = true,
+    val offsetMs: Long = 0L,
+    val mixMode: CameraAudioMixMode = CameraAudioMixMode.MIC_AND_MUSIC,
+    val preserveSeparateAudioTrack: Boolean = true
+)
+
+@Serializable
+enum class TeleprompterTextAlign(val label: String) {
+    LEFT("Left"),
+    CENTER("Center"),
+    RIGHT("Right")
+}
+
+@Serializable
+enum class TeleprompterScrollDirection(val label: String) {
+    UP("Up"),
+    DOWN("Down")
+}
+
+@Serializable
+data class TeleprompterConfig(
+    val visible: Boolean = false,
+    val isExpanded: Boolean = true,
+    val isEditing: Boolean = false,
+    val scrollSpeedPxPerSec: Float = 42f,   // 12..140 px/s
+    val fontSizeSp: Float = 26f,            // 16..46 sp
+    val alignment: TeleprompterTextAlign = TeleprompterTextAlign.LEFT,
+    val textColorHex: Long = 0xFFFFFFFF,
+    val backgroundOpacity: Float = 0.72f,   // 0.15..0.95
+    val verticalPositionFraction: Float = 0.04f, // 0.0 (lens-adjacent top) .. 0.45
+    val lineSpacingMultiplier: Float = 1.35f,    // 1.05..2.0
+    val widthFraction: Float = 0.92f,       // 0.55..1.0
+    val scrollDirection: TeleprompterScrollDirection = TeleprompterScrollDirection.UP,
+    val mirrorMode: Boolean = false,
+    val countdownBeforeScrollSec: Int = 0,
+    val autoScrollDuringRecording: Boolean = true,
+    val voiceFollowingEnabled: Boolean = false,
+    val highlightReadingLine: Boolean = true
+)
+
+data class TeleprompterScript(
+    val id: String,
+    val title: String,
+    val body: String,
+    val category: String = "Talking Head",
+    val isFavorite: Boolean = false,
+    val lastScrollOffsetPx: Float = 0f,
+    val updatedAtMs: Long = System.currentTimeMillis()
+)
+
+data class RecordedTake(
+    val id: String,
+    val filePath: String,
+    val rawAudioPath: String? = null,
+    val thumbnailPath: String? = null,
+    val durationMs: Long = 0L,
+    val width: Int = 1080,
+    val height: Int = 1920,
+    val fps: Int = 30,
+    val speedMultiplier: Float = 1.0f,
+    val filterId: String? = null,
+    val hasGreenScreen: Boolean = false,
+    val musicTitle: String? = null,
+    val musicPath: String? = null,
+    val musicVolume: Float = 0.65f,
+    val preserveSeparateAudioTrack: Boolean = true,
+    val fileSizeBytes: Long = 0L,
+    val lensFacing: CameraLensFacing = CameraLensFacing.FRONT,
+    val isProcessing: Boolean = false,
+    val createdAtMs: Long = System.currentTimeMillis()
+)
+
+data class StoryboardScene(
+    val id: String,
+    val projectId: String? = null,
+    val orderIndex: Int = 0,
+    val title: String,
+    val notes: String = "",
+    val scriptText: String = "",
+    val recordingInstructions: String = "",
+    val targetDurationSec: Int = 10,
+    val isCompleted: Boolean = false,
+    val recordedClipId: String? = null,
+    val updatedAtMs: Long = System.currentTimeMillis()
+)
+
+data class TitleCardSpec(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val backgroundHex: Long,
+    val accentHex: Long,
+    val animationLabel: String,
+    val durationSec: Int = 3
+)
+
+object BuiltInTitleCards {
+    val cards = listOf(
+        TitleCardSpec("tc_minimal", "Minimal Opener", "Clean bold headline", 0xFF10131A, 0xFF3B82F6, "Slide Up"),
+        TitleCardSpec("tc_chapter", "Chapter Slate", "01 • Step-by-Step", 0xFF171321, 0xFFA855F7, "Fade Scale"),
+        TitleCardSpec("tc_hook", "Creator Hook", "Watch till the end", 0xFF1F1215, 0xFFEF4444, "Pop In"),
+        TitleCardSpec("tc_outro", "Call To Action", "Save & Follow", 0xFF0E1B1A, 0xFF10B981, "Kinetic Reveal")
+    )
+}
+
+data class CreatorIdea(
+    val id: String,
+    val title: String,
+    val body: String,
+    val kind: String = "IDEA",
+    val isFavorite: Boolean = false,
+    val linkedAssetPath: String? = null,
+    val updatedAtMs: Long = System.currentTimeMillis()
+)
+
+enum class RecordingPhase {
+    IDLE,
+    COUNTDOWN,
+    RECORDING,
+    PAUSED,
+    PROCESSING
+}
+
+data class FocusTapIndicator(
+    val xFraction: Float,
+    val yFraction: Float,
+    val timestampMs: Long
+)
+
+data class CameraUiState(
+    val cameraPermissionGranted: Boolean = false,
+    val cameraPermissionPermanentlyDenied: Boolean = false,
+    val audioPermissionGranted: Boolean = false,
+    val cameraAvailable: Boolean = true,
+    val micAvailable: Boolean = true,
+    val isCameraReady: Boolean = false,
+    val lensFacing: CameraLensFacing = CameraLensFacing.FRONT,
+    val flashMode: CameraFlashMode = CameraFlashMode.OFF,
+    val screenFlashActive: Boolean = false,
+    val zoomRatio: Float = 1.0f,
+    val exposureIndex: Int = 0,
+    val focusIndicator: FocusTapIndicator? = null,
+    val deviceTiltDegrees: Float = 0f,
+    val capabilities: CameraCapabilities = CameraCapabilities(),
+    val quality: CameraQualityConfig = CameraQualityConfig(),
+    val activeTool: CameraTool? = null,
+    val showSettingsSheet: Boolean = false,
+    val showStoryboardSheet: Boolean = false,
+    val showClipReviewSheet: Boolean = false,
+    val recordingPhase: RecordingPhase = RecordingPhase.IDLE,
+    val countdownRemainingSec: Int = 0,
+    val recordingDurationMs: Long = 0L,
+    val timerMode: TimerCountdownMode = TimerCountdownMode.OFF,
+    val customTimerSeconds: Int = 7,
+    val timerAudioTickEnabled: Boolean = true,
+    val timerHapticTickEnabled: Boolean = true,
+    val speedMode: CameraSpeedMode = CameraSpeedMode.NORMAL_1X,
+    val activeFilterId: String = CameraFilterCatalog.NONE.id,
+    val filterIntensity: Float = 0.85f,
+    val favoriteFilterIds: Set<String> = emptySet(),
+    val retouch: RetouchConfig = RetouchConfig(),
+    val activeEffect: CameraEffectSpec = CameraEffectSpec(),
+    val greenScreen: GreenScreenConfig = GreenScreenConfig(),
+    val music: CameraMusicConfig = CameraMusicConfig(),
+    val teleprompter: TeleprompterConfig = TeleprompterConfig(),
+    val teleprompterScrolling: Boolean = false,
+    val teleprompterScrollResetNonce: Int = 0,
+    val activeScriptId: String? = null,
+    val scripts: List<TeleprompterScript> = emptyList(),
+    val storyboardScenes: List<StoryboardScene> = emptyList(),
+    val sessionTakes: List<RecordedTake> = emptyList(),
+    val availableStorageMb: Long = 2048L,
+    val isLowStorage: Boolean = false,
+    val segmentationModelInstalled: Boolean = false,
+    val voiceFollowingAvailableOffline: Boolean = false,
+    val voiceFollowingListening: Boolean = false,
+    val statusBanner: String? = null,
+    val errorBanner: String? = null
+) {
+    val activeFilter: CameraFilterPreset
+        get() = CameraFilterCatalog.byId(activeFilterId)
+
+    val activeScript: TeleprompterScript?
+        get() = scripts.firstOrNull { it.id == activeScriptId } ?: scripts.firstOrNull()
+
+    val effectiveTimerSeconds: Int
+        get() = when (timerMode) {
+            TimerCountdownMode.CUSTOM -> customTimerSeconds.coerceIn(1, 30)
+            else -> timerMode.seconds
+        }
+
+    val estimatedRecordingMb: Long
+        get() = quality.estimateMegabytes(quality.maxDurationSeconds)
+}

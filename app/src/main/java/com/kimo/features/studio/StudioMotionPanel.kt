@@ -1,4 +1,6 @@
 package com.kimo.features.studio
+import com.kimo.core.ui.icons.AppIcons
+import com.kimo.core.ui.icons.EditorIcons
 
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -21,11 +23,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Animation
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -53,7 +50,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -75,14 +71,6 @@ import com.kimo.core.motion.VisualEffectPresetId
 import com.kimo.design.components.StudioBorderlessButton
 import com.kimo.design.components.StudioExpressiveButtonGroup
 import com.kimo.design.components.StudioSlider
-import androidx.compose.material.icons.filled.ChevronLeft
-import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.ContentPaste
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.ui.draw.rotate
 import com.kimo.core.model.KeyframeButtonState
 import com.kimo.core.timeline.TimelineEngine
@@ -416,7 +404,7 @@ fun StudioMotionPanel(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 StudioIconButton(
-                    icon = Icons.Default.ChevronLeft,
+                    icon = AppIcons.ChevronLeft,
                     contentDescription = "Previous keyframe",
                     enabled = prevKfUs != null && onSeekToUs != null,
                     onClick = { prevKfUs?.let { onSeekToUs?.invoke(it) } },
@@ -425,7 +413,7 @@ fun StudioMotionPanel(
                 )
                 StudioBorderlessButton(
                     text = if (kfState == KeyframeButtonState.KEYFRAME_AT_CURRENT_TIME) "Remove ◆" else "+ Keyframe",
-                    leadingIcon = if (kfState == KeyframeButtonState.KEYFRAME_AT_CURRENT_TIME) Icons.Default.DeleteSweep else Icons.Default.Add,
+                    leadingIcon = if (kfState == KeyframeButtonState.KEYFRAME_AT_CURRENT_TIME) AppIcons.Sweep else AppIcons.Add,
                     selected = true,
                     tint = if (kfState == KeyframeButtonState.KEYFRAME_AT_CURRENT_TIME) KimoDesign.colors.destructive else null,
                     onClick = {
@@ -445,7 +433,7 @@ fun StudioMotionPanel(
                     testTag = "motion_add_keyframe_button"
                 )
                 StudioIconButton(
-                    icon = Icons.Default.ChevronRight,
+                    icon = AppIcons.ChevronRight,
                     contentDescription = "Next keyframe",
                     enabled = nextKfUs != null && onSeekToUs != null,
                     onClick = { nextKfUs?.let { onSeekToUs?.invoke(it) } },
@@ -455,7 +443,7 @@ fun StudioMotionPanel(
                 if (onCopyKeyframesAtPlayhead != null) {
                     StudioBorderlessButton(
                         text = "Copy",
-                        leadingIcon = Icons.Default.ContentCopy,
+                        leadingIcon = AppIcons.Copy,
                         enabled = hasKeyframeNearPlayhead,
                         onClick = onCopyKeyframesAtPlayhead,
                         hapticsEnabled = hapticsEnabled,
@@ -465,7 +453,7 @@ fun StudioMotionPanel(
                 if (onPasteKeyframesAtPlayhead != null) {
                     StudioBorderlessButton(
                         text = if (copiedKeyframesCount > 0) "Paste ($copiedKeyframesCount)" else "Paste",
-                        leadingIcon = Icons.Default.ContentPaste,
+                        leadingIcon = AppIcons.Paste,
                         enabled = copiedKeyframesCount > 0,
                         onClick = onPasteKeyframesAtPlayhead,
                         hapticsEnabled = hapticsEnabled,
@@ -475,7 +463,7 @@ fun StudioMotionPanel(
                 if (activeSelectedKf != null && onDeleteKeyframeById != null) {
                     StudioBorderlessButton(
                         text = "Delete",
-                        leadingIcon = Icons.Default.DeleteOutline,
+                        leadingIcon = AppIcons.Delete,
                         tint = KimoDesign.colors.destructive,
                         onClick = {
                             onDeleteKeyframeById(activeSelectedKf.id)
@@ -488,7 +476,7 @@ fun StudioMotionPanel(
                 if (onResetKeyframeProperty != null) {
                     StudioBorderlessButton(
                         text = "Reset ${selectedPropertyChoice.label}",
-                        leadingIcon = Icons.Default.RestartAlt,
+                        leadingIcon = AppIcons.Reset,
                         onClick = { onResetKeyframeProperty(selectedPropertyChoice.property) },
                         hapticsEnabled = hapticsEnabled,
                         testTag = "motion_kf_reset_property_button"
@@ -509,7 +497,7 @@ fun StudioMotionPanel(
                 )
                 StudioBorderlessButton(
                     text = if (showAdvancedCurve) "Hide Curve" else "Curve Graph",
-                    leadingIcon = if (showAdvancedCurve) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    leadingIcon = if (showAdvancedCurve) AppIcons.ExpandLess else AppIcons.ExpandMore,
                     onClick = { showAdvancedCurve = !showAdvancedCurve },
                     hapticsEnabled = hapticsEnabled,
                     testTag = "motion_toggle_advanced_curve"
@@ -544,7 +532,7 @@ fun StudioMotionPanel(
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Icon(
-                imageVector = Icons.Default.AutoAwesome,
+                imageVector = AppIcons.Sparkle,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.secondary,
                 modifier = Modifier.size(16.dp)
@@ -641,7 +629,7 @@ private fun MotionCurveGraphCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Animation,
+                        imageVector = EditorIcons.Motion,
                         contentDescription = null,
                         tint = primaryColor,
                         modifier = Modifier.size(15.dp)
@@ -848,7 +836,7 @@ private fun LiveMotionPresetPreviewTile(
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
-                                imageVector = Icons.Default.Check,
+                                imageVector = AppIcons.Check,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onPrimary,
                                 modifier = Modifier.size(11.dp)
@@ -982,7 +970,7 @@ private fun LiveVisualEffectPreviewTile(
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
-                                imageVector = Icons.Default.Check,
+                                imageVector = AppIcons.Check,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onPrimary,
                                 modifier = Modifier.size(11.dp)

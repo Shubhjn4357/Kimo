@@ -1,4 +1,7 @@
 package com.kimo.features.studio
+import com.kimo.core.ui.icons.AppIcons
+import com.kimo.core.ui.icons.EditorIcons
+import com.kimo.core.ui.icons.MediaIcons
 
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -21,11 +24,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AddPhotoAlternate
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -130,7 +128,7 @@ fun StudioBrandKitDrawer(
                     horizontalArrangement = Arrangement.spacedBy(KimoSpacing.xs)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Palette,
+                        imageVector = EditorIcons.ColorPalette,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary
                     )
@@ -142,7 +140,7 @@ fun StudioBrandKitDrawer(
                 }
                 IconButton(onClick = onDismiss) {
                     Icon(
-                        imageVector = Icons.Default.Close,
+                        imageVector = AppIcons.Close,
                         contentDescription = "Close Brand Kit"
                     )
                 }
@@ -186,7 +184,7 @@ fun StudioBrandKitDrawer(
                     } else {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
-                                imageVector = Icons.Default.AddPhotoAlternate,
+                                imageVector = MediaIcons.Gallery,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -195,7 +193,7 @@ fun StudioBrandKitDrawer(
                 }
                 StudioSecondaryButton(
                     text = if (logoFile != null) "Change Logo" else "Pick Logo",
-                    leadingIcon = Icons.Default.AddPhotoAlternate,
+                    leadingIcon = MediaIcons.Gallery,
                     onClick = {
                         runCatching {
                             logoPickerLauncher.launch(
@@ -331,7 +329,7 @@ fun StudioBrandKitDrawer(
 
             StudioPrimaryPillButton(
                 text = stringResource(R.string.studio_brand_apply),
-                leadingIcon = Icons.Default.Check,
+                leadingIcon = AppIcons.Check,
                 onClick = {
                     onApplyBrandKit(currentDraftKit(), saveAsDefault, stampBrandCallout)
                     onDismiss()
@@ -388,7 +386,7 @@ private fun ColorSwatchRow(
                 ) {
                     if (selected) {
                         Icon(
-                            imageVector = Icons.Default.Check,
+                            imageVector = AppIcons.Check,
                             contentDescription = swatch.label,
                             tint = MaterialTheme.colorScheme.onPrimary,
                             modifier = Modifier.size(18.dp)

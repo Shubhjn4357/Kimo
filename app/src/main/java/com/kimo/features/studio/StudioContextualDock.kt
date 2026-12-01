@@ -1,4 +1,8 @@
 package com.kimo.features.studio
+import com.kimo.core.ui.icons.AppIcons
+import com.kimo.core.ui.icons.AudioIcons
+import com.kimo.core.ui.icons.EditorIcons
+import com.kimo.core.ui.icons.MediaIcons
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -30,22 +34,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
-import androidx.compose.material.icons.filled.AddPhotoAlternate
-import androidx.compose.material.icons.filled.AspectRatio
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ContentCut
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Layers
-import androidx.compose.material.icons.filled.OpenWith
-import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material.icons.filled.RecordVoiceOver
-import androidx.compose.material.icons.filled.Subtitles
-import androidx.compose.material.icons.filled.TextFields
-import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -73,19 +61,19 @@ enum class StudioToolOption(
     val testTag: String,
     val isDestructive: Boolean = false
 ) {
-    ADD_MEDIA("Media", Icons.Default.AddPhotoAlternate, "dock_tool_media"),
-    CUT("Edit", Icons.Default.ContentCut, "dock_tool_cut"),
-    TRANSFORM("Transform", Icons.Default.OpenWith, "dock_tool_transform"),
-    MOTION("Motion", Icons.Default.AutoAwesome, "dock_tool_motion"),
-    COLOR("Color", Icons.Default.Tune, "dock_tool_color"),
-    LOOKS("Filters", Icons.Default.Palette, "dock_tool_looks"),
-    AUDIO("Audio", Icons.AutoMirrored.Filled.VolumeUp, "dock_tool_audio"),
-    VOICEOVER("Voice", Icons.Default.RecordVoiceOver, "dock_tool_voiceover"),
-    EDIT_TEXT("Text", Icons.Default.TextFields, "dock_tool_text"),
-    SUBTITLES("Captions", Icons.Default.Subtitles, "dock_tool_subtitles"),
-    LAYERS("Layers", Icons.Default.Layers, "dock_tool_layers"),
-    FORMAT("Canvas", Icons.Default.AspectRatio, "dock_tool_format"),
-    DELETE("Delete", Icons.Default.DeleteOutline, "dock_tool_delete", isDestructive = true)
+    ADD_MEDIA("Media", MediaIcons.Gallery, "dock_tool_media"),
+    CUT("Edit", EditorIcons.Split, "dock_tool_cut"),
+    TRANSFORM("Transform", EditorIcons.Transform, "dock_tool_transform"),
+    MOTION("Motion", AppIcons.Sparkle, "dock_tool_motion"),
+    COLOR("Color", EditorIcons.Tune, "dock_tool_color"),
+    LOOKS("Filters", EditorIcons.ColorPalette, "dock_tool_looks"),
+    AUDIO("Audio", AudioIcons.VolumeOn, "dock_tool_audio"),
+    VOICEOVER("Voice", AudioIcons.Voiceover, "dock_tool_voiceover"),
+    EDIT_TEXT("Text", EditorIcons.Text, "dock_tool_text"),
+    SUBTITLES("Captions", EditorIcons.Subtitles, "dock_tool_subtitles"),
+    LAYERS("Layers", EditorIcons.Layers, "dock_tool_layers"),
+    FORMAT("Canvas", EditorIcons.AspectRatio, "dock_tool_format"),
+    DELETE("Delete", AppIcons.Delete, "dock_tool_delete", isDestructive = true)
 }
 
 object StudioContextualTools {
@@ -219,7 +207,7 @@ fun StudioContextualBottomBar(
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
                     ) {
                         Icon(
-                            imageVector = if (forceGlobalTools) Icons.Default.Tune else Icons.AutoMirrored.Filled.ArrowBack,
+                            imageVector = if (forceGlobalTools) EditorIcons.Tune else AppIcons.Back,
                             contentDescription = if (forceGlobalTools) "Switch to asset tools" else "Switch to all tools",
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(18.dp)
@@ -395,7 +383,7 @@ fun StudioFloatingToolOverlay(
                         }
                     }
                     StudioIconButton(
-                        icon = Icons.Default.Close,
+                        icon = AppIcons.Close,
                         contentDescription = "Close floating tool panel",
                         onClick = onDismiss,
                         containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),

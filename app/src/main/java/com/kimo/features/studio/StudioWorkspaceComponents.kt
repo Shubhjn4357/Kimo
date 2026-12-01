@@ -1,4 +1,8 @@
 package com.kimo.features.studio
+import com.kimo.core.ui.icons.AppIcons
+import com.kimo.core.ui.icons.AudioIcons
+import com.kimo.core.ui.icons.EditorIcons
+import com.kimo.core.ui.icons.MediaIcons
 
 import androidx.annotation.OptIn
 import androidx.compose.foundation.BorderStroke
@@ -21,44 +25,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Redo
-import androidx.compose.material.icons.automirrored.filled.Undo
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AddPhotoAlternate
-import androidx.compose.material.icons.filled.Animation
-import androidx.compose.material.icons.filled.Audiotrack
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.AutoFixHigh
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Diamond
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.Fullscreen
-import androidx.compose.material.icons.filled.FullscreenExit
-import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.Layers
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.LockOpen
-import androidx.compose.material.icons.filled.MoreHoriz
-import androidx.compose.material.icons.filled.Movie
-import androidx.compose.material.icons.filled.OpenWith
-import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.RemoveCircleOutline
-import androidx.compose.material.icons.filled.SkipNext
-import androidx.compose.material.icons.filled.SkipPrevious
-import androidx.compose.material.icons.filled.Speed
-import androidx.compose.material.icons.filled.Style
-import androidx.compose.material.icons.filled.Subtitles
-import androidx.compose.material.icons.filled.SwapHoriz
-import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -136,9 +102,9 @@ fun StudioCanvasFloatingToolbar(
 ) {
     val view = LocalView.current
     val kfActionIcon = when (keyframeButtonState) {
-        KeyframeButtonState.NO_KEYFRAME -> Icons.Default.Add
-        KeyframeButtonState.KEYFRAME_AT_CURRENT_TIME -> Icons.Default.RemoveCircleOutline
-        KeyframeButtonState.KEYFRAME_EXISTS_ELSEWHERE -> Icons.Default.Diamond
+        KeyframeButtonState.NO_KEYFRAME -> AppIcons.Add
+        KeyframeButtonState.KEYFRAME_AT_CURRENT_TIME -> AppIcons.RemoveCircle
+        KeyframeButtonState.KEYFRAME_EXISTS_ELSEWHERE -> EditorIcons.KeyframeFilled
     }
     val kfActionLabel = when (keyframeButtonState) {
         KeyframeButtonState.NO_KEYFRAME -> "Keyframe"
@@ -159,21 +125,21 @@ fun StudioCanvasFloatingToolbar(
             FloatingToolbarAction(
                 id = "replace",
                 label = "Replace",
-                icon = Icons.Default.SwapHoriz,
+                icon = AppIcons.Swap,
                 testTag = "floating_toolbar_replace",
                 onClick = onActionReplace
             ),
             FloatingToolbarAction(
                 id = "duplicate",
                 label = "Duplicate",
-                icon = Icons.Default.ContentCopy,
+                icon = AppIcons.Copy,
                 testTag = "floating_toolbar_duplicate",
                 onClick = onActionDuplicate
             ),
             FloatingToolbarAction(
                 id = "lock",
                 label = if (isTrackLocked) "Unlock" else "Lock",
-                icon = if (isTrackLocked) Icons.Default.Lock else Icons.Default.LockOpen,
+                icon = if (isTrackLocked) EditorIcons.Lock else EditorIcons.LockOpen,
                 isActive = isTrackLocked,
                 testTag = "floating_toolbar_lock",
                 onClick = onActionToggleLock
@@ -181,7 +147,7 @@ fun StudioCanvasFloatingToolbar(
             FloatingToolbarAction(
                 id = "delete",
                 label = "Delete",
-                icon = Icons.Default.DeleteOutline,
+                icon = AppIcons.Delete,
                 isDestructive = true,
                 testTag = "floating_toolbar_delete",
                 onClick = onActionDelete
@@ -189,7 +155,7 @@ fun StudioCanvasFloatingToolbar(
             FloatingToolbarAction(
                 id = "more",
                 label = "More",
-                icon = Icons.Default.MoreHoriz,
+                icon = AppIcons.More,
                 testTag = "floating_toolbar_more",
                 onClick = onActionMore
             )
@@ -198,42 +164,42 @@ fun StudioCanvasFloatingToolbar(
             FloatingToolbarAction(
                 id = "edit",
                 label = "Edit",
-                icon = Icons.Default.Edit,
+                icon = AppIcons.Edit,
                 testTag = "floating_toolbar_text_edit",
                 onClick = onActionEditText
             ),
             FloatingToolbarAction(
                 id = "style",
                 label = "Style",
-                icon = Icons.Default.Style,
+                icon = EditorIcons.TextStyle,
                 testTag = "floating_toolbar_text_style",
                 onClick = onActionStyleText
             ),
             FloatingToolbarAction(
                 id = "animation",
                 label = "Animate",
-                icon = Icons.Default.Animation,
+                icon = EditorIcons.Motion,
                 testTag = "floating_toolbar_text_animation",
                 onClick = onActionAnimateLayer
             ),
             FloatingToolbarAction(
                 id = "position",
                 label = "Position",
-                icon = Icons.Default.OpenWith,
+                icon = EditorIcons.Transform,
                 testTag = "floating_toolbar_text_position",
                 onClick = onActionPositionLayer
             ),
             FloatingToolbarAction(
                 id = "duplicate",
                 label = "Duplicate",
-                icon = Icons.Default.ContentCopy,
+                icon = AppIcons.Copy,
                 testTag = "floating_toolbar_duplicate",
                 onClick = onActionDuplicate
             ),
             FloatingToolbarAction(
                 id = "delete",
                 label = "Delete",
-                icon = Icons.Default.DeleteOutline,
+                icon = AppIcons.Delete,
                 isDestructive = true,
                 testTag = "floating_toolbar_delete",
                 onClick = onActionDelete
@@ -252,49 +218,49 @@ fun StudioCanvasFloatingToolbar(
             FloatingToolbarAction(
                 id = "volume",
                 label = "Volume",
-                icon = Icons.AutoMirrored.Filled.VolumeUp,
+                icon = AudioIcons.VolumeOn,
                 testTag = "floating_toolbar_audio_volume",
                 onClick = onActionAudioVolume
             ),
             FloatingToolbarAction(
                 id = "fade",
                 label = "Fade",
-                icon = Icons.Default.Tune,
+                icon = EditorIcons.Tune,
                 testTag = "floating_toolbar_audio_fade",
                 onClick = onActionAudioFade
             ),
             FloatingToolbarAction(
                 id = "denoise",
                 label = "Denoise",
-                icon = Icons.Default.GraphicEq,
+                icon = AudioIcons.Waveform,
                 testTag = "floating_toolbar_audio_denoise",
                 onClick = onActionAudioDenoise
             ),
             FloatingToolbarAction(
                 id = "speed",
                 label = "Speed",
-                icon = Icons.Default.Speed,
+                icon = EditorIcons.Speed,
                 testTag = "floating_toolbar_audio_speed",
                 onClick = onActionAudioSpeed
             ),
             FloatingToolbarAction(
                 id = "replace",
                 label = "Replace",
-                icon = Icons.Default.SwapHoriz,
+                icon = AppIcons.Swap,
                 testTag = "floating_toolbar_replace",
                 onClick = onActionReplace
             ),
             FloatingToolbarAction(
                 id = "duplicate",
                 label = "Duplicate",
-                icon = Icons.Default.ContentCopy,
+                icon = AppIcons.Copy,
                 testTag = "floating_toolbar_duplicate",
                 onClick = onActionDuplicate
             ),
             FloatingToolbarAction(
                 id = "delete",
                 label = "Delete",
-                icon = Icons.Default.DeleteOutline,
+                icon = AppIcons.Delete,
                 isDestructive = true,
                 testTag = "floating_toolbar_delete",
                 onClick = onActionDelete
@@ -467,7 +433,7 @@ fun StudioTransportBar(
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        imageVector = if (isPlaying) EditorIcons.Pause else EditorIcons.Play,
                         contentDescription = if (isPlaying) "Pause" else "Play",
                         tint = MaterialTheme.colorScheme.onPrimary,
                         modifier = Modifier.size(22.dp)
@@ -475,7 +441,7 @@ fun StudioTransportBar(
                 }
             }
             StudioIconButton(
-                icon = Icons.AutoMirrored.Filled.Undo,
+                icon = EditorIcons.Undo,
                 contentDescription = stringResource(R.string.studio_undo),
                 enabled = canUndo,
                 onClick = onUndo,
@@ -484,7 +450,7 @@ fun StudioTransportBar(
                 testTag = "studio_undo_button"
             )
             StudioIconButton(
-                icon = Icons.AutoMirrored.Filled.Redo,
+                icon = EditorIcons.Redo,
                 contentDescription = "Redo",
                 enabled = canRedo,
                 onClick = onRedo,
@@ -520,7 +486,7 @@ fun StudioTransportBar(
             verticalAlignment = Alignment.CenterVertically
         ) {
             StudioIconButton(
-                icon = if (isPreviewCollapsed) Icons.Default.ExpandMore else Icons.Default.ExpandLess,
+                icon = if (isPreviewCollapsed) AppIcons.ExpandMore else AppIcons.ExpandLess,
                 contentDescription = if (isPreviewCollapsed) "Expand preview canvas" else "Collapse preview canvas",
                 onClick = onTogglePreviewCollapsed,
                 containerColor = if (isPreviewCollapsed) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else Color.Transparent,
@@ -529,7 +495,7 @@ fun StudioTransportBar(
                 testTag = "studio_toggle_preview_collapse_button"
             )
             StudioIconButton(
-                icon = if (isFullscreenPreview) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+                icon = if (isFullscreenPreview) EditorIcons.FullscreenExit else EditorIcons.Fullscreen,
                 contentDescription = if (isFullscreenPreview) "Exit fullscreen preview" else "Fullscreen preview",
                 onClick = onToggleFullscreen,
                 containerColor = Color.Transparent,
@@ -539,7 +505,7 @@ fun StudioTransportBar(
             )
             Box {
                 StudioIconButton(
-                    icon = Icons.Default.MoreHoriz,
+                    icon = AppIcons.More,
                     contentDescription = "More studio actions",
                     onClick = { onSetShowMoreMenu(true) },
                     containerColor = Color.Transparent,
@@ -552,7 +518,7 @@ fun StudioTransportBar(
                 ) {
                     DropdownMenuItem(
                         text = { Text("Previous Clip") },
-                        leadingIcon = { Icon(Icons.Default.SkipPrevious, contentDescription = null) },
+                        leadingIcon = { Icon(EditorIcons.SkipPrevious, contentDescription = null) },
                         onClick = {
                             onSetShowMoreMenu(false)
                             onPrevClip()
@@ -560,7 +526,7 @@ fun StudioTransportBar(
                     )
                     DropdownMenuItem(
                         text = { Text("Next Clip") },
-                        leadingIcon = { Icon(Icons.Default.SkipNext, contentDescription = null) },
+                        leadingIcon = { Icon(EditorIcons.SkipNext, contentDescription = null) },
                         onClick = {
                             onSetShowMoreMenu(false)
                             onNextClip()
@@ -568,7 +534,7 @@ fun StudioTransportBar(
                     )
                     DropdownMenuItem(
                         text = { Text("Add Media Inline") },
-                        leadingIcon = { Icon(Icons.Default.AddPhotoAlternate, contentDescription = null) },
+                        leadingIcon = { Icon(MediaIcons.Gallery, contentDescription = null) },
                         onClick = {
                             onSetShowMoreMenu(false)
                             onAddMediaInline()
@@ -576,7 +542,7 @@ fun StudioTransportBar(
                     )
                     DropdownMenuItem(
                         text = { Text("Stack Media Layer on Top") },
-                        leadingIcon = { Icon(Icons.Default.Layers, contentDescription = null) },
+                        leadingIcon = { Icon(EditorIcons.Layers, contentDescription = null) },
                         onClick = {
                             onSetShowMoreMenu(false)
                             onStackMediaLayer()
@@ -584,7 +550,7 @@ fun StudioTransportBar(
                     )
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.studio_ai_analyze_title)) },
-                        leadingIcon = { Icon(Icons.Default.AutoAwesome, contentDescription = null) },
+                        leadingIcon = { Icon(AppIcons.Sparkle, contentDescription = null) },
                         onClick = {
                             onSetShowMoreMenu(false)
                             onOpenAiAnalyze()
@@ -592,7 +558,7 @@ fun StudioTransportBar(
                     )
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.studio_subtitles_title)) },
-                        leadingIcon = { Icon(Icons.Default.Subtitles, contentDescription = null) },
+                        leadingIcon = { Icon(EditorIcons.Subtitles, contentDescription = null) },
                         onClick = {
                             onSetShowMoreMenu(false)
                             onOpenSubtitles()
@@ -600,7 +566,7 @@ fun StudioTransportBar(
                     )
                     DropdownMenuItem(
                         text = { Text("Remove Filler Words") },
-                        leadingIcon = { Icon(Icons.Default.AutoFixHigh, contentDescription = null) },
+                        leadingIcon = { Icon(EditorIcons.Effects, contentDescription = null) },
                         onClick = {
                             onSetShowMoreMenu(false)
                             onOpenFillerRemoval()
@@ -608,7 +574,7 @@ fun StudioTransportBar(
                     )
                     DropdownMenuItem(
                         text = { Text("Sound & SFX Library") },
-                        leadingIcon = { Icon(Icons.Default.Audiotrack, contentDescription = null) },
+                        leadingIcon = { Icon(AudioIcons.MusicNote, contentDescription = null) },
                         onClick = {
                             onSetShowMoreMenu(false)
                             onOpenSoundLibrary()
@@ -616,7 +582,7 @@ fun StudioTransportBar(
                     )
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.studio_brand_kit)) },
-                        leadingIcon = { Icon(Icons.Default.Palette, contentDescription = null) },
+                        leadingIcon = { Icon(EditorIcons.ColorPalette, contentDescription = null) },
                         onClick = {
                             onSetShowMoreMenu(false)
                             onOpenBrandKit()
@@ -624,7 +590,7 @@ fun StudioTransportBar(
                     )
                     DropdownMenuItem(
                         text = { Text("Thumbnail & Cover Studio") },
-                        leadingIcon = { Icon(Icons.Default.Image, contentDescription = null) },
+                        leadingIcon = { Icon(MediaIcons.Image, contentDescription = null) },
                         onClick = {
                             onSetShowMoreMenu(false)
                             onOpenThumbnailStudio()
@@ -632,7 +598,7 @@ fun StudioTransportBar(
                     )
                     DropdownMenuItem(
                         text = { Text("Edit History") },
-                        leadingIcon = { Icon(Icons.Default.History, contentDescription = null) },
+                        leadingIcon = { Icon(AppIcons.History, contentDescription = null) },
                         onClick = {
                             onSetShowMoreMenu(false)
                             onOpenEditHistory()
@@ -722,7 +688,7 @@ fun StudioFullscreenPreviewOverlay(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
-                        imageVector = Icons.Default.FullscreenExit,
+                        imageVector = EditorIcons.FullscreenExit,
                         contentDescription = "Exit fullscreen",
                         tint = stageFg,
                         modifier = Modifier.size(18.dp)
@@ -750,7 +716,7 @@ fun StudioFullscreenPreviewOverlay(
 
             StudioPrimaryPillButton(
                 text = "Render MP4",
-                leadingIcon = Icons.Default.Movie,
+                leadingIcon = MediaIcons.FilmSlate,
                 onClick = onOpenRenderExport,
                 hapticsEnabled = hapticsEnabled,
                 modifier = Modifier.defaultMinSize(minHeight = 40.dp),
@@ -809,7 +775,7 @@ fun StudioFullscreenPreviewOverlay(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     StudioIconButton(
-                        icon = Icons.Default.SkipPrevious,
+                        icon = EditorIcons.SkipPrevious,
                         contentDescription = "Previous clip",
                         onClick = onPrevClip,
                         containerColor = Color.Transparent,
@@ -828,7 +794,7 @@ fun StudioFullscreenPreviewOverlay(
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
-                                imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                imageVector = if (isPlaying) EditorIcons.Pause else EditorIcons.Play,
                                 contentDescription = if (isPlaying) "Pause" else "Play",
                                 tint = MaterialTheme.colorScheme.onPrimary,
                                 modifier = Modifier.size(26.dp)
@@ -837,7 +803,7 @@ fun StudioFullscreenPreviewOverlay(
                     }
                     Spacer(modifier = Modifier.width(12.dp))
                     StudioIconButton(
-                        icon = Icons.Default.SkipNext,
+                        icon = EditorIcons.SkipNext,
                         contentDescription = "Next clip",
                         onClick = onNextClip,
                         containerColor = Color.Transparent,

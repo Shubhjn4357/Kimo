@@ -1,4 +1,8 @@
 package com.kimo.features.studio
+import com.kimo.core.ui.icons.AppIcons
+import com.kimo.core.ui.icons.AudioIcons
+import com.kimo.core.ui.icons.EditorIcons
+import com.kimo.core.ui.icons.MediaIcons
 
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -31,25 +35,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AddPhotoAlternate
-import androidx.compose.material.icons.filled.AudioFile
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.FindReplace
-import androidx.compose.material.icons.filled.GridView
-import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.Layers
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.PlayCircleOutline
-import androidx.compose.material.icons.filled.RadioButtonUnchecked
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.SelectAll
-import androidx.compose.material.icons.filled.Videocam
-import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -219,7 +204,7 @@ fun StudioMediaLibraryDrawer(
                         .testTag("media_library_close")
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Close,
+                        imageVector = AppIcons.Close,
                         contentDescription = "Close media library",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -236,7 +221,7 @@ fun StudioMediaLibraryDrawer(
             ) {
                 StudioPrimaryPillButton(
                     text = "Import Media",
-                    leadingIcon = Icons.Default.AddPhotoAlternate,
+                    leadingIcon = MediaIcons.Gallery,
                     onClick = {
                         KimoHaptics.performSnapTick(view, hapticsEnabled)
                         runCatching {
@@ -254,7 +239,7 @@ fun StudioMediaLibraryDrawer(
                 )
                 StudioBorderlessButton(
                     text = "Files",
-                    leadingIcon = Icons.Default.AudioFile,
+                    leadingIcon = AudioIcons.AudioFile,
                     onClick = {
                         KimoHaptics.performSnapTick(view, hapticsEnabled)
                         runCatching {
@@ -269,7 +254,7 @@ fun StudioMediaLibraryDrawer(
                     if (selectedIds.size < mediaLibraryState.assets.size) {
                         StudioBorderlessButton(
                             text = "All",
-                            leadingIcon = Icons.Default.SelectAll,
+                            leadingIcon = AppIcons.SelectAll,
                             onClick = onSelectAll,
                             hapticsEnabled = hapticsEnabled,
                             testTag = "media_library_select_all"
@@ -293,11 +278,11 @@ fun StudioMediaLibraryDrawer(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
                 placeholder = { Text("Search videos, images, audio…") },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                leadingIcon = { Icon(AppIcons.Search, contentDescription = null) },
                 trailingIcon = {
                     if (searchQuery.isNotEmpty()) {
                         IconButton(onClick = { searchQuery = "" }) {
-                            Icon(Icons.Default.Close, contentDescription = "Clear search")
+                            Icon(AppIcons.Close, contentDescription = "Clear search")
                         }
                     }
                 },
@@ -333,7 +318,7 @@ fun StudioMediaLibraryDrawer(
                         .testTag("media_library_view_toggle")
                 ) {
                     Icon(
-                        imageVector = if (isGridView) Icons.Default.ViewAgenda else Icons.Default.GridView,
+                        imageVector = if (isGridView) AppIcons.ListView else AppIcons.Grid,
                         contentDescription = if (isGridView) "Switch to list view" else "Switch to grid view",
                         tint = MaterialTheme.colorScheme.primary
                     )
@@ -378,7 +363,7 @@ fun StudioMediaLibraryDrawer(
                         modifier = Modifier.padding(24.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Videocam,
+                            imageVector = MediaIcons.VideoCamera,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(34.dp)
@@ -484,7 +469,7 @@ fun StudioMediaLibraryDrawer(
             ) {
                 StudioPrimaryPillButton(
                     text = if (selectedIds.size > 1) "Add ${selectedIds.size} to Timeline" else "Add to Timeline",
-                    leadingIcon = Icons.Default.Add,
+                    leadingIcon = AppIcons.Add,
                     enabled = hasSelection,
                     onClick = {
                         onAddSelectedToTimeline(false)
@@ -496,7 +481,7 @@ fun StudioMediaLibraryDrawer(
                 )
                 StudioSecondaryButton(
                     text = "Stack",
-                    leadingIcon = Icons.Default.Layers,
+                    leadingIcon = EditorIcons.Layers,
                     enabled = selectedIds.isNotEmpty() && mediaLibraryState.assets.any {
                         it.id in selectedIds && it.mediaType != MediaType.AUDIO
                     },
@@ -518,7 +503,7 @@ fun StudioMediaLibraryDrawer(
             ) {
                 StudioBorderlessButton(
                     text = "Preview",
-                    leadingIcon = Icons.Default.PlayCircleOutline,
+                    leadingIcon = EditorIcons.PlayCircle,
                     enabled = singleSelectedAsset != null,
                     onClick = { singleSelectedAsset?.let { onPreviewAsset(it.id) } },
                     hapticsEnabled = hapticsEnabled,
@@ -526,7 +511,7 @@ fun StudioMediaLibraryDrawer(
                 )
                 StudioBorderlessButton(
                     text = if (selectedTimelineClip != null) "Replace Selected Clip" else "Replace Clip",
-                    leadingIcon = Icons.Default.FindReplace,
+                    leadingIcon = EditorIcons.Replace,
                     enabled = singleSelectedAsset != null && selectedTimelineClip != null,
                     onClick = {
                         singleSelectedAsset?.let {
@@ -540,7 +525,7 @@ fun StudioMediaLibraryDrawer(
                 )
                 StudioBorderlessButton(
                     text = "Remove",
-                    leadingIcon = Icons.Default.DeleteOutline,
+                    leadingIcon = AppIcons.Delete,
                     tint = KimoDesign.colors.destructive,
                     enabled = hasSelection,
                     onClick = {
@@ -649,9 +634,9 @@ private fun MediaLibraryAssetCard(
                 } else {
                     Icon(
                         imageVector = when (asset.mediaType) {
-                            MediaType.AUDIO -> Icons.Default.AudioFile
-                            MediaType.IMAGE -> Icons.Default.Image
-                            MediaType.VIDEO -> Icons.Default.Videocam
+                            MediaType.AUDIO -> AudioIcons.AudioFile
+                            MediaType.IMAGE -> MediaIcons.Image
+                            MediaType.VIDEO -> MediaIcons.VideoCamera
                         },
                         contentDescription = asset.displayName,
                         tint = KimoDesign.colors.mediaStageOnSurface,
@@ -670,7 +655,7 @@ private fun MediaLibraryAssetCard(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = if (isSelected) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
+                            imageVector = if (isSelected) AppIcons.CheckCircleFilled else AppIcons.RadioUnchecked,
                             contentDescription = if (isSelected) "Selected" else "Not selected",
                             tint = if (isSelected) MaterialTheme.colorScheme.primary else KimoDesign.colors.mediaStageOnSurface,
                             modifier = Modifier.size(18.dp)
@@ -693,7 +678,7 @@ private fun MediaLibraryAssetCard(
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
-                                imageVector = Icons.Default.PlayArrow,
+                                imageVector = EditorIcons.Play,
                                 contentDescription = "Preview ${asset.displayName}",
                                 tint = KimoDesign.colors.mediaStageOnSurface,
                                 modifier = Modifier.size(16.dp)
@@ -854,7 +839,7 @@ private fun IsolatedLibraryMediaPreviewDialog(
                         modifier = Modifier.minimumInteractiveComponentSize()
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Close,
+                            imageVector = AppIcons.Close,
                             contentDescription = "Close preview",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -898,7 +883,7 @@ private fun IsolatedLibraryMediaPreviewDialog(
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.AudioFile,
+                                    imageVector = AudioIcons.AudioFile,
                                     contentDescription = asset.displayName,
                                     tint = KimoDesign.colors.trackAudio,
                                     modifier = Modifier.size(44.dp)
@@ -923,7 +908,7 @@ private fun IsolatedLibraryMediaPreviewDialog(
                     if (previewPlayer != null) {
                         StudioSecondaryButton(
                             text = if (isPlaying) "Pause" else "Play",
-                            leadingIcon = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                            leadingIcon = if (isPlaying) EditorIcons.Pause else EditorIcons.Play,
                             onClick = {
                                 if (previewPlayer.isPlaying) {
                                     previewPlayer.pause()
@@ -939,7 +924,7 @@ private fun IsolatedLibraryMediaPreviewDialog(
                     }
                     StudioPrimaryPillButton(
                         text = "Add to Timeline",
-                        leadingIcon = Icons.Default.Add,
+                        leadingIcon = AppIcons.Add,
                         onClick = onAddToTimeline,
                         hapticsEnabled = hapticsEnabled,
                         modifier = Modifier.weight(1f),

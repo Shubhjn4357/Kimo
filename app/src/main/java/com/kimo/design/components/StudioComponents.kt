@@ -1,4 +1,6 @@
 package com.kimo.design.components
+import com.kimo.core.ui.icons.AppIcons
+import com.kimo.core.ui.icons.MediaIcons
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -33,17 +35,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Cancel
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.VerifiedUser
-import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -532,7 +523,7 @@ fun StudioCollapsibleHapticDrawer(
                 }
             }
             Icon(
-                imageVector = Icons.Default.ExpandMore,
+                imageVector = AppIcons.ExpandMore,
                 contentDescription = if (expanded) "Collapse" else "Expand",
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.rotate(rotation)
@@ -603,9 +594,9 @@ fun StudioNotificationBanner(
             StudioNotificationType.INFO -> MaterialTheme.colorScheme.primary
         }
         val icon = when (type) {
-            StudioNotificationType.SUCCESS -> Icons.Default.CheckCircle
-            StudioNotificationType.WARNING -> Icons.Default.WarningAmber
-            StudioNotificationType.INFO -> Icons.Default.Info
+            StudioNotificationType.SUCCESS -> AppIcons.CheckCircleFilled
+            StudioNotificationType.WARNING -> AppIcons.Warning
+            StudioNotificationType.INFO -> AppIcons.Info
         }
         Surface(
             shape = CircleShape,
@@ -646,7 +637,7 @@ fun StudioNotificationBanner(
                 }
                 IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
                     Icon(
-                        imageVector = Icons.Default.Close,
+                        imageVector = AppIcons.Close,
                         contentDescription = "Dismiss notification",
                         modifier = Modifier.size(16.dp)
                     )
@@ -918,7 +909,7 @@ fun StudioModelCard(
                     (status == ModelInstallStatus.DOWNLOADING || status == ModelInstallStatus.VERIFYING) && onCancelClick != null -> {
                         StudioBorderlessButton(
                             text = "Cancel",
-                            leadingIcon = Icons.Default.Cancel,
+                            leadingIcon = AppIcons.Cancel,
                             tint = KimoDesign.colors.warning,
                             onClick = onCancelClick,
                             hapticsEnabled = hapticsEnabled,
@@ -929,7 +920,7 @@ fun StudioModelCard(
                         if (onVerifyClick != null) {
                             StudioBorderlessButton(
                                 text = "Verify",
-                                leadingIcon = Icons.Default.VerifiedUser,
+                                leadingIcon = AppIcons.ShieldVerified,
                                 onClick = onVerifyClick,
                                 hapticsEnabled = hapticsEnabled,
                                 testTag = "model_card_verify_${spec.id}"
@@ -938,7 +929,7 @@ fun StudioModelCard(
                         if (onDeleteClick != null) {
                             StudioBorderlessButton(
                                 text = "Delete",
-                                leadingIcon = Icons.Default.DeleteOutline,
+                                leadingIcon = AppIcons.Delete,
                                 tint = MaterialTheme.colorScheme.error,
                                 onClick = onDeleteClick,
                                 hapticsEnabled = hapticsEnabled,
@@ -949,7 +940,7 @@ fun StudioModelCard(
                     !isBuiltIn && onDownloadClick != null -> {
                         StudioBorderlessButton(
                             text = if (status == ModelInstallStatus.FAILED) "Retry" else "Download",
-                            leadingIcon = Icons.Default.Download,
+                            leadingIcon = MediaIcons.Download,
                             selected = true,
                             onClick = onDownloadClick,
                             hapticsEnabled = hapticsEnabled,
@@ -1024,7 +1015,7 @@ fun <T> StudioSegmentedCapsule(
                     ) {
                         if (selected && showCheckmark) {
                             Icon(
-                                imageVector = Icons.Default.CheckCircle,
+                                imageVector = AppIcons.CheckCircleFilled,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(15.dp)
@@ -1125,7 +1116,7 @@ fun <T> StudioDropdownPill(
                     overflow = TextOverflow.Ellipsis
                 )
                 Icon(
-                    imageVector = Icons.Default.KeyboardArrowDown,
+                    imageVector = AppIcons.CaretDown,
                     contentDescription = contentDescription,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(16.dp)

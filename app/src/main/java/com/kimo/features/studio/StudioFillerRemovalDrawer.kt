@@ -1,4 +1,6 @@
 package com.kimo.features.studio
+import com.kimo.core.ui.icons.AppIcons
+import com.kimo.core.ui.icons.EditorIcons
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
@@ -15,13 +17,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Undo
-import androidx.compose.material.icons.filled.AutoFixHigh
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ContentCut
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -113,7 +108,7 @@ fun StudioFillerRemovalDrawer(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
-                        imageVector = Icons.Default.AutoFixHigh,
+                        imageVector = EditorIcons.Effects,
                         contentDescription = "Filler Word Removal",
                         tint = MaterialTheme.colorScheme.primary
                     )
@@ -134,7 +129,7 @@ fun StudioFillerRemovalDrawer(
                 if (uiState.hasAppliedFillerCuts) {
                     StudioBorderlessButton(
                         text = "Undo All",
-                        leadingIcon = Icons.AutoMirrored.Filled.Undo,
+                        leadingIcon = EditorIcons.Undo,
                         onClick = onUndoAllFillerCuts,
                         hapticsEnabled = hapticsEnabled,
                         testTag = "filler_undo_all_button"
@@ -240,7 +235,7 @@ fun StudioFillerRemovalDrawer(
 
             StudioPrimaryPillButton(
                 text = if (uiState.isAnalyzing) "Analyzing Audio & Transcripts…" else "Detect Fillers & Pauses",
-                leadingIcon = if (uiState.isAnalyzing) null else Icons.Default.AutoFixHigh,
+                leadingIcon = if (uiState.isAnalyzing) null else EditorIcons.Effects,
                 enabled = !uiState.isAnalyzing,
                 onClick = {
                     onAnalyzeFillers(selectedSource, selectedMode, customDictionary, minPauseMs)
@@ -317,7 +312,7 @@ fun StudioFillerRemovalDrawer(
                 if (selectedMode != FillerRemovalMode.MANUAL_REVIEW_ONLY || acceptedCount > 0) {
                     StudioPrimaryPillButton(
                         text = "Apply $acceptedCount Synchronized Cuts",
-                        leadingIcon = Icons.Default.ContentCut,
+                        leadingIcon = EditorIcons.Split,
                         enabled = acceptedCount > 0,
                         onClick = onApplyAcceptedCuts,
                         hapticsEnabled = hapticsEnabled,
@@ -358,7 +353,7 @@ private fun FillerCandidateRowCard(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             StudioIconButton(
-                icon = Icons.Default.PlayArrow,
+                icon = EditorIcons.Play,
                 contentDescription = "Preview timestamp ${String.format(Locale.US, "%.1f", startSec)}s",
                 onClick = onPreview,
                 hapticsEnabled = hapticsEnabled,
@@ -423,7 +418,7 @@ private fun FillerCandidateRowCard(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
-                            imageVector = if (candidate.accepted) Icons.Default.Check else Icons.Default.Close,
+                            imageVector = if (candidate.accepted) AppIcons.Check else AppIcons.Close,
                             contentDescription = if (candidate.accepted) "Accepted" else "Rejected",
                             tint = if (candidate.accepted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(16.dp)

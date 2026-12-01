@@ -1,4 +1,6 @@
 package com.kimo.features.models
+import com.kimo.core.ui.icons.AppIcons
+import com.kimo.core.ui.icons.MediaIcons
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -10,12 +12,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -95,7 +91,7 @@ fun OnDemandModelDownloadSheet(
                     )
                 }
                 IconButton(onClick = onDismiss) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Close model download drawer")
+                    Icon(AppIcons.Close, contentDescription = "Close model download drawer")
                 }
             }
 
@@ -151,7 +147,7 @@ fun OnDemandModelDownloadSheet(
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Rounded.CheckCircle,
+                                                imageVector = AppIcons.CheckCircleFilled,
                                                 contentDescription = "Installed",
                                                 tint = MaterialTheme.colorScheme.primary,
                                                 modifier = Modifier.size(18.dp)
@@ -176,7 +172,7 @@ fun OnDemandModelDownloadSheet(
                                             onClick = { onDownloadModel(spec) },
                                             modifier = Modifier.testTag("ondemand_retry_${spec.id}")
                                         ) {
-                                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Icon(AppIcons.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                                             Text(" Retry", maxLines = 1)
                                         }
                                     }
@@ -185,7 +181,7 @@ fun OnDemandModelDownloadSheet(
                                             onClick = { onDownloadModel(spec) },
                                             modifier = Modifier.testTag("ondemand_download_${spec.id}")
                                         ) {
-                                            Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Icon(MediaIcons.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                                             Text(" Download", maxLines = 1)
                                         }
                                     }
@@ -219,7 +215,7 @@ fun OnDemandModelDownloadSheet(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.ErrorOutline,
+                                        imageVector = AppIcons.ErrorCircle,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.error,
                                         modifier = Modifier.size(16.dp)

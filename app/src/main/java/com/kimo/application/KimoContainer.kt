@@ -252,4 +252,24 @@ class KimoContainer(context: Context) {
             checkpointDao = database.analysisCheckpointDao()
         )
     }
+    val cameraPreferencesDataStore: com.kimo.core.database.CameraPreferencesDataStore by lazy {
+        com.kimo.core.database.CameraPreferencesDataStore(appContext)
+    }
+    val cameraStudioRepository: com.kimo.feature.camera.data.repository.CameraStudioRepository by lazy {
+        com.kimo.feature.camera.data.repository.CameraStudioRepository(
+            context = appContext,
+            scriptDao = database.teleprompterScriptDao(),
+            recordingDao = database.cameraRecordingDao(),
+            storyboardDao = database.storyboardSceneDao(),
+            ideaDao = database.creatorIdeaDao(),
+            prefsDataStore = cameraPreferencesDataStore
+        )
+    }
+    val cameraRecordingProcessor: com.kimo.feature.camera.data.recording.CameraRecordingProcessor by lazy {
+        com.kimo.feature.camera.data.recording.CameraRecordingProcessor(
+            context = appContext,
+            storageLayout = storageLayout,
+            projectRepository = projectRepository
+        )
+    }
 }
