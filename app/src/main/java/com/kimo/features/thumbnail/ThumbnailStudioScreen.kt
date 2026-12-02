@@ -318,12 +318,8 @@ fun ThumbnailStudioScreen(
                     modifier = Modifier
                         .aspectRatio(aspect)
                         .clip(RoundedCornerShape(16.dp))
-                        .background(
-                            Brush.linearGradient(
-                                listOf(Color(bgStartHex), Color(bgEndHex))
-                            )
-                        )
-                        .border(1.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+                        .background(Color(bgStartHex))
+                        .border(1.5.dp, Color(bgEndHex).copy(alpha = 0.55f), RoundedCornerShape(16.dp))
                         .testTag("thumb_studio_canvas")
                 ) {
                     val boxW = constraints.maxWidth.toFloat().coerceAtLeast(1f)
@@ -501,7 +497,8 @@ fun ThumbnailStudioScreen(
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .background(Brush.linearGradient(listOf(Color(tpl.bgStartHex), Color(tpl.bgEndHex))))
+                                            .background(Color(tpl.bgStartHex))
+                                            .border(1.dp, Color(tpl.bgEndHex).copy(alpha = 0.5f), RoundedCornerShape(14.dp))
                                             .padding(10.dp)
                                     ) {
                                         Column {

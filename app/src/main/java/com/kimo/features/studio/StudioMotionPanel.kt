@@ -72,8 +72,10 @@ import com.kimo.design.components.StudioBorderlessButton
 import com.kimo.design.components.StudioExpressiveButtonGroup
 import com.kimo.design.components.StudioSlider
 import androidx.compose.ui.draw.rotate
+import com.kimo.core.model.ColorGradeSpec
 import com.kimo.core.model.KeyframeButtonState
 import com.kimo.core.timeline.TimelineEngine
+import com.kimo.design.components.KimoLiveFilterTile
 import com.kimo.design.components.StudioIconButton
 import com.kimo.design.tokens.KimoDesign
 import com.kimo.design.tokens.KimoHaptics
@@ -785,11 +787,7 @@ private fun LiveMotionPresetPreviewTile(
                     .fillMaxWidth()
                     .height(62.dp)
                     .clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp))
-                    .background(
-                        Brush.linearGradient(
-                            listOf(Color(0xFF1A2438), Color(0xFF283A5A))
-                        )
-                    ),
+                    .background(Color(0xFF141821)),
                 contentAlignment = Alignment.Center
             ) {
                 if (previewModel != null) {
@@ -878,116 +876,25 @@ private fun LiveVisualEffectPreviewTile(
     selected: Boolean,
     onClick: () -> Unit
 ) {
-    val colorMatrix = remember(preset) {
+    val gradeSpec = remember(preset) {
         when (preset) {
-            VisualEffectPresetId.MONO_NOIR -> ColorMatrix().apply { setToSaturation(0f) }
-            VisualEffectPresetId.VIVID_POP -> ColorMatrix().apply { setToSaturation(1.55f) }
-            VisualEffectPresetId.CINEMA_CONTRAST -> ColorMatrix(
-                floatArrayOf(
-                    1.22f, 0f, 0f, 0f, -20f,
-                    0f, 1.18f, 0f, 0f, -18f,
-                    0f, 0f, 1.25f, 0f, -15f,
-                    0f, 0f, 0f, 1f, 0f
-                )
-            )
-            VisualEffectPresetId.WARM_BLOOM -> ColorMatrix(
-                floatArrayOf(
-                    1.15f, 0f, 0f, 0f, 14f,
-                    0f, 1.04f, 0f, 0f, 4f,
-                    0f, 0f, 0.88f, 0f, -10f,
-                    0f, 0f, 0f, 1f, 0f
-                )
-            )
-            VisualEffectPresetId.COOL_STUDIO -> ColorMatrix(
-                floatArrayOf(
-                    0.88f, 0f, 0f, 0f, -8f,
-                    0f, 1.02f, 0f, 0f, 4f,
-                    0f, 0f, 1.18f, 0f, 16f,
-                    0f, 0f, 0f, 1f, 0f
-                )
-            )
-            VisualEffectPresetId.SOFT_BLUR -> ColorMatrix().apply { setToSaturation(0.95f) }
+            VisualEffectPresetId.MONO_NOIR -> ColorGradeSpec(enabled = true, saturation = -1f, contrast = 0.16f)
+            VisualEffectPresetId.VIVID_POP -> ColorGradeSpec(enabled = true, saturation = 0.55f, contrast = 0.12f)
+            VisualEffectPresetId.CINEMA_CONTRAST -> ColorGradeSpec(enabled = true, contrast = 0.24f, vignette = 0.25f)
+            VisualEffectPresetId.WARM_BLOOM -> ColorGradeSpec(enabled = true, temperature = 0.28f, brightness = 0.05f, fade = 0.12f)
+            VisualEffectPresetId.COOL_STUDIO -> ColorGradeSpec(enabled = true, temperature = -0.28f, contrast = 0.08f)
+            VisualEffectPresetId.SOFT_BLUR -> ColorGradeSpec(enabled = true, contrast = -0.05f)
         }
     }
-    val tintScrim = when (preset) {
-        VisualEffectPresetId.WARM_BLOOM -> Color(0xFFFFA726).copy(alpha = 0.16f)
-        VisualEffectPresetId.COOL_STUDIO -> Color(0xFF42A5F5).copy(alpha = 0.18f)
-        VisualEffectPresetId.CINEMA_CONTRAST -> Color(0xFF1A237E).copy(alpha = 0.14f)
-        VisualEffectPresetId.VIVID_POP -> Color(0xFFE040FB).copy(alpha = 0.10f)
-        VisualEffectPresetId.SOFT_BLUR -> Color.White.copy(alpha = 0.08f)
-        VisualEffectPresetId.MONO_NOIR -> Color.Black.copy(alpha = 0.12f)
-    }
-
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        border = BorderStroke(
-            width = if (selected) 2.dp else 1.dp,
-            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.32f)
-        ),
-        modifier = Modifier
-            .width(92.dp)
-            .clickable(onClick = onClick)
-            .testTag("effect_chip_${preset.effectType}")
-    ) {
-        Column {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(62.dp)
-                    .clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp))
-                    .background(
-                        Brush.linearGradient(
-                            listOf(Color(0xFF23324D), Color(0xFF3A4E74))
-                        )
-                    )
-            ) {
-                val blurMod = if (preset == VisualEffectPresetId.SOFT_BLUR) Modifier.blur(2.dp) else Modifier
-                if (previewModel != null) {
-                    AsyncImage(
-                        model = previewModel,
-                        contentDescription = preset.label,
-                        contentScale = ContentScale.Crop,
-                        colorFilter = ColorFilter.colorMatrix(colorMatrix),
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .then(blurMod)
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(tintScrim)
-                )
-                if (selected) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(4.dp)
-                            .size(16.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = AppIcons.Check,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.size(11.dp)
-                            )
-                        }
-                    }
-                }
-            }
-            Text(
-                text = preset.label,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp)
-            )
-        }
-    }
+    KimoLiveFilterTile(
+        label = preset.label,
+        gradeSpec = gradeSpec,
+        selected = selected,
+        previewModel = previewModel,
+        blurRadius = if (preset == VisualEffectPresetId.SOFT_BLUR) 2.5.dp else 0.dp,
+        tileWidth = 90.dp,
+        previewHeight = 60.dp,
+        onClick = onClick,
+        testTag = "effect_chip_${preset.effectType}"
+    )
 }

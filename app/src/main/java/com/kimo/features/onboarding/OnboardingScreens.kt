@@ -74,14 +74,7 @@ fun OnboardingScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        0.0f to Color.Transparent,
-                        0.45f to stageBg.copy(alpha = 0.28f),
-                        0.72f to stageBg.copy(alpha = 0.92f),
-                        1.0f to stageBg
-                    )
-                )
+                .background(stageBg.copy(alpha = 0.24f))
         )
 
         Column(
@@ -103,7 +96,10 @@ fun OnboardingScreen(
             Column(
                 modifier = Modifier
                     .widthIn(max = 520.dp)
-                    .fillMaxWidth(),
+                    .fillMaxWidth()
+                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(24.dp))
+                    .background(stageBg.copy(alpha = 0.90f))
+                    .padding(KimoSpacing.lg),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(

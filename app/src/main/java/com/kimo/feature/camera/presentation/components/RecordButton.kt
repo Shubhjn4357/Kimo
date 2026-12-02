@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import com.kimo.core.ui.icons.AppIconSize
 import com.kimo.core.ui.icons.CameraIcons
 import com.kimo.design.tokens.KimoHaptics
+import com.kimo.feature.camera.domain.model.CameraCaptureMode
 import com.kimo.feature.camera.domain.model.CameraEffectKind
 import com.kimo.feature.camera.domain.model.CameraFlashMode
 import com.kimo.feature.camera.domain.model.CameraUiState
@@ -42,7 +43,7 @@ import com.kimo.feature.camera.domain.model.RecordingPhase
 /**
  * Bottom camera control bar:
  * LEFT: Flash + Effects shortcut
- * CENTER: Large Record Button (+ Pause/Resume during active recording)
+ * CENTER: Large Record / Shutter Button (+ Pause/Resume during active video recording)
  * RIGHT: Switch Camera + Quality Settings
  */
 @Composable
@@ -61,11 +62,12 @@ fun RecordButtonBar(
     val isRecording = state.recordingPhase == RecordingPhase.RECORDING
     val isPaused = state.recordingPhase == RecordingPhase.PAUSED
     val isActiveCapture = isRecording || isPaused
+    val isPhotoMode = state.captureMode == CameraCaptureMode.PHOTO
 
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 10.dp),
+            .padding(horizontal = 20.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -117,14 +119,14 @@ fun RecordButtonBar(
             }
         }
 
-        // CENTER: Large Premium Record Button
+        // CENTER: Large Record / Shutter Button
         val innerSize by animateDpAsState(
-            targetValue = if (isActiveCapture) 30.dp else 62.dp,
+            targetValue = if (isActiveCapture) 30.dp else 60.dp,
             animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
             label = "record_inner_size"
         )
         val innerCorner by animateDpAsState(
-            targetValue = if (isActiveCapture) 8.dp else 31.dp,
+            targetValue = if (isActiveCapture) 8.dp else 30.dp,
             animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
             label = "record_inner_corner"
         )
@@ -134,7 +136,7 @@ fun RecordButtonBar(
                 RecordingPhase.PAUSED -> Color(0xFFF59E0B)
                 RecordingPhase.COUNTDOWN -> Color(0xFFF97316)
                 RecordingPhase.PROCESSING -> Color(0xFF64748B)
-                RecordingPhase.IDLE -> Color(0xFFEF4444)
+                RecordingPhase.IDLE -> if (isPhotoMode) Color.White else Color(0xFFEF4444)
             },
             label = "record_inner_color"
         )
@@ -142,7 +144,7 @@ fun RecordButtonBar(
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
-                .size(78.dp)
+                .size(76.dp)
                 .clip(CircleShape)
                 .border(4.dp, Color.White, CircleShape)
                 .clickable(
@@ -166,7 +168,7 @@ fun RecordButtonBar(
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .size(60.dp)
+                            .size(58.dp)
                             .clip(CircleShape)
                             .background(innerColor)
                     ) {

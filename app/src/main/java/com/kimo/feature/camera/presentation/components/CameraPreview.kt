@@ -1,10 +1,13 @@
 package com.kimo.feature.camera.presentation.components
 
 import android.content.Context
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.RenderEffect
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.os.Build
 import androidx.camera.view.PreviewView
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -61,8 +64,11 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.kimo.core.color.ColorGradingEngine
 import com.kimo.core.ui.icons.AppIconSize
 import com.kimo.core.ui.icons.CameraIcons
+import com.kimo.design.components.cameraEffectToColorGradeSpec
+import com.kimo.design.components.cameraFilterToColorGradeSpec
 import com.kimo.feature.camera.data.camera.CameraXController
 import com.kimo.feature.camera.domain.model.CameraEffectKind
 import com.kimo.feature.camera.domain.model.CameraFilterCatalog
@@ -187,6 +193,23 @@ fun CameraPreview(
                 onOpenSettings = onOpenAppSettings
             )
         } else {
+            val activeFilter = state.activeFilter
+            val activeGrade = remember(
+                activeFilter.id,
+                state.filterIntensity,
+                state.activeEffect.kind,
+                state.activeEffect.enabled,
+                state.activeEffect.intensity
+            ) {
+                when {
+                    activeFilter.id != CameraFilterCatalog.NONE.id && state.filterIntensity > 0.02f ->
+                        cameraFilterToColorGradeSpec(activeFilter, state.filterIntensity)
+                    state.activeEffect.enabled && state.activeEffect.kind != CameraEffectKind.NONE ->
+                        cameraEffectToColorGradeSpec(state.activeEffect.kind, state.activeEffect.intensity)
+                    else -> null
+                }
+            }
+
             AndroidView(
                 factory = { ctx ->
                     PreviewView(ctx).apply {
@@ -197,6 +220,15 @@ fun CameraPreview(
                 },
                 update = { pv ->
                     previewViewRef = pv
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        val effect = if (activeGrade != null) {
+                            val matrix = ColorGradingEngine.computeColorMatrixArray(activeGrade)
+                            RenderEffect.createColorFilterEffect(ColorMatrixColorFilter(matrix))
+                        } else {
+                            null
+                        }
+                        pv.setRenderEffect(effect)
+                    }
                 },
                 modifier = Modifier
                     .fillMaxSize()
@@ -218,10 +250,10 @@ fun CameraPreview(
                     }
             )
 
-            // Live subtle visual preview tint / vignette reflecting active Filter, Retouch, or Effect
-            val activeFilter = state.activeFilter
-            val showLookTint = activeFilter.id != CameraFilterCatalog.NONE.id && state.filterIntensity > 0.05f
-            if (showLookTint) {
+            // Fallback color wash on pre-Android 12 devices + optical edge vignette & film grain
+            val showLegacyLookTint = Build.VERSION.SDK_INT < Build.VERSION_CODES.S &&
+                activeFilter.id != CameraFilterCatalog.NONE.id && state.filterIntensity > 0.05f
+            if (showLegacyLookTint) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -234,16 +266,38 @@ fun CameraPreview(
                 if (state.activeEffect.enabled && state.activeEffect.kind == CameraEffectKind.SOFT_VIGNETTE) {
                     state.activeEffect.intensity * 0.45f
                 } else 0f
-            if (vignetteStrength > 0.05f) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.radialGradient(
-                                colors = listOf(Color.Transparent, Color.Black.copy(alpha = vignetteStrength.coerceIn(0f, 0.65f)))
-                            )
+            val showGrain = state.activeEffect.enabled && state.activeEffect.kind == CameraEffectKind.SUBTLE_GRAIN
+            if (vignetteStrength > 0.05f || showGrain) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    if (vignetteStrength > 0.05f) {
+                        val edgeW = size.minDimension * 0.18f
+                        drawRect(
+                            color = Color.Black.copy(alpha = (vignetteStrength * 0.42f).coerceIn(0f, 0.55f)),
+                            style = Stroke(width = edgeW)
                         )
-                )
+                    }
+                    if (showGrain) {
+                        val alpha = (state.activeEffect.intensity * 0.14f).coerceIn(0.03f, 0.18f)
+                        val step = 10.dp.toPx().coerceAtLeast(8f)
+                        var seed = 42
+                        var y = 4f
+                        while (y < size.height) {
+                            var x = 4f
+                            while (x < size.width) {
+                                seed = (seed * 1103515245 + 12345) and 0x7fffffff
+                                if ((seed % 100) > 62) {
+                                    drawCircle(
+                                        color = if ((seed % 2) == 0) Color.White.copy(alpha = alpha) else Color.Black.copy(alpha = alpha),
+                                        radius = 1.2f,
+                                        center = Offset(x, y)
+                                    )
+                                }
+                                x += step
+                            }
+                            y += step
+                        }
+                    }
+                }
             }
 
             // Rule-of-thirds composition grid

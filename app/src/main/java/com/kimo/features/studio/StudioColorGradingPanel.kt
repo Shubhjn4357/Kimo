@@ -44,13 +44,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.kimo.core.color.ColorGradeCategory
 import com.kimo.core.color.ColorGradingEngine
 import com.kimo.core.model.ColorGradeSpec
-import com.kimo.core.model.ColorWheelOffset
 import com.kimo.core.model.CustomColorPreset
+import com.kimo.design.components.KimoColorWheelsBoard
+import com.kimo.design.components.KimoLiveFilterTile
+import com.kimo.design.components.KimoToneCurveEditor
 import com.kimo.design.components.StudioBorderlessButton
 import com.kimo.design.components.StudioSegmentedCapsule
 import com.kimo.design.components.StudioSurfaceCard
@@ -60,8 +61,8 @@ import kotlin.math.roundToInt
 private enum class ColorStudioTab(val label: String) {
     PRESETS("Presets"),
     BASIC("Basic"),
-    RGB_HSL("RGB / HSL"),
-    WHEELS_LUT("Wheels & LUT")
+    RGB_HSL("Curves"),
+    WHEELS_LUT("Wheels")
 }
 
 @Composable
@@ -76,7 +77,8 @@ fun StudioColorGradingPanel(
     onResetColorGrade: () -> Unit,
     onSaveCustomPreset: (String, ColorGradeSpec) -> Unit,
     onImportCubeLut: (Uri) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    previewModel: Any? = null
 ) {
     var activeTab by rememberSaveable { mutableStateOf(ColorStudioTab.PRESETS) }
     var selectedCategory by rememberSaveable { mutableStateOf(ColorGradeCategory.ALL) }
@@ -95,12 +97,12 @@ fun StudioColorGradingPanel(
     if (showSaveDialog) {
         AlertDialog(
             onDismissRequest = { showSaveDialog = false },
-            title = { Text("Save Custom Color Preset") },
+            title = { Text("Save Preset") },
             text = {
                 OutlinedTextField(
                     value = presetNameInput,
                     onValueChange = { presetNameInput = it },
-                    label = { Text("Preset Name") },
+                    label = { Text("Name") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -127,7 +129,7 @@ fun StudioColorGradingPanel(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Quick Action Row: Before/After, Save Custom Preset, Reset
+        // Quick Action Row: Compare, Save, Reset
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -136,7 +138,7 @@ fun StudioColorGradingPanel(
             verticalAlignment = Alignment.CenterVertically
         ) {
             StudioBorderlessButton(
-                text = if (compareBefore) "Viewing Original" else "Before / After",
+                text = if (compareBefore) "Original" else "Compare",
                 leadingIcon = EditorIcons.Compare,
                 selected = compareBefore,
                 onClick = { onCompareBeforeChange(!compareBefore) },
@@ -144,14 +146,14 @@ fun StudioColorGradingPanel(
                 testTag = "color_before_after_button"
             )
             StudioBorderlessButton(
-                text = "Save Preset",
+                text = "Save",
                 leadingIcon = AppIcons.Save,
                 onClick = { showSaveDialog = true },
                 hapticsEnabled = hapticsEnabled,
                 testTag = "color_save_preset_button"
             )
             StudioBorderlessButton(
-                text = "Reset Color",
+                text = "Reset",
                 leadingIcon = AppIcons.Reset,
                 onClick = {
                     onBeginEdit()
@@ -183,7 +185,14 @@ fun StudioColorGradingPanel(
                         FilterChip(
                             selected = selectedCategory == cat,
                             onClick = { selectedCategory = cat },
-                            label = { Text(cat.label, style = MaterialTheme.typography.labelSmall) }
+                            label = {
+                                Text(
+                                    text = cat.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
                         )
                     }
                 }
@@ -208,51 +217,56 @@ fun StudioColorGradingPanel(
                     if (showCustom) {
                         customPresets.forEach { custom ->
                             val selected = colorGrade.enabled && colorGrade.presetId == custom.id
-                            ColorPresetCard(
-                                name = custom.name,
-                                description = custom.description,
-                                swatchColors = listOf(
-                                    MaterialTheme.colorScheme.primary,
-                                    MaterialTheme.colorScheme.secondary,
-                                    MaterialTheme.colorScheme.tertiary
-                                ),
+                            val tileGrade = remember(custom.id, custom.grade, presetIntensity) {
+                                ColorGradingEngine.interpolateWithIntensity(
+                                    custom.grade.copy(presetId = custom.id),
+                                    presetIntensity
+                                )
+                            }
+                            KimoLiveFilterTile(
+                                label = custom.name,
+                                gradeSpec = tileGrade,
                                 selected = selected,
+                                previewModel = previewModel,
+                                tileWidth = 86.dp,
+                                previewHeight = 62.dp,
+                                hapticsEnabled = hapticsEnabled,
                                 onClick = {
                                     onBeginEdit()
-                                    onUpdateColorGrade(
-                                        ColorGradingEngine.interpolateWithIntensity(
-                                            custom.grade.copy(presetId = custom.id),
-                                            presetIntensity
-                                        )
-                                    )
-                                }
+                                    onUpdateColorGrade(tileGrade)
+                                },
+                                testTag = "editor_custom_preset_${custom.id}"
                             )
                         }
                     }
 
                     filteredBuiltIn.forEach { preset ->
                         val selected = colorGrade.enabled && colorGrade.presetId == preset.id
-                        ColorPresetCard(
-                            name = preset.name,
-                            description = preset.description,
-                            swatchColors = preset.swatchHexes.map { Color(it) },
+                        val tileGrade = remember(preset.id, presetIntensity) {
+                            ColorGradingEngine.interpolateWithIntensity(preset.grade, presetIntensity)
+                        }
+                        val swatchColor = preset.swatchHexes.firstOrNull()?.let { Color(it) }
+                        KimoLiveFilterTile(
+                            label = preset.name,
+                            gradeSpec = tileGrade,
                             selected = selected,
+                            previewModel = previewModel,
+                            accentHintColor = swatchColor,
+                            tileWidth = 86.dp,
+                            previewHeight = 62.dp,
+                            hapticsEnabled = hapticsEnabled,
                             onClick = {
                                 onBeginEdit()
-                                onUpdateColorGrade(
-                                    ColorGradingEngine.interpolateWithIntensity(
-                                        preset.grade,
-                                        presetIntensity
-                                    )
-                                )
-                            }
+                                onUpdateColorGrade(tileGrade)
+                            },
+                            testTag = "editor_preset_${preset.id}"
                         )
                     }
                 }
 
                 if (colorGrade.enabled && colorGrade.presetId != null) {
                     ColorSliderRow(
-                        label = "Preset Intensity",
+                        label = "Intensity",
                         valueText = "${(presetIntensity * 100f).roundToInt()}%",
                         value = presetIntensity,
                         valueRange = 0f..1f,
@@ -281,7 +295,7 @@ fun StudioColorGradingPanel(
                 StudioSurfaceCard(modifier = Modifier.fillMaxWidth()) {
                     ColorSliderRow(
                         label = "Exposure",
-                        valueText = String.format(Locale.US, "%+.2f EV", colorGrade.exposure),
+                        valueText = String.format(Locale.US, "%+.2f", colorGrade.exposure),
                         value = colorGrade.exposure,
                         valueRange = -2f..2f,
                         onValueChange = { onUpdateColorGrade(colorGrade.copy(enabled = true, exposure = it)) },
@@ -312,7 +326,7 @@ fun StudioColorGradingPanel(
                         testTag = "color_saturation_slider"
                     )
                     ColorSliderRow(
-                        label = "Temperature",
+                        label = "Temp",
                         valueText = String.format(Locale.US, "%+.0f", colorGrade.temperature * 100f),
                         value = colorGrade.temperature,
                         valueRange = -1f..1f,
@@ -395,67 +409,32 @@ fun StudioColorGradingPanel(
             }
 
             ColorStudioTab.RGB_HSL -> {
+                // Interactive Tone Curve Editor (RGB + R/G/B channels with drag points)
+                KimoToneCurveEditor(
+                    colorGrade = colorGrade,
+                    onBeginEdit = onBeginEdit,
+                    onUpdateColorGrade = onUpdateColorGrade,
+                    hapticsEnabled = hapticsEnabled
+                )
+
                 StudioSurfaceCard(modifier = Modifier.fillMaxWidth()) {
                     Text(
-                        text = "RGB & Luma Curve Controls",
+                        text = "HSL",
                         style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        softWrap = false
                     )
                     ColorSliderRow(
-                        label = "Red Gain",
-                        valueText = String.format(Locale.US, "%.2fx", colorGrade.redGain),
-                        value = colorGrade.redGain,
-                        valueRange = 0.5f..1.6f,
-                        onValueChange = { onUpdateColorGrade(colorGrade.copy(enabled = true, redGain = it)) },
-                        testTag = "color_red_gain_slider"
-                    )
-                    ColorSliderRow(
-                        label = "Green Gain",
-                        valueText = String.format(Locale.US, "%.2fx", colorGrade.greenGain),
-                        value = colorGrade.greenGain,
-                        valueRange = 0.5f..1.6f,
-                        onValueChange = { onUpdateColorGrade(colorGrade.copy(enabled = true, greenGain = it)) },
-                        testTag = "color_green_gain_slider"
-                    )
-                    ColorSliderRow(
-                        label = "Blue Gain",
-                        valueText = String.format(Locale.US, "%.2fx", colorGrade.blueGain),
-                        value = colorGrade.blueGain,
-                        valueRange = 0.5f..1.6f,
-                        onValueChange = { onUpdateColorGrade(colorGrade.copy(enabled = true, blueGain = it)) },
-                        testTag = "color_blue_gain_slider"
-                    )
-                    ColorSliderRow(
-                        label = "RGB Curve Gamma",
-                        valueText = String.format(Locale.US, "%.2f", colorGrade.rgbCurveGamma),
-                        value = colorGrade.rgbCurveGamma,
-                        valueRange = 0.6f..1.6f,
-                        onValueChange = { onUpdateColorGrade(colorGrade.copy(enabled = true, rgbCurveGamma = it)) },
-                        testTag = "color_rgb_gamma_slider"
-                    )
-                    ColorSliderRow(
-                        label = "Luma Curve Lift / Gain",
-                        valueText = String.format(Locale.US, "%.2f / %.2f", colorGrade.lumaLift, colorGrade.lumaGain),
-                        value = colorGrade.lumaLift,
-                        valueRange = -0.25f..0.25f,
-                        onValueChange = { onUpdateColorGrade(colorGrade.copy(enabled = true, lumaLift = it)) },
-                        testTag = "color_luma_lift_slider"
-                    )
-                    Text(
-                        text = "HSL Color Balance",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    ColorSliderRow(
-                        label = "HSL Hue Shift",
-                        valueText = "${colorGrade.hslHueShift.roundToInt()} deg",
+                        label = "Hue",
+                        valueText = "${colorGrade.hslHueShift.roundToInt()}°",
                         value = colorGrade.hslHueShift,
                         valueRange = -180f..180f,
                         onValueChange = { onUpdateColorGrade(colorGrade.copy(enabled = true, hslHueShift = it)) },
                         testTag = "color_hsl_hue_slider"
                     )
                     ColorSliderRow(
-                        label = "HSL Saturation",
+                        label = "Sat",
                         valueText = String.format(Locale.US, "%+.0f%%", colorGrade.hslSaturation * 100f),
                         value = colorGrade.hslSaturation,
                         valueRange = -1f..1f,
@@ -463,7 +442,7 @@ fun StudioColorGradingPanel(
                         testTag = "color_hsl_sat_slider"
                     )
                     ColorSliderRow(
-                        label = "HSL Luminance",
+                        label = "Luma",
                         valueText = String.format(Locale.US, "%+.0f%%", colorGrade.hslLuminance * 100f),
                         value = colorGrade.hslLuminance,
                         valueRange = -0.5f..0.5f,
@@ -474,29 +453,13 @@ fun StudioColorGradingPanel(
             }
 
             ColorStudioTab.WHEELS_LUT -> {
-                StudioSurfaceCard(modifier = Modifier.fillMaxWidth()) {
-                    ColorWheelControlRow(
-                        title = "Shadows Wheel",
-                        wheel = colorGrade.shadowsWheel,
-                        onChange = { next ->
-                            onUpdateColorGrade(colorGrade.copy(enabled = true, shadowsWheel = next))
-                        }
-                    )
-                    ColorWheelControlRow(
-                        title = "Midtones Wheel",
-                        wheel = colorGrade.midtonesWheel,
-                        onChange = { next ->
-                            onUpdateColorGrade(colorGrade.copy(enabled = true, midtonesWheel = next))
-                        }
-                    )
-                    ColorWheelControlRow(
-                        title = "Highlights Wheel",
-                        wheel = colorGrade.highlightsWheel,
-                        onChange = { next ->
-                            onUpdateColorGrade(colorGrade.copy(enabled = true, highlightsWheel = next))
-                        }
-                    )
-                }
+                // Da Vinci Resolve-style 2D Color Wheels (Shadows / Midtones / Highlights + Luma trims)
+                KimoColorWheelsBoard(
+                    colorGrade = colorGrade,
+                    onBeginEdit = onBeginEdit,
+                    onUpdateColorGrade = onUpdateColorGrade,
+                    hapticsEnabled = hapticsEnabled
+                )
 
                 StudioSurfaceCard(modifier = Modifier.fillMaxWidth()) {
                     Row(
@@ -506,18 +469,22 @@ fun StudioColorGradingPanel(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "3D LUT (.cube) Import",
+                                text = "3D LUT",
                                 style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onSurface
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                softWrap = false
                             )
                             Text(
-                                text = colorGrade.lutName ?: "No LUT loaded",
+                                text = colorGrade.lutName ?: "None",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                         StudioBorderlessButton(
-                            text = if (colorGrade.lutPath == null) "Import .cube" else "Replace LUT",
+                            text = if (colorGrade.lutPath == null) "Import" else "Replace",
                             leadingIcon = MediaIcons.Upload,
                             onClick = { lutLauncher.launch(arrayOf("*/*")) },
                             hapticsEnabled = hapticsEnabled,
@@ -527,7 +494,7 @@ fun StudioColorGradingPanel(
 
                     if (colorGrade.lutPath != null) {
                         ColorSliderRow(
-                            label = "LUT Intensity",
+                            label = "LUT Mix",
                             valueText = "${(colorGrade.lutIntensity * 100f).roundToInt()}%",
                             value = colorGrade.lutIntensity,
                             valueRange = 0f..1f,
@@ -537,109 +504,6 @@ fun StudioColorGradingPanel(
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun ColorPresetCard(
-    name: String,
-    description: String,
-    swatchColors: List<Color>,
-    selected: Boolean,
-    onClick: () -> Unit
-) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(14.dp),
-        color = if (selected) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerLow
-        },
-        border = BorderStroke(
-            width = if (selected) 2.dp else 1.dp,
-            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
-        ),
-        modifier = Modifier.width(138.dp)
-    ) {
-        Column(
-            modifier = Modifier.padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                swatchColors.take(3).forEach { color ->
-                    Box(
-                        modifier = Modifier
-                            .size(14.dp)
-                            .clip(CircleShape)
-                            .background(color)
-                    )
-                }
-            }
-            Text(
-                text = name,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = description,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
-
-@Composable
-private fun ColorWheelControlRow(
-    title: String,
-    wheel: ColorWheelOffset,
-    onChange: (ColorWheelOffset) -> Unit
-) {
-    val wheelColor = Color.hsv(
-        hue = wheel.hueDegrees.coerceIn(0f, 360f),
-        saturation = wheel.amount.coerceIn(0f, 1f),
-        value = 0.92f
-    )
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .size(28.dp)
-                .clip(CircleShape)
-                .background(wheelColor)
-        )
-        Column(modifier = Modifier.weight(1f)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(title, style = MaterialTheme.typography.labelMedium)
-                Text(
-                    "${wheel.hueDegrees.roundToInt()} deg • ${(wheel.amount * 100f).roundToInt()}%",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary
-                )
-            }
-            Slider(
-                value = wheel.hueDegrees,
-                onValueChange = { onChange(wheel.copy(hueDegrees = it)) },
-                valueRange = 0f..360f
-            )
-            Slider(
-                value = wheel.amount,
-                onValueChange = { onChange(wheel.copy(amount = it)) },
-                valueRange = 0f..1f
-            )
         }
     }
 }
@@ -657,8 +521,20 @@ private fun ColorSliderRow(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface)
-        Text(valueText, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            softWrap = false
+        )
+        Text(
+            text = valueText,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.primary,
+            maxLines = 1,
+            softWrap = false
+        )
     }
     Slider(
         value = value.coerceIn(valueRange.start, valueRange.endInclusive),

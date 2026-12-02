@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -47,6 +48,7 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -76,11 +78,39 @@ fun KimoAnimatedSubtitleOverlay(
     style: SubtitleStyleSpec,
     modifier: Modifier = Modifier,
     fontScaleFactor: Float = 1f,
+    frameWidthPx: Float? = null,
+    frameHeightPx: Float? = null,
     onClick: (() -> Unit)? = null
 ) {
+    val density = LocalDensity.current
     val fontFamily = SubtitleStyleEngine.resolveComposeFontFamily(style.fontKey)
-    val fontSize = (style.fontSizeSp * fontScaleFactor).coerceIn(10f, 34f).sp
-    val secondarySize = (style.fontSizeSp * fontScaleFactor * 0.78f).coerceIn(9f, 24f).sp
+    val useFrameRelative = frameWidthPx != null && frameHeightPx != null && frameWidthPx > 1f && frameHeightPx > 1f
+    val primarySizePx = if (useFrameRelative) {
+        val minEdgePx = minOf(frameWidthPx!!, frameHeightPx!!)
+        (minEdgePx * (style.fontSizeSp.coerceIn(10f, 36f) / 360f)).coerceAtLeast(6f)
+    } else {
+        null
+    }
+    val fontSize = if (primarySizePx != null) {
+        with(density) { primarySizePx.toSp() }
+    } else {
+        (style.fontSizeSp * fontScaleFactor).coerceIn(10f, 34f).sp
+    }
+    val secondarySize = if (primarySizePx != null) {
+        with(density) { (primarySizePx * 0.80f).coerceAtLeast(5f).toSp() }
+    } else {
+        (style.fontSizeSp * fontScaleFactor * 0.80f).coerceIn(9f, 24f).sp
+    }
+    val strokeWidthPx = if (primarySizePx != null) {
+        (primarySizePx * 0.14f).coerceAtLeast(1.2f)
+    } else {
+        (fontSize.value * 0.22f).coerceIn(2.2f, 5.8f)
+    }
+    val glowBlurPx = if (primarySizePx != null) {
+        (primarySizePx * 0.36f).coerceAtLeast(3f)
+    } else {
+        16f
+    }
     val textColor = Color(style.textColorHex.toInt())
     val accentColor = Color(style.accentColorHex.toInt())
     val strokeColor = Color(style.strokeColorHex.toInt())
@@ -92,20 +122,67 @@ fun KimoAnimatedSubtitleOverlay(
         Color.Transparent
     }
 
+    val containerCorner = if (primarySizePx != null) {
+        with(density) { (primarySizePx * 0.45f).toDp() }
+    } else {
+        12.dp
+    }
+    val containerPadH = if (primarySizePx != null) {
+        with(density) { (if (bgAlpha > 0.02f) primarySizePx * 0.65f else primarySizePx * 0.28f).toDp() }
+    } else {
+        if (bgAlpha > 0.02f) 14.dp else 8.dp
+    }
+    val containerPadV = if (primarySizePx != null) {
+        with(density) { (if (bgAlpha > 0.02f) primarySizePx * 0.40f else primarySizePx * 0.16f).toDp() }
+    } else {
+        if (bgAlpha > 0.02f) 7.dp else 4.dp
+    }
+    val wordSpacing = if (primarySizePx != null) {
+        with(density) { (primarySizePx * if (style.wordHighlightBoxColorHex != null) 0.28f else 0.22f).toDp() }
+    } else {
+        if (style.wordHighlightBoxColorHex != null) 5.dp else 4.dp
+    }
+    val lineSpacing = if (primarySizePx != null) {
+        with(density) { (primarySizePx * 0.14f).toDp() }
+    } else {
+        2.dp
+    }
+    val wordPillCorner = if (primarySizePx != null) {
+        with(density) { (primarySizePx * 0.28f).toDp() }
+    } else {
+        7.dp
+    }
+    val wordPillPadH = if (primarySizePx != null) {
+        with(density) { (primarySizePx * 0.24f).toDp() }
+    } else {
+        6.dp
+    }
+    val wordPillPadV = if (primarySizePx != null) {
+        with(density) { (primarySizePx * 0.08f).toDp() }
+    } else {
+        2.dp
+    }
+    val maxWidthModifier = if (useFrameRelative) {
+        Modifier.widthIn(max = with(density) { (frameWidthPx!! * 0.84f).toDp() })
+    } else {
+        Modifier
+    }
+
     val containerModifier = modifier
+        .then(maxWidthModifier)
         .graphicsLayer {
             alpha = frame.alpha.coerceIn(0f, 1f)
             scaleX = frame.scale
             scaleY = frame.scale
         }
-        .clip(RoundedCornerShape(12.dp))
+        .clip(RoundedCornerShape(containerCorner))
         .background(containerColor)
         .then(
             if (style.templateId == "brand_kit") {
                 Modifier.border(
                     width = 1.dp,
                     color = accentColor.copy(alpha = 0.75f),
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(containerCorner)
                 )
             } else {
                 Modifier
@@ -113,22 +190,22 @@ fun KimoAnimatedSubtitleOverlay(
         )
         .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
         .padding(
-            horizontal = if (bgAlpha > 0.02f) 14.dp else 8.dp,
-            vertical = if (bgAlpha > 0.02f) 7.dp else 4.dp
+            horizontal = containerPadH,
+            vertical = containerPadV
         )
 
     Column(
         modifier = containerModifier,
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(3.dp)
+        verticalArrangement = Arrangement.spacedBy(lineSpacing)
     ) {
         if (frame.primaryWords.isNotEmpty()) {
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(
-                    space = if (style.wordHighlightBoxColorHex != null) 5.dp else 4.dp,
+                    space = wordSpacing,
                     alignment = Alignment.CenterHorizontally
                 ),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
+                verticalArrangement = Arrangement.spacedBy(lineSpacing)
             ) {
                 frame.primaryWords.forEachIndexed { idx, word ->
                     val isActive = idx == frame.activeWordIndex
@@ -162,11 +239,11 @@ fun KimoAnimatedSubtitleOverlay(
                                 scaleX = wordScale
                                 scaleY = wordScale
                             }
-                            .clip(RoundedCornerShape(7.dp))
+                            .clip(RoundedCornerShape(wordPillCorner))
                             .background(pillColor)
                             .padding(
-                                horizontal = if (isActive && wordBoxColorHex != null) 6.dp else 0.dp,
-                                vertical = if (isActive && wordBoxColorHex != null) 2.dp else 0.dp
+                                horizontal = if (isActive && wordBoxColorHex != null) wordPillPadH else 0.dp,
+                                vertical = if (isActive && wordBoxColorHex != null) wordPillPadV else 0.dp
                             )
                     ) {
                         StrokedGlowWordText(
@@ -176,8 +253,10 @@ fun KimoAnimatedSubtitleOverlay(
                             fillColor = resolvedWordColor,
                             strokeEnabled = style.strokeEnabled,
                             strokeColor = strokeColor,
+                            strokeWidthPx = strokeWidthPx,
                             glowEnabled = style.glowEnabled,
-                            glowColor = glowColor
+                            glowColor = glowColor,
+                            glowBlurPx = glowBlurPx
                         )
                     }
                 }
@@ -190,8 +269,10 @@ fun KimoAnimatedSubtitleOverlay(
                 fillColor = textColor,
                 strokeEnabled = style.strokeEnabled,
                 strokeColor = strokeColor,
+                strokeWidthPx = strokeWidthPx,
                 glowEnabled = style.glowEnabled,
-                glowColor = glowColor
+                glowColor = glowColor,
+                glowBlurPx = glowBlurPx
             )
         }
 
@@ -203,8 +284,10 @@ fun KimoAnimatedSubtitleOverlay(
                 fillColor = accentColor,
                 strokeEnabled = style.strokeEnabled,
                 strokeColor = strokeColor,
+                strokeWidthPx = strokeWidthPx * 0.8f,
                 glowEnabled = style.glowEnabled,
-                glowColor = glowColor
+                glowColor = glowColor,
+                glowBlurPx = glowBlurPx * 0.8f
             )
         }
     }
@@ -218,19 +301,21 @@ private fun StrokedGlowWordText(
     fillColor: Color,
     strokeEnabled: Boolean,
     strokeColor: Color,
+    strokeWidthPx: Float,
     glowEnabled: Boolean,
-    glowColor: Color
+    glowColor: Color,
+    glowBlurPx: Float
 ) {
     val shadow = when {
         glowEnabled -> Shadow(
             color = glowColor.copy(alpha = 0.92f),
             offset = Offset.Zero,
-            blurRadius = 18f
+            blurRadius = glowBlurPx
         )
         strokeEnabled -> Shadow(
             color = strokeColor.copy(alpha = 0.72f),
-            offset = Offset(0f, 1.5f),
-            blurRadius = 3f
+            offset = Offset(0f, 1.2f),
+            blurRadius = 2.4f
         )
         else -> null
     }
@@ -246,7 +331,7 @@ private fun StrokedGlowWordText(
                     fontSize = fontSize,
                     color = strokeColor,
                     drawStyle = Stroke(
-                        width = (fontSize.value * 0.24f).coerceIn(2.6f, 6.2f),
+                        width = strokeWidthPx,
                         join = StrokeJoin.Round
                     )
                 )
@@ -346,26 +431,17 @@ fun AnimatedSubtitleTemplateCarousel(
                             .height(66.dp)
                             .clip(RoundedCornerShape(11.dp))
                             .background(
-                                Brush.linearGradient(
-                                    colors = when (preset) {
-                                        SubtitleTemplatePreset.NEON -> listOf(
-                                            Color(0xFF06122B),
-                                            Color(0xFF0A2454)
-                                        )
-                                        SubtitleTemplatePreset.HORMOZI -> listOf(
-                                            Color(0xFF101815),
-                                            Color(0xFF14271E)
-                                        )
-                                        SubtitleTemplatePreset.PODCAST -> listOf(
-                                            Color(0xFF141519),
-                                            Color(0xFF21242C)
-                                        )
-                                        else -> listOf(
-                                            Color(0xFF11141D),
-                                            Color(0xFF1C2232)
-                                        )
-                                    }
-                                )
+                                when (preset) {
+                                    SubtitleTemplatePreset.NEON -> Color(0xFF091938)
+                                    SubtitleTemplatePreset.HORMOZI -> Color(0xFF12211A)
+                                    SubtitleTemplatePreset.PODCAST -> Color(0xFF1B1E26)
+                                    else -> Color(0xFF151924)
+                                }
+                            )
+                            .border(
+                                width = 1.dp,
+                                color = Color.White.copy(alpha = 0.08f),
+                                shape = RoundedCornerShape(11.dp)
                             ),
                         contentAlignment = Alignment.Center
                     ) {

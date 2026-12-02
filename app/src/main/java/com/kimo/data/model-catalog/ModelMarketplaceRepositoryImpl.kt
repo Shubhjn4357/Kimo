@@ -49,8 +49,8 @@ class ModelMarketplaceRepositoryImpl(
         // --- ASR / Automatic Subtitles ---
         MarketplaceModelSpec(
             id = "shruti_hi_en",
-            name = "Shruti Hindi + English + Hinglish",
-            provider = "Udgam Labs",
+            name = "Indic Hindi + EN",
+            provider = "Open Indic ASR",
             version = "1.0",
             downloadUrl = "https://huggingface.co/udgamlabs/Shruti/resolve/main/shruti.cact",
             pinnedRevision = "main@b189e954",
@@ -64,7 +64,7 @@ class ModelMarketplaceRepositoryImpl(
             ramRequirementMb = 220,
             storageRequirementMb = 35,
             minAndroidSdk = 24,
-            description = "Compact offline speech recognition tuned for Hindi, Indian English, and Hinglish."
+            description = "Compact offline Hindi, English & Hinglish speech pack."
         ),
         MarketplaceModelSpec(
             id = "whisper_tiny_multi_onnx",
@@ -125,8 +125,8 @@ class ModelMarketplaceRepositoryImpl(
         ),
         MarketplaceModelSpec(
             id = "shruti_mr",
-            name = "Shruti Marathi + English",
-            provider = "Udgam Labs",
+            name = "Indic Marathi + EN",
+            provider = "Open Indic ASR",
             version = "1.0",
             downloadUrl = "https://huggingface.co/udgamlabs/shruti-marathi/resolve/main/shruti-marathi.cact",
             pinnedRevision = "main@f51a9294",
@@ -140,12 +140,12 @@ class ModelMarketplaceRepositoryImpl(
             ramRequirementMb = 220,
             storageRequirementMb = 36,
             minAndroidSdk = 24,
-            description = "On-demand Marathi and English offline subtitle pack."
+            description = "Compact offline Marathi & English speech pack."
         ),
         MarketplaceModelSpec(
             id = "shruti_ta",
-            name = "Shruti Tamil + English",
-            provider = "Udgam Labs",
+            name = "Indic Tamil + EN",
+            provider = "Open Indic ASR",
             version = "1.0",
             downloadUrl = "https://huggingface.co/udgamlabs/shruti-tamil/resolve/main/shruti-tamil.cact",
             pinnedRevision = "main@8202f454",
@@ -159,12 +159,12 @@ class ModelMarketplaceRepositoryImpl(
             ramRequirementMb = 220,
             storageRequirementMb = 36,
             minAndroidSdk = 24,
-            description = "On-demand Tamil and English offline subtitle pack."
+            description = "Compact offline Tamil & English speech pack."
         ),
         MarketplaceModelSpec(
             id = "shruti_bn",
-            name = "Shruti Bengali + English",
-            provider = "Udgam Labs",
+            name = "Indic Bengali + EN",
+            provider = "Open Indic ASR",
             version = "1.0",
             downloadUrl = "https://huggingface.co/udgamlabs/shruti-bengali/resolve/main/shruti-bengali.cact",
             pinnedRevision = "main@0a423c25",
@@ -178,7 +178,7 @@ class ModelMarketplaceRepositoryImpl(
             ramRequirementMb = 220,
             storageRequirementMb = 36,
             minAndroidSdk = 24,
-            description = "On-demand Bengali and English offline subtitle pack."
+            description = "Compact offline Bengali & English speech pack."
         ),
 
         // --- Vision / Subject Tracking / Background Removal ---

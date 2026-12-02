@@ -47,7 +47,12 @@ data class AppSettings(
     val reducedMotion: Boolean = false,
     val wifiOnlyDownloads: Boolean = true,
     val inferenceThreads: Int = 2,
-    val cacheLimitMb: Int = 512
+    val cacheLimitMb: Int = 512,
+    val cameraSoundsEnabled: Boolean = true,
+    val cameraZoomSoundEnabled: Boolean = true,
+    val cameraShutterSoundEnabled: Boolean = true,
+    val cameraRecordSoundEnabled: Boolean = true,
+    val cameraCountdownSoundEnabled: Boolean = true
 )
 
 class SettingsRepository(private val context: Context) {
@@ -68,6 +73,11 @@ class SettingsRepository(private val context: Context) {
         val WIFI_ONLY = booleanPreferencesKey("wifi_only")
         val INFERENCE_THREADS = intPreferencesKey("inference_threads")
         val CACHE_LIMIT_MB = intPreferencesKey("cache_limit_mb")
+        val CAMERA_SOUNDS_ENABLED = booleanPreferencesKey("camera_sounds_enabled")
+        val CAMERA_ZOOM_SOUND_ENABLED = booleanPreferencesKey("camera_zoom_sound_enabled")
+        val CAMERA_SHUTTER_SOUND_ENABLED = booleanPreferencesKey("camera_shutter_sound_enabled")
+        val CAMERA_RECORD_SOUND_ENABLED = booleanPreferencesKey("camera_record_sound_enabled")
+        val CAMERA_COUNTDOWN_SOUND_ENABLED = booleanPreferencesKey("camera_countdown_sound_enabled")
     }
 
     val settingsFlow: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
@@ -86,7 +96,12 @@ class SettingsRepository(private val context: Context) {
             reducedMotion = prefs[Keys.REDUCED_MOTION] ?: false,
             wifiOnlyDownloads = prefs[Keys.WIFI_ONLY] ?: true,
             inferenceThreads = (prefs[Keys.INFERENCE_THREADS] ?: 2).coerceIn(1, 4),
-            cacheLimitMb = (prefs[Keys.CACHE_LIMIT_MB] ?: 512).coerceIn(128, 4096)
+            cacheLimitMb = (prefs[Keys.CACHE_LIMIT_MB] ?: 512).coerceIn(128, 4096),
+            cameraSoundsEnabled = prefs[Keys.CAMERA_SOUNDS_ENABLED] ?: true,
+            cameraZoomSoundEnabled = prefs[Keys.CAMERA_ZOOM_SOUND_ENABLED] ?: true,
+            cameraShutterSoundEnabled = prefs[Keys.CAMERA_SHUTTER_SOUND_ENABLED] ?: true,
+            cameraRecordSoundEnabled = prefs[Keys.CAMERA_RECORD_SOUND_ENABLED] ?: true,
+            cameraCountdownSoundEnabled = prefs[Keys.CAMERA_COUNTDOWN_SOUND_ENABLED] ?: true
         )
     }
 
@@ -148,5 +163,25 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setCacheLimitMb(limitMb: Int) {
         context.settingsDataStore.edit { it[Keys.CACHE_LIMIT_MB] = limitMb.coerceIn(128, 4096) }
+    }
+
+    suspend fun setCameraSoundsEnabled(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.CAMERA_SOUNDS_ENABLED] = enabled }
+    }
+
+    suspend fun setCameraZoomSoundEnabled(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.CAMERA_ZOOM_SOUND_ENABLED] = enabled }
+    }
+
+    suspend fun setCameraShutterSoundEnabled(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.CAMERA_SHUTTER_SOUND_ENABLED] = enabled }
+    }
+
+    suspend fun setCameraRecordSoundEnabled(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.CAMERA_RECORD_SOUND_ENABLED] = enabled }
+    }
+
+    suspend fun setCameraCountdownSoundEnabled(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.CAMERA_COUNTDOWN_SOUND_ENABLED] = enabled }
     }
 }

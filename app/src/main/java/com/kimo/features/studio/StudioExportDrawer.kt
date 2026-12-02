@@ -18,8 +18,10 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -48,6 +50,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
@@ -756,7 +759,7 @@ private fun LiveExportGenerationPreviewCard(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             // Smooth Studio Live Render Viewport
-            Box(
+            BoxWithConstraints(
                 modifier = Modifier
                     .widthIn(max = 260.dp)
                     .heightIn(max = 216.dp)
@@ -765,6 +768,8 @@ private fun LiveExportGenerationPreviewCard(
                     .background(Color(0xFF0A0D14)),
                 contentAlignment = Alignment.Center
             ) {
+                val previewWpx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
+                val previewHpx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
                 if (leadPreviewModel != null) {
                     AsyncImage(
                         model = leadPreviewModel,
@@ -781,32 +786,25 @@ private fun LiveExportGenerationPreviewCard(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(
-                                Brush.radialGradient(
-                                    listOf(
-                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.24f),
-                                        Color(0xFF0B0E16)
-                                    )
-                                )
+                            .background(Color(0xFF0D111A))
+                            .border(
+                                width = 1.dp,
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+                                shape = RoundedCornerShape(18.dp)
                             )
                     )
                 }
 
-                // Soft diagonal glass sheen sweep (replaces blocky laser scanline + corner brackets)
+                // Crisp angled optical glass sweep without gradient blur
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val w = size.width
                     val h = size.height
                     val cx = sheenProgress * w
-                    drawRect(
-                        brush = Brush.linearGradient(
-                            colors = listOf(
-                                Color.Transparent,
-                                Color.White.copy(alpha = 0.14f),
-                                Color.Transparent
-                            ),
-                            start = Offset(cx - w * 0.25f, 0f),
-                            end = Offset(cx + w * 0.25f, h)
-                        )
+                    drawLine(
+                        color = Color.White.copy(alpha = 0.08f),
+                        start = Offset(cx - w * 0.14f, 0f),
+                        end = Offset(cx + w * 0.14f, h),
+                        strokeWidth = (w * 0.16f).coerceAtLeast(12f)
                     )
                 }
 
@@ -820,13 +818,14 @@ private fun LiveExportGenerationPreviewCard(
                         style = project.subtitleStyle,
                         displayMode = com.kimo.core.translation.SubtitleDisplayMode.ORIGINAL
                     )
+                    val verticalBias = (project.subtitleStyle.verticalPosition.coerceIn(0.12f, 0.90f) * 2f - 1f)
+                        .coerceIn(-0.82f, 0.86f)
                     KimoAnimatedSubtitleOverlay(
                         frame = frame,
                         style = project.subtitleStyle,
-                        fontScaleFactor = 0.62f,
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(horizontal = 8.dp, vertical = 12.dp)
+                        frameWidthPx = previewWpx,
+                        frameHeightPx = previewHpx,
+                        modifier = Modifier.align(BiasAlignment(0f, verticalBias))
                     )
                 }
 

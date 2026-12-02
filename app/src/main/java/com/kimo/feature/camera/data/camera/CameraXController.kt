@@ -15,6 +15,7 @@ import androidx.camera.core.DynamicRange
 import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
+import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.video.FallbackStrategy
@@ -400,6 +401,32 @@ class CameraXController(
     fun stopRecording() {
         runCatching { activeRecording?.stop() }
         activeRecording = null
+    }
+
+    fun capturePhoto(
+        outputFile: File,
+        onCaptured: (File?, String?) -> Unit
+    ) {
+        val ic = imageCapture
+        if (ic == null) {
+            onCaptured(null, "Photo capture is not ready yet.")
+            return
+        }
+        outputFile.parentFile?.mkdirs()
+        val outputOptions = ImageCapture.OutputFileOptions.Builder(outputFile).build()
+        ic.takePicture(
+            outputOptions,
+            mainExecutor,
+            object : ImageCapture.OnImageSavedCallback {
+                override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
+                    onCaptured(outputFile, null)
+                }
+
+                override fun onError(exception: ImageCaptureException) {
+                    onCaptured(null, exception.localizedMessage ?: "Photo capture failed")
+                }
+            }
+        )
     }
 
     fun release() {

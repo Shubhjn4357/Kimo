@@ -444,13 +444,16 @@ fun StudioAutoSubtitlesDrawer(
 
                     if (asrMode == AsrEngineMode.LOCAL_OFFLINE) {
                         Surface(
+                            onClick = onOpenAsrModelDownload,
                             color = if (shrutiModelInstalled) {
                                 MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
                             } else {
                                 MaterialTheme.colorScheme.surfaceContainerHigh
                             },
                             shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("subtitles_download_asr_model")
                         ) {
                             Row(
                                 modifier = Modifier
@@ -459,29 +462,48 @@ fun StudioAutoSubtitlesDrawer(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = if (shrutiModelInstalled) "Shruti Offline Model Ready" else "Offline ASR Model Required",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.onSurface
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        imageVector = if (shrutiModelInstalled) AppIcons.CheckCircleFilled else MediaIcons.Download,
+                                        contentDescription = "Speech models",
+                                        tint = if (shrutiModelInstalled) KimoDesign.colors.success else MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
                                     )
+                                    Column {
+                                        Text(
+                                            text = if (shrutiModelInstalled) "Speech Ready" else "Speech Models",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                        Text(
+                                            text = "Whisper • Indic Packs",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                                ) {
                                     Text(
-                                        text = if (shrutiModelInstalled) {
-                                            "On-device speech transcription ready or add another language pack."
-                                        } else {
-                                            "Download Shruti ASR directly to transcribe spoken dialogue cleanly."
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        text = if (shrutiModelInstalled) "Models" else "Get Pack",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                                     )
                                 }
-                                StudioBorderlessButton(
-                                    text = if (shrutiModelInstalled) "Manage" else "Download",
-                                    leadingIcon = MediaIcons.Download,
-                                    onClick = onOpenAsrModelDownload,
-                                    hapticsEnabled = hapticsEnabled,
-                                    testTag = "subtitles_download_asr_model"
-                                )
                             }
                         }
                     }
@@ -788,22 +810,26 @@ fun StudioAutoSubtitlesDrawer(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = "Text Size",
+                                text = "Size",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurface
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                softWrap = false
                             )
                             Text(
-                                text = "${subtitleStyle.fontSizeSp.roundToInt()} sp",
+                                text = "${subtitleStyle.fontSizeSp.roundToInt()}",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                         Slider(
-                            value = subtitleStyle.fontSizeSp.coerceIn(12f, 28f),
+                            value = subtitleStyle.fontSizeSp.coerceIn(10f, 34f),
                             onValueChange = { size ->
                                 onUpdateSubtitleStyle(subtitleStyle.copy(fontSizeSp = size))
                             },
-                            valueRange = 12f..28f,
+                            valueRange = 10f..34f,
                             modifier = Modifier.testTag("subtitle_size_slider")
                         )
 
@@ -812,14 +838,18 @@ fun StudioAutoSubtitlesDrawer(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = "Backdrop Opacity",
+                                text = "Backdrop",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurface
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                softWrap = false
                             )
                             Text(
                                 text = "${(subtitleStyle.backgroundAlpha * 100f).roundToInt()}%",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                         Slider(
@@ -1253,15 +1283,8 @@ private fun SubtitleStylePreviewCard(
                 .fillMaxWidth()
                 .height(132.dp)
                 .clip(RoundedCornerShape(16.dp))
-                .background(
-                    Brush.radialGradient(
-                        colors = listOf(
-                            accentColor.copy(alpha = 0.24f),
-                            Color(0xFF101522),
-                            Color(0xFF080A10)
-                        )
-                    )
-                )
+                .background(Color(0xFF0C1018))
+                .border(1.dp, accentColor.copy(alpha = 0.25f), RoundedCornerShape(16.dp))
                 .padding(horizontal = KimoSpacing.sm, vertical = 12.dp)
         ) {
             KimoAnimatedSubtitleOverlay(

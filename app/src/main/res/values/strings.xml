@@ -130,31 +130,31 @@
     <string name="studio_tool_format">Format</string>
 
     <!-- M5 AI Smart Analyze & Clipping -->
-    <string name="studio_ai_analyze_title">Smart Auto Edit</string>
-    <string name="studio_ai_analyze_subtitle">Find the main subject, suggest smooth motion, and spot the best moments — offline or with Cloud AI.</string>
-    <string name="studio_ai_run_cta">Scan Current Clip</string>
-    <string name="studio_ai_apply_framing">Auto-Frame &amp; Add Motion</string>
-    <string name="studio_ai_smart_cuts">Suggested Cuts</string>
+    <string name="studio_ai_analyze_title">Smart Auto</string>
+    <string name="studio_ai_analyze_subtitle">Detect subjects, motion, and highlights.</string>
+    <string name="studio_ai_run_cta">Scan Clip</string>
+    <string name="studio_ai_apply_framing">Auto Frame</string>
+    <string name="studio_ai_smart_cuts">Smart Cuts</string>
 
-    <!-- M6 Shruti ASR & Auto Subtitles -->
-    <string name="studio_subtitles_title">Auto Captions</string>
-    <string name="studio_subtitles_subtitle">Create Hindi, Hinglish, or English captions automatically on your phone.</string>
-    <string name="studio_subtitles_generate">Auto Captions</string>
+    <!-- M6 Offline Speech & Auto Subtitles -->
+    <string name="studio_subtitles_title">Captions</string>
+    <string name="studio_subtitles_subtitle">On-device auto captions.</string>
+    <string name="studio_subtitles_generate">Generate</string>
 
     <!-- M7 Offline Translation & Bilingual Captions -->
-    <string name="studio_translate_cta">Translate Captions</string>
-    <string name="studio_bilingual_display_label">Caption Display Mode</string>
+    <string name="studio_translate_cta">Translate</string>
+    <string name="studio_bilingual_display_label">Display</string>
 
     <!-- M8 Subtitle Studio, Styling & Burn-in -->
-    <string name="studio_subtitles_burn_in_label">Show Captions on Saved Video</string>
-    <string name="studio_subtitles_stroke_label">Text Outline</string>
-    <string name="studio_subtitles_export_vtt">Save .VTT</string>
+    <string name="studio_subtitles_burn_in_label">Burn Captions</string>
+    <string name="studio_subtitles_stroke_label">Outline</string>
+    <string name="studio_subtitles_export_vtt">Export VTT</string>
 
     <!-- M9 Auto Noise Clean DSP, Mixer & Offline TTS Voiceover -->
-    <string name="studio_audio_mixer_title">Audio &amp; Voiceover</string>
-    <string name="studio_audio_mixer_subtitle">Clean background noise, balance volume, adjust voice tone, or add an offline voiceover.</string>
-    <string name="studio_audio_ab_compare">Hear Original Audio</string>
-    <string name="studio_voiceover_generate_cta">Create Voiceover</string>
+    <string name="studio_audio_mixer_title">Audio</string>
+    <string name="studio_audio_mixer_subtitle">Clean noise, mix levels, or add voice.</string>
+    <string name="studio_audio_ab_compare">Original</string>
+    <string name="studio_voiceover_generate_cta">Add Voice</string>
 
     <!-- Offline AI Clip Studio & Model Marketplace -->
     <string name="nav_clip_studio">Clip Studio</string>

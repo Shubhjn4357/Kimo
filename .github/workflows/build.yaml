@@ -16,6 +16,9 @@ on:
 permissions:
   contents: write
 
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
 jobs:
   build-and-release:
     name: Build Signed arm64-v8a Release APK
@@ -26,7 +29,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "21"
@@ -212,12 +215,13 @@ jobs:
             --tests com.kimo.M6ShrutiAsrSubtitleUnitTest \
             --tests com.kimo.M5AiAndModelManagerUnitTest \
             --tests com.kimo.TimelineKeyframeEngineUnitTest \
-            --no-daemon
+            --no-daemon \
+            --no-configuration-cache
 
       - name: Build signed arm64-v8a Release APK
         env:
           KEYSTORE_PATH: ${{ steps.keystore.outputs.keystore_path }}
-        run: gradle :app:assembleRelease --no-daemon
+        run: gradle :app:assembleRelease --no-daemon --no-configuration-cache
 
       - name: Verify APK signature, ABI & package release artifact
         id: package

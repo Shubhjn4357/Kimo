@@ -1,10 +1,12 @@
 package com.kimo.feature.camera.presentation
 
+import android.content.ContentValues
 import android.content.Context
-import android.media.AudioManager
 import android.media.MediaPlayer
-import android.media.ToneGenerator
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.speech.SpeechRecognizer
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -12,13 +14,17 @@ import androidx.lifecycle.viewModelScope
 import com.kimo.application.KimoContainer
 import com.kimo.core.audio.SoundLibraryCatalog
 import com.kimo.core.audio.SoundLibraryItem
+import com.kimo.core.database.AppSettings
 import com.kimo.core.model.AspectRatioPreset
 import com.kimo.core.model.EditorProject
+import com.kimo.feature.camera.data.audio.CameraSoundConfig
+import com.kimo.feature.camera.data.audio.CameraSoundEngine
 import com.kimo.feature.camera.data.camera.CameraXController
 import com.kimo.feature.camera.data.recording.CameraRecordingProcessor
 import com.kimo.feature.camera.data.repository.CameraStudioRepository
 import com.kimo.feature.camera.domain.model.CameraAudioMixMode
 import com.kimo.feature.camera.domain.model.CameraCapabilities
+import com.kimo.feature.camera.domain.model.CameraCaptureMode
 import com.kimo.feature.camera.domain.model.CameraColorMode
 import com.kimo.feature.camera.domain.model.CameraEffectKind
 import com.kimo.feature.camera.domain.model.CameraEffectSpec
@@ -53,8 +59,10 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.util.UUID
+import kotlin.math.roundToInt
 
 class CameraViewModel(
     private val appContext: Context,
@@ -64,6 +72,7 @@ class CameraViewModel(
 ) : ViewModel() {
 
     val cameraController = CameraXController(appContext)
+    private val soundEngine = CameraSoundEngine()
 
     private val _uiState = MutableStateFlow(CameraUiState())
     val uiState: StateFlow<CameraUiState> = _uiState.asStateFlow()
@@ -71,11 +80,23 @@ class CameraViewModel(
     private var countdownJob: Job? = null
     private var musicPlayer: MediaPlayer? = null
     private var isPreviewingMusicOnly = false
-    private var toneGenerator: ToneGenerator? = null
+    private var lastZoomTickStep = -1
 
     init {
         refreshPermissionsAndHardware()
         observePersistedData()
+    }
+
+    fun syncSoundSettings(settings: AppSettings) {
+        val cfg = CameraSoundConfig(
+            masterEnabled = settings.cameraSoundsEnabled,
+            zoomTickEnabled = settings.cameraZoomSoundEnabled,
+            shutterEnabled = settings.cameraShutterSoundEnabled,
+            recordEnabled = settings.cameraRecordSoundEnabled,
+            countdownEnabled = settings.cameraCountdownSoundEnabled
+        )
+        soundEngine.updateConfig(cfg)
+        _uiState.update { it.copy(soundConfig = cfg) }
     }
 
     private fun observePersistedData() {
@@ -211,11 +232,21 @@ class CameraViewModel(
     fun setZoomRatio(ratio: Float) {
         val caps = _uiState.value.capabilities
         val clamped = ratio.coerceIn(caps.minZoomRatio, caps.maxZoomRatio)
+        val step = (clamped * 10f).roundToInt()
+        if (lastZoomTickStep != -1 && step != lastZoomTickStep) {
+            soundEngine.playZoomTick()
+        }
+        lastZoomTickStep = step
         _uiState.update { it.copy(zoomRatio = clamped) }
         cameraController.setZoomRatio(clamped)
     }
 
     fun onZoomObserved(ratio: Float) {
+        val step = (ratio * 10f).roundToInt()
+        if (lastZoomTickStep != -1 && step != lastZoomTickStep) {
+            soundEngine.playZoomTick()
+        }
+        lastZoomTickStep = step
         _uiState.update { it.copy(zoomRatio = ratio) }
     }
 
@@ -227,9 +258,16 @@ class CameraViewModel(
     }
 
     fun onFocusTap(xFraction: Float, yFraction: Float) {
+        soundEngine.playFocusLock()
         _uiState.update {
             it.copy(focusIndicator = FocusTapIndicator(xFraction, yFraction, System.currentTimeMillis()))
         }
+    }
+
+    fun setCaptureMode(mode: CameraCaptureMode) {
+        val phase = _uiState.value.recordingPhase
+        if (phase != RecordingPhase.IDLE) return
+        _uiState.update { it.copy(captureMode = mode) }
     }
 
     fun updateDeviceTilt(degrees: Float) {
@@ -580,7 +618,9 @@ class CameraViewModel(
                 }
                 val timerSec = state.effectiveTimerSeconds
                 if (timerSec > 0) {
-                    startCountdownThenRecord(timerSec, onTickHaptic)
+                    startCountdownThenCapture(timerSec, onTickHaptic)
+                } else if (state.captureMode == CameraCaptureMode.PHOTO) {
+                    capturePhoto()
                 } else {
                     beginHardwareRecording()
                 }
@@ -588,7 +628,7 @@ class CameraViewModel(
         }
     }
 
-    private fun startCountdownThenRecord(seconds: Int, onTickHaptic: () -> Unit) {
+    private fun startCountdownThenCapture(seconds: Int, onTickHaptic: () -> Unit) {
         countdownJob?.cancel()
         _uiState.update { it.copy(recordingPhase = RecordingPhase.COUNTDOWN, countdownRemainingSec = seconds) }
         countdownJob = viewModelScope.launch {
@@ -598,8 +638,12 @@ class CameraViewModel(
                 if (_uiState.value.timerAudioTickEnabled) playCountdownBeep(isFinal = rem == 1)
                 delay(1_000L)
             }
-            _uiState.update { it.copy(countdownRemainingSec = 0) }
-            beginHardwareRecording()
+            _uiState.update { it.copy(countdownRemainingSec = 0, recordingPhase = RecordingPhase.IDLE) }
+            if (_uiState.value.captureMode == CameraCaptureMode.PHOTO) {
+                capturePhoto()
+            } else {
+                beginHardwareRecording()
+            }
         }
     }
 
@@ -610,12 +654,58 @@ class CameraViewModel(
     }
 
     private fun playCountdownBeep(isFinal: Boolean) {
+        soundEngine.playCountdownBeep(isFinal)
+    }
+
+    private fun capturePhoto() {
+        val state = _uiState.value
+        soundEngine.playShutterClick()
+        val useFrontScreenFlash = state.lensFacing == CameraLensFacing.FRONT &&
+            (state.flashMode == CameraFlashMode.ON || state.flashMode == CameraFlashMode.TORCH)
+        if (useFrontScreenFlash) {
+            _uiState.update { it.copy(screenFlashActive = true) }
+        }
+        val photoFile = File(
+            recordingProcessor.recordingsDirectory(),
+            "photo_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}.jpg"
+        )
+        cameraController.capturePhoto(photoFile) { savedFile, err ->
+            if (useFrontScreenFlash) {
+                _uiState.update { it.copy(screenFlashActive = false) }
+            }
+            if (savedFile != null) {
+                if (state.quality.saveToGalleryCopy) {
+                    viewModelScope.launch(Dispatchers.IO) {
+                        savePhotoCopyToGallery(savedFile)
+                    }
+                }
+                _uiState.update { it.copy(statusBanner = "Photo saved") }
+            } else {
+                _uiState.update { it.copy(errorBanner = err ?: "Photo capture failed.") }
+            }
+        }
+    }
+
+    private fun savePhotoCopyToGallery(file: File) {
         runCatching {
-            val tg = toneGenerator ?: ToneGenerator(AudioManager.STREAM_MUSIC, 65).also { toneGenerator = it }
-            tg.startTone(
-                if (isFinal) ToneGenerator.TONE_PROP_ACK else ToneGenerator.TONE_PROP_BEEP,
-                if (isFinal) 180 else 90
-            )
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, file.name)
+                put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/KimoStudio")
+                    put(MediaStore.Images.Media.IS_PENDING, 1)
+                }
+            }
+            val resolver = appContext.contentResolver
+            val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return
+            resolver.openOutputStream(uri)?.use { out ->
+                FileInputStream(file).use { input -> input.copyTo(out) }
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                values.clear()
+                values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                resolver.update(uri, values, null, null)
+            }
         }
     }
 
@@ -637,6 +727,7 @@ class CameraViewModel(
             withAudio = enableAudio,
             maxDurationMs = maxMs,
             onStarted = {
+                soundEngine.playRecordStart()
                 _uiState.update {
                     it.copy(
                         recordingPhase = RecordingPhase.RECORDING,
@@ -709,6 +800,7 @@ class CameraViewModel(
     }
 
     fun stopRecording() {
+        soundEngine.playRecordStop()
         cameraController.stopRecording()
     }
 
@@ -936,7 +1028,7 @@ class CameraViewModel(
         super.onCleared()
         countdownJob?.cancel()
         stopMusicPlayback()
-        runCatching { toneGenerator?.release() }
+        soundEngine.release()
         cameraController.shutdown()
     }
 

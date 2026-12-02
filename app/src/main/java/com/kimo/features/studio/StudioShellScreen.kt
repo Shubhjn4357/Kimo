@@ -10,7 +10,9 @@ import android.net.Uri
 import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.border
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
@@ -29,6 +31,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -296,7 +299,11 @@ fun StudioShellScreen(
     onOpenAsrModelDownload: () -> Unit = {},
     onOpenTranslationModelDownload: () -> Unit = {},
     onOpenAiModels: () -> Unit = {},
+    onOpenVisionModelDownload: () -> Unit = {},
     onOpenThumbnailStudio: (Long) -> Unit = {},
+    onCaptureCoverAtPlayhead: (Long) -> Unit = {},
+    onImportGalleryCover: (Uri) -> Unit = {},
+    onInsertFreezeFrameAtPlayhead: (Long) -> Unit = {},
     waveformsByKey: Map<String, List<Float>> = emptyMap(),
     onRelinkOrDetachAudio: () -> Unit = {},
     onPlayheadChanged: (Long) -> Unit = {},
@@ -363,7 +370,16 @@ fun StudioShellScreen(
     var showMediaLibraryDrawer by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
     var showEditHistoryDialog by remember { mutableStateOf(false) }
+    var showCoverOptionsSheet by remember { mutableStateOf(false) }
     var colorCompareBefore by rememberSaveable { mutableStateOf(false) }
+
+    val coverPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            onImportGalleryCover(uri)
+        }
+    }
 
     val timelineViewModel: MultiTrackTimelineViewModel = viewModel()
     val timelineUiState by timelineViewModel.uiState.collectAsStateWithLifecycle()
@@ -1290,6 +1306,20 @@ fun StudioShellScreen(
                     local ?: thumb ?: asset?.uri?.let { Uri.parse(it) } ?: leadPreviewModel
                 }
 
+                val coverPreviewModel: Any? = remember(
+                    project.projectThumbnailPath,
+                    project.exportThumbnailPath,
+                    leadPreviewModel
+                ) {
+                    val projectThumb = project.projectThumbnailPath
+                        ?.let { File(it) }
+                        ?.takeIf { it.exists() && it.length() > 0L }
+                    val exportThumb = project.exportThumbnailPath
+                        ?.let { File(it) }
+                        ?.takeIf { it.exists() && it.length() > 0L }
+                    projectThumb ?: exportThumb ?: leadPreviewModel
+                }
+
                 // Full-bleed dark studio root with SINGLE statusBarsPadding (no white space gap!)
                 Box(
                     modifier = Modifier
@@ -1666,6 +1696,11 @@ fun StudioShellScreen(
                                         timelineZoom = timelineZoom,
                                         thumbnailsByAssetId = thumbnailsByAssetId,
                                         waveformsByKey = waveformsByKey,
+                                        coverPreviewModel = coverPreviewModel,
+                                        onOpenCoverOptions = {
+                                            player?.pause()
+                                            showCoverOptionsSheet = true
+                                        },
                                         hapticsEnabled = hapticsEnabled,
                                         onZoomChange = onTimelineZoomChange,
                                         onSeekToUs = { targetUs ->
@@ -2257,6 +2292,17 @@ fun StudioShellScreen(
                                         testTag = "studio_action_duplicate"
                                     )
                                     StudioBorderlessButton(
+                                        text = "Freeze",
+                                        leadingIcon = MediaIcons.Image,
+                                        enabled = timelineSnapshot.totalDurationUs > 0L,
+                                        onClick = {
+                                            player?.pause()
+                                            onInsertFreezeFrameAtPlayhead(playheadUs)
+                                        },
+                                        hapticsEnabled = hapticsEnabled,
+                                        testTag = "studio_action_freeze_frame"
+                                    )
+                                    StudioBorderlessButton(
                                         text = "Smart Cuts",
                                         leadingIcon = AppIcons.Sparkle,
                                         onClick = {
@@ -2351,6 +2397,7 @@ fun StudioShellScreen(
                                         customPresets = project.customColorPresets,
                                         compareBefore = colorCompareBefore,
                                         hapticsEnabled = hapticsEnabled,
+                                        previewModel = selectedClipPreviewModel,
                                         onCompareBeforeChange = { colorCompareBefore = it },
                                         onBeginEdit = onBeginTransformEdit,
                                         onUpdateColorGrade = onUpdateColorGrade,
@@ -2824,7 +2871,7 @@ fun StudioShellScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = "Live Subtitle Style",
+                                        text = "Caption Style",
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.SemiBold,
                                         color = MaterialTheme.colorScheme.onSurface
@@ -2832,7 +2879,7 @@ fun StudioShellScreen(
                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         if (!shrutiModelInstalled) {
                                             StudioBorderlessButton(
-                                                text = "Get Shruti",
+                                                text = "Models",
                                                 leadingIcon = MediaIcons.Download,
                                                 selected = true,
                                                 onClick = onOpenAsrModelDownload,
@@ -2841,7 +2888,7 @@ fun StudioShellScreen(
                                             )
                                         }
                                         StudioBorderlessButton(
-                                            text = "Edit & Captions",
+                                            text = "Captions",
                                             leadingIcon = EditorIcons.Subtitles,
                                             onClick = {
                                                 player?.pause()
@@ -3148,7 +3195,36 @@ fun StudioShellScreen(
                             }
                             showAiAnalyzeDrawer = false
                         },
+                        onOpenVisionModelDownload = {
+                            showAiAnalyzeDrawer = false
+                            onOpenVisionModelDownload()
+                        },
                         onDismiss = { showAiAnalyzeDrawer = false }
+                    )
+                }
+
+                if (showCoverOptionsSheet) {
+                    StudioCoverOptionsSheet(
+                        coverPreviewModel = coverPreviewModel,
+                        aspectRatio = project.aspectRatio,
+                        hapticsEnabled = hapticsEnabled,
+                        onCapturePlayheadFrame = {
+                            showCoverOptionsSheet = false
+                            onCaptureCoverAtPlayhead(playheadUs)
+                        },
+                        onPickGalleryPhoto = {
+                            showCoverOptionsSheet = false
+                            runCatching {
+                                coverPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            }
+                        },
+                        onOpenCoverDesigner = {
+                            showCoverOptionsSheet = false
+                            onOpenThumbnailStudio(playheadUs)
+                        },
+                        onDismiss = { showCoverOptionsSheet = false }
                     )
                 }
 
@@ -3332,3 +3408,93 @@ private data class PreviewPlaybackSlice(
     val durationUs: Long,
     val mediaItem: MediaItem
 )
+
+@Composable
+private fun StudioCoverOptionsSheet(
+    coverPreviewModel: Any?,
+    aspectRatio: AspectRatioPreset,
+    hapticsEnabled: Boolean,
+    onCapturePlayheadFrame: () -> Unit,
+    onPickGalleryPhoto: () -> Unit,
+    onOpenCoverDesigner: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    com.kimo.design.components.StudioBottomDrawer(onDismiss = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = KimoSpacing.lg)
+                .testTag("studio_cover_options_sheet"),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = "Video Cover",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                softWrap = false
+            )
+
+            val previewAspect = (aspectRatio.width.toFloat() / aspectRatio.height.toFloat().coerceAtLeast(1f))
+                .coerceIn(0.56f, 1.78f)
+            Box(
+                modifier = Modifier
+                    .height(148.dp)
+                    .aspectRatio(previewAspect)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                if (coverPreviewModel != null) {
+                    AsyncImage(
+                        model = coverPreviewModel,
+                        contentDescription = "Project cover preview",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Icon(
+                        imageVector = MediaIcons.Image,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(32.dp)
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+            ) {
+                StudioBorderlessButton(
+                    text = "Frame",
+                    leadingIcon = EditorIcons.Split,
+                    selected = true,
+                    onClick = onCapturePlayheadFrame,
+                    hapticsEnabled = hapticsEnabled,
+                    testTag = "cover_use_frame_btn"
+                )
+                StudioBorderlessButton(
+                    text = "Photo",
+                    leadingIcon = MediaIcons.Image,
+                    onClick = onPickGalleryPhoto,
+                    hapticsEnabled = hapticsEnabled,
+                    testTag = "cover_pick_gallery_btn"
+                )
+                StudioBorderlessButton(
+                    text = "Designer",
+                    leadingIcon = AppIcons.Sparkle,
+                    onClick = onOpenCoverDesigner,
+                    hapticsEnabled = hapticsEnabled,
+                    testTag = "cover_open_designer_btn"
+                )
+            }
+        }
+    }
+}
+

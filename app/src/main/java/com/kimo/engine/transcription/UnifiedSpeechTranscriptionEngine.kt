@@ -35,7 +35,7 @@ class UnifiedSpeechTranscriptionEngine(
             return OperationResult.Failure(
                 DomainError(
                     code = DomainErrorCode.MODEL_NOT_INSTALLED,
-                    message = "Install an offline ASR pack (e.g. Shruti Hindi/English/Hinglish) to generate transcripts automatically.",
+                    message = "Install an offline speech model (Whisper or Indic ASR) to generate captions.",
                     recoverable = true
                 )
             )

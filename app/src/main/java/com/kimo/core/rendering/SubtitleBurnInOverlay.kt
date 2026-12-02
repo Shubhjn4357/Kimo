@@ -210,8 +210,8 @@ class SubtitleBurnInOverlay(
     private fun drawSubtitleFrame(frame: com.kimo.core.subtitles.SubtitleRenderFrame) {
         val style = project.subtitleStyle
         val minEdge = minOf(targetWidth, targetHeight).toFloat()
-        val primarySizePx = (minEdge * (style.fontSizeSp / 360f)).coerceIn(24f, 88f)
-        val secondarySizePx = (primarySizePx * 0.80f).coerceIn(20f, 70f)
+        val primarySizePx = (minEdge * (style.fontSizeSp.coerceIn(10f, 36f) / 360f)).coerceAtLeast(12f)
+        val secondarySizePx = (primarySizePx * 0.80f).coerceAtLeast(10f)
         val maxTextWidth = targetWidth * 0.84f
         val alphaFactor = frame.alpha.coerceIn(0f, 1f)
         val alphaInt = (alphaFactor * 255f).roundToInt()

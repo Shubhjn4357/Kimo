@@ -104,6 +104,9 @@ private val COMPACT_TRACK_HEIGHT = 44.dp
 private val EXPANDED_TRACK_HEIGHT = 68.dp
 private val TRACK_ROW_SPACING = 5.dp
 private val TRACK_HEADER_WIDTH = 64.dp
+private val TIMELINE_COVER_SLOT_WIDTH = 52.dp
+private val TIMELINE_COVER_GAP = 6.dp
+private val TIMELINE_COVER_LEAD_OFFSET = TIMELINE_COVER_SLOT_WIDTH + TIMELINE_COVER_GAP
 
 @Composable
 private fun trackAccentColor(type: TrackType): Color = when (type) {
@@ -160,6 +163,8 @@ fun StudioTimelineSection(
     onAddTextClick: () -> Unit,
     onOpenAudioDrawer: () -> Unit,
     waveformsByKey: Map<String, List<Float>> = emptyMap(),
+    coverPreviewModel: Any? = null,
+    onOpenCoverOptions: () -> Unit = {},
     onClearSelection: () -> Unit = {},
     selectionActionBar: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier
@@ -168,13 +173,18 @@ fun StudioTimelineSection(
     val density = LocalDensity.current
     val pxPerSecDp = (48f * timelineZoom).dp
     val pxPerSecPx = with(density) { pxPerSecDp.toPx() }
+    val leadOffsetDp = TIMELINE_COVER_LEAD_OFFSET
+    val leadOffsetPx = with(density) { leadOffsetDp.toPx() }
     val rowStepPx = with(density) { (COMPACT_TRACK_HEIGHT + TRACK_ROW_SPACING).toPx() }
     val timelineScrollState = rememberScrollState()
     val verticalRowsScroll = rememberScrollState()
+    val latestZoom by rememberUpdatedState(timelineZoom)
+    val latestOnZoomChange by rememberUpdatedState(onZoomChange)
 
     var showStackMenu by remember { mutableStateOf(false) }
     var activeDrag by remember { mutableStateOf<ActiveClipDragState?>(null) }
     var pinnedTrackIds by remember(project.id) { mutableStateOf<Set<String>>(emptySet()) }
+    var isRulerZooming by remember { mutableStateOf(false) }
 
     val assetMap = remember(project.assets) { project.assets.associateBy { it.id } }
 
@@ -204,7 +214,7 @@ fun StudioTimelineSection(
 
     val minCanvasSec = 10f
     val totalSec = (totalDurationUs / 1_000_000f).coerceAtLeast(minCanvasSec)
-    val trackCanvasWidthDp: Dp = (pxPerSecDp * (totalSec + 3.5f)).coerceAtLeast(300.dp)
+    val trackCanvasWidthDp: Dp = leadOffsetDp + (pxPerSecDp * (totalSec + 3.5f)).coerceAtLeast(300.dp)
 
     val selectedClip = remember(project.tracks, selectedTrackId, selectedClipId) {
         project.tracks.firstOrNull { it.id == selectedTrackId }
@@ -477,53 +487,105 @@ fun StudioTimelineSection(
                     ) {
                         Box(modifier = Modifier.width(trackCanvasWidthDp)) {
                             Column(verticalArrangement = Arrangement.spacedBy(TRACK_ROW_SPACING)) {
-                                // Scrubbable Dotted Timecode Ruler
+                                // Draggable Seconds Ruler: tap to seek, drag horizontally to shrink/grow frames smoothly
                                 val stepCount = (totalSec + 2).toInt().coerceAtLeast(12)
+                                val majorStepSec = when {
+                                    timelineZoom >= 2.0f -> 1
+                                    timelineZoom >= 0.95f -> 2
+                                    else -> 5
+                                }
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(20.dp)
-                                        .pointerInput(pxPerSecPx, totalDurationUs) {
-                                            detectTapGestures { offset ->
-                                                val targetUs = ((offset.x / pxPerSecPx) * 1_000_000f)
-                                                    .toLong()
-                                                    .coerceIn(0L, totalDurationUs.coerceAtLeast(0L))
-                                                KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                                onSeekToUs(targetUs)
-                                            }
-                                        }
-                                        .pointerInput(pxPerSecPx, totalDurationUs) {
-                                            detectHorizontalDragGestures { change, _ ->
-                                                change.consume()
-                                                val targetUs = ((change.position.x / pxPerSecPx) * 1_000_000f)
-                                                    .toLong()
-                                                    .coerceIn(0L, totalDurationUs.coerceAtLeast(0L))
-                                                onSeekToUs(targetUs)
-                                            }
-                                        }
-                                        .testTag("timeline_ruler_scrub"),
+                                        .height(22.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    for (sec in 0..stepCount) {
-                                        Box(
-                                            modifier = Modifier.width(pxPerSecDp),
-                                            contentAlignment = Alignment.CenterStart
-                                        ) {
-                                            if (sec % 5 == 0) {
-                                                Text(
-                                                    text = "${sec}s",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    maxLines = 1,
-                                                    softWrap = false
+                                    // Cover column label aligned above the leading Cover preview tile
+                                    Box(
+                                        modifier = Modifier.width(leadOffsetDp),
+                                        contentAlignment = Alignment.CenterStart
+                                    ) {
+                                        Text(
+                                            text = "Cover",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Medium,
+                                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+
+                                    Row(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(22.dp)
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(
+                                                if (isRulerZooming) {
+                                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                                } else {
+                                                    Color.Transparent
+                                                }
+                                            )
+                                            .pointerInput(pxPerSecPx, totalDurationUs) {
+                                                detectTapGestures { offset ->
+                                                    val targetUs = ((offset.x / pxPerSecPx) * 1_000_000f)
+                                                        .toLong()
+                                                        .coerceIn(0L, totalDurationUs.coerceAtLeast(0L))
+                                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                                    onSeekToUs(targetUs)
+                                                }
+                                            }
+                                            .pointerInput(Unit) {
+                                                var lastTickQuarter = (latestZoom * 4f).roundToInt()
+                                                detectHorizontalDragGestures(
+                                                    onDragStart = {
+                                                        isRulerZooming = true
+                                                        lastTickQuarter = (latestZoom * 4f).roundToInt()
+                                                    },
+                                                    onDragEnd = { isRulerZooming = false },
+                                                    onDragCancel = { isRulerZooming = false },
+                                                    onHorizontalDrag = { change, dragAmount ->
+                                                        change.consume()
+                                                        val factor = (1f + dragAmount / 200f).coerceIn(0.85f, 1.15f)
+                                                        val nextZoom = (latestZoom * factor).coerceIn(0.35f, 4.0f)
+                                                        val quarter = (nextZoom * 4f).roundToInt()
+                                                        if (quarter != lastTickQuarter) {
+                                                            lastTickQuarter = quarter
+                                                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                                        }
+                                                        latestOnZoomChange(nextZoom)
+                                                    }
                                                 )
-                                            } else {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(2.5.dp)
-                                                        .clip(CircleShape)
-                                                        .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f))
-                                                )
+                                            }
+                                            .testTag("timeline_ruler_scrub"),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        for (sec in 0..stepCount) {
+                                            Box(
+                                                modifier = Modifier.width(pxPerSecDp),
+                                                contentAlignment = Alignment.CenterStart
+                                            ) {
+                                                if (sec % majorStepSec == 0) {
+                                                    Text(
+                                                        text = "${sec}s",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = if (isRulerZooming) {
+                                                            MaterialTheme.colorScheme.primary
+                                                        } else {
+                                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                                        },
+                                                        maxLines = 1,
+                                                        softWrap = false
+                                                    )
+                                                } else {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(2.5.dp)
+                                                            .clip(CircleShape)
+                                                            .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f))
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -546,6 +608,10 @@ fun StudioTimelineSection(
                                         totalRows = dynamicTracks.size,
                                         rowStepPx = rowStepPx,
                                         canvasWidth = trackCanvasWidthDp,
+                                        leadOffsetDp = leadOffsetDp,
+                                        coverPreviewModel = if (track.type == TrackType.VIDEO) coverPreviewModel else null,
+                                        showCoverSlot = track.type == TrackType.VIDEO,
+                                        onOpenCoverOptions = onOpenCoverOptions,
                                         pxPerSecDp = pxPerSecDp,
                                         pxPerSecPx = pxPerSecPx,
                                         playheadUs = playheadUs,
@@ -634,10 +700,10 @@ fun StudioTimelineSection(
 
                         // Crisp Vertical Playhead Hairline matching exact cumulative animated track heights
                             val playheadX = with(density) {
-                                ((playheadUs / 1_000_000f) * pxPerSecPx).roundToInt()
+                                (leadOffsetPx + (playheadUs / 1_000_000f) * pxPerSecPx).roundToInt()
                             }
                             val rowsSumDp = animatedTrackHeights.fold(0.dp) { acc, h -> acc + h } +
-                                (TRACK_ROW_SPACING * (dynamicTracks.size - 1).coerceAtLeast(0)) + 12.dp
+                                (TRACK_ROW_SPACING * (dynamicTracks.size - 1).coerceAtLeast(0)) + 14.dp
                             Column(
                                 modifier = Modifier
                                     .offset { IntOffset((playheadX - 4).coerceAtLeast(0), 0) }
@@ -679,7 +745,7 @@ fun StudioTimelineSection(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 StudioBorderlessButton(
-                    text = if (showKeyframeStrip) "Hide Keyframes" else "Keyframes ($totalKfTimes)",
+                    text = if (showKeyframeStrip) "Hide Keys" else "Keys ($totalKfTimes)",
                     leadingIcon = EditorIcons.Tune,
                     selected = showKeyframeStrip || totalKfTimes > 0,
                     onClick = { showKeyframeStrip = !showKeyframeStrip },
@@ -687,11 +753,11 @@ fun StudioTimelineSection(
                     testTag = "timeline_kf_collapse_toggle"
                 )
                 Text(
-                    text = "Tap clip to unselect • Hold to drag",
+                    text = "${String.format(java.util.Locale.US, "%.1f", timelineZoom)}x",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    softWrap = false
                 )
             }
 
@@ -918,6 +984,10 @@ private fun TimelineTrackRow(
     canvasWidth: Dp,
     pxPerSecDp: Dp,
     pxPerSecPx: Float,
+    leadOffsetDp: Dp,
+    coverPreviewModel: Any?,
+    showCoverSlot: Boolean,
+    onOpenCoverOptions: () -> Unit,
     playheadUs: Long,
     selectedClipId: String?,
     isDropHighlighted: Boolean,
@@ -940,7 +1010,7 @@ private fun TimelineTrackRow(
     val laneAccent = trackAccentColor(track.type)
 
     val rowEndUs = track.clips.maxOfOrNull { it.timelineStartUs + TimelineEngine.clipDurationUs(it) } ?: 0L
-    val inlineAddOffsetDp = pxPerSecDp * (rowEndUs / 1_000_000f) + 6.dp
+    val inlineAddOffsetDp = leadOffsetDp + pxPerSecDp * (rowEndUs / 1_000_000f) + 6.dp
 
     Surface(
         shape = RoundedCornerShape(12.dp),
@@ -967,11 +1037,67 @@ private fun TimelineTrackRow(
                 }
                 .padding(vertical = 3.dp)
         ) {
+            // Leading Cover Preview Tile at the start of the VIDEO timeline (like CapCut / Edits)
+            if (showCoverSlot) {
+                Surface(
+                    onClick = {
+                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                        onOpenCoverOptions()
+                    },
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)),
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .offset(x = 2.dp)
+                        .size(width = TIMELINE_COVER_SLOT_WIDTH - 2.dp, height = (rowHeight - 6.dp).coerceAtLeast(38.dp))
+                        .testTag("timeline_cover_tile")
+                ) {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        if (coverPreviewModel != null) {
+                            AsyncImage(
+                                model = coverPreviewModel,
+                                contentDescription = "Video cover",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Color.Black.copy(alpha = 0.34f))
+                            )
+                        }
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .padding(horizontal = 2.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(1.dp)
+                        ) {
+                            Icon(
+                                imageVector = MediaIcons.Image,
+                                contentDescription = "Edit cover",
+                                tint = if (coverPreviewModel != null) Color.White else MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = "Cover",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (coverPreviewModel != null) Color.White else MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
+            }
+
             track.clips.forEachIndexed { index, clip ->
                 key(clip.id) {
                     val isSelected = clip.id == selectedClipId
                     val clipDurUs = TimelineEngine.clipDurationUs(clip)
-                    val startDp = pxPerSecDp * (clip.timelineStartUs / 1_000_000f)
+                    val startDp = leadOffsetDp + pxPerSecDp * (clip.timelineStartUs / 1_000_000f)
                     val widthDp = (pxPerSecDp * (clipDurUs / 1_000_000f)).coerceAtLeast(66.dp)
                     val thumbs = thumbnailsByAssetId[clip.assetId].orEmpty()
 
@@ -1191,10 +1317,14 @@ private fun TimelineDraggableClipItem(
 
             when {
                 validThumbs.isNotEmpty() -> {
+                    val frameCount = (widthDp.value / 36f).toInt().coerceIn(1, 14)
                     Row(modifier = Modifier.fillMaxSize()) {
-                        validThumbs.take(4).forEach { thumbFile ->
+                        for (slotIdx in 0 until frameCount) {
+                            val thumbIdx = ((slotIdx.toFloat() / frameCount.coerceAtLeast(1)) * validThumbs.size)
+                                .toInt()
+                                .coerceIn(0, validThumbs.lastIndex)
                             AsyncImage(
-                                model = thumbFile,
+                                model = validThumbs[thumbIdx],
                                 contentDescription = clip.label,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier

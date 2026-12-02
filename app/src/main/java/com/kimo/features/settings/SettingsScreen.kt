@@ -113,6 +113,11 @@ fun SettingsScreen(
     onReducedMotionChange: (Boolean) -> Unit,
     onWifiOnlyChange: (Boolean) -> Unit,
     onInferenceThreadsChange: (Int) -> Unit,
+    onCameraSoundsChange: (Boolean) -> Unit = {},
+    onCameraZoomSoundChange: (Boolean) -> Unit = {},
+    onCameraShutterSoundChange: (Boolean) -> Unit = {},
+    onCameraRecordSoundChange: (Boolean) -> Unit = {},
+    onCameraCountdownSoundChange: (Boolean) -> Unit = {},
     cacheUsageMb: Long = 0L,
     onCacheLimitChange: (Int) -> Unit = {},
     onClearTemporaryCache: () -> Unit = {},
@@ -120,6 +125,7 @@ fun SettingsScreen(
 ) {
     var expandAppearance by rememberSaveable { mutableStateOf(true) }
     var expandEditor by rememberSaveable { mutableStateOf(false) }
+    var expandCameraSounds by rememberSaveable { mutableStateOf(true) }
     var expandAudio by rememberSaveable { mutableStateOf(false) }
     var expandPrivacy by rememberSaveable { mutableStateOf(false) }
     var showAdvancedPerformance by remember { mutableStateOf(false) }
@@ -253,6 +259,60 @@ fun SettingsScreen(
                     hapticsEnabled = settings.hapticsEnabled,
                     onCheckedChange = onReducedMotionChange,
                     testTag = "settings_reduced_motion_switch"
+                )
+            }
+
+            // Camera Sounds (master + per-effect switches)
+            CollapsibleSettingsCard(
+                title = "Camera Sounds",
+                summary = if (settings.cameraSoundsEnabled) "Sounds On" else "Muted",
+                expanded = expandCameraSounds,
+                onToggle = { expandCameraSounds = !expandCameraSounds },
+                testTag = "settings_section_camera_sounds_toggle"
+            ) {
+                StudioSettingSwitchRow(
+                    title = "Camera Sounds",
+                    subtitle = "Mechanical shutter, zoom ticks, and record tones",
+                    checked = settings.cameraSoundsEnabled,
+                    hapticsEnabled = settings.hapticsEnabled,
+                    onCheckedChange = onCameraSoundsChange,
+                    testTag = "settings_camera_sounds_master_switch"
+                )
+                StudioSettingSwitchRow(
+                    title = "Zoom Ticks",
+                    subtitle = "Subtle tick-tick when zooming",
+                    checked = settings.cameraZoomSoundEnabled,
+                    enabled = settings.cameraSoundsEnabled,
+                    hapticsEnabled = settings.hapticsEnabled,
+                    onCheckedChange = onCameraZoomSoundChange,
+                    testTag = "settings_camera_zoom_sound_switch"
+                )
+                StudioSettingSwitchRow(
+                    title = "Shutter Click",
+                    subtitle = "Classic DSLR sound on photo capture",
+                    checked = settings.cameraShutterSoundEnabled,
+                    enabled = settings.cameraSoundsEnabled,
+                    hapticsEnabled = settings.hapticsEnabled,
+                    onCheckedChange = onCameraShutterSoundChange,
+                    testTag = "settings_camera_shutter_sound_switch"
+                )
+                StudioSettingSwitchRow(
+                    title = "Record Clicks",
+                    subtitle = "Start and stop chimes on video capture",
+                    checked = settings.cameraRecordSoundEnabled,
+                    enabled = settings.cameraSoundsEnabled,
+                    hapticsEnabled = settings.hapticsEnabled,
+                    onCheckedChange = onCameraRecordSoundChange,
+                    testTag = "settings_camera_record_sound_switch"
+                )
+                StudioSettingSwitchRow(
+                    title = "Timer Beeps",
+                    subtitle = "Countdown chime before recording",
+                    checked = settings.cameraCountdownSoundEnabled,
+                    enabled = settings.cameraSoundsEnabled,
+                    hapticsEnabled = settings.hapticsEnabled,
+                    onCheckedChange = onCameraCountdownSoundChange,
+                    testTag = "settings_camera_countdown_sound_switch"
                 )
             }
 

@@ -35,8 +35,8 @@ private const val GEMINI_ASR_MODEL = "gemini-3.8-flash"
 
 @Serializable
 enum class AsrEngineMode(val label: String) {
-    LOCAL_OFFLINE("Shruti Offline"),
-    GEMINI_ASSIST_WITH_LOCAL_FALLBACK("Gemini Assist")
+    LOCAL_OFFLINE("Offline"),
+    GEMINI_ASSIST_WITH_LOCAL_FALLBACK("Cloud AI")
 }
 
 @Serializable
@@ -434,18 +434,18 @@ class LocalShrutiAsrEngine(
         )
 
         val engineLabel = if (shrutiModelInstalled) {
-            "Shruti / Offline VAD Aligner"
+            "Offline Speech Aligner"
         } else {
-            "Kimo Offline VAD & Script Aligner"
+            "Offline VAD Aligner"
         }
 
         val notice = when {
             whisperPack == null && scriptNotes.isBlank() && speechWindows.isNotEmpty() ->
-                "Detected ${speechWindows.size} speech windows. Download Whisper Tiny Neural ASR (43 MB) in AI Models for 100% offline raw audio transcription, or add script notes."
+                "Detected ${speechWindows.size} speech segments. Download a speech pack for auto captions."
             whisperPack == null && scriptNotes.isBlank() ->
-                "Download Whisper Tiny Neural ASR in AI Models to transcribe spoken audio 100% offline."
+                "Download a speech model pack for offline auto captions."
             scriptNotes.isNotBlank() ->
-                "Aligned your script notes across ${speechWindows.size.coerceAtLeast(cues.size)} offline speech timing windows."
+                "Synced script across ${speechWindows.size.coerceAtLeast(cues.size)} speech cues."
             else -> null
         }
 
@@ -595,7 +595,7 @@ class FirebaseGeminiSubtitleTranscriber(
     ): CloudSubtitleOutcome {
         if (!hasNetworkConnectivity()) {
             return CloudSubtitleOutcome.Unavailable(
-                "Device is offline — generated subtitles with offline Shruti VAD aligner."
+                "Offline — using on-device speech aligner."
             )
         }
 

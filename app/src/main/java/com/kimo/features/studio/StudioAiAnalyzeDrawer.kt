@@ -62,6 +62,7 @@ fun StudioAiAnalyzeDrawer(
     onRunAnalysis: (Boolean) -> Unit,
     onApplySmartFramingAndMotion: (MediaAnalysisResult) -> Unit,
     onApplySmartCut: (MediaAnalysisResult, SmartClipSuggestion) -> Unit,
+    onOpenVisionModelDownload: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     StudioBottomDrawer(onDismiss = onDismiss) {
@@ -92,30 +93,33 @@ fun StudioAiAnalyzeDrawer(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                 }
-                StudioBorderlessButton(
-                    text = "Re-run",
-                    leadingIcon = AppIcons.Refresh,
-                    enabled = state !is AiAnalysisUiState.Analyzing,
-                    onClick = { onRunAnalysis(true) },
-                    hapticsEnabled = hapticsEnabled,
-                    testTag = "ai_drawer_rerun_button"
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    StudioBorderlessButton(
+                        text = "Models",
+                        leadingIcon = MediaIcons.Download,
+                        onClick = onOpenVisionModelDownload,
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "ai_drawer_vision_models_button"
+                    )
+                    StudioBorderlessButton(
+                        text = "Rescan",
+                        leadingIcon = AppIcons.Refresh,
+                        enabled = state !is AiAnalysisUiState.Analyzing,
+                        onClick = { onRunAnalysis(true) },
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "ai_drawer_rerun_button"
+                    )
+                }
             }
 
-            Text(
-                text = stringResource(R.string.studio_ai_analyze_subtitle),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            // Engine Selector Capsule: Offline Local AI vs Optional Gemini Assist with automatic fallback
+            // Engine Selector Capsule: Offline Local AI vs Optional Cloud AI
             StudioSegmentedCapsule(
                 items = AiAnalysisMode.entries,
                 selectedItem = mode,
                 labelFor = { item ->
                     when (item) {
-                        AiAnalysisMode.LOCAL_OFFLINE -> "On-Device (Offline)"
-                        AiAnalysisMode.GEMINI_WITH_LOCAL_FALLBACK -> "Cloud AI (Online)"
+                        AiAnalysisMode.LOCAL_OFFLINE -> "Offline"
+                        AiAnalysisMode.GEMINI_WITH_LOCAL_FALLBACK -> "Cloud AI"
                     }
                 },
                 onSelect = onModeChange,
@@ -125,22 +129,14 @@ fun StudioAiAnalyzeDrawer(
 
             when (state) {
                 AiAnalysisUiState.Idle -> {
-                    StudioSurfaceCard(modifier = Modifier.fillMaxWidth()) {
-                        Text(
-                            text = "Automatically find the main subject, suggest smooth camera motion, and highlight the best cut points.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(modifier = Modifier.height(KimoSpacing.sm))
-                        StudioPrimaryPillButton(
-                            text = stringResource(R.string.studio_ai_run_cta),
-                            leadingIcon = AppIcons.Sparkle,
-                            onClick = { onRunAnalysis(false) },
-                            hapticsEnabled = hapticsEnabled,
-                            modifier = Modifier.fillMaxWidth(),
-                            testTag = "ai_drawer_run_button"
-                        )
-                    }
+                    StudioPrimaryPillButton(
+                        text = stringResource(R.string.studio_ai_run_cta),
+                        leadingIcon = AppIcons.Sparkle,
+                        onClick = { onRunAnalysis(false) },
+                        hapticsEnabled = hapticsEnabled,
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "ai_drawer_run_button"
+                    )
                 }
 
                 is AiAnalysisUiState.Analyzing -> {

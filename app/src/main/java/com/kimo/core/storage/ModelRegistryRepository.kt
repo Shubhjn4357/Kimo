@@ -150,8 +150,8 @@ class ModelRegistryRepository(
         ),
         LocalModelSpec(
             id = "shruti_hi_en",
-            name = "Shruti Hindi + English + Hinglish",
-            provider = "Udgam Labs",
+            name = "Indic Hindi + EN",
+            provider = "Open Indic ASR",
             category = ModelCategory.SPEECH_TO_TEXT,
             version = "1.0",
             approxSizeMb = 29.5,
@@ -159,12 +159,12 @@ class ModelRegistryRepository(
             expectedSha256 = "b189e954aaed4a9fd41acbad3ac05e486381e96325b22a4c695b9ea5153d7065",
             languages = listOf("hi", "en", "hi-Latn"),
             licenseName = "Apache-2.0",
-            description = "Compact regional Hindi/Hinglish speech pack."
+            description = "Compact offline Hindi, English & Hinglish speech pack."
         ),
         LocalModelSpec(
             id = "shruti_mr",
-            name = "Shruti Marathi + English",
-            provider = "Udgam Labs",
+            name = "Indic Marathi + EN",
+            provider = "Open Indic ASR",
             category = ModelCategory.SPEECH_TO_TEXT,
             version = "1.0",
             approxSizeMb = 29.6,
@@ -172,12 +172,12 @@ class ModelRegistryRepository(
             expectedSha256 = "f51a92944cc25515e703518cfef5ec9c52bf0db4cf91741530ebdded1df5bb05",
             languages = listOf("mr", "en"),
             licenseName = "Apache-2.0",
-            description = "On-demand Marathi & English offline ASR pack."
+            description = "Compact offline Marathi & English speech pack."
         ),
         LocalModelSpec(
             id = "shruti_ta",
-            name = "Shruti Tamil + English",
-            provider = "Udgam Labs",
+            name = "Indic Tamil + EN",
+            provider = "Open Indic ASR",
             category = ModelCategory.SPEECH_TO_TEXT,
             version = "1.0",
             approxSizeMb = 29.6,
@@ -185,12 +185,12 @@ class ModelRegistryRepository(
             expectedSha256 = "8202f454350fb9ca2d2115ef5e81332c99de93b7c2f7c06fc9d2457995a4dec8",
             languages = listOf("ta", "en"),
             licenseName = "Apache-2.0",
-            description = "On-demand Tamil & English offline ASR pack."
+            description = "Compact offline Tamil & English speech pack."
         ),
         LocalModelSpec(
             id = "shruti_bn",
-            name = "Shruti Bengali + English",
-            provider = "Udgam Labs",
+            name = "Indic Bengali + EN",
+            provider = "Open Indic ASR",
             category = ModelCategory.SPEECH_TO_TEXT,
             version = "1.0",
             approxSizeMb = 29.6,
@@ -198,7 +198,7 @@ class ModelRegistryRepository(
             expectedSha256 = "0a423c25f534e2099b43bc4e826018978c44a9f523cea19125686883a2a7c572",
             languages = listOf("bn", "en"),
             licenseName = "Apache-2.0",
-            description = "On-demand Bengali & English offline ASR pack."
+            description = "Compact offline Bengali & English speech pack."
         ),
         LocalModelSpec(
             id = "opus_mt_en_hi",
@@ -289,27 +289,42 @@ class ModelRegistryRepository(
     fun observeInstalledStates(): Flow<List<ModelRegistryEntity>> = modelRegistryDao.observeAllModels()
 
     suspend fun ensureSeeded() {
-        val existingIds = modelRegistryDao.observeAllModels().first().map { it.id }.toSet()
-        val missing = catalog.filter { it.id !in existingIds }
-        if (missing.isEmpty()) return
+        val existingById = modelRegistryDao.observeAllModels().first().associateBy { it.id }
         val now = System.currentTimeMillis()
-        val entities = missing.map { spec ->
-            ModelRegistryEntity(
-                id = spec.id,
-                name = spec.name,
-                category = spec.category.name,
-                version = spec.version,
-                approxSizeMb = spec.approxSizeMb,
-                installStatus = if (spec.category == ModelCategory.TEXT_TO_SPEECH) {
-                    ModelInstallStatus.INSTALLED.name
-                } else {
-                    ModelInstallStatus.NOT_DOWNLOADED.name
-                },
-                localPath = null,
-                verifiedSha256 = spec.expectedSha256,
-                updatedAt = now
-            )
+        val toUpsert = mutableListOf<ModelRegistryEntity>()
+        catalog.forEach { spec ->
+            val current = existingById[spec.id]
+            if (current == null) {
+                toUpsert.add(
+                    ModelRegistryEntity(
+                        id = spec.id,
+                        name = spec.name,
+                        category = spec.category.name,
+                        version = spec.version,
+                        approxSizeMb = spec.approxSizeMb,
+                        installStatus = if (spec.category == ModelCategory.TEXT_TO_SPEECH) {
+                            ModelInstallStatus.INSTALLED.name
+                        } else {
+                            ModelInstallStatus.NOT_DOWNLOADED.name
+                        },
+                        localPath = null,
+                        verifiedSha256 = spec.expectedSha256,
+                        updatedAt = now
+                    )
+                )
+            } else if (current.name != spec.name || current.version != spec.version) {
+                toUpsert.add(
+                    current.copy(
+                        name = spec.name,
+                        version = spec.version,
+                        approxSizeMb = spec.approxSizeMb,
+                        updatedAt = now
+                    )
+                )
+            }
         }
-        modelRegistryDao.upsertAll(entities)
+        if (toUpsert.isNotEmpty()) {
+            modelRegistryDao.upsertAll(toUpsert)
+        }
     }
 }

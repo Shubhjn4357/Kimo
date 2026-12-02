@@ -2,9 +2,15 @@ package com.kimo.feature.camera.domain.model
 
 import androidx.compose.ui.graphics.Color
 import com.kimo.core.model.AspectRatioPreset
+import com.kimo.feature.camera.data.audio.CameraSoundConfig
 import kotlinx.serialization.Serializable
 
 enum class CameraLensFacing { FRONT, BACK }
+
+enum class CameraCaptureMode(val label: String) {
+    VIDEO("Video"),
+    PHOTO("Photo")
+}
 
 enum class CameraFlashMode(val label: String) {
     OFF("Off"),
@@ -271,7 +277,7 @@ data class GreenScreenConfig(
     val backgroundUri: String? = null,
     val backgroundLocalPath: String? = null,
     val backgroundIsVideo: Boolean = false,
-    val backgroundLabel: String = "Studio Gradient",
+    val backgroundLabel: String = "Studio Backdrop",
     val backgroundScale: Float = 1.0f,  // 0.5..2.5
     val backgroundOffsetX: Float = 0f,  // -0.5..0.5
     val backgroundOffsetY: Float = 0f   // -0.5..0.5
@@ -467,7 +473,9 @@ data class CameraUiState(
     val voiceFollowingAvailableOffline: Boolean = false,
     val voiceFollowingListening: Boolean = false,
     val statusBanner: String? = null,
-    val errorBanner: String? = null
+    val errorBanner: String? = null,
+    val captureMode: CameraCaptureMode = CameraCaptureMode.VIDEO,
+    val soundConfig: CameraSoundConfig = CameraSoundConfig()
 ) {
     val activeFilter: CameraFilterPreset
         get() = CameraFilterCatalog.byId(activeFilterId)

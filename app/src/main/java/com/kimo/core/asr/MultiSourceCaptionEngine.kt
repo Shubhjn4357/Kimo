@@ -273,7 +273,7 @@ object MultiSourceCaptionEngine {
         var totalSpeechSegments = 0
         var usedCloud = false
         var detectedLang = if (language == AsrLanguage.AUTO) "en" else language.code
-        var lastEngineLabel = if (shrutiModelInstalled) "Shruti Offline" else "Kimo Offline VAD"
+        var lastEngineLabel = if (shrutiModelInstalled) "Offline Speech" else "Kimo Offline VAD"
         val notices = LinkedHashSet<String>()
 
         // Distribute script notes proportionally across multiple clips if script notes exist

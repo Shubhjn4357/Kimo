@@ -39,6 +39,7 @@ import com.kimo.core.model.AudioEnhancementSpec
 import com.kimo.core.model.BrandKitSpec
 import com.kimo.core.model.CreationMode
 import com.kimo.core.model.EasingSpec
+import com.kimo.core.model.EditorClip
 import com.kimo.core.model.EditorProject
 import com.kimo.core.model.ExportResolution
 import com.kimo.core.model.ImageMaskShape
@@ -73,8 +74,10 @@ import com.kimo.core.translation.TranslationEngineMode
 import com.kimo.core.translation.TranslationLanguage
 import com.kimo.core.translation.TranslationUiState
 import com.kimo.design.components.StudioNotificationType
+import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
@@ -797,12 +800,12 @@ class MainViewModel(
             !hasAnyAsrModelInstalled()
         ) {
             _onDemandModelPrompt.value = OnDemandModelPrompt(
-                title = "Download Speech Model for Subtitles",
-                description = "Clip Video needs a Shruti offline ASR model to generate real speech subtitles without fabricating placeholders.",
+                title = "Speech Models",
+                description = "Download an offline speech model for auto captions.",
                 requiredModels = resolveAsrModelsForLanguage(_asrLanguage.value),
-                continueLabel = "Continue Clip Video",
+                continueLabel = "Continue",
                 allowContinueWithoutModel = true,
-                skipActionLabel = "Clip Without Subtitles",
+                skipActionLabel = "Skip Captions",
                 onContinue = {
                     createProjectFromStagedMedia(
                         name = name,
@@ -963,12 +966,12 @@ class MainViewModel(
             !hasAnyAsrModelInstalled()
         ) {
             _onDemandModelPrompt.value = OnDemandModelPrompt(
-                title = "Download Speech Model for Subtitles",
-                description = "Auto-Clip needs a Shruti offline ASR model to transcribe speech into captions without placeholder lines.",
+                title = "Speech Models",
+                description = "Download an offline speech model for auto captions.",
                 requiredModels = resolveAsrModelsForLanguage(_asrLanguage.value),
-                continueLabel = "Continue Clip Video",
+                continueLabel = "Continue",
                 allowContinueWithoutModel = true,
-                skipActionLabel = "Clip Without Subtitles",
+                skipActionLabel = "Skip Captions",
                 onContinue = {
                     importStagedIntoActiveProject(
                         autoEditMode = true,
@@ -2533,6 +2536,176 @@ class MainViewModel(
         )
     }
 
+    fun captureAndSetProjectCover(playheadUs: Long) {
+        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
+        viewModelScope.launch {
+            val capturedPath = withContext(Dispatchers.IO) {
+                com.kimo.core.thumbnail.ThumbnailStudioEngine.captureTimelineFrameToFile(
+                    context = container.appContext,
+                    project = current,
+                    playheadUs = playheadUs
+                )
+            }
+            if (capturedPath.isNullOrBlank()) {
+                showStudioNotification("Could not capture frame.", StudioNotificationType.WARNING)
+                return@launch
+            }
+            container.projectRepository.updateProjectThumbnail(current.id, capturedPath, isExportThumbnail = true)
+            container.projectRepository.updateProjectThumbnail(current.id, capturedPath, isExportThumbnail = false)
+            val latest = (_activeProjectState.value as? ProjectLoadState.Ready)?.project
+            if (latest != null && latest.id == current.id) {
+                val updated = latest.copy(
+                    exportThumbnailPath = capturedPath,
+                    projectThumbnailPath = capturedPath,
+                    updatedAt = System.currentTimeMillis()
+                )
+                _activeProjectState.value = ProjectLoadState.Ready(updated)
+            }
+            showStudioNotification("Cover updated", StudioNotificationType.SUCCESS)
+        }
+    }
+
+    fun importGalleryImageAsProjectCover(uri: Uri) {
+        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
+        viewModelScope.launch {
+            val savedPath = withContext(Dispatchers.IO) {
+                runCatching {
+                    val dir = File(container.appContext.filesDir, "thumbnails").apply { mkdirs() }
+                    val dest = File(dir, "cover_${current.id}_${System.currentTimeMillis()}.jpg")
+                    container.appContext.contentResolver.openInputStream(uri)?.use { input ->
+                        dest.outputStream().use { output -> input.copyTo(output) }
+                    }
+                    if (dest.exists() && dest.length() > 0L) dest.absolutePath else null
+                }.getOrNull()
+            }
+            if (savedPath.isNullOrBlank()) {
+                showStudioNotification("Could not load cover photo.", StudioNotificationType.WARNING)
+                return@launch
+            }
+            container.projectRepository.updateProjectThumbnail(current.id, savedPath, isExportThumbnail = true)
+            container.projectRepository.updateProjectThumbnail(current.id, savedPath, isExportThumbnail = false)
+            val latest = (_activeProjectState.value as? ProjectLoadState.Ready)?.project
+            if (latest != null && latest.id == current.id) {
+                val updated = latest.copy(
+                    exportThumbnailPath = savedPath,
+                    projectThumbnailPath = savedPath,
+                    updatedAt = System.currentTimeMillis()
+                )
+                _activeProjectState.value = ProjectLoadState.Ready(updated)
+            }
+            showStudioNotification("Cover updated", StudioNotificationType.SUCCESS)
+        }
+    }
+
+    fun insertFreezeFrameAtPlayhead(playheadUs: Long, durationUs: Long = 2_500_000L) {
+        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
+        viewModelScope.launch {
+            val capturedPath = withContext(Dispatchers.IO) {
+                com.kimo.core.thumbnail.ThumbnailStudioEngine.captureTimelineFrameToFile(
+                    context = container.appContext,
+                    project = current,
+                    playheadUs = playheadUs
+                )
+            }
+            if (capturedPath.isNullOrBlank()) {
+                showStudioNotification("No video frame to freeze.", StudioNotificationType.WARNING)
+                return@launch
+            }
+            val latest = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return@launch
+            val videoTrack = latest.tracks.firstOrNull { it.type == TrackType.VIDEO } ?: return@launch
+            if (videoTrack.locked) {
+                showStudioNotification("Unlock video track first.", StudioNotificationType.WARNING)
+                return@launch
+            }
+            commandStack.pushBeforeEdit(latest, "Freeze Frame")
+            syncUndoRedoFlags()
+
+            val freezeAssetId = "freeze_${UUID.randomUUID().toString().take(8)}"
+            val freezeClipId = "clip_freeze_${UUID.randomUUID().toString().take(8)}"
+            val freezeFile = File(capturedPath)
+            val freezeAsset = MediaAsset(
+                id = freezeAssetId,
+                uri = Uri.fromFile(freezeFile).toString(),
+                displayName = "Freeze",
+                mediaType = MediaType.IMAGE,
+                durationUs = durationUs,
+                width = latest.width,
+                height = latest.height,
+                localPath = freezeFile.absolutePath
+            )
+
+            val insertAt = playheadUs.coerceAtLeast(0L)
+            val updatedClips = mutableListOf<EditorClip>()
+            val freezeClip = EditorClip(
+                id = freezeClipId,
+                assetId = freezeAssetId,
+                label = "Freeze",
+                timelineStartUs = insertAt,
+                sourceStartUs = 0L,
+                sourceEndUs = durationUs,
+                speed = 1f
+            )
+
+            var inserted = false
+            videoTrack.clips.sortedBy { it.timelineStartUs }.forEach { clip ->
+                val clipDur = TimelineEngine.clipDurationUs(clip)
+                val clipEnd = clip.timelineStartUs + clipDur
+                when {
+                    clipEnd <= insertAt -> {
+                        updatedClips.add(clip)
+                    }
+                    insertAt > clip.timelineStartUs + 150_000L && insertAt < clipEnd - 150_000L -> {
+                        val splitOffsetSrc = ((insertAt - clip.timelineStartUs) * clip.speed).toLong()
+                        val leftClip = clip.copy(
+                            sourceEndUs = (clip.sourceStartUs + splitOffsetSrc).coerceAtLeast(clip.sourceStartUs + 100_000L)
+                        )
+                        val rightClip = clip.copy(
+                            id = "clip_${UUID.randomUUID().toString().take(8)}",
+                            timelineStartUs = insertAt + durationUs,
+                            sourceStartUs = leftClip.sourceEndUs
+                        )
+                        updatedClips.add(leftClip)
+                        if (!inserted) {
+                            updatedClips.add(freezeClip)
+                            inserted = true
+                        }
+                        updatedClips.add(rightClip)
+                    }
+                    else -> {
+                        if (!inserted) {
+                            updatedClips.add(freezeClip)
+                            inserted = true
+                        }
+                        updatedClips.add(clip.copy(timelineStartUs = clip.timelineStartUs + durationUs))
+                    }
+                }
+            }
+            if (!inserted) {
+                updatedClips.add(freezeClip)
+            }
+
+            val updatedTracks = latest.tracks.map { track ->
+                if (track.id == videoTrack.id) {
+                    track.copy(clips = updatedClips.sortedBy { it.timelineStartUs })
+                } else {
+                    track
+                }
+            }
+            val baseNext = latest.copy(
+                assets = latest.assets + freezeAsset,
+                tracks = updatedTracks,
+                updatedAt = System.currentTimeMillis()
+            )
+            val next = baseNext.copy(durationUs = TimelineEngine.computeProjectDurationUs(baseNext))
+            _activeProjectState.value = ProjectLoadState.Ready(next)
+            _selectedTrackId.value = videoTrack.id
+            _selectedClipId.value = freezeClipId
+            _thumbnailsByAssetId.update { it + (freezeAssetId to listOf(freezeFile.absolutePath)) }
+            persistProjectImmediately(next)
+            showStudioNotification("Freeze frame added", StudioNotificationType.SUCCESS)
+        }
+    }
+
     fun renameProject(projectId: String, newName: String) {
         viewModelScope.launch {
             container.projectRepository.renameProject(projectId, newName)
@@ -2624,22 +2797,35 @@ class MainViewModel(
     fun openOnDemandModelPromptForAsr() {
         val lang = _asrLanguage.value
         _onDemandModelPrompt.value = OnDemandModelPrompt(
-            title = "Download Offline Speech Model",
-            description = "Download Whisper Tiny Neural ASR (ONNX Runtime) for ${lang.label} so Kimo transcribes real spoken audio 100% offline.",
+            title = "Speech Models",
+            description = "Pick any offline model for ${lang.label} captions.",
             requiredModels = resolveAsrModelsForLanguage(lang),
-            continueLabel = "Generate Subtitles",
+            continueLabel = "Generate",
             allowContinueWithoutModel = false,
             onContinue = { generateAutoSubtitles(forceRefresh = true) }
+        )
+    }
+
+    fun openOnDemandModelPromptForVision() {
+        val visionModels = modelCatalog.filter { it.category == ModelCategory.VISION }
+        _onDemandModelPrompt.value = OnDemandModelPrompt(
+            title = "Vision Models",
+            description = "On-device face, subject & segmentation packs.",
+            requiredModels = visionModels,
+            continueLabel = "Scan Clip",
+            allowContinueWithoutModel = true,
+            skipActionLabel = "Done",
+            onContinue = { analyzeSelectedOrFirstAsset(forceRefresh = true) }
         )
     }
 
     fun openOnDemandModelPromptForTranslation() {
         val translationModels = modelCatalog.filter { it.category == ModelCategory.TRANSLATION }
         _onDemandModelPrompt.value = OnDemandModelPrompt(
-            title = "Download Offline Translation Pack",
-            description = "Download OPUS-MT English ↔ Hindi for private offline subtitle translation.",
+            title = "Translation Pack",
+            description = "Offline English ↔ Hindi subtitle translation.",
             requiredModels = translationModels,
-            continueLabel = "Translate Subtitles",
+            continueLabel = "Translate",
             allowContinueWithoutModel = false,
             onContinue = { translateProjectSubtitles(forceRefresh = true) }
         )
@@ -2916,16 +3102,16 @@ class MainViewModel(
         val shrutiInstalled = hasAnyAsrModelInstalled()
         if (mode == AsrEngineMode.LOCAL_OFFLINE && !shrutiInstalled && current.notes.isBlank()) {
             val required = resolveAsrModelsForLanguage(language)
-            val msg = "Shruti offline ASR model is not downloaded. Download a speech pack to transcribe real captions."
+            val msg = "Download an offline speech model to generate captions."
             _asrUiState.value = AsrUiState.ModelRequired(
                 requiredModels = required,
                 message = msg
             )
             _onDemandModelPrompt.value = OnDemandModelPrompt(
-                title = "Download Offline Speech Model",
+                title = "Speech Models",
                 description = msg,
                 requiredModels = required,
-                continueLabel = "Generate Subtitles",
+                continueLabel = "Generate",
                 allowContinueWithoutModel = false,
                 onContinue = { generateAutoSubtitles(forceRefresh = true) }
             )
@@ -3732,6 +3918,11 @@ class MainViewModel(
     fun setHapticsEnabled(enabled: Boolean) = viewModelScope.launch { container.settingsRepository.setHapticsEnabled(enabled) }
     fun setReducedMotion(enabled: Boolean) = viewModelScope.launch { container.settingsRepository.setReducedMotion(enabled) }
     fun setWifiOnlyDownloads(enabled: Boolean) = viewModelScope.launch { container.settingsRepository.setWifiOnlyDownloads(enabled) }
+    fun setCameraSoundsEnabled(enabled: Boolean) = viewModelScope.launch { container.settingsRepository.setCameraSoundsEnabled(enabled) }
+    fun setCameraZoomSoundEnabled(enabled: Boolean) = viewModelScope.launch { container.settingsRepository.setCameraZoomSoundEnabled(enabled) }
+    fun setCameraShutterSoundEnabled(enabled: Boolean) = viewModelScope.launch { container.settingsRepository.setCameraShutterSoundEnabled(enabled) }
+    fun setCameraRecordSoundEnabled(enabled: Boolean) = viewModelScope.launch { container.settingsRepository.setCameraRecordSoundEnabled(enabled) }
+    fun setCameraCountdownSoundEnabled(enabled: Boolean) = viewModelScope.launch { container.settingsRepository.setCameraCountdownSoundEnabled(enabled) }
     val kimoContainer: KimoContainer get() = container
 
     fun setInferenceThreads(threads: Int) = viewModelScope.launch { container.settingsRepository.setInferenceThreads(threads) }

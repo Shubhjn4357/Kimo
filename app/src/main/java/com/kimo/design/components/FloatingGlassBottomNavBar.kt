@@ -94,53 +94,23 @@ fun FloatingGlassBottomNavBar(
     val safePillIndex = selectedIndex.coerceIn(0, items.lastIndex)
     val isMoreSelected = !hasSelectedPrimary && selectedMoreId != null
 
-    // Subtle frosted translucent backdrop derived from active MaterialTheme dynamic ColorScheme
+    // Clean frosted backdrop derived from active MaterialTheme ColorScheme (no decorative gradients)
     val frostSurfaceColor = if (isDarkSurface) {
-        scheme.surfaceContainerHigh.copy(alpha = 0.86f)
+        scheme.surfaceContainerHigh.copy(alpha = 0.90f)
     } else {
-        scheme.surfaceContainerLowest.copy(alpha = 0.90f)
+        scheme.surfaceContainerLowest.copy(alpha = 0.94f)
     }
-    val frostBrush = Brush.verticalGradient(
-        colors = if (isDarkSurface) {
-            listOf(
-                scheme.surfaceContainerHighest.copy(alpha = 0.84f),
-                frostSurfaceColor,
-                scheme.primaryContainer.copy(alpha = 0.16f)
-            )
-        } else {
-            listOf(
-                Color.White.copy(alpha = 0.92f),
-                frostSurfaceColor,
-                scheme.primaryContainer.copy(alpha = 0.24f)
-            )
-        }
-    )
-    val frostBorderBrush = Brush.linearGradient(
-        colors = if (isDarkSurface) {
-            listOf(
-                Color.White.copy(alpha = 0.20f),
-                scheme.outlineVariant.copy(alpha = 0.50f),
-                scheme.primary.copy(alpha = 0.26f)
-            )
-        } else {
-            listOf(
-                Color.White.copy(alpha = 0.95f),
-                scheme.outlineVariant.copy(alpha = 0.55f),
-                scheme.primary.copy(alpha = 0.22f)
-            )
-        }
-    )
+    val frostBorderColor = if (isDarkSurface) {
+        scheme.outlineVariant.copy(alpha = 0.48f)
+    } else {
+        scheme.outlineVariant.copy(alpha = 0.55f)
+    }
     val activePillAlpha by animateFloatAsState(
         targetValue = if (hasSelectedPrimary) 1f else 0f,
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "active_pill_alpha"
     )
-    val activePillBrush = Brush.horizontalGradient(
-        colors = listOf(
-            scheme.primary,
-            scheme.primary.copy(alpha = 0.90f)
-        )
-    )
+    val activePillColor = scheme.primary
 
     var moreMenuExpanded by remember { mutableStateOf(false) }
 
@@ -160,15 +130,14 @@ fun FloatingGlassBottomNavBar(
                 .fillMaxWidth()
                 .height(58.dp)
                 .shadow(
-                    elevation = 14.dp,
+                    elevation = 12.dp,
                     shape = CircleShape,
-                    ambientColor = scheme.primary.copy(alpha = 0.24f),
-                    spotColor = scheme.primary.copy(alpha = 0.24f)
+                    ambientColor = Color.Black.copy(alpha = 0.18f),
+                    spotColor = Color.Black.copy(alpha = 0.18f)
                 )
                 .clip(CircleShape)
                 .background(frostSurfaceColor)
-                .background(frostBrush)
-                .border(width = 1.dp, brush = frostBorderBrush, shape = CircleShape)
+                .border(width = 1.dp, color = frostBorderColor, shape = CircleShape)
                 .padding(4.dp)
                 .testTag("floating_glass_bottom_nav")
         ) {
@@ -183,7 +152,7 @@ fun FloatingGlassBottomNavBar(
                     label = "active_nav_pill_offset"
                 )
 
-                // Spring-animated sliding frosted pill indicator when Create or Projects is active
+                // Spring-animated sliding pill indicator when Create or Projects is active
                 Box(
                     modifier = Modifier
                         .offset(x = animatedPillOffset)
@@ -192,13 +161,13 @@ fun FloatingGlassBottomNavBar(
                         .padding(1.dp)
                         .graphicsLayer { alpha = activePillAlpha }
                         .shadow(
-                            elevation = if (hasSelectedPrimary) 6.dp else 0.dp,
+                            elevation = if (hasSelectedPrimary) 4.dp else 0.dp,
                             shape = CircleShape,
-                            ambientColor = scheme.primary.copy(alpha = 0.35f),
-                            spotColor = scheme.primary.copy(alpha = 0.35f)
+                            ambientColor = scheme.primary.copy(alpha = 0.25f),
+                            spotColor = scheme.primary.copy(alpha = 0.25f)
                         )
                         .clip(CircleShape)
-                        .background(activePillBrush)
+                        .background(activePillColor)
                         .testTag("floating_glass_active_pill")
                 )
 
@@ -276,7 +245,7 @@ fun FloatingGlassBottomNavBar(
         if (moreItems.isNotEmpty()) {
             Spacer(modifier = Modifier.width(10.dp))
 
-            // Adjacent circular frosted More button opening Templates, AI Models & Settings
+            // Adjacent circular frosted More button opening secondary studio destinations
             Box {
                 val moreContainerTint by animateColorAsState(
                     targetValue = if (isMoreSelected || moreMenuExpanded) {
@@ -307,24 +276,16 @@ fun FloatingGlassBottomNavBar(
                     modifier = Modifier
                         .size(58.dp)
                         .shadow(
-                            elevation = 14.dp,
+                            elevation = 12.dp,
                             shape = CircleShape,
-                            ambientColor = scheme.primary.copy(alpha = 0.24f),
-                            spotColor = scheme.primary.copy(alpha = 0.24f)
+                            ambientColor = Color.Black.copy(alpha = 0.18f),
+                            spotColor = Color.Black.copy(alpha = 0.18f)
                         )
-                        .border(width = 1.dp, brush = frostBorderBrush, shape = CircleShape)
+                        .border(width = 1.dp, color = frostBorderColor, shape = CircleShape)
                         .testTag("nav_more_button")
                 ) {
                     Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .then(
-                                if (!isMoreSelected && !moreMenuExpanded) {
-                                    Modifier.background(frostBrush)
-                                } else {
-                                    Modifier
-                                }
-                            ),
+                        modifier = Modifier.fillMaxSize(),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -350,7 +311,10 @@ fun FloatingGlassBottomNavBar(
                                 Text(
                                     text = moreItem.label,
                                     fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (active) scheme.primary else scheme.onSurface
+                                    color = if (active) scheme.primary else scheme.onSurface,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             },
                             leadingIcon = {

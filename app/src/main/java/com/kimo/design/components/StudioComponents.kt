@@ -86,12 +86,7 @@ fun StudioPrimaryPillButton(
     testTag: String = "studio_primary_button"
 ) {
     val view = LocalView.current
-    val brush = Brush.horizontalGradient(
-        colors = listOf(
-            MaterialTheme.colorScheme.primary,
-            MaterialTheme.colorScheme.secondary
-        )
-    )
+    val containerColor = MaterialTheme.colorScheme.primary.copy(alpha = if (enabled) 1f else 0.38f)
     Surface(
         onClick = {
             KimoHaptics.performPrimaryAction(view, hapticsEnabled)
@@ -99,11 +94,10 @@ fun StudioPrimaryPillButton(
         },
         enabled = enabled,
         shape = CircleShape,
-        color = Color.Transparent,
+        color = containerColor,
         modifier = modifier
             .defaultMinSize(minHeight = 52.dp)
             .clip(CircleShape)
-            .background(brush = brush, alpha = if (enabled) 1f else 0.38f)
             .testTag(testTag)
     ) {
         Row(

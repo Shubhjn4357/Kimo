@@ -815,15 +815,8 @@ private fun AnimatedTemplatePreview(
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(18.dp))
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(
-                        Color(0xFF090C14),
-                        style.bgTint.copy(alpha = 0.72f),
-                        Color(0xFF0C101A)
-                    )
-                )
-            )
+            .background(Color(0xFF090C14))
+            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(18.dp))
             .padding(horizontal = 10.dp, vertical = 8.dp)
     ) {
         // Centered Proportional Format Preview Viewport (shows actual 9:16, 16:9, 1:1, 3:4 frame cleanly)
@@ -833,40 +826,35 @@ private fun AnimatedTemplatePreview(
                 .fillMaxHeight()
                 .aspectRatio(aspectRatio, matchHeightConstraintsFirst = true)
                 .clip(RoundedCornerShape(14.dp))
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            style.bgTint,
-                            Color(0xFF07090F)
-                        )
-                    )
-                )
+                .background(style.bgTint)
                 .border(1.dp, style.primary.copy(alpha = 0.42f), RoundedCornerShape(14.dp))
         ) {
-            // Smooth atmospheric ambient bokeh & light sweep (no blocky rectangle strokes)
+            // Crisp matte studio framing, subtle optical rings & deterministic grain
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val w = size.width
                 val h = size.height
-                val driftX = (sin(phase * 2.0 * PI) * w * 0.14).toFloat()
-                val driftY = (kotlin.math.cos(phase * 2.0 * PI) * h * 0.10).toFloat()
+                val driftX = (sin(phase * 2.0 * PI) * w * 0.10).toFloat()
+                val driftY = (kotlin.math.cos(phase * 2.0 * PI) * h * 0.08).toFloat()
                 drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(style.primary.copy(alpha = 0.34f), Color.Transparent),
-                        center = Offset(w * 0.46f + driftX, h * 0.38f + driftY),
-                        radius = maxOf(w, h) * 0.62f
-                    ),
+                    color = style.primary.copy(alpha = 0.14f),
                     center = Offset(w * 0.46f + driftX, h * 0.38f + driftY),
-                    radius = maxOf(w, h) * 0.62f
+                    radius = maxOf(w, h) * 0.42f
                 )
                 drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(style.accent.copy(alpha = 0.22f), Color.Transparent),
-                        center = Offset(w * 0.62f - driftX * 0.7f, h * 0.60f - driftY * 0.6f),
-                        radius = maxOf(w, h) * 0.48f
-                    ),
+                    color = style.accent.copy(alpha = 0.10f),
                     center = Offset(w * 0.62f - driftX * 0.7f, h * 0.60f - driftY * 0.6f),
-                    radius = maxOf(w, h) * 0.48f
+                    radius = maxOf(w, h) * 0.30f
                 )
+                // Subtle matte film grain specks
+                for (i in 0 until 24) {
+                    val gx = ((i * 37 % 100) / 100f) * w
+                    val gy = ((i * 53 % 100) / 100f) * h
+                    drawCircle(
+                        color = Color.White.copy(alpha = 0.04f),
+                        radius = 1.2f,
+                        center = Offset(gx, gy)
+                    )
+                }
 
                 if (preset.id == "preset_bilingual_reel" || preset.id == "preset_doc_interview") {
                     val bars = 14

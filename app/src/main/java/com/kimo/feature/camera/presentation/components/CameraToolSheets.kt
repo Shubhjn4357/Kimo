@@ -19,12 +19,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -38,19 +38,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kimo.core.audio.SoundLibraryCatalog
 import com.kimo.core.audio.SoundLibraryItem
-import com.kimo.core.ui.icons.AppIconSize
 import com.kimo.core.ui.icons.AppIcons
 import com.kimo.core.ui.icons.AudioIcons
-import com.kimo.core.ui.icons.CameraIcons
 import com.kimo.core.ui.icons.EditorIcons
 import com.kimo.core.ui.icons.MediaIcons
+import com.kimo.design.components.KimoLiveFilterTile
+import com.kimo.design.components.cameraEffectToColorGradeSpec
+import com.kimo.design.components.cameraFilterToColorGradeSpec
 import com.kimo.feature.camera.domain.model.BuiltInTitleCards
 import com.kimo.feature.camera.domain.model.CameraAudioMixMode
 import com.kimo.feature.camera.domain.model.CameraEffectKind
@@ -202,11 +203,12 @@ private fun MusicToolContent(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        OutlinedButton(onClick = onImportMusic, modifier = Modifier.testTag("camera_music_import_btn")) {
-            Icon(AudioIcons.AudioFile, contentDescription = null, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(6.dp))
-            Text("Import Audio")
-        }
+        CameraCompactActionPill(
+            label = "Import",
+            icon = AudioIcons.AudioFile,
+            onClick = onImportMusic,
+            testTag = "camera_music_import_btn"
+        )
         if (music.enabled && !music.localPath.isNullOrBlank()) {
             Button(onClick = onToggleMusicPreview, modifier = Modifier.testTag("camera_music_preview_btn")) {
                 Icon(EditorIcons.Play, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -302,16 +304,18 @@ private fun GreenScreenToolContent(
     }
 
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton(onClick = onPickImage, modifier = Modifier.testTag("camera_gs_pick_image")) {
-            Icon(MediaIcons.Image, contentDescription = null, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(6.dp))
-            Text("Image BG")
-        }
-        OutlinedButton(onClick = onPickVideo, modifier = Modifier.testTag("camera_gs_pick_video")) {
-            Icon(MediaIcons.Video, contentDescription = null, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(6.dp))
-            Text("Video BG")
-        }
+        CameraCompactActionPill(
+            label = "Photo BG",
+            icon = MediaIcons.Image,
+            onClick = onPickImage,
+            testTag = "camera_gs_pick_image"
+        )
+        CameraCompactActionPill(
+            label = "Video BG",
+            icon = MediaIcons.Video,
+            onClick = onPickVideo,
+            testTag = "camera_gs_pick_video"
+        )
     }
 
     DarkSlider("Chroma Threshold", "${(config.threshold * 100).roundToInt()}%", config.threshold, 0.05f..0.85f) { v ->
@@ -334,13 +338,16 @@ private fun GreenScreenToolContent(
     }
 
     if (segmentationInstalled) {
-        DarkToggle("Use Offline Person Segmentation (no green backdrop)", config.useOfflinePersonSegmentation) { v ->
+        DarkToggle("Offline Cutout", config.useOfflinePersonSegmentation) { v ->
             onUpdate { it.copy(useOfflinePersonSegmentation = v, enabled = true) }
         }
     } else {
-        OutlinedButton(onClick = onOpenAiModels) {
-            Text("Optional: Download Offline Person Segmentation Model")
-        }
+        CameraCompactActionPill(
+            label = "Get Cutout",
+            icon = MediaIcons.Download,
+            onClick = onOpenAiModels,
+            testTag = "camera_gs_download_seg"
+        )
     }
 }
 
@@ -449,55 +456,37 @@ private fun FiltersToolContent(
         visible.forEach { preset ->
             val selected = preset.id == activeId
             val isFav = preset.id in favorites
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier
-                    .width(68.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(if (selected) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.05f))
-                    .clickable { onSelect(preset.id) }
-                    .padding(6.dp)
-                    .testTag("camera_filter_${preset.id}")
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(46.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color(preset.previewSwatchHex))
-                        .border(if (selected) 2.dp else 0.5.dp, Color.White, RoundedCornerShape(10.dp))
-                ) {
-                    if (preset.id != CameraFilterCatalog.NONE.id) {
-                        Icon(
-                            imageVector = if (isFav) AppIcons.HeartFilled else AppIcons.Heart,
-                            contentDescription = "Favorite ${preset.name}",
-                            tint = if (isFav) Color(0xFFF43F5E) else Color.White.copy(alpha = 0.7f),
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(3.dp)
-                                .size(14.dp)
-                                .clickable { onToggleFavorite(preset.id) }
-                        )
-                    }
-                }
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = preset.name,
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+            val tileGrade = remember(preset.id, selected, intensity) {
+                cameraFilterToColorGradeSpec(
+                    preset = preset,
+                    intensity = if (selected) intensity else 1f
                 )
             }
+            KimoLiveFilterTile(
+                label = preset.name,
+                gradeSpec = tileGrade,
+                selected = selected,
+                showFavoriteButton = preset.id != CameraFilterCatalog.NONE.id,
+                isFavorite = isFav,
+                onToggleFavorite = { onToggleFavorite(preset.id) },
+                accentHintColor = Color(preset.previewSwatchHex),
+                darkChrome = true,
+                tileWidth = 76.dp,
+                previewHeight = 56.dp,
+                onClick = { onSelect(preset.id) },
+                testTag = "camera_filter_${preset.id}"
+            )
         }
     }
 
     if (activeId != CameraFilterCatalog.NONE.id) {
-        DarkSlider("Filter Intensity", "${(intensity * 100).roundToInt()}%", intensity, 0f..1f, onIntensity)
-        OutlinedButton(onClick = onReset) {
-            Icon(AppIcons.Reset, contentDescription = null, modifier = Modifier.size(15.dp))
-            Spacer(Modifier.width(6.dp))
-            Text("Reset Filter")
-        }
+        DarkSlider("Intensity", "${(intensity * 100).roundToInt()}%", intensity, 0f..1f, onIntensity)
+        CameraCompactActionPill(
+            label = "Reset",
+            icon = AppIcons.Reset,
+            onClick = onReset,
+            testTag = "camera_filter_reset"
+        )
     }
 }
 
@@ -507,8 +496,8 @@ private fun RetouchToolContent(
     onUpdate: ((RetouchConfig) -> RetouchConfig) -> Unit,
     onReset: () -> Unit
 ) {
-    DarkToggle("Enable Subtle GPU Retouch", retouch.enabled) { v -> onUpdate { it.copy(enabled = v) } }
-    DarkSlider("Skin Smoothing", "${(retouch.skinSmoothing * 100).roundToInt()}%", retouch.skinSmoothing, 0f..1f) { v ->
+    DarkToggle("GPU Retouch", retouch.enabled) { v -> onUpdate { it.copy(enabled = v) } }
+    DarkSlider("Smooth", "${(retouch.skinSmoothing * 100).roundToInt()}%", retouch.skinSmoothing, 0f..1f) { v ->
         onUpdate { it.copy(enabled = true, skinSmoothing = v) }
     }
     DarkSlider("Brightness", String.format("%+.0f%%", retouch.brightness * 100), retouch.brightness, -0.35f..0.35f) { v ->
@@ -520,14 +509,15 @@ private fun RetouchToolContent(
     DarkSlider("Contrast", String.format("%+.0f%%", retouch.contrast * 100), retouch.contrast, -0.30f..0.30f) { v ->
         onUpdate { it.copy(enabled = true, contrast = v) }
     }
-    DarkSlider("Color Balance", String.format("%+.0f%%", retouch.colorBalance * 100), retouch.colorBalance, -0.40f..0.40f) { v ->
+    DarkSlider("Balance", String.format("%+.0f%%", retouch.colorBalance * 100), retouch.colorBalance, -0.40f..0.40f) { v ->
         onUpdate { it.copy(enabled = true, colorBalance = v) }
     }
-    OutlinedButton(onClick = onReset) {
-        Icon(AppIcons.Reset, contentDescription = null, modifier = Modifier.size(15.dp))
-        Spacer(Modifier.width(6.dp))
-        Text("Reset Retouch")
-    }
+    CameraCompactActionPill(
+        label = "Reset",
+        icon = AppIcons.Reset,
+        onClick = onReset,
+        testTag = "camera_retouch_reset"
+    )
 }
 
 @Composable
@@ -546,34 +536,51 @@ private fun EffectsToolContent(
     ) {
         CameraEffectKind.entries.forEach { kind ->
             val unavailableAi = kind.requiresOptionalModel && !state.segmentationModelInstalled
-            FilterChip(
-                selected = state.activeEffect.kind == kind && (kind == CameraEffectKind.NONE || state.activeEffect.enabled),
+            val selected = state.activeEffect.kind == kind && (kind == CameraEffectKind.NONE || state.activeEffect.enabled)
+            val gradeSpec = remember(kind, selected, state.activeEffect.intensity) {
+                cameraEffectToColorGradeSpec(
+                    kind = kind,
+                    intensity = if (selected) state.activeEffect.intensity else 0.7f
+                )
+            }
+            KimoLiveFilterTile(
+                label = if (unavailableAi) "Get Blur" else kind.label,
+                gradeSpec = gradeSpec,
+                selected = selected,
+                blurRadius = if (kind == CameraEffectKind.BG_BLUR) 2.5.dp else 0.dp,
+                grainAmount = if (kind == CameraEffectKind.SUBTLE_GRAIN) 0.55f else 0f,
+                darkChrome = true,
+                tileWidth = 82.dp,
+                previewHeight = 56.dp,
                 onClick = {
                     if (unavailableAi) onOpenAiModels() else onSelect(kind)
                 },
-                label = {
-                    Text(if (unavailableAi) "${kind.label} (Download)" else kind.label)
-                },
-                modifier = Modifier.testTag("camera_effect_${kind.name.lowercase()}")
+                testTag = "camera_effect_${kind.name.lowercase()}"
             )
         }
     }
     if (state.activeEffect.enabled && state.activeEffect.kind != CameraEffectKind.NONE) {
         DarkSlider(
-            label = "Effect Intensity",
+            label = "Intensity",
             valueText = "${(state.activeEffect.intensity * 100).roundToInt()}%",
             value = state.activeEffect.intensity,
             range = 0f..1f,
             onChange = onIntensity
         )
-        OutlinedButton(onClick = onReset) { Text("Reset Effect") }
+        CameraCompactActionPill(
+            label = "Reset",
+            icon = AppIcons.Reset,
+            onClick = onReset,
+            testTag = "camera_effect_reset"
+        )
     }
 
-    // Built-in Title Cards preview row (Phase 13)
     Text(
-        text = "Title Card Openers (available in Editor)",
+        text = "Openers",
         style = MaterialTheme.typography.labelSmall,
-        color = Color.White.copy(alpha = 0.72f)
+        color = Color.White.copy(alpha = 0.72f),
+        maxLines = 1,
+        softWrap = false
     )
     Row(
         modifier = Modifier
@@ -585,15 +592,59 @@ private fun EffectsToolContent(
             Surface(
                 shape = RoundedCornerShape(12.dp),
                 color = Color(card.backgroundHex),
-                modifier = Modifier
-                    .width(120.dp)
-                    .border(1.dp, Color(card.accentHex).copy(alpha = 0.65f), RoundedCornerShape(12.dp))
+                border = BorderStroke(1.dp, Color(card.accentHex).copy(alpha = 0.65f)),
+                modifier = Modifier.width(106.dp)
             ) {
                 Column(modifier = Modifier.padding(8.dp)) {
-                    Text(card.title, style = MaterialTheme.typography.labelMedium, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                    Text(card.animationLabel, style = MaterialTheme.typography.labelSmall, color = Color(card.accentHex))
+                    Text(
+                        text = card.title,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    Text(
+                        text = card.animationLabel,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                        color = Color(card.accentHex),
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun CameraCompactActionPill(
+    label: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = Color.White.copy(alpha = 0.12f),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+        modifier = Modifier.testTag(testTag)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+        ) {
+            Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false
+            )
         }
     }
 }

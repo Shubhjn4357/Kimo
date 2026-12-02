@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -38,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kimo.design.tokens.KimoHaptics
+import com.kimo.feature.camera.domain.model.CameraCaptureMode
 import com.kimo.feature.camera.domain.model.CameraTool
 import com.kimo.feature.camera.domain.model.RecordingPhase
 import com.kimo.feature.camera.permissions.CameraPermissionManager
@@ -132,7 +134,7 @@ fun CameraScreen(
             .fillMaxSize()
             .background(Color(0xFF0A0B0F))
             .statusBarsPadding()
-            .padding(bottom = 72.dp) // Clearance for 4-destination bottom dock
+            .padding(bottom = 84.dp) // Clearance for 2+1 floating pill bottom bar
             .testTag("camera_studio_screen")
     ) {
         // Main Full-Bleed Rounded Live Camera Frame
@@ -314,14 +316,61 @@ fun CameraScreen(
             }
         }
 
-        // Bottom Camera Controls Row (Flash + Effects | Record | Switch Camera + Quality)
+        // Compact Video / Photo Mode Pill
+        if (state.recordingPhase == RecordingPhase.IDLE) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 2.dp),
+                horizontalArrangement = Arrangement.Center
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color.White.copy(alpha = 0.08f)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        CameraCaptureMode.entries.forEach { mode ->
+                            val selected = state.captureMode == mode
+                            Surface(
+                                onClick = {
+                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                    viewModel.setCaptureMode(mode)
+                                },
+                                shape = CircleShape,
+                                color = if (selected) Color.White else Color.Transparent,
+                                modifier = Modifier.testTag("camera_mode_${mode.name.lowercase()}")
+                            ) {
+                                Text(
+                                    text = mode.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) Color.Black else Color.White.copy(alpha = 0.78f),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Bottom Camera Controls Row (Flash + Effects | Record/Shutter | Switch Camera + Quality)
         RecordButtonBar(
             state = state,
             hapticsEnabled = hapticsEnabled,
             onCycleFlash = viewModel::cycleFlashMode,
             onOpenEffects = { viewModel.selectTool(CameraTool.EFFECTS) },
             onRecordTap = {
-                if (state.recordingPhase == RecordingPhase.IDLE && state.quality.recordAudio && !state.audioPermissionGranted) {
+                if (state.captureMode == CameraCaptureMode.VIDEO &&
+                    state.recordingPhase == RecordingPhase.IDLE &&
+                    state.quality.recordAudio &&
+                    !state.audioPermissionGranted
+                ) {
                     audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                 }
                 viewModel.onRecordButtonTapped {

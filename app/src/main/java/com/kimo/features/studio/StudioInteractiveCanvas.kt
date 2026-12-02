@@ -47,6 +47,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.blur
@@ -577,18 +578,18 @@ fun StudioInteractiveCanvas(
                         )
                     }
 
-                    // Color Grading Vignette radial shading overlay
+                    // Color Grading Vignette edge stroke shading overlay
                     if (baseVisualLook.vignetteAlpha > 0.01f) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(
-                                    androidx.compose.ui.graphics.Brush.radialGradient(
-                                        0.45f to Color.Transparent,
-                                        1.0f to Color.Black.copy(alpha = (baseVisualLook.vignetteAlpha * 0.72f).coerceIn(0f, 0.72f))
-                                    )
+                        androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
+                            drawRect(
+                                color = Color.Black.copy(
+                                    alpha = (baseVisualLook.vignetteAlpha * 0.72f).coerceIn(0f, 0.72f)
+                                ),
+                                style = androidx.compose.ui.graphics.drawscope.Stroke(
+                                    width = size.minDimension * 0.22f
                                 )
-                        )
+                            )
+                        }
                     }
                 }
 
@@ -822,7 +823,7 @@ fun StudioInteractiveCanvas(
                     }
                 }
 
-                // 5. Interactive Live Styled Subtitle Overlay (matches classic presets & MP4 export cleanly)
+                // 5. Interactive Live Styled Subtitle Overlay (1:1 frame-proportional parity with MP4 burn-in)
                 if (activeSubtitleCue != null) {
                     val subtitleTrack = project.tracks.firstOrNull { it.type == TrackType.SUBTITLE }
                     val matchingSubClip = subtitleTrack?.clips?.firstOrNull {
@@ -836,16 +837,14 @@ fun StudioInteractiveCanvas(
                         style = style,
                         displayMode = subtitleDisplayMode
                     )
-                    val placementAlign = when (SubtitleStyleEngine.resolvePlacement(style.verticalPosition)) {
-                        SubtitleVerticalPlacement.TOP -> Alignment.TopCenter
-                        SubtitleVerticalPlacement.MIDDLE -> Alignment.Center
-                        SubtitleVerticalPlacement.BOTTOM -> Alignment.BottomCenter
-                    }
+                    val verticalBias = (style.verticalPosition.coerceIn(0.12f, 0.90f) * 2f - 1f)
+                        .coerceIn(-0.82f, 0.86f)
 
                     KimoAnimatedSubtitleOverlay(
                         frame = frame,
                         style = style,
-                        fontScaleFactor = 0.86f,
+                        frameWidthPx = canvasWidthPx,
+                        frameHeightPx = canvasHeightPx,
                         onClick = {
                             if (subtitleTrack != null && matchingSubClip != null) {
                                 KimoHaptics.performSnapTick(view, hapticsEnabled)
@@ -853,8 +852,7 @@ fun StudioInteractiveCanvas(
                             }
                         },
                         modifier = Modifier
-                            .align(placementAlign)
-                            .padding(horizontal = KimoSpacing.md, vertical = KimoSpacing.md)
+                            .align(BiasAlignment(0f, verticalBias))
                             .graphicsLayer {
                                 translationY = frame.translateYFraction * canvasHeightPx
                             }

@@ -174,33 +174,92 @@ private fun darkStudioScheme(accentPalette: AccentPalette) = when (accentPalette
     )
 }
 
-private val LightStudioScheme = lightColorScheme(
-    primary = KimoPalette.LightPrimary,
-    onPrimary = Color.White,
-    primaryContainer = Color(0xFFD4ECFA),
-    onPrimaryContainer = KimoPalette.OnAccentDark,
-    secondary = KimoPalette.LightSecondary,
-    onSecondary = Color.White,
-    secondaryContainer = Color(0xFFCFF4E6),
-    onSecondaryContainer = KimoPalette.OnAccentDark,
-    tertiary = Color(0xFF5652A8),
-    background = KimoPalette.LightBackground,
-    onBackground = KimoPalette.LightTextPrimary,
-    surface = KimoPalette.LightSurface,
-    onSurface = KimoPalette.LightTextPrimary,
-    surfaceVariant = KimoPalette.LightSurfaceVariant,
-    onSurfaceVariant = KimoPalette.LightTextSecondary,
-    surfaceContainerLowest = Color(0xFFFFFFFF),
-    surfaceContainerLow = Color(0xFFF6F9FD),
-    surfaceContainer = Color(0xFFEDF2F8),
-    surfaceContainerHigh = Color(0xFFE3EBF4),
-    surfaceContainerHighest = Color(0xFFD9E3EF),
-    outline = Color(0xFFCBD5E4),
-    error = Color(0xFFBA1A1A),
-    onError = Color.White,
-    errorContainer = Color(0xFFFFDAD6),
-    onErrorContainer = Color(0xFF410002)
-)
+private fun lightStudioScheme(accentPalette: AccentPalette) = when (accentPalette) {
+    AccentPalette.ICE_MINT -> lightColorScheme(
+        primary = Color(0xFF00779E),
+        onPrimary = Color.White,
+        primaryContainer = Color(0xFFCDEEFF),
+        onPrimaryContainer = Color(0xFF002635),
+        secondary = Color(0xFF0B8064),
+        onSecondary = Color.White,
+        secondaryContainer = Color(0xFFC6F5E6),
+        onSecondaryContainer = Color(0xFF00291E),
+        tertiary = Color(0xFF5652A8),
+        onTertiary = Color.White,
+        background = KimoPalette.LightBackground,
+        onBackground = KimoPalette.LightTextPrimary,
+        surface = KimoPalette.LightSurface,
+        onSurface = KimoPalette.LightTextPrimary,
+        surfaceVariant = KimoPalette.LightSurfaceVariant,
+        onSurfaceVariant = KimoPalette.LightTextSecondary,
+        surfaceContainerLowest = Color(0xFFFFFFFF),
+        surfaceContainerLow = Color(0xFFF6F9FD),
+        surfaceContainer = Color(0xFFEDF2F8),
+        surfaceContainerHigh = Color(0xFFE3EBF4),
+        surfaceContainerHighest = Color(0xFFD9E3EF),
+        outline = Color(0xFFCBD5E4),
+        error = Color(0xFFBA1A1A),
+        onError = Color.White,
+        errorContainer = Color(0xFFFFDAD6),
+        onErrorContainer = Color(0xFF410002)
+    )
+    AccentPalette.LAVENDER_SKY -> lightColorScheme(
+        primary = Color(0xFF6348C9),
+        onPrimary = Color.White,
+        primaryContainer = Color(0xFFE5DEFF),
+        onPrimaryContainer = Color(0xFF1E0D5C),
+        secondary = Color(0xFF0E7490),
+        onSecondary = Color.White,
+        secondaryContainer = Color(0xFFCFF2FC),
+        onSecondaryContainer = Color(0xFF062A36),
+        tertiary = Color(0xFF0B8064),
+        onTertiary = Color.White,
+        background = Color(0xFFF8F7FC),
+        onBackground = Color(0xFF151424),
+        surface = Color(0xFFFFFFFF),
+        onSurface = Color(0xFF151424),
+        surfaceVariant = Color(0xFFECE9F7),
+        onSurfaceVariant = Color(0xFF4D4A66),
+        surfaceContainerLowest = Color(0xFFFFFFFF),
+        surfaceContainerLow = Color(0xFFF5F3FA),
+        surfaceContainer = Color(0xFFEDEAF6),
+        surfaceContainerHigh = Color(0xFFE4E0F2),
+        surfaceContainerHighest = Color(0xFFDAD4EC),
+        outline = Color(0xFFCBC4E0),
+        error = Color(0xFFBA1A1A),
+        onError = Color.White,
+        errorContainer = Color(0xFFFFDAD6),
+        onErrorContainer = Color(0xFF410002)
+    )
+    AccentPalette.PRO_AMBER -> lightColorScheme(
+        primary = Color(0xFFB45309),
+        onPrimary = Color.White,
+        primaryContainer = Color(0xFFFFE5C2),
+        onPrimaryContainer = Color(0xFF3A1800),
+        secondary = Color(0xFF0E7490),
+        onSecondary = Color.White,
+        secondaryContainer = Color(0xFFD4F1FA),
+        onSecondaryContainer = Color(0xFF062936),
+        tertiary = Color(0xFF0B8064),
+        onTertiary = Color.White,
+        background = Color(0xFFFCF9F5),
+        onBackground = Color(0xFF1D1712),
+        surface = Color(0xFFFFFFFF),
+        onSurface = Color(0xFF1D1712),
+        surfaceVariant = Color(0xFFF3ECE3),
+        onSurfaceVariant = Color(0xFF5D5247),
+        surfaceContainerLowest = Color(0xFFFFFFFF),
+        surfaceContainerLow = Color(0xFFF9F4EC),
+        surfaceContainer = Color(0xFFF2EAE0),
+        surfaceContainerHigh = Color(0xFFEBE0D3),
+        surfaceContainerHighest = Color(0xFFE2D5C5),
+        outline = Color(0xFFD5C6B5),
+        error = Color(0xFFBA1A1A),
+        onError = Color.White,
+        errorContainer = Color(0xFFFFDAD6),
+        onErrorContainer = Color(0xFF410002)
+    )
+}
 
 @Composable
 fun KimoTheme(
@@ -221,7 +280,7 @@ fun KimoTheme(
             if (isDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
         isDark -> darkStudioScheme(accentPalette)
-        else -> LightStudioScheme
+        else -> lightStudioScheme(accentPalette)
     }
 
     val semanticColors = if (isDark) {
