@@ -376,12 +376,21 @@ fun StudioInteractiveCanvas(
                 val canvasWidthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
                 val canvasHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
 
-                // 1. Base Video / Primary Media Layer with LIVE 60fps graphicsLayer transform + stacked visual filters
+                // 1. Base Video / Primary Media Layer with LIVE 60fps graphicsLayer transform + transitions + GPU cached filters
                 val baseTransform = baseVideoLayer?.let { effectiveTransformFor(it) } ?: TransformSpec()
                 val baseLocalUs = baseVideoLayer?.let { (playheadUs - it.clip.timelineStartUs).coerceAtLeast(0L) } ?: 0L
-                val baseKeyframedBlur = baseVideoLayer?.let { MotionCurveEvaluator.evaluateBlurAt(it.clip, baseLocalUs) } ?: 0f
+                val baseDurUs = baseVideoLayer?.let { TimelineEngine.clipDurationUs(it.clip) } ?: 1L
+                val baseTransition = baseVideoLayer?.let {
+                    com.kimo.core.motion.TimelineTransitionLibrary.evaluateClipTransitions(
+                        inTransition = it.clip.inTransition,
+                        outTransition = it.clip.outTransition,
+                        localUs = baseLocalUs,
+                        clipDurationUs = baseDurUs
+                    )
+                } ?: com.kimo.core.motion.TransitionFrameState.Identity
+                val baseKeyframedBlur = (baseVideoLayer?.let { MotionCurveEvaluator.evaluateBlurAt(it.clip, baseLocalUs) } ?: 0f) + baseTransition.blurDp
                 val baseColorGrade = if (colorCompareBefore) null else baseVideoLayer?.clip?.colorGrade
-                val baseVisualLook = remember(baseVideoLayer?.clip?.effects, baseColorGrade, baseKeyframedBlur) {
+                val baseVisualLook = remember(baseVideoLayer?.clip?.effects, baseColorGrade, (baseKeyframedBlur * 4f).roundToInt()) {
                     buildCanvasVisualLook(
                         effects = baseVideoLayer?.clip?.effects.orEmpty(),
                         colorGrade = baseColorGrade,
@@ -403,12 +412,12 @@ fun StudioInteractiveCanvas(
                         .fillMaxSize()
                         .graphicsLayer {
                             transformOrigin = TransformOrigin(baseTransform.anchorX, baseTransform.anchorY)
-                            translationX = baseTransform.translateX * canvasWidthPx
-                            translationY = baseTransform.translateY * canvasHeightPx
-                            scaleX = baseTransform.scaleX * if (baseTransform.flipHorizontal) -1f else 1f
-                            scaleY = baseTransform.scaleY * if (baseTransform.flipVertical) -1f else 1f
-                            rotationZ = baseTransform.rotationDegrees
-                            alpha = baseTransform.opacity.coerceIn(0f, 1f)
+                            translationX = (baseTransform.translateX + baseTransition.translateXFraction) * canvasWidthPx
+                            translationY = (baseTransform.translateY + baseTransition.translateYFraction) * canvasHeightPx
+                            scaleX = baseTransform.scaleX * baseTransition.scaleX * if (baseTransform.flipHorizontal) -1f else 1f
+                            scaleY = baseTransform.scaleY * baseTransition.scaleY * if (baseTransform.flipVertical) -1f else 1f
+                            rotationZ = baseTransform.rotationDegrees + baseTransition.rotationDegrees
+                            alpha = (baseTransform.opacity * baseTransition.alpha).coerceIn(0f, 1f)
                         }
                         .then(
                             if (baseIsImage && baseClip?.imageMaskShape != null &&
@@ -591,6 +600,15 @@ fun StudioInteractiveCanvas(
                             )
                         }
                     }
+
+                    // Transition light flash overlay
+                    if (baseTransition.flashAlpha > 0.02f) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.White.copy(alpha = baseTransition.flashAlpha))
+                        )
+                    }
                 }
 
                 // 2. Stacked Visual Overlay / Image Layers (direct drag anywhere across full canvas + live filters)
@@ -598,9 +616,16 @@ fun StudioInteractiveCanvas(
                     val t = effectiveTransformFor(overlayLayer)
                     val isThisSelected = overlayLayer.clip.id == selectedClipId
                     val overlayLocalUs = (playheadUs - overlayLayer.clip.timelineStartUs).coerceAtLeast(0L)
-                    val overlayKeyframedBlur = MotionCurveEvaluator.evaluateBlurAt(overlayLayer.clip, overlayLocalUs)
+                    val overlayDurUs = TimelineEngine.clipDurationUs(overlayLayer.clip)
+                    val overlayTr = com.kimo.core.motion.TimelineTransitionLibrary.evaluateClipTransitions(
+                        inTransition = overlayLayer.clip.inTransition,
+                        outTransition = overlayLayer.clip.outTransition,
+                        localUs = overlayLocalUs,
+                        clipDurationUs = overlayDurUs
+                    )
+                    val overlayKeyframedBlur = MotionCurveEvaluator.evaluateBlurAt(overlayLayer.clip, overlayLocalUs) + overlayTr.blurDp
                     val overlayColorGrade = if (colorCompareBefore) null else overlayLayer.clip.colorGrade
-                    val overlayLook = remember(overlayLayer.clip.effects, overlayColorGrade, overlayKeyframedBlur) {
+                    val overlayLook = remember(overlayLayer.clip.effects, overlayColorGrade, (overlayKeyframedBlur * 4f).roundToInt()) {
                         buildCanvasVisualLook(
                             effects = overlayLayer.clip.effects,
                             colorGrade = overlayColorGrade,
@@ -627,12 +652,12 @@ fun StudioInteractiveCanvas(
                             .fillMaxHeight(0.54f)
                             .graphicsLayer {
                                 transformOrigin = TransformOrigin(t.anchorX, t.anchorY)
-                                translationX = t.translateX * canvasWidthPx
-                                translationY = t.translateY * canvasHeightPx
-                                scaleX = t.scaleX * if (t.flipHorizontal) -1f else 1f
-                                scaleY = t.scaleY * if (t.flipVertical) -1f else 1f
-                                rotationZ = t.rotationDegrees
-                                alpha = t.opacity.coerceIn(0f, 1f)
+                                translationX = (t.translateX + overlayTr.translateXFraction) * canvasWidthPx
+                                translationY = (t.translateY + overlayTr.translateYFraction) * canvasHeightPx
+                                scaleX = t.scaleX * overlayTr.scaleX * if (t.flipHorizontal) -1f else 1f
+                                scaleY = t.scaleY * overlayTr.scaleY * if (t.flipVertical) -1f else 1f
+                                rotationZ = t.rotationDegrees + overlayTr.rotationDegrees
+                                alpha = (t.opacity * overlayTr.alpha).coerceIn(0f, 1f)
                                 if (overlayLook.renderEffect != null) {
                                     renderEffect = overlayLook.renderEffect
                                 }
@@ -752,32 +777,132 @@ fun StudioInteractiveCanvas(
                     )
                 }
 
-                // 4. Interactive Text Track Overlays (instant drag across 100% of canvas, pinch zoom, rotate)
+                // 4. Interactive Styled Text Track Overlays (full typography, color, accent, active word, outline, shadow, motion, transitions)
                 activeTextLayers.forEach { textLayer ->
                     val t = effectiveTransformFor(textLayer)
                     val isSelectedText = textLayer.clip.id == selectedClipId
                     val latestTextLayer by rememberUpdatedState(textLayer)
-                    val textLook = remember(textLayer.clip.effects) {
-                        buildCanvasVisualLook(effects = textLayer.clip.effects, extraBlurRadius = 0f)
+                    val style = textLayer.clip.textStyle
+                    val textLocalUs = (playheadUs - textLayer.clip.timelineStartUs).coerceAtLeast(0L)
+                    val textDurUs = TimelineEngine.clipDurationUs(textLayer.clip).coerceAtLeast(1L)
+                    val textTr = com.kimo.core.motion.TimelineTransitionLibrary.evaluateClipTransitions(
+                        inTransition = textLayer.clip.inTransition,
+                        outTransition = textLayer.clip.outTransition,
+                        localUs = textLocalUs,
+                        clipDurationUs = textDurUs
+                    )
+                    val textLook = remember(textLayer.clip.effects, (textTr.blurDp * 4f).roundToInt()) {
+                        buildCanvasVisualLook(effects = textLayer.clip.effects, extraBlurRadius = textTr.blurDp)
                     }
+
+                    // Live text motion evaluation driven by playhead
+                    val animProgress = (textLocalUs.toFloat() / 650_000f).coerceIn(0f, 1f)
+                    val clipProgress = (textLocalUs.toFloat() / textDurUs.toFloat()).coerceIn(0f, 1f)
+                    val waveVal = kotlin.math.sin((textLocalUs / 220_000.0) * Math.PI).toFloat()
+                    val motionScale = when (style.motion) {
+                        com.kimo.core.model.TextOverlayMotion.POP_IN ->
+                            if (animProgress < 0.6f) 0.55f + (animProgress / 0.6f) * 0.55f
+                            else 1.10f - ((animProgress - 0.6f) / 0.4f) * 0.10f
+                        com.kimo.core.model.TextOverlayMotion.BOUNCE -> 1f + 0.08f * abs(waveVal)
+                        com.kimo.core.model.TextOverlayMotion.ZOOM_BURST -> 1.45f - 0.45f * animProgress
+                        else -> 1f
+                    }
+                    val motionOffsetY = when (style.motion) {
+                        com.kimo.core.model.TextOverlayMotion.SLIDE_UP -> (1f - animProgress) * 38f
+                        com.kimo.core.model.TextOverlayMotion.WAVE -> waveVal * 7f
+                        com.kimo.core.model.TextOverlayMotion.BOUNCE -> -abs(waveVal) * 9f
+                        else -> 0f
+                    }
+                    val motionAlpha = when (style.motion) {
+                        com.kimo.core.model.TextOverlayMotion.FADE_GLOW -> (0.45f + 0.55f * abs(waveVal)).coerceIn(0.4f, 1f)
+                        com.kimo.core.model.TextOverlayMotion.POP_IN,
+                        com.kimo.core.model.TextOverlayMotion.SLIDE_UP,
+                        com.kimo.core.model.TextOverlayMotion.ZOOM_BURST -> (animProgress * 2.1f).coerceIn(0.15f, 1f)
+                        else -> 1f
+                    }
+
+                    val rawText = if (style.uppercase) textLayer.clip.label.uppercase() else textLayer.clip.label
+                    val displayText = if (style.motion == com.kimo.core.model.TextOverlayMotion.TYPEWRITER) {
+                        val visibleChars = (rawText.length * animProgress).roundToInt().coerceIn(1, rawText.length.coerceAtLeast(1))
+                        rawText.take(visibleChars)
+                    } else {
+                        rawText
+                    }
+
+                    // Active word / accent word highlighting when multiple words are present
+                    val words = remember(displayText) { displayText.split(" ").filter { it.isNotEmpty() } }
+                    val activeWordIdx = if (words.size > 1) {
+                        (clipProgress * words.size).toInt().coerceIn(0, words.lastIndex)
+                    } else -1
+                    val styledAnnotatedText = remember(displayText, activeWordIdx, style.textColorHex, style.activeColorHex, style.accentColorHex) {
+                        buildAnnotatedString {
+                            if (words.size <= 1) {
+                                withStyle(SpanStyle(color = Color(style.textColorHex))) {
+                                    append(displayText)
+                                }
+                            } else {
+                                words.forEachIndexed { idx, word ->
+                                    if (idx > 0) append(" ")
+                                    val wordColor = when {
+                                        idx == activeWordIdx && (style.activeColorHex and 0x00FFFFFFL) != (style.textColorHex and 0x00FFFFFFL) ->
+                                            Color(style.activeColorHex)
+                                        idx == words.lastIndex && (style.accentColorHex and 0x00FFFFFFL) != (style.textColorHex and 0x00FFFFFFL) ->
+                                            Color(style.accentColorHex)
+                                        else -> Color(style.textColorHex)
+                                    }
+                                    withStyle(SpanStyle(color = wordColor)) {
+                                        append(word)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    val textAlign = when (style.alignment) {
+                        "left" -> TextAlign.Start
+                        "right" -> TextAlign.End
+                        else -> TextAlign.Center
+                    }
+                    val frameScaleFactor = (canvasWidthPx / with(density) { 340.dp.toPx() }).coerceIn(0.55f, 1.45f)
+                    val scaledFontSp = (style.fontSizeSp * frameScaleFactor).coerceIn(10f, 64f).sp
+                    val textShadow = if (style.shadowEnabled || style.motion == com.kimo.core.model.TextOverlayMotion.FADE_GLOW) {
+                        Shadow(
+                            color = if (style.motion == com.kimo.core.model.TextOverlayMotion.FADE_GLOW) {
+                                Color(style.accentColorHex)
+                            } else {
+                                Color(style.shadowColorHex)
+                            },
+                            offset = Offset(0f, 2f),
+                            blurRadius = if (style.motion == com.kimo.core.model.TextOverlayMotion.FADE_GLOW) {
+                                (style.shadowBlurRadius * 1.6f).coerceIn(6f, 28f)
+                            } else {
+                                style.shadowBlurRadius.coerceIn(1f, 24f)
+                            }
+                        )
+                    } else null
+
+                    val textShape = RoundedCornerShape(style.cornerRadiusDp.dp)
+                    val bgColor = Color(style.backgroundColorHex).copy(alpha = style.backgroundAlpha.coerceIn(0f, 1f))
+
                     Surface(
-                        shape = MaterialTheme.shapes.small,
-                        color = KimoDesign.colors.mediaStageBackground.copy(alpha = 0.72f),
+                        shape = textShape,
+                        color = bgColor,
                         border = if (isSelectedText) {
-                            BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.88f))
+                            BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.90f))
                         } else {
                             null
                         },
                         modifier = Modifier
                             .align(Alignment.Center)
+                            .widthIn(max = with(density) { (canvasWidthPx * 0.90f).toDp() })
                             .graphicsLayer {
                                 transformOrigin = TransformOrigin(t.anchorX, t.anchorY)
-                                translationX = t.translateX * canvasWidthPx
-                                translationY = t.translateY * canvasHeightPx
-                                scaleX = t.scaleX
-                                scaleY = t.scaleY
-                                rotationZ = t.rotationDegrees
-                                alpha = t.opacity.coerceIn(0f, 1f)
+                                translationX = (t.translateX + textTr.translateXFraction) * canvasWidthPx
+                                translationY = (t.translateY + textTr.translateYFraction) * canvasHeightPx + motionOffsetY
+                                scaleX = t.scaleX * textTr.scaleX * motionScale
+                                scaleY = t.scaleY * textTr.scaleY * motionScale
+                                rotationZ = t.rotationDegrees + textTr.rotationDegrees
+                                alpha = (t.opacity * textTr.alpha * motionAlpha).coerceIn(0f, 1f)
                                 if (textLook.renderEffect != null) {
                                     renderEffect = textLook.renderEffect
                                 }
@@ -811,15 +936,38 @@ fun StudioInteractiveCanvas(
                             }
                             .testTag("canvas_text_${textLayer.clip.id}")
                     ) {
-                        Text(
-                            text = textLayer.clip.label,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = KimoDesign.colors.mediaStageOnSurface,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                        )
+                        Box(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            val baseTypography = MaterialTheme.typography.titleMedium.copy(
+                                fontSize = scaledFontSp,
+                                fontWeight = if (style.bold) FontWeight.ExtraBold else FontWeight.Medium,
+                                fontStyle = if (style.italic) androidx.compose.ui.text.font.FontStyle.Italic else androidx.compose.ui.text.font.FontStyle.Normal,
+                                letterSpacing = style.letterSpacingSp.sp,
+                                textAlign = textAlign
+                            )
+                            if (style.outlineEnabled && style.outlineWidthDp > 0.2f) {
+                                Text(
+                                    text = displayText,
+                                    style = baseTypography.copy(
+                                        drawStyle = androidx.compose.ui.graphics.drawscope.Stroke(
+                                            width = with(density) { (style.outlineWidthDp * 1.6f).dp.toPx() },
+                                            join = androidx.compose.ui.graphics.StrokeJoin.Round
+                                        )
+                                    ),
+                                    color = Color(style.outlineColorHex),
+                                    maxLines = 4,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Text(
+                                text = styledAnnotatedText,
+                                style = baseTypography.copy(shadow = textShadow),
+                                maxLines = 4,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
 
@@ -1071,133 +1219,16 @@ private fun buildCanvasVisualLook(
     colorGrade: com.kimo.core.model.ColorGradeSpec? = null,
     extraBlurRadius: Float
 ): CanvasVisualLook {
-    val enabled = effects.filter { it.enabled }
-    val hasGrade = colorGrade?.enabled == true
-    if (enabled.isEmpty() && !hasGrade && extraBlurRadius <= 0.1f) return CanvasVisualLook()
-
-    val combined = AndroidColorMatrix()
-    var hasColorMatrix = false
-    var totalBlurDp = extraBlurRadius.coerceIn(0f, 10f)
-    val vignetteAlpha = if (hasGrade) colorGrade.vignette.coerceIn(0f, 1f) else 0f
-    var fallbackTint: Color? = null
-
-    enabled.forEach { spec ->
-        val intensity = spec.intensity.coerceIn(0.05f, 1f)
-        when (spec.effectType) {
-            "mono_noir" -> {
-                val sat = AndroidColorMatrix().apply { setSaturation((1f - intensity).coerceIn(0f, 1f)) }
-                val c = 1f + 0.18f * intensity
-                val o = -14f * intensity
-                val contrast = AndroidColorMatrix(
-                    floatArrayOf(
-                        c, 0f, 0f, 0f, o,
-                        0f, c, 0f, 0f, o,
-                        0f, 0f, c, 0f, o,
-                        0f, 0f, 0f, 1f, 0f
-                    )
-                )
-                combined.postConcat(sat)
-                combined.postConcat(contrast)
-                hasColorMatrix = true
-                fallbackTint = Color(0xFF1E222A).copy(alpha = 0.28f * intensity)
-            }
-            "vivid_pop" -> {
-                val sat = AndroidColorMatrix().apply { setSaturation(1f + 0.75f * intensity) }
-                val c = 1f + 0.12f * intensity
-                val o = -10f * intensity
-                val contrast = AndroidColorMatrix(
-                    floatArrayOf(
-                        c, 0f, 0f, 0f, o,
-                        0f, c, 0f, 0f, o,
-                        0f, 0f, c, 0f, o,
-                        0f, 0f, 0f, 1f, 0f
-                    )
-                )
-                combined.postConcat(sat)
-                combined.postConcat(contrast)
-                hasColorMatrix = true
-                fallbackTint = Color(0xFFE040FB).copy(alpha = 0.10f * intensity)
-            }
-            "cinema_contrast" -> {
-                val c = 1f + 0.30f * intensity
-                val o = -22f * intensity
-                val mat = AndroidColorMatrix(
-                    floatArrayOf(
-                        c, 0f, 0f, 0f, o,
-                        0f, c, 0f, 0f, o,
-                        0f, 0f, c * 1.04f, 0f, o,
-                        0f, 0f, 0f, 1f, 0f
-                    )
-                )
-                combined.postConcat(mat)
-                hasColorMatrix = true
-                fallbackTint = Color(0xFF1A237E).copy(alpha = 0.15f * intensity)
-            }
-            "warm_bloom" -> {
-                val mat = AndroidColorMatrix(
-                    floatArrayOf(
-                        1f + 0.20f * intensity, 0f, 0f, 0f, 16f * intensity,
-                        0f, 1f + 0.06f * intensity, 0f, 0f, 6f * intensity,
-                        0f, 0f, 1f - 0.16f * intensity, 0f, -12f * intensity,
-                        0f, 0f, 0f, 1f, 0f
-                    )
-                )
-                combined.postConcat(mat)
-                hasColorMatrix = true
-                fallbackTint = Color(0xFFFFA726).copy(alpha = 0.16f * intensity)
-            }
-            "cool_studio" -> {
-                val mat = AndroidColorMatrix(
-                    floatArrayOf(
-                        1f - 0.16f * intensity, 0f, 0f, 0f, -10f * intensity,
-                        0f, 1f + 0.05f * intensity, 0f, 0f, 5f * intensity,
-                        0f, 0f, 1f + 0.24f * intensity, 0f, 18f * intensity,
-                        0f, 0f, 0f, 1f, 0f
-                    )
-                )
-                combined.postConcat(mat)
-                hasColorMatrix = true
-                fallbackTint = Color(0xFF42A5F5).copy(alpha = 0.18f * intensity)
-            }
-            "soft_blur" -> {
-                totalBlurDp = (totalBlurDp + (1.5f + 5.5f * intensity)).coerceAtMost(12f)
-            }
-        }
-    }
-
-    if (hasGrade) {
-        val gradeArray = com.kimo.core.color.ColorGradingEngine.computeColorMatrixArray(colorGrade)
-        combined.postConcat(AndroidColorMatrix(gradeArray))
-        hasColorMatrix = true
-    }
-
-    val composeFilter = if (hasColorMatrix) {
-        ColorFilter.colorMatrix(ColorMatrix(combined.array.copyOf()))
-    } else null
-
-    val renderEffect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        var nativeEffect: AndroidRenderEffect? = null
-        if (hasColorMatrix) {
-            nativeEffect = AndroidRenderEffect.createColorFilterEffect(
-                ColorMatrixColorFilter(combined)
-            )
-        }
-        if (totalBlurDp > 0.2f) {
-            val radiusPx = (totalBlurDp * 2.5f).coerceIn(1f, 28f)
-            nativeEffect = if (nativeEffect != null) {
-                AndroidRenderEffect.createBlurEffect(radiusPx, radiusPx, nativeEffect, Shader.TileMode.CLAMP)
-            } else {
-                AndroidRenderEffect.createBlurEffect(radiusPx, radiusPx, Shader.TileMode.CLAMP)
-            }
-        }
-        nativeEffect?.asComposeRenderEffect()
-    } else null
-
+    val cached = com.kimo.core.rendering.HardwarePreviewBuffer.getOrBuildVisualLook(
+        effects = effects,
+        colorGrade = colorGrade,
+        extraBlurRadius = extraBlurRadius
+    )
     return CanvasVisualLook(
-        composeColorFilter = composeFilter,
-        renderEffect = renderEffect,
-        blurDp = totalBlurDp,
-        vignetteAlpha = vignetteAlpha,
-        fallbackOverlayColor = fallbackTint
+        composeColorFilter = cached.composeColorFilter,
+        renderEffect = cached.renderEffect,
+        blurDp = cached.blurDp,
+        vignetteAlpha = cached.vignetteAlpha,
+        fallbackOverlayColor = cached.fallbackOverlayColor
     )
 }

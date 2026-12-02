@@ -25,6 +25,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -123,6 +124,7 @@ fun StudioMotionPanel(
     onPasteKeyframesAtPlayhead: (() -> Unit)? = null,
     onDeleteKeyframeById: ((String) -> Unit)? = null,
     onResetKeyframeProperty: ((KeyframeProperty) -> Unit)? = null,
+    onUpdateClipTransitions: ((com.kimo.core.model.ClipTransitionSpec, com.kimo.core.model.ClipTransitionSpec) -> Unit)? = null,
     copiedKeyframesCount: Int = 0
 ) {
     if (selectedClip == null) {
@@ -212,6 +214,108 @@ fun StudioMotionPanel(
                                 onPreviewMotionClip?.invoke(selectedClip.timelineStartUs)
                             }
                         }
+                    )
+                }
+            }
+
+            // 1b. Multi-Track Clip Transitions (In / Out) with live animated previews
+            if (onUpdateClipTransitions != null) {
+                var editingOutTransition by remember(selectedClip.id) { mutableStateOf(false) }
+                val activeSpec = if (editingOutTransition) selectedClip.outTransition else selectedClip.inTransition
+                val activeType = com.kimo.core.motion.TimelineTransitionType.fromId(activeSpec.type)
+                val previewBmp = previewModel as? androidx.compose.ui.graphics.ImageBitmap
+                val previewAsync = previewModel.takeUnless { it is androidx.compose.ui.graphics.ImageBitmap }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Clip Transition",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        com.kimo.design.components.StudioBorderlessButton(
+                            text = "In",
+                            selected = !editingOutTransition,
+                            onClick = { editingOutTransition = false },
+                            hapticsEnabled = hapticsEnabled,
+                            testTag = "transition_mode_in"
+                        )
+                        com.kimo.design.components.StudioBorderlessButton(
+                            text = "Out",
+                            selected = editingOutTransition,
+                            onClick = { editingOutTransition = true },
+                            hapticsEnabled = hapticsEnabled,
+                            testTag = "transition_mode_out"
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    com.kimo.core.motion.TimelineTransitionType.entries.forEach { trType ->
+                        com.kimo.core.motion.TimelineTransitionPreviewTile(
+                            transition = trType,
+                            liveBitmap = previewBmp,
+                            previewModel = previewAsync,
+                            phase = motionPhase,
+                            selected = activeType == trType,
+                            onClick = {
+                                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                val nextSpec = activeSpec.copy(type = trType.id)
+                                if (editingOutTransition) {
+                                    onUpdateClipTransitions(selectedClip.inTransition, nextSpec)
+                                } else {
+                                    onUpdateClipTransitions(nextSpec, selectedClip.outTransition)
+                                }
+                                if (trType != com.kimo.core.motion.TimelineTransitionType.NONE) {
+                                    onPreviewMotionClip?.invoke(selectedClip.timelineStartUs)
+                                }
+                            }
+                        )
+                    }
+                }
+
+                if (activeType != com.kimo.core.motion.TimelineTransitionType.NONE) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Duration",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = "${activeSpec.durationMs} ms",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Slider(
+                        value = activeSpec.durationMs.toFloat().coerceIn(150f, 1500f),
+                        onValueChange = { ms ->
+                            val nextSpec = activeSpec.copy(durationMs = ms.toLong())
+                            if (editingOutTransition) {
+                                onUpdateClipTransitions(selectedClip.inTransition, nextSpec)
+                            } else {
+                                onUpdateClipTransitions(nextSpec, selectedClip.outTransition)
+                            }
+                        },
+                        valueRange = 150f..1500f,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(28.dp)
+                            .testTag("transition_duration_slider")
                     )
                 }
             }
@@ -790,37 +894,51 @@ private fun LiveMotionPresetPreviewTile(
                     .background(Color(0xFF141821)),
                 contentAlignment = Alignment.Center
             ) {
-                if (previewModel != null) {
-                    AsyncImage(
-                        model = previewModel,
-                        contentDescription = preset.label,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer {
-                                scaleX = animScale
-                                scaleY = animScale
-                                translationX = animTxPx
-                                translationY = animTyPx
-                                rotationZ = animRot
-                                alpha = animAlpha
-                            }
-                    )
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .graphicsLayer {
-                                scaleX = animScale
-                                scaleY = animScale
-                                translationX = animTxPx
-                                translationY = animTyPx
-                                rotationZ = animRot
-                                alpha = animAlpha
-                            }
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.65f))
-                    )
+                val previewBmp = previewModel as? androidx.compose.ui.graphics.ImageBitmap
+                val previewAsync = previewModel.takeUnless { it is androidx.compose.ui.graphics.ImageBitmap }
+                val motionMod = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = animScale
+                        scaleY = animScale
+                        translationX = animTxPx
+                        translationY = animTyPx
+                        rotationZ = animRot
+                        alpha = animAlpha
+                    }
+                when {
+                    previewBmp != null -> {
+                        androidx.compose.foundation.Image(
+                            bitmap = previewBmp,
+                            contentDescription = preset.label,
+                            contentScale = ContentScale.Crop,
+                            modifier = motionMod
+                        )
+                    }
+                    previewAsync != null -> {
+                        AsyncImage(
+                            model = previewAsync,
+                            contentDescription = preset.label,
+                            contentScale = ContentScale.Crop,
+                            modifier = motionMod
+                        )
+                    }
+                    else -> {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .graphicsLayer {
+                                    scaleX = animScale
+                                    scaleY = animScale
+                                    translationX = animTxPx
+                                    translationY = animTyPx
+                                    rotationZ = animRot
+                                    alpha = animAlpha
+                                }
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.65f))
+                        )
+                    }
                 }
 
                 if (selected) {

@@ -733,7 +733,8 @@ object TimelineEngine {
         project: EditorProject,
         text: String,
         startUs: Long,
-        durationUs: Long = 3_500_000L
+        durationUs: Long = 3_500_000L,
+        style: com.kimo.core.model.TextOverlayStyleSpec = com.kimo.core.model.TextOverlayStyleSpec()
     ): Pair<EditorProject, String> {
         val cleanText = text.trim().ifBlank { "Kimo Title" }
         val newClipId = "clip_${UUID.randomUUID().toString().take(8)}"
@@ -744,22 +745,170 @@ object TimelineEngine {
             timelineStartUs = startUs.coerceAtLeast(0L),
             sourceStartUs = 0L,
             sourceEndUs = durationUs.coerceAtLeast(MIN_CLIP_DURATION_US),
-            transform = TransformSpec()
+            transform = TransformSpec(),
+            textStyle = style
         )
-        val hasTextTrack = project.tracks.any { it.type == TrackType.TEXT }
-        val updatedTracks = if (hasTextTrack) {
+        val existingTextTrack = project.tracks.firstOrNull { it.type == TrackType.TEXT && !it.locked }
+        val updatedTracks = if (existingTextTrack != null) {
             project.tracks.map { t ->
-                if (t.type == TrackType.TEXT) {
-                    t.copy(clips = (t.clips + textClip).sortedBy { it.timelineStartUs })
+                if (t.id == existingTextTrack.id) {
+                    t.copy(
+                        visible = true,
+                        clips = (t.clips + textClip).sortedBy { it.timelineStartUs }
+                    )
                 } else {
                     t
                 }
             }
         } else {
-            project.tracks
+            val newTextTrack = EditorTrack(
+                id = "track_text_${UUID.randomUUID().toString().take(6)}",
+                name = "Text",
+                type = TrackType.TEXT,
+                clips = listOf(textClip),
+                visible = true
+            )
+            // Place text track above base video/overlay tracks so it renders prominently on canvas
+            listOf(newTextTrack) + project.tracks
         }
         val next = project.copy(tracks = updatedTracks)
         return next.copy(durationUs = computeProjectDurationUs(next)) to newClipId
+    }
+
+    fun updateClipTextStyle(
+        project: EditorProject,
+        trackId: String,
+        clipId: String,
+        style: com.kimo.core.model.TextOverlayStyleSpec
+    ): EditorProject {
+        val track = project.tracks.firstOrNull { it.id == trackId } ?: return project
+        if (track.locked) return project
+        val updatedTracks = project.tracks.map { t ->
+            if (t.id != trackId) t
+            else t.copy(
+                clips = t.clips.map { c ->
+                    if (c.id == clipId) c.copy(textStyle = style) else c
+                }
+            )
+        }
+        return project.copy(tracks = updatedTracks)
+    }
+
+    fun updateClipTransitions(
+        project: EditorProject,
+        trackId: String,
+        clipId: String,
+        inTransition: com.kimo.core.model.ClipTransitionSpec,
+        outTransition: com.kimo.core.model.ClipTransitionSpec
+    ): EditorProject {
+        val track = project.tracks.firstOrNull { it.id == trackId } ?: return project
+        if (track.locked) return project
+        val updatedTracks = project.tracks.map { t ->
+            if (t.id != trackId) t
+            else t.copy(
+                clips = t.clips.map { c ->
+                    if (c.id == clipId) c.copy(inTransition = inTransition, outTransition = outTransition) else c
+                }
+            )
+        }
+        return project.copy(tracks = updatedTracks)
+    }
+
+    fun extractAudioAsStandaloneClip(
+        project: EditorProject,
+        videoTrackId: String,
+        videoClipId: String,
+        extractedAudioAsset: com.kimo.core.model.MediaAsset,
+        waveformCacheKey: String
+    ): Pair<EditorProject, Pair<String, String>?> {
+        val videoTrack = project.tracks.firstOrNull { it.id == videoTrackId } ?: return project to null
+        val videoClip = videoTrack.clips.firstOrNull { it.id == videoClipId } ?: return project to null
+        if (videoTrack.locked) return project to null
+
+        // If a linked audio clip already exists on an audio track, detach it and mute the source video clip
+        val existingLinkedId = videoClip.linkedAudioClipId
+        if (existingLinkedId != null) {
+            val linkedTrack = project.tracks.firstOrNull { t -> t.clips.any { it.id == existingLinkedId } }
+            if (linkedTrack != null) {
+                val updatedTracks = project.tracks.map { t ->
+                    t.copy(
+                        clips = t.clips.map { c ->
+                            when (c.id) {
+                                videoClipId -> c.copy(
+                                    linkedAudioClipId = null,
+                                    audioDetached = true,
+                                    audioEnhancement = c.audioEnhancement.copy(muted = true)
+                                )
+                                existingLinkedId -> c.copy(
+                                    sourceVideoClipId = null,
+                                    audioDetached = true,
+                                    waveformCacheKey = c.waveformCacheKey ?: waveformCacheKey
+                                )
+                                else -> c
+                            }
+                        }
+                    )
+                }
+                val next = project.copy(tracks = updatedTracks)
+                return next.copy(durationUs = computeProjectDurationUs(next)) to (linkedTrack.id to existingLinkedId)
+            }
+        }
+
+        val mergedAssets = (project.assets + extractedAudioAsset).distinctBy { it.id }
+        val newAudioClipId = "clip_ext_${UUID.randomUUID().toString().take(8)}"
+        val audioClip = EditorClip(
+            id = newAudioClipId,
+            assetId = extractedAudioAsset.id,
+            label = "${videoClip.label.ifBlank { "Video" }} Audio",
+            timelineStartUs = videoClip.timelineStartUs,
+            sourceStartUs = videoClip.sourceStartUs,
+            sourceEndUs = videoClip.sourceEndUs,
+            speed = videoClip.speed,
+            audioEnhancement = videoClip.audioEnhancement.copy(muted = false),
+            sourceVideoClipId = null,
+            audioDetached = true,
+            offsetMs = 0L,
+            waveformCacheKey = waveformCacheKey
+        )
+
+        var targetAudioTrackId: String? = null
+        val updatedTracks = project.tracks.map { t ->
+            when {
+                t.id == videoTrackId -> t.copy(
+                    clips = t.clips.map { c ->
+                        if (c.id == videoClipId) {
+                            c.copy(
+                                linkedAudioClipId = null,
+                                audioDetached = true,
+                                audioEnhancement = c.audioEnhancement.copy(muted = true),
+                                waveformCacheKey = waveformCacheKey
+                            )
+                        } else c
+                    }
+                )
+                targetAudioTrackId == null && t.type == TrackType.AUDIO && !t.locked -> {
+                    targetAudioTrackId = t.id
+                    t.copy(clips = (t.clips + audioClip).sortedBy { it.timelineStartUs })
+                }
+                else -> t
+            }
+        }.let { list ->
+            if (targetAudioTrackId != null) {
+                list
+            } else {
+                val createdTrackId = "track_audio_${UUID.randomUUID().toString().take(6)}"
+                targetAudioTrackId = createdTrackId
+                list + EditorTrack(
+                    id = createdTrackId,
+                    name = "Extracted Audio",
+                    type = TrackType.AUDIO,
+                    clips = listOf(audioClip)
+                )
+            }
+        }
+        val next = project.copy(assets = mergedAssets, tracks = updatedTracks)
+        val resolvedTrackId = targetAudioTrackId ?: return project to null
+        return next.copy(durationUs = computeProjectDurationUs(next)) to (resolvedTrackId to newAudioClipId)
     }
 
     fun toggleTrackLock(project: EditorProject, trackId: String): EditorProject {

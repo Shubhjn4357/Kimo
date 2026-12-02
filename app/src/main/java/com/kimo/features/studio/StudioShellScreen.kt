@@ -230,6 +230,9 @@ fun StudioShellScreen(
     onUpdateSelectedClipLabel: (String) -> Unit,
     onUpdateSelectedClipSpeed: (Float) -> Unit,
     onAddTextOverlay: (String, Long) -> Unit,
+    onUpdateSelectedClipTextStyle: (com.kimo.core.model.TextOverlayStyleSpec) -> Unit = {},
+    onUpdateSelectedClipTransitions: (com.kimo.core.model.ClipTransitionSpec, com.kimo.core.model.ClipTransitionSpec) -> Unit = { _, _ -> },
+    onExtractAudioFromVideo: () -> Unit = {},
     onBeginTransformEdit: () -> Unit,
     onUpdateSelectedTransform: (TransformSpec, Boolean) -> Unit,
     onResetSelectedTransform: () -> Unit,
@@ -1289,21 +1292,62 @@ fun StudioShellScreen(
                     label = "workspace_bottom_clearance"
                 )
 
-                val leadPreviewModel: Any? = remember(project.assets, thumbnailsByAssetId) {
-                    val visualAsset = project.assets.firstOrNull { it.mediaType != com.kimo.core.model.MediaType.AUDIO }
-                    val local = visualAsset?.localPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
-                    val thumb = visualAsset?.let { thumbnailsByAssetId[it.id]?.firstOrNull() }
+                // Resolve safe non-video File/Uri fallback (NEVER pass .mp4 to Coil AsyncImage -> black card!)
+                val leadVisualAsset = remember(project.assets) {
+                    project.assets.firstOrNull { it.mediaType != com.kimo.core.model.MediaType.AUDIO }
+                }
+                val activePreviewAsset = remember(effectiveVisualClip?.assetId, project.assets, leadVisualAsset) {
+                    project.assets.firstOrNull { it.id == effectiveVisualClip?.assetId }
+                        ?.takeIf { it.mediaType != com.kimo.core.model.MediaType.AUDIO }
+                        ?: leadVisualAsset
+                }
+                val activeThumbPath = remember(activePreviewAsset?.id, thumbnailsByAssetId) {
+                    activePreviewAsset?.let { thumbnailsByAssetId[it.id]?.firstOrNull() }
+                }
+                val activeSourceTimeUs = remember(effectiveVisualClip, playheadUs) {
+                    val clip = effectiveVisualClip
+                    if (clip != null) {
+                        val localUs = (playheadUs - clip.timelineStartUs).coerceAtLeast(0L)
+                        (clip.sourceStartUs + localUs).coerceAtLeast(0L)
+                    } else {
+                        playheadUs.coerceAtLeast(0L)
+                    }
+                }
+                val liveClipPreviewBitmap = com.kimo.core.rendering.rememberStudioLivePreviewBitmap(
+                    asset = activePreviewAsset,
+                    sourceTimeUs = activeSourceTimeUs,
+                    fallbackThumbPath = activeThumbPath
+                )
+
+                val leadPreviewModel: Any? = remember(leadVisualAsset, thumbnailsByAssetId, liveClipPreviewBitmap) {
+                    val thumb = leadVisualAsset?.let { thumbnailsByAssetId[it.id]?.firstOrNull() }
                         ?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
-                    local ?: thumb ?: visualAsset?.uri?.let { Uri.parse(it) }
+                    if (leadVisualAsset?.mediaType == com.kimo.core.model.MediaType.IMAGE) {
+                        leadVisualAsset.localPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
+                            ?: thumb
+                            ?: Uri.parse(leadVisualAsset.uri)
+                    } else {
+                        thumb ?: liveClipPreviewBitmap
+                    }
                 }
 
-                val selectedClipPreviewModel: Any? = remember(selectedClip?.assetId, project.assets, thumbnailsByAssetId, leadPreviewModel) {
-                    val asset = project.assets.firstOrNull { it.id == selectedClip?.assetId }
-                        ?.takeIf { it.mediaType != com.kimo.core.model.MediaType.AUDIO }
-                    val local = asset?.localPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
-                    val thumb = asset?.let { thumbnailsByAssetId[it.id]?.firstOrNull() }
-                        ?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
-                    local ?: thumb ?: asset?.uri?.let { Uri.parse(it) } ?: leadPreviewModel
+                val selectedClipPreviewModel: Any? = remember(
+                    activePreviewAsset,
+                    activeThumbPath,
+                    liveClipPreviewBitmap,
+                    leadPreviewModel
+                ) {
+                    val thumbFile = activeThumbPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
+                    when {
+                        liveClipPreviewBitmap != null -> liveClipPreviewBitmap
+                        activePreviewAsset?.mediaType == com.kimo.core.model.MediaType.IMAGE -> {
+                            activePreviewAsset.localPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
+                                ?: thumbFile
+                                ?: Uri.parse(activePreviewAsset.uri)
+                        }
+                        thumbFile != null -> thumbFile
+                        else -> leadPreviewModel
+                    }
                 }
 
                 val coverPreviewModel: Any? = remember(
@@ -2150,41 +2194,16 @@ fun StudioShellScreen(
                             StudioToolOption.EDIT_TEXT -> {
                                 val isTextSelected = selectedTrackType == TrackType.TEXT && selectedClip != null
                                 if (isTextSelected) {
-                                    var textEditDraft by remember(selectedClip.id, selectedClip.label) {
-                                        mutableStateOf(selectedClip.label)
-                                    }
-                                    OutlinedTextField(
-                                        value = textEditDraft,
-                                        onValueChange = { textEditDraft = it },
-                                        label = { Text("Edit Text Overlay") },
-                                        singleLine = true,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("floating_text_edit_input")
+                                    StudioTextStylePanel(
+                                        clip = selectedClip,
+                                        hapticsEnabled = hapticsEnabled,
+                                        onUpdateLabel = onUpdateSelectedClipLabel,
+                                        onUpdateStyle = onUpdateSelectedClipTextStyle,
+                                        onAddNewText = {
+                                            addTextInput = ""
+                                            showAddTextDialog = true
+                                        }
                                     )
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        StudioPrimaryPillButton(
-                                            text = "Update Text",
-                                            onClick = { onUpdateSelectedClipLabel(textEditDraft) },
-                                            hapticsEnabled = hapticsEnabled,
-                                            modifier = Modifier.weight(1f),
-                                            testTag = "floating_text_save_button"
-                                        )
-                                        StudioBorderlessButton(
-                                            text = "+ New Text",
-                                            leadingIcon = EditorIcons.Text,
-                                            onClick = {
-                                                addTextInput = ""
-                                                showAddTextDialog = true
-                                            },
-                                            hapticsEnabled = hapticsEnabled,
-                                            testTag = "floating_text_add_new"
-                                        )
-                                    }
                                 } else {
                                     Row(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -2250,6 +2269,7 @@ fun StudioShellScreen(
                                     onPasteKeyframesAtPlayhead = { onPasteKeyframesAtPlayhead(playheadUs) },
                                     onDeleteKeyframeById = onDeleteKeyframeById,
                                     onResetKeyframeProperty = onResetKeyframeProperty,
+                                    onUpdateClipTransitions = onUpdateSelectedClipTransitions,
                                     copiedKeyframesCount = copiedKeyframesCount,
                                     onPreviewMotionClip = { clipStartUs ->
                                         seekToUs(clipStartUs)
@@ -2302,6 +2322,18 @@ fun StudioShellScreen(
                                         hapticsEnabled = hapticsEnabled,
                                         testTag = "studio_action_freeze_frame"
                                     )
+                                    if (project.tracks.any { it.type == TrackType.VIDEO && it.clips.isNotEmpty() }) {
+                                        StudioBorderlessButton(
+                                            text = "Extract Audio",
+                                            leadingIcon = AudioIcons.MusicNote,
+                                            onClick = {
+                                                player?.pause()
+                                                onExtractAudioFromVideo()
+                                            },
+                                            hapticsEnabled = hapticsEnabled,
+                                            testTag = "studio_action_extract_audio"
+                                        )
+                                    }
                                     StudioBorderlessButton(
                                         text = "Smart Cuts",
                                         leadingIcon = AppIcons.Sparkle,
@@ -2572,6 +2604,19 @@ fun StudioShellScreen(
                                         hapticsEnabled = hapticsEnabled,
                                         testTag = "audio_open_sound_library_button"
                                     )
+                                    if (project.tracks.any { it.type == TrackType.VIDEO && it.clips.isNotEmpty() }) {
+                                        StudioBorderlessButton(
+                                            text = "Extract Audio",
+                                            leadingIcon = AudioIcons.Waveform,
+                                            selected = selectedTrackType == TrackType.VIDEO,
+                                            onClick = {
+                                                player?.pause()
+                                                onExtractAudioFromVideo()
+                                            },
+                                            hapticsEnabled = hapticsEnabled,
+                                            testTag = "audio_extract_from_video_button"
+                                        )
+                                    }
                                     val isLinkedNow = selectedClip != null &&
                                         ((!selectedClip.audioDetached && selectedClip.linkedAudioClipId != null) ||
                                             selectedClip.sourceVideoClipId != null)
@@ -2657,11 +2702,18 @@ fun StudioShellScreen(
                                     ) {
                                         layerCards.forEach { (track, clip, asset) ->
                                             val isSelectedLayer = clip.id == selectedClipId
-                                            val previewObj: Any? = if (asset != null && asset.mediaType != com.kimo.core.model.MediaType.AUDIO) {
-                                                asset.localPath?.let { File(it) }?.takeIf { it.exists() }
-                                                    ?: thumbnailsByAssetId[asset.id]?.firstOrNull()?.let { File(it) }?.takeIf { it.exists() }
-                                                    ?: Uri.parse(asset.uri)
-                                            } else null
+                                            val previewObj: Any? = when {
+                                                asset == null || asset.mediaType == com.kimo.core.model.MediaType.AUDIO -> null
+                                                asset.mediaType == com.kimo.core.model.MediaType.IMAGE -> {
+                                                    asset.localPath?.let { File(it) }?.takeIf { it.exists() }
+                                                        ?: thumbnailsByAssetId[asset.id]?.firstOrNull()?.let { File(it) }?.takeIf { it.exists() }
+                                                        ?: Uri.parse(asset.uri)
+                                                }
+                                                else -> {
+                                                    // Video layer: use extracted JPEG thumbnail (never pass .mp4 to Coil)
+                                                    thumbnailsByAssetId[asset.id]?.firstOrNull()?.let { File(it) }?.takeIf { it.exists() }
+                                                }
+                                            }
                                             Surface(
                                                 onClick = {
                                                     KimoHaptics.performSnapTick(view, hapticsEnabled)
@@ -2915,6 +2967,17 @@ fun StudioShellScreen(
                                         showSubtitlesDrawer = true
                                     }
                                 )
+                                Spacer(modifier = Modifier.height(10.dp))
+                                StudioCaptionQuickStylePanel(
+                                    style = project.subtitleStyle,
+                                    hapticsEnabled = hapticsEnabled,
+                                    onUpdateStyle = onUpdateSubtitleStyle,
+                                    onOpenFullCaptionsDrawer = {
+                                        player?.pause()
+                                        activeTool = null
+                                        showSubtitlesDrawer = true
+                                    }
+                                )
                             }
 
                             else -> Unit
@@ -3041,6 +3104,7 @@ fun StudioShellScreen(
                         onConfirm = {
                             onAddTextOverlay(addTextInput, playheadUs)
                             showAddTextDialog = false
+                            activeTool = StudioToolOption.EDIT_TEXT
                         },
                         onDismiss = { showAddTextDialog = false },
                         hapticsEnabled = hapticsEnabled

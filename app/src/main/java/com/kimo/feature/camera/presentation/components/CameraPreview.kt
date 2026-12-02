@@ -210,7 +210,7 @@ fun CameraPreview(
         }
     }
 
-    // Throttled live tile frame sampler (~8fps, 128x160 downscaled off main thread) ONLY while Filters/Effects sheet is open
+    // Throttled live tile frame sampler (~11fps, 160px downscaled off main thread via HardwarePreviewBuffer)
     LaunchedEffect(sampleLiveTiles, state.cameraPermissionGranted, state.cameraAvailable, previewViewRef) {
         if (!sampleLiveTiles || !state.cameraPermissionGranted || !state.cameraAvailable) {
             latestOnLiveTileFrame(null)
@@ -222,22 +222,14 @@ fun CameraPreview(
                 val raw = controller.snapshotPreviewBitmap(pv)
                 if (raw != null && !raw.isRecycled) {
                     val scaledImg = withContext(Dispatchers.Default) {
-                        runCatching {
-                            val targetW = 128
-                            val targetH = ((raw.height.toFloat() / raw.width.coerceAtLeast(1).toFloat()) * targetW)
-                                .roundToInt()
-                                .coerceIn(96, 192)
-                            val small = Bitmap.createScaledBitmap(raw, targetW, targetH, true)
-                            if (small !== raw) raw.recycle()
-                            small.asImageBitmap()
-                        }.getOrNull()
+                        com.kimo.core.rendering.HardwarePreviewBuffer.downsampleCameraBitmap(raw, targetWidthPx = 160)
                     }
                     if (scaledImg != null) {
                         latestOnLiveTileFrame(scaledImg)
                     }
                 }
             }
-            delay(130L)
+            delay(90L)
         }
     }
 
@@ -319,22 +311,10 @@ fun CameraPreview(
                     }
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && lastAppliedEffectSignature != effectSignature) {
                         lastAppliedEffectSignature = effectSignature
-                        val colorEffect = if (activeGrade != null) {
-                            val matrix = ColorGradingEngine.computeColorMatrixArray(activeGrade)
-                            RenderEffect.createColorFilterEffect(ColorMatrixColorFilter(matrix))
-                        } else {
-                            null
-                        }
-                        val finalEffect = when {
-                            blurRadiusPx > 0.25f && colorEffect != null -> {
-                                val blur = RenderEffect.createBlurEffect(blurRadiusPx, blurRadiusPx, Shader.TileMode.CLAMP)
-                                RenderEffect.createChainEffect(colorEffect, blur)
-                            }
-                            blurRadiusPx > 0.25f -> {
-                                RenderEffect.createBlurEffect(blurRadiusPx, blurRadiusPx, Shader.TileMode.CLAMP)
-                            }
-                            else -> colorEffect
-                        }
+                        val finalEffect = com.kimo.core.rendering.HardwarePreviewBuffer.getOrBuildCameraNativeRenderEffect(
+                            gradeSpec = activeGrade,
+                            blurRadiusPx = blurRadiusPx
+                        )
                         pv.setRenderEffect(finalEffect)
                     }
                 },

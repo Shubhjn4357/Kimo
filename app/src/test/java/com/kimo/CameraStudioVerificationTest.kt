@@ -159,7 +159,9 @@ class CameraStudioVerificationTest {
             MaterialTheme {
                 CameraToolRail(
                     state = CameraUiState(),
+                    expanded = true,
                     hapticsEnabled = false,
+                    onSetExpanded = {},
                     onSelectTool = { activeTool = it }
                 )
             }

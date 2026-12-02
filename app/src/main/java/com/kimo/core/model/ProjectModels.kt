@@ -383,6 +383,47 @@ enum class KenBurnsPreset(val label: String) {
 }
 
 @Serializable
+enum class TextOverlayMotion(val label: String) {
+    NONE("Static"),
+    POP_IN("Pop"),
+    SLIDE_UP("Slide Up"),
+    TYPEWRITER("Type"),
+    FADE_GLOW("Glow"),
+    BOUNCE("Bounce"),
+    WAVE("Wave"),
+    ZOOM_BURST("Zoom")
+}
+
+@Serializable
+data class TextOverlayStyleSpec(
+    val fontSizeSp: Float = 24f,
+    val bold: Boolean = true,
+    val italic: Boolean = false,
+    val uppercase: Boolean = false,
+    val textColorHex: Long = 0xFFFFFFFF,
+    val accentColorHex: Long = 0xFF00E5FF,
+    val activeColorHex: Long = 0xFFFFD54F,
+    val backgroundColorHex: Long = 0xFF0B0E14,
+    val backgroundAlpha: Float = 0.68f,
+    val outlineEnabled: Boolean = true,
+    val outlineColorHex: Long = 0xFF000000,
+    val outlineWidthDp: Float = 2.0f,
+    val shadowEnabled: Boolean = true,
+    val shadowColorHex: Long = 0xCC000000,
+    val shadowBlurRadius: Float = 8f,
+    val letterSpacingSp: Float = 0f,
+    val cornerRadiusDp: Float = 10f,
+    val alignment: String = "center",
+    val motion: TextOverlayMotion = TextOverlayMotion.POP_IN
+)
+
+@Serializable
+data class ClipTransitionSpec(
+    val type: String = "none",
+    val durationMs: Long = 450L
+)
+
+@Serializable
 data class EditorClip(
     val id: String,
     val assetId: String,
@@ -407,7 +448,11 @@ data class EditorClip(
     val borderColorHex: Long = 0xFFFFFFFF,
     val backgroundColorHex: Long? = null,
     val blendTintHex: Long? = null,
-    val kenBurnsPreset: KenBurnsPreset = KenBurnsPreset.NONE
+    val kenBurnsPreset: KenBurnsPreset = KenBurnsPreset.NONE,
+    // Rich Text Overlay styling & Multi-Track Transitions
+    val textStyle: TextOverlayStyleSpec = TextOverlayStyleSpec(),
+    val inTransition: ClipTransitionSpec = ClipTransitionSpec(),
+    val outTransition: ClipTransitionSpec = ClipTransitionSpec()
 )
 
 @Serializable

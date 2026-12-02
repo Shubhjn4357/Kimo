@@ -203,7 +203,11 @@ fun KimoLiveFilterTile(
 ) {
     val view = LocalView.current
     val scheme = MaterialTheme.colorScheme
-    val colorFilter = remember(gradeSpec) { ColorFilter.colorMatrix(colorMatrixForGradeSpec(gradeSpec)) }
+    val colorFilter = remember(gradeSpec) {
+        com.kimo.core.rendering.HardwarePreviewBuffer.getOrBuildColorFilter(gradeSpec)
+    }
+    val resolvedBitmap = liveBitmap ?: (previewModel as? ImageBitmap)
+    val resolvedAsyncModel = previewModel.takeUnless { it is ImageBitmap }
     val vignetteAlpha = (gradeSpec.vignette * 0.65f).coerceIn(0f, 0.7f)
 
     val selectionScale by animateFloatAsState(
@@ -260,9 +264,9 @@ fun KimoLiveFilterTile(
             ) {
                 val blurMod = if (blurRadius > 0.dp) Modifier.blur(blurRadius) else Modifier
                 when {
-                    liveBitmap != null -> {
+                    resolvedBitmap != null -> {
                         Image(
-                            bitmap = liveBitmap,
+                            bitmap = resolvedBitmap,
                             contentDescription = label,
                             contentScale = ContentScale.Crop,
                             colorFilter = colorFilter,
@@ -271,9 +275,9 @@ fun KimoLiveFilterTile(
                                 .then(blurMod)
                         )
                     }
-                    previewModel != null -> {
+                    resolvedAsyncModel != null -> {
                         AsyncImage(
-                            model = previewModel,
+                            model = resolvedAsyncModel,
                             contentDescription = label,
                             contentScale = ContentScale.Crop,
                             colorFilter = colorFilter,

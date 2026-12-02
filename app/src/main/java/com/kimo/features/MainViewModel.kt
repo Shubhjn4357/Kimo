@@ -37,10 +37,12 @@ import com.kimo.core.media.UploadProcessingState
 import com.kimo.core.model.AspectRatioPreset
 import com.kimo.core.model.AudioEnhancementSpec
 import com.kimo.core.model.BrandKitSpec
+import com.kimo.core.model.ClipTransitionSpec
 import com.kimo.core.model.CreationMode
 import com.kimo.core.model.EasingSpec
 import com.kimo.core.model.EditorClip
 import com.kimo.core.model.EditorProject
+import com.kimo.core.model.EditorTrack
 import com.kimo.core.model.ExportResolution
 import com.kimo.core.model.ImageMaskShape
 import com.kimo.core.model.KenBurnsPreset
@@ -56,6 +58,7 @@ import com.kimo.core.model.MotionTemplatePreset
 import com.kimo.core.model.NoiseCleanPreset
 import com.kimo.core.model.SubtitleCue
 import com.kimo.core.model.SubtitleStyleSpec
+import com.kimo.core.model.TextOverlayStyleSpec
 import com.kimo.core.model.TrackType
 import com.kimo.core.model.TransformSpec
 import com.kimo.core.model.VoiceCharacterPreset
@@ -1744,19 +1747,145 @@ class MainViewModel(
 
     fun addTextOverlay(text: String, startUs: Long) {
         val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        val textTrack = current.tracks.firstOrNull { it.type == TrackType.TEXT }
-        if (textTrack?.locked == true) {
+        val existingTextTrack = current.tracks.firstOrNull { it.type == TrackType.TEXT }
+        if (existingTextTrack?.locked == true && current.tracks.none { it.type == TrackType.TEXT && !it.locked }) {
             showStudioNotification("Text track is locked.", StudioNotificationType.WARNING)
             return
         }
         val (updated, newClipId) = TimelineEngine.addTextOverlayClip(current, text, startUs)
+        val resolvedTrackId = updated.tracks.firstOrNull { track ->
+            track.clips.any { it.id == newClipId }
+        }?.id
         commandStack.pushBeforeEdit(current, "Add Text")
         syncUndoRedoFlags()
         _activeProjectState.value = ProjectLoadState.Ready(updated)
-        _selectedTrackId.value = textTrack?.id
+        _selectedTrackId.value = resolvedTrackId
         _selectedClipId.value = newClipId
         persistProjectImmediately(updated)
         showStudioNotification("Text overlay added to canvas.", StudioNotificationType.SUCCESS)
+    }
+
+    fun updateSelectedClipTextStyle(style: TextOverlayStyleSpec) {
+        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
+        val trackId = _selectedTrackId.value ?: return
+        val clipId = _selectedClipId.value ?: return
+        val updated = TimelineEngine.updateClipTextStyle(current, trackId, clipId, style)
+        if (updated != current) {
+            pushContinuousHistorySnapshot(current, "Text Style")
+            _activeProjectState.value = ProjectLoadState.Ready(updated)
+            scheduleDebouncedProjectSave(updated, actionLabel = "Text Style")
+        }
+    }
+
+    fun updateSelectedClipTransitions(
+        inTransition: ClipTransitionSpec,
+        outTransition: ClipTransitionSpec
+    ) {
+        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
+        val targetPair = resolveTargetTrackAndClip(current, studioPlayheadUs) ?: return
+        val (trackId, clipId) = targetPair
+        val updated = TimelineEngine.updateClipTransitions(current, trackId, clipId, inTransition, outTransition)
+        if (updated != current) {
+            commandStack.pushBeforeEdit(current, "Clip Transition")
+            syncUndoRedoFlags()
+            _activeProjectState.value = ProjectLoadState.Ready(updated)
+            persistProjectImmediately(updated)
+            val label = com.kimo.core.motion.TimelineTransitionType.fromId(inTransition.type).label
+            showStudioNotification("Transition updated ($label).", StudioNotificationType.SUCCESS)
+        }
+    }
+
+    fun extractAudioFromSelectedVideoClip() {
+        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
+        val selectedTrack = _selectedTrackId.value?.let { tid -> current.tracks.firstOrNull { it.id == tid } }
+        val resolvedPair: Pair<EditorTrack, EditorClip>? = if (
+            selectedTrack != null && selectedTrack.type == TrackType.VIDEO
+        ) {
+            selectedTrack.clips.firstOrNull { it.id == _selectedClipId.value }?.let { selectedTrack to it }
+        } else {
+            current.tracks
+                .firstOrNull { it.type == TrackType.VIDEO }
+                ?.let { vTrack ->
+                    val atPlayhead = vTrack.clips.firstOrNull { c ->
+                        val end = c.timelineStartUs + TimelineEngine.clipDurationUs(c)
+                        studioPlayheadUs in c.timelineStartUs..end
+                    } ?: vTrack.clips.firstOrNull()
+                    atPlayhead?.let { vTrack to it }
+                }
+        }
+
+        if (resolvedPair == null) {
+            showStudioNotification("Select a video clip to extract audio.", StudioNotificationType.WARNING)
+            return
+        }
+        val (videoTrack, videoClip) = resolvedPair
+        if (videoTrack.locked) {
+            showStudioNotification("${videoTrack.name} is locked.", StudioNotificationType.WARNING)
+            return
+        }
+        val asset = current.assets.firstOrNull { it.id == videoClip.assetId }
+        if (asset == null || asset.mediaType != MediaType.VIDEO) {
+            showStudioNotification("Only video clips support audio extraction.", StudioNotificationType.WARNING)
+            return
+        }
+
+        // Fast path: if audio is already linked, detach it into a standalone audio clip and mute the video
+        if (videoClip.linkedAudioClipId != null) {
+            val (updated, createdAudioPair) = TimelineEngine.extractAudioAsStandaloneClip(
+                project = current,
+                videoTrackId = videoTrack.id,
+                videoClipId = videoClip.id,
+                extractedAudioAsset = asset,
+                waveformCacheKey = videoClip.waveformCacheKey ?: "wf_${asset.id}"
+            )
+            if (updated != current && createdAudioPair != null) {
+                commandStack.pushBeforeEdit(current, "Extract Audio")
+                syncUndoRedoFlags()
+                _activeProjectState.value = ProjectLoadState.Ready(updated)
+                _selectedTrackId.value = createdAudioPair.first
+                _selectedClipId.value = createdAudioPair.second
+                persistProjectImmediately(updated)
+                showStudioNotification("Audio separated onto audio track.", StudioNotificationType.SUCCESS)
+                return
+            }
+        }
+
+        // Async extraction via AudioExtractionManager
+        showStudioNotification("Extracting audio track...", StudioNotificationType.INFO)
+        viewModelScope.launch {
+            when (val outcome = AudioExtractionManager.extractLinkedAudioForVideo(container.appContext, asset)) {
+                is AudioExtractionOutcome.Extracted -> {
+                    if (outcome.peaks.isNotEmpty()) {
+                        _waveformsByKey.update { cur ->
+                            cur + (outcome.waveformCacheKey to outcome.peaks) + ("wf_${outcome.audioAsset.id}" to outcome.peaks)
+                        }
+                    }
+                    val latest = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return@launch
+                    val (updated, createdAudioPair) = TimelineEngine.extractAudioAsStandaloneClip(
+                        project = latest,
+                        videoTrackId = videoTrack.id,
+                        videoClipId = videoClip.id,
+                        extractedAudioAsset = outcome.audioAsset,
+                        waveformCacheKey = outcome.waveformCacheKey
+                    )
+                    if (updated != latest && createdAudioPair != null) {
+                        commandStack.pushBeforeEdit(latest, "Extract Audio")
+                        syncUndoRedoFlags()
+                        _activeProjectState.value = ProjectLoadState.Ready(updated)
+                        _selectedTrackId.value = createdAudioPair.first
+                        _selectedClipId.value = createdAudioPair.second
+                        persistProjectImmediately(updated)
+                        showStudioNotification("Audio extracted to timeline.", StudioNotificationType.SUCCESS)
+                    }
+                }
+                AudioExtractionOutcome.NoAudioStream -> {
+                    showStudioNotification("This video has no audio track.", StudioNotificationType.WARNING)
+                }
+                is AudioExtractionOutcome.Failed -> {
+                    showStudioNotification(outcome.message, StudioNotificationType.WARNING)
+                }
+            }
+        }
     }
 
     fun pushTransformUndoSnapshot() {
