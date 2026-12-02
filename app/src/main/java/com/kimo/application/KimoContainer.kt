@@ -138,6 +138,9 @@ class KimoContainer(context: Context) {
     val liveVoiceoverRecorder: com.kimo.core.audio.LiveVoiceoverRecorder by lazy {
         com.kimo.core.audio.LiveVoiceoverRecorder(appContext)
     }
+    val openSourceMusicRepository: com.kimo.core.audio.OpenSourceMusicRepository by lazy {
+        com.kimo.core.audio.OpenSourceMusicRepository(appContext)
+    }
     val mediaSessionRepository: com.kimo.domain.repository.MediaSessionRepository by lazy {
         com.kimo.data.repositories.MediaSessionRepositoryImpl(
             sessionDao = database.clipSessionDao(),

@@ -2,7 +2,10 @@ package com.kimo.feature.camera.data.camera
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Bitmap
+import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CaptureRequest
+import android.os.Build
 import android.util.Range
 import androidx.annotation.OptIn
 import androidx.camera.camera2.interop.Camera2CameraInfo
@@ -13,10 +16,14 @@ import androidx.camera.core.CameraInfo
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.DynamicRange
 import androidx.camera.core.FocusMeteringAction
-import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
+import androidx.camera.core.UseCaseGroup
+import androidx.camera.core.ZoomState
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.video.FallbackStrategy
 import androidx.camera.video.FileOutputOptions
@@ -29,6 +36,7 @@ import androidx.camera.video.VideoRecordEvent
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.Observer
 import com.kimo.feature.camera.domain.model.CameraCapabilities
 import com.kimo.feature.camera.domain.model.CameraColorMode
 import com.kimo.feature.camera.domain.model.CameraFlashMode
@@ -36,20 +44,21 @@ import com.kimo.feature.camera.domain.model.CameraLensFacing
 import com.kimo.feature.camera.domain.model.CameraQualityConfig
 import com.kimo.feature.camera.domain.model.CameraResolution
 import java.io.File
-import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
-import kotlin.math.roundToInt
 
 /**
- * Lifecycle-safe CameraX 1.5 controller managing Preview, VideoCapture, ImageCapture,
- * ImageAnalysis, hardware capability querying, focus/exposure/zoom, and video recording.
+ * High-performance CameraX 1.5 controller engineered for flagship capture quality and 60/120fps responsiveness:
+ * - High-resolution Preview + ImageCapture ResolutionSelector & ViewPort-aligned UseCaseGroup (WYSIWYG framing).
+ * - Hardware Preview Stabilization + Optical Image Stabilization + Video Stabilization when supported.
+ * - High-bitrate VideoCapture Recorder + Maximize-Quality 96% JPEG ImageCapture.
+ * - Exact hardware FPS range selection from CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES.
+ * - Lock-free cached zoom bounds for instantaneous 120Hz pinch & radial dial zooming.
+ * - Clean observer lifecycle with zero leaked zoomState observers across lens switches.
  */
 class CameraXController(
     private val context: Context
 ) {
     private val mainExecutor = ContextCompat.getMainExecutor(context)
-    private val analysisExecutor: ExecutorService = Executors.newSingleThreadExecutor()
 
     private var cameraProvider: ProcessCameraProvider? = null
     private var camera: Camera? = null
@@ -57,8 +66,18 @@ class CameraXController(
     private var imageCapture: ImageCapture? = null
     private var activeRecording: Recording? = null
 
+    private var zoomObserver: Observer<ZoomState>? = null
+    private var observedCameraInfo: CameraInfo? = null
+
+    @Volatile
+    private var cachedMinZoom: Float = 1.0f
+
+    @Volatile
+    private var cachedMaxZoom: Float = 4.0f
+
     private var isInitializing = false
     private var lastBindSignature: String? = null
+    private var pendingRebind: (() -> Unit)? = null
 
     fun bindCamera(
         lifecycleOwner: LifecycleOwner,
@@ -77,8 +96,25 @@ class CameraXController(
             onReady()
             return
         }
-        if (isInitializing) return
+        if (isInitializing) {
+            // Queue latest request so rapid lens flip or quality change is never dropped
+            pendingRebind = {
+                bindCamera(
+                    lifecycleOwner = lifecycleOwner,
+                    previewView = previewView,
+                    lensFacing = lensFacing,
+                    qualityConfig = qualityConfig,
+                    flashMode = flashMode,
+                    onCapabilitiesReady = onCapabilitiesReady,
+                    onZoomChanged = onZoomChanged,
+                    onReady = onReady,
+                    onError = onError
+                )
+            }
+            return
+        }
         isInitializing = true
+        pendingRebind = null
 
         val future = ProcessCameraProvider.getInstance(context)
         future.addListener({
@@ -105,6 +141,8 @@ class CameraXController(
 
             val cameraInfo = runCatching { provider.getCameraInfo(selector) }.getOrNull()
             val caps = queryCapabilities(cameraInfo, hasBack = hasBack, hasFront = hasFront)
+            cachedMinZoom = caps.minZoomRatio
+            cachedMaxZoom = caps.maxZoomRatio
             onCapabilitiesReady(caps)
 
             val resolvedResolution = if (qualityConfig.resolution in caps.supportedResolutions) {
@@ -115,7 +153,7 @@ class CameraXController(
 
             val targetQuality = when (resolvedResolution) {
                 CameraResolution.UHD_4K -> Quality.UHD
-                CameraResolution.QHD_1440P -> Quality.FHD
+                CameraResolution.QHD_1440P -> Quality.UHD
                 CameraResolution.FHD_1080P -> Quality.FHD
                 CameraResolution.HD_720P -> Quality.HD
             }
@@ -126,19 +164,40 @@ class CameraXController(
 
             val useHdr = qualityConfig.colorMode == CameraColorMode.HDR && caps.supportsHdr
             val targetFps = if (qualityConfig.fps in caps.supportedFps) qualityConfig.fps else 30
+            val bestFpsRange = pickBestHardwareFpsRange(cameraInfo, targetFps)
+            val supportsPreviewStab = runCatching {
+                cameraInfo?.let { Preview.getPreviewCapabilities(it).isStabilizationSupported } ?: false
+            }.getOrDefault(false)
+
+            val highResSelector = ResolutionSelector.Builder()
+                .setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY)
+                .setResolutionStrategy(ResolutionStrategy.HIGHEST_AVAILABLE_STRATEGY)
+                .build()
 
             val previewBuilder = Preview.Builder()
-            applyTargetFpsInterop(previewBuilder, targetFps)
+                .setResolutionSelector(highResSelector)
+                .setTargetFrameRate(bestFpsRange)
+            if (qualityConfig.videoStabilizationEnabled && supportsPreviewStab) {
+                previewBuilder.setPreviewStabilizationEnabled(true)
+            }
+            applyCamera2ProTuning(
+                previewBuilder = previewBuilder,
+                cameraInfo = cameraInfo,
+                fpsRange = bestFpsRange,
+                enableStabilization = qualityConfig.videoStabilizationEnabled
+            )
             val preview = previewBuilder.build().apply {
                 surfaceProvider = previewView.surfaceProvider
             }
 
+            val targetBitrateBps = computeTargetVideoBitrateBps(resolvedResolution, targetFps, useHdr)
             val recorder = Recorder.Builder()
                 .setQualitySelector(qualitySelector)
+                .setTargetVideoEncodingBitRate(targetBitrateBps)
                 .build()
 
             val videoCaptureBuilder = VideoCapture.Builder(recorder)
-                .setTargetFrameRate(Range(targetFps, targetFps))
+                .setTargetFrameRate(bestFpsRange)
             if (useHdr) {
                 videoCaptureBuilder.setDynamicRange(DynamicRange.HLG_10_BIT)
             }
@@ -148,37 +207,52 @@ class CameraXController(
             val boundVideoCapture = videoCaptureBuilder.build()
 
             val boundImageCapture = ImageCapture.Builder()
-                .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+                .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
+                .setJpegQuality(96)
+                .setResolutionSelector(highResSelector)
                 .build()
 
-            val analysis = ImageAnalysis.Builder()
-                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                .build().also { useCase ->
-                    // Lightweight frame pump ready for optional on-device segmentation/metering
-                    useCase.setAnalyzer(analysisExecutor) { image ->
-                        image.close()
-                    }
-                }
-
             try {
+                detachZoomObserver()
                 provider.unbindAll()
+
+                val viewPort = previewView.viewPort
                 val boundCamera = runCatching {
-                    provider.bindToLifecycle(
-                        lifecycleOwner,
-                        selector,
-                        preview,
-                        boundVideoCapture,
-                        boundImageCapture
-                    )
+                    if (viewPort != null) {
+                        val group = UseCaseGroup.Builder()
+                            .addUseCase(preview)
+                            .addUseCase(boundVideoCapture)
+                            .addUseCase(boundImageCapture)
+                            .setViewPort(viewPort)
+                            .build()
+                        provider.bindToLifecycle(lifecycleOwner, selector, group)
+                    } else {
+                        provider.bindToLifecycle(
+                            lifecycleOwner,
+                            selector,
+                            preview,
+                            boundVideoCapture,
+                            boundImageCapture
+                        )
+                    }
                 }.getOrElse {
-                    // Graceful fallback on devices that cannot bind 3 use cases simultaneously
+                    // Graceful fallback on constrained hardware that supports 2 concurrent streams
                     provider.unbindAll()
-                    provider.bindToLifecycle(
-                        lifecycleOwner,
-                        selector,
-                        preview,
-                        boundVideoCapture
-                    )
+                    if (viewPort != null) {
+                        val fallbackGroup = UseCaseGroup.Builder()
+                            .addUseCase(preview)
+                            .addUseCase(boundVideoCapture)
+                            .setViewPort(viewPort)
+                            .build()
+                        provider.bindToLifecycle(lifecycleOwner, selector, fallbackGroup)
+                    } else {
+                        provider.bindToLifecycle(
+                            lifecycleOwner,
+                            selector,
+                            preview,
+                            boundVideoCapture
+                        )
+                    }
                 }
 
                 camera = boundCamera
@@ -187,28 +261,133 @@ class CameraXController(
                 lastBindSignature = signature
                 applyFlashMode(flashMode, lensFacing)
 
-                boundCamera.cameraInfo.zoomState.observe(lifecycleOwner) { zoomState ->
+                val observer = Observer<ZoomState> { zoomState ->
                     if (zoomState != null) {
+                        cachedMinZoom = zoomState.minZoomRatio
+                        cachedMaxZoom = zoomState.maxZoomRatio
                         onZoomChanged(zoomState.zoomRatio)
                     }
                 }
-                // Release unused analyzer reference when not bound
-                analysis.clearAnalyzer()
+                observedCameraInfo = boundCamera.cameraInfo
+                zoomObserver = observer
+                boundCamera.cameraInfo.zoomState.observe(lifecycleOwner, observer)
+
                 onReady()
+
+                // Execute any newer pending rebind (e.g., user flipped lens rapidly)
+                val next = pendingRebind
+                pendingRebind = null
+                next?.invoke()
             } catch (e: Exception) {
                 onError("Could not start camera session: ${e.localizedMessage ?: "hardware busy"}")
             }
         }, mainExecutor)
     }
 
+    private fun detachZoomObserver() {
+        val info = observedCameraInfo
+        val obs = zoomObserver
+        if (info != null && obs != null) {
+            runCatching { info.zoomState.removeObserver(obs) }
+        }
+        observedCameraInfo = null
+        zoomObserver = null
+    }
+
+    private fun computeTargetVideoBitrateBps(
+        resolution: CameraResolution,
+        fps: Int,
+        useHdr: Boolean
+    ): Int {
+        val baseMbps = when (resolution) {
+            CameraResolution.UHD_4K -> 36.0
+            CameraResolution.QHD_1440P -> 22.0
+            CameraResolution.FHD_1080P -> 16.0
+            CameraResolution.HD_720P -> 9.0
+        }
+        val fpsFactor = when {
+            fps >= 60 -> 1.35
+            fps <= 24 -> 0.90
+            else -> 1.0
+        }
+        val hdrFactor = if (useHdr) 1.2 else 1.0
+        return (baseMbps * fpsFactor * hdrFactor * 1_000_000.0).toInt()
+    }
+
     @OptIn(ExperimentalCamera2Interop::class)
-    private fun applyTargetFpsInterop(previewBuilder: Preview.Builder, fps: Int) {
+    private fun pickBestHardwareFpsRange(cameraInfo: CameraInfo?, targetFps: Int): Range<Int> {
+        val ranges: Array<Range<Int>> = runCatching {
+            cameraInfo?.let {
+                Camera2CameraInfo.from(it)
+                    .getCameraCharacteristic(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+            }
+        }.getOrNull() ?: emptyArray()
+
+        if (ranges.isEmpty()) return Range(targetFps, targetFps)
+
+        // Prefer locked [targetFps, targetFps] for rock-solid frame pacing, then highest lower bound at targetFps
+        val exactLocked = ranges.firstOrNull { it.lower == targetFps && it.upper == targetFps }
+        if (exactLocked != null) return exactLocked
+
+        val upperMatch = ranges
+            .filter { it.upper == targetFps }
+            .maxByOrNull { it.lower }
+        if (upperMatch != null) return upperMatch
+
+        return ranges
+            .filter { it.upper >= targetFps }
+            .minByOrNull { it.upper - targetFps }
+            ?: Range(30, 30)
+    }
+
+    @OptIn(ExperimentalCamera2Interop::class)
+    private fun applyCamera2ProTuning(
+        previewBuilder: Preview.Builder,
+        cameraInfo: CameraInfo?,
+        fpsRange: Range<Int>,
+        enableStabilization: Boolean
+    ) {
         runCatching {
-            Camera2Interop.Extender(previewBuilder)
-                .setCaptureRequestOption(
-                    CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE,
-                    Range(fps.coerceAtMost(30), fps)
+            val extender = Camera2Interop.Extender(previewBuilder)
+            extender.setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fpsRange)
+            extender.setCaptureRequestOption(
+                CaptureRequest.CONTROL_AF_MODE,
+                CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO
+            )
+            // Fast low-latency ISP noise reduction & crisp edge sharpening without dropping preview FPS
+            extender.setCaptureRequestOption(
+                CaptureRequest.NOISE_REDUCTION_MODE,
+                CaptureRequest.NOISE_REDUCTION_MODE_FAST
+            )
+            extender.setCaptureRequestOption(
+                CaptureRequest.EDGE_MODE,
+                CaptureRequest.EDGE_MODE_FAST
+            )
+            if (enableStabilization && cameraInfo != null) {
+                val c2Info = Camera2CameraInfo.from(cameraInfo)
+                val oisModes = c2Info.getCameraCharacteristic(
+                    CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION
                 )
+                if (oisModes != null && CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON in oisModes) {
+                    extender.setCaptureRequestOption(
+                        CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE,
+                        CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON
+                    )
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    val stabModes = c2Info.getCameraCharacteristic(
+                        CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES
+                    )
+                    if (stabModes != null &&
+                        CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_PREVIEW_STABILIZATION in stabModes
+                    ) {
+                        extender.setCaptureRequestOption(
+                            CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
+                            CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_PREVIEW_STABILIZATION
+                        )
+                    }
+                }
+            }
         }
     }
 
@@ -247,9 +426,7 @@ class CameraXController(
 
         val fpsRanges: Array<Range<Int>> = runCatching {
             Camera2CameraInfo.from(cameraInfo)
-                .getCameraCharacteristic(
-                    android.hardware.camera2.CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES
-                )
+                .getCameraCharacteristic(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
         }.getOrNull() ?: emptyArray()
 
         val supportedFps = buildList {
@@ -280,14 +457,12 @@ class CameraXController(
         )
     }
 
+    /**
+     * Lock-free direct zoom dispatch for silky 120Hz pinch & radial wheel dragging.
+     */
     fun setZoomRatio(ratio: Float) {
         val cam = camera ?: return
-        val zoomState = cam.cameraInfo.zoomState.value
-        val clamped = if (zoomState != null) {
-            ratio.coerceIn(zoomState.minZoomRatio, zoomState.maxZoomRatio)
-        } else {
-            ratio.coerceAtLeast(1.0f)
-        }
+        val clamped = ratio.coerceIn(cachedMinZoom, cachedMaxZoom)
         cam.cameraControl.setZoomRatio(clamped)
     }
 
@@ -305,7 +480,7 @@ class CameraXController(
             val point = previewView.meteringPointFactory.createPoint(x, y)
             val action = FocusMeteringAction.Builder(
                 point,
-                FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE
+                FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE or FocusMeteringAction.FLAG_AWB
             )
                 .setAutoCancelDuration(3, TimeUnit.SECONDS)
                 .build()
@@ -326,6 +501,16 @@ class CameraXController(
             CameraFlashMode.AUTO -> ImageCapture.FLASH_MODE_AUTO
             CameraFlashMode.OFF -> ImageCapture.FLASH_MODE_OFF
         }
+    }
+
+    /**
+     * Grabs a fast raw frame from PreviewView on main thread for downscaling into live filter tiles.
+     * Only invoked while Filters or Effects tile trays are actively visible.
+     */
+    fun snapshotPreviewBitmap(previewView: PreviewView?): Bitmap? {
+        val pv = previewView ?: return null
+        if (pv.width <= 0 || pv.height <= 0) return null
+        return runCatching { pv.bitmap }.getOrNull()
     }
 
     @SuppressLint("MissingPermission")
@@ -431,6 +616,8 @@ class CameraXController(
 
     fun release() {
         stopRecording()
+        detachZoomObserver()
+        pendingRebind = null
         runCatching { cameraProvider?.unbindAll() }
         camera = null
         videoCapture = null
@@ -440,6 +627,5 @@ class CameraXController(
 
     fun shutdown() {
         release()
-        runCatching { analysisExecutor.shutdown() }
     }
 }

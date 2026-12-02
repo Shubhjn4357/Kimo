@@ -42,6 +42,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.kimo.R
+import kotlinx.coroutines.launch
 import com.kimo.core.model.LocalModelSpec
 import com.kimo.core.model.ModelInstallStatus
 import com.kimo.design.components.StudioIconButton
@@ -59,23 +60,55 @@ fun OnboardingScreen(
 ) {
     val stageBg = KimoDesign.colors.mediaStageBackground
     val stageOnSurface = KimoDesign.colors.mediaStageOnSurface
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val pagerState = androidx.compose.foundation.pager.rememberPagerState(pageCount = { 3 })
+
+    val pages = androidx.compose.runtime.remember {
+        listOf(
+            Triple(
+                R.drawable.img_onboarding_hero,
+                "Create" to " Without Limits",
+                "Edit video, captions, and color grading offline on your device."
+            ),
+            Triple(
+                R.drawable.img_onboarding_pose_camera,
+                "Pro Camera" to " Built In",
+                "Live filters, smooth arc zoom, teleprompter, and crisp audio."
+            ),
+            Triple(
+                R.drawable.img_onboarding_pose_effects,
+                "Studio Effects" to " In One Tap",
+                "Apply curves, Da Vinci color wheels, music, and export in 4K."
+            )
+        )
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(stageBg)
     ) {
-        Image(
-            painter = painterResource(id = R.drawable.img_onboarding_hero),
-            contentDescription = stringResource(R.string.cd_onboarding_hero),
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize()
-        )
-
-        Box(
+        androidx.compose.foundation.pager.HorizontalPager(
+            state = pagerState,
             modifier = Modifier
                 .fillMaxSize()
-                .background(stageBg.copy(alpha = 0.24f))
-        )
+                .testTag("onboarding_pager")
+        ) { pageIdx ->
+            val (drawableRes, _, _) = pages[pageIdx]
+            Box(modifier = Modifier.fillMaxSize()) {
+                Image(
+                    painter = painterResource(id = drawableRes),
+                    contentDescription = stringResource(R.string.cd_onboarding_hero),
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(stageBg.copy(alpha = 0.22f))
+                )
+            }
+        }
 
         Column(
             modifier = Modifier
@@ -86,60 +119,96 @@ fun OnboardingScreen(
             verticalArrangement = Arrangement.SpaceBetween,
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Top step pill matching reference screen 1
-            StudioStepIndicator(
-                stepCount = 3,
-                activeStep = 2,
-                modifier = Modifier.padding(top = KimoSpacing.xs)
-            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = KimoSpacing.xs),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Spacer(modifier = Modifier.width(56.dp))
+                StudioStepIndicator(
+                    stepCount = 3,
+                    activeStep = pagerState.currentPage
+                )
+                if (pagerState.currentPage < 2) {
+                    TextButton(
+                        onClick = onGetStarted,
+                        modifier = Modifier.testTag("onboarding_skip_button")
+                    ) {
+                        Text(
+                            text = "Skip",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = stageOnSurface.copy(alpha = 0.85f),
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                } else {
+                    Spacer(modifier = Modifier.width(56.dp))
+                }
+            }
 
+            val (_, titlePair, subtitleText) = pages[pagerState.currentPage]
             Column(
                 modifier = Modifier
                     .widthIn(max = 520.dp)
                     .fillMaxWidth()
-                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(24.dp))
+                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(26.dp))
                     .background(stageBg.copy(alpha = 0.90f))
                     .padding(KimoSpacing.lg),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
                     text = buildAnnotatedString {
-                        append(stringResource(R.string.onboarding_title_prefix))
                         withStyle(SpanStyle(color = MaterialTheme.colorScheme.primary)) {
-                            append(stringResource(R.string.onboarding_title_highlight))
+                            append(titlePair.first)
                         }
-                        append(stringResource(R.string.onboarding_title_suffix))
+                        append(titlePair.second)
                     },
-                    style = MaterialTheme.typography.displaySmall,
+                    style = MaterialTheme.typography.headlineMedium,
                     color = stageOnSurface,
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(modifier = Modifier.height(KimoSpacing.xs))
                 Text(
-                    text = stringResource(R.string.onboarding_subtitle),
+                    text = subtitleText,
                     style = MaterialTheme.typography.bodyMedium,
                     color = stageOnSurface.copy(alpha = 0.78f),
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                Spacer(modifier = Modifier.height(KimoSpacing.lg))
+                Spacer(modifier = Modifier.height(KimoSpacing.md))
 
+                val isLastPage = pagerState.currentPage == 2
                 StudioPrimaryPillButton(
-                    text = stringResource(R.string.onboarding_cta_primary),
-                    onClick = onGetStarted,
+                    text = if (isLastPage) stringResource(R.string.onboarding_cta_primary) else "Next",
+                    onClick = {
+                        if (isLastPage) {
+                            onGetStarted()
+                        } else {
+                            scope.launch {
+                                pagerState.animateScrollToPage(pagerState.currentPage + 1)
+                            }
+                        }
+                    },
                     modifier = Modifier.fillMaxWidth(),
                     testTag = "onboarding_get_started_button"
                 )
-                Spacer(modifier = Modifier.height(KimoSpacing.xs))
-                TextButton(
-                    onClick = onExploreModels,
-                    modifier = Modifier.testTag("onboarding_explore_models_button")
-                ) {
-                    Text(
-                        text = stringResource(R.string.onboarding_cta_secondary),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary
-                    )
+                if (isLastPage) {
+                    Spacer(modifier = Modifier.height(KimoSpacing.xs))
+                    TextButton(
+                        onClick = onExploreModels,
+                        modifier = Modifier.testTag("onboarding_explore_models_button")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.onboarding_cta_secondary),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
                 }
             }
         }

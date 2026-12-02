@@ -55,8 +55,8 @@ import com.kimo.features.onboarding.OnboardingScreen
 import com.kimo.features.projects.ProjectsScreen
 import com.kimo.features.settings.SettingsScreen
 import com.kimo.feature.camera.presentation.CameraScreen
+import com.kimo.feature.camera.presentation.CameraSettingsScreen
 import com.kimo.feature.camera.presentation.CameraViewModel
-import com.kimo.feature.camera.presentation.InsightsStudioScreen
 import com.kimo.feature.camera.presentation.SavedStudioScreen
 import com.kimo.core.ui.icons.AppIcons
 import com.kimo.design.components.FloatingGlassBottomNavBar
@@ -113,11 +113,11 @@ private val TOP_LEVEL_ITEMS = listOf(
         testTag = "nav_tab_templates"
     ),
     TopLevelNavItem(
-        route = InsightsRoute,
-        labelRes = R.string.nav_clip_studio,
-        selectedIcon = NavigationIcons.InsightsSelected,
-        unselectedIcon = NavigationIcons.Insights,
-        testTag = "nav_tab_insights"
+        route = SettingsRoute,
+        labelRes = R.string.nav_settings,
+        selectedIcon = AppIcons.Settings,
+        unselectedIcon = AppIcons.Settings,
+        testTag = "nav_tab_settings"
     )
 )
 
@@ -206,7 +206,6 @@ fun KimoApp(viewModel: MainViewModel) {
         dest.hasRoute<CameraCreateRoute>() ||
             dest.hasRoute<SavedRoute>() ||
             dest.hasRoute<TemplatesRoute>() ||
-            dest.hasRoute<InsightsRoute>() ||
             dest.hasRoute<HomeRoute>() ||
             dest.hasRoute<ProjectsRoute>() ||
             dest.hasRoute<ClipStudioRoute>() ||
@@ -226,10 +225,69 @@ fun KimoApp(viewModel: MainViewModel) {
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useNavigationRail = maxWidth >= 600.dp
+        val isCameraActive = currentDestination?.hasRoute<CameraCreateRoute>() == true
 
         Scaffold(
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
-            containerColor = MaterialTheme.colorScheme.background
+            containerColor = if (isCameraActive) Color(0xFF0A0C10) else MaterialTheme.colorScheme.background,
+            bottomBar = {
+                if (showTopLevelChrome && !useNavigationRail) {
+                    val capsuleNavItems = remember {
+                        listOf(
+                            FloatingGlassNavItem(
+                                id = "create",
+                                label = "Camera",
+                                selectedIcon = NavigationIcons.CreateSelected,
+                                unselectedIcon = NavigationIcons.Create,
+                                testTag = "nav_tab_create"
+                            ),
+                            FloatingGlassNavItem(
+                                id = "projects",
+                                label = "Projects",
+                                selectedIcon = NavigationIcons.SavedSelected,
+                                unselectedIcon = NavigationIcons.Saved,
+                                testTag = "nav_tab_projects"
+                            ),
+                            FloatingGlassNavItem(
+                                id = "effects",
+                                label = "Effects",
+                                selectedIcon = NavigationIcons.TemplatesSelected,
+                                unselectedIcon = NavigationIcons.Templates,
+                                testTag = "nav_tab_templates"
+                            ),
+                            FloatingGlassNavItem(
+                                id = "settings",
+                                label = "Settings",
+                                selectedIcon = AppIcons.Settings,
+                                unselectedIcon = AppIcons.Settings,
+                                testTag = "nav_tab_settings"
+                            )
+                        )
+                    }
+                    val selectedIndex = when {
+                        currentDestination?.hasRoute<CameraCreateRoute>() == true || currentDestination?.hasRoute<HomeRoute>() == true -> 0
+                        currentDestination?.hasRoute<SavedRoute>() == true || currentDestination?.hasRoute<ProjectsRoute>() == true || currentDestination?.hasRoute<ClipStudioRoute>() == true -> 1
+                        currentDestination?.hasRoute<TemplatesRoute>() == true -> 2
+                        currentDestination?.hasRoute<SettingsRoute>() == true || currentDestination?.hasRoute<ModelsRoute>() == true -> 3
+                        else -> -1
+                    }
+                    FloatingGlassBottomNavBar(
+                        items = capsuleNavItems,
+                        selectedIndex = selectedIndex,
+                        hapticsEnabled = settings.hapticsEnabled,
+                        forceDarkChrome = isCameraActive,
+                        onSelectIndex = { idx ->
+                            val target: Any = when (idx) {
+                                0 -> CameraCreateRoute
+                                1 -> SavedRoute
+                                2 -> TemplatesRoute
+                                else -> SettingsRoute
+                            }
+                            navigateTopLevel(target)
+                        }
+                    )
+                }
+            }
         ) { innerPadding ->
             Row(
                 modifier = Modifier
@@ -311,9 +369,23 @@ fun KimoApp(viewModel: MainViewModel) {
                                 showBulkUploadSheet = true
                             },
                             onOpenAiModels = { navigateTopLevel(ModelsRoute) },
+                            onOpenCameraSettings = { navController.navigate(CameraSettingsRoute) },
                             onOpenProjectInEditor = { projectId ->
                                 navController.navigate(StudioRoute(projectId))
                             }
+                        )
+                    }
+
+                    composable<CameraSettingsRoute> {
+                        CameraSettingsScreen(
+                            cameraViewModel = cameraViewModel,
+                            appSettings = settings,
+                            onSetCameraSoundsEnabled = viewModel::setCameraSoundsEnabled,
+                            onSetCameraZoomSoundEnabled = viewModel::setCameraZoomSoundEnabled,
+                            onSetCameraShutterSoundEnabled = viewModel::setCameraShutterSoundEnabled,
+                            onSetCameraRecordSoundEnabled = viewModel::setCameraRecordSoundEnabled,
+                            onSetCameraCountdownSoundEnabled = viewModel::setCameraCountdownSoundEnabled,
+                            onBack = { navController.popBackStack() }
                         )
                     }
 
@@ -357,19 +429,6 @@ fun KimoApp(viewModel: MainViewModel) {
                             onOpenClipStudio = { navigateTopLevel(ClipStudioRoute) },
                             onOpenAiModels = { navigateTopLevel(ModelsRoute) },
                             onOpenSettings = { navigateTopLevel(SettingsRoute) },
-                            modifier = Modifier.statusBarsPadding()
-                        )
-                    }
-
-                    composable<InsightsRoute> {
-                        InsightsStudioScreen(
-                            projects = projects,
-                            exportHistoryFlow = viewModel.kimoContainer.database.exportHistoryDao().observeHistory(),
-                            cameraRepository = viewModel.kimoContainer.cameraStudioRepository,
-                            modelStorageBytes = modelStorageBytes,
-                            onClearCache = { viewModel.clearTemporaryCache {} },
-                            onOpenSettings = { navigateTopLevel(SettingsRoute) },
-                            onOpenAiModels = { navigateTopLevel(ModelsRoute) },
                             modifier = Modifier.statusBarsPadding()
                         )
                     }
@@ -765,103 +824,6 @@ fun KimoApp(viewModel: MainViewModel) {
                     }
                 }
             }
-        }
-
-        // Clean 2 + 1 Floating Pill Bottom Navigation: 2 sliding tabs (Create, Projects) + 1 circular More pill
-        if (showTopLevelChrome && !useNavigationRail) {
-            val primaryNavItems = remember {
-                listOf(
-                    FloatingGlassNavItem(
-                        id = "create",
-                        label = "Create",
-                        selectedIcon = NavigationIcons.CreateSelected,
-                        unselectedIcon = NavigationIcons.Create,
-                        testTag = "nav_tab_create"
-                    ),
-                    FloatingGlassNavItem(
-                        id = "projects",
-                        label = "Projects",
-                        selectedIcon = NavigationIcons.SavedSelected,
-                        unselectedIcon = NavigationIcons.Saved,
-                        testTag = "nav_tab_projects"
-                    )
-                )
-            }
-            val moreNavItems = remember {
-                listOf(
-                    FloatingGlassNavItem(
-                        id = "templates",
-                        label = "Templates",
-                        selectedIcon = NavigationIcons.TemplatesSelected,
-                        unselectedIcon = NavigationIcons.Templates,
-                        testTag = "nav_more_templates"
-                    ),
-                    FloatingGlassNavItem(
-                        id = "clips",
-                        label = "Clip Studio",
-                        selectedIcon = NavigationIcons.InsightsSelected,
-                        unselectedIcon = NavigationIcons.Insights,
-                        testTag = "nav_more_clips"
-                    ),
-                    FloatingGlassNavItem(
-                        id = "models",
-                        label = "Models",
-                        selectedIcon = NavigationIcons.AiModelsSelected,
-                        unselectedIcon = NavigationIcons.AiModels,
-                        testTag = "nav_more_models"
-                    ),
-                    FloatingGlassNavItem(
-                        id = "insights",
-                        label = "Insights",
-                        selectedIcon = NavigationIcons.InsightsSelected,
-                        unselectedIcon = NavigationIcons.Insights,
-                        testTag = "nav_more_insights"
-                    ),
-                    FloatingGlassNavItem(
-                        id = "settings",
-                        label = "Settings",
-                        selectedIcon = AppIcons.Settings,
-                        unselectedIcon = AppIcons.Settings,
-                        testTag = "nav_more_settings"
-                    )
-                )
-            }
-            val selectedPrimaryIndex = when {
-                currentDestination.hasRoute<CameraCreateRoute>() || currentDestination.hasRoute<HomeRoute>() -> 0
-                currentDestination.hasRoute<SavedRoute>() || currentDestination.hasRoute<ProjectsRoute>() -> 1
-                else -> -1
-            }
-            val selectedMoreId = when {
-                currentDestination.hasRoute<TemplatesRoute>() -> "templates"
-                currentDestination.hasRoute<ClipStudioRoute>() -> "clips"
-                currentDestination.hasRoute<ModelsRoute>() -> "models"
-                currentDestination.hasRoute<InsightsRoute>() -> "insights"
-                currentDestination.hasRoute<SettingsRoute>() -> "settings"
-                else -> null
-            }
-
-            FloatingGlassBottomNavBar(
-                items = primaryNavItems,
-                selectedIndex = selectedPrimaryIndex,
-                hapticsEnabled = settings.hapticsEnabled,
-                onSelectIndex = { idx ->
-                    navigateTopLevel(if (idx == 0) CameraCreateRoute else SavedRoute)
-                },
-                moreItems = moreNavItems,
-                selectedMoreId = selectedMoreId,
-                onSelectMoreItem = { item ->
-                    val route: Any = when (item.id) {
-                        "templates" -> TemplatesRoute
-                        "clips" -> ClipStudioRoute
-                        "models" -> ModelsRoute
-                        "insights" -> InsightsRoute
-                        "settings" -> SettingsRoute
-                        else -> CameraCreateRoute
-                    }
-                    navigateTopLevel(route)
-                },
-                modifier = Modifier.align(Alignment.BottomCenter)
-            )
         }
 
         if (showBulkUploadSheet) {

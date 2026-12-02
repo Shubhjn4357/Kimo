@@ -1,7 +1,12 @@
 package com.kimo.design.components
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -46,11 +51,13 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalView
@@ -67,7 +74,10 @@ import com.kimo.core.model.ColorWheelOffset
 import com.kimo.core.ui.icons.AppIcons
 import com.kimo.design.tokens.KimoHaptics
 import com.kimo.feature.camera.domain.model.CameraEffectKind
+import com.kimo.feature.camera.domain.model.CameraEffectSpec
+import com.kimo.feature.camera.domain.model.CameraFilterCatalog
 import com.kimo.feature.camera.domain.model.CameraFilterPreset
+import com.kimo.feature.camera.domain.model.RetouchConfig
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.atan2
@@ -122,6 +132,46 @@ fun cameraEffectToColorGradeSpec(
     }
 }
 
+/**
+ * Unified live camera grade combiner: merges active Filter + Retouch + Effect into a single
+ * GPU ColorGradeSpec so every slider and preset updates the live viewfinder simultaneously.
+ */
+fun combineCameraLookGradeSpec(
+    filter: CameraFilterPreset,
+    filterIntensity: Float,
+    retouch: RetouchConfig,
+    effect: CameraEffectSpec
+): ColorGradeSpec? {
+    val hasFilter = filter.id != CameraFilterCatalog.NONE.id && filterIntensity > 0.02f
+    val hasRetouch = !retouch.isDefault
+    val hasEffect = effect.enabled && effect.kind != CameraEffectKind.NONE && effect.intensity > 0.02f
+    if (!hasFilter && !hasRetouch && !hasEffect) return null
+
+    val filterSpec = if (hasFilter) cameraFilterToColorGradeSpec(filter, filterIntensity) else ColorGradeSpec(enabled = false)
+    val effectSpec = if (hasEffect) cameraEffectToColorGradeSpec(effect.kind, effect.intensity) else ColorGradeSpec(enabled = false)
+
+    val retouchExposure = if (hasRetouch) retouch.exposure else 0f
+    val retouchBrightness = if (hasRetouch) retouch.brightness * 0.72f + retouch.skinSmoothing * 0.04f else 0f
+    val retouchContrast = if (hasRetouch) retouch.contrast - retouch.skinSmoothing * 0.08f else 0f
+    val retouchTemp = if (hasRetouch) retouch.colorBalance * 0.85f + retouch.skinSmoothing * 0.05f else 0f
+
+    return ColorGradeSpec(
+        enabled = true,
+        presetId = filterSpec.presetId ?: effectSpec.presetId,
+        intensity = 1f,
+        exposure = (filterSpec.exposure + effectSpec.exposure + retouchExposure).coerceIn(-1.2f, 1.2f),
+        brightness = (filterSpec.brightness + effectSpec.brightness + retouchBrightness).coerceIn(-0.45f, 0.45f),
+        contrast = (filterSpec.contrast + effectSpec.contrast + retouchContrast).coerceIn(-0.6f, 0.8f),
+        saturation = (filterSpec.saturation + effectSpec.saturation).coerceIn(-1f, 1f),
+        temperature = (filterSpec.temperature + effectSpec.temperature + retouchTemp).coerceIn(-0.8f, 0.8f),
+        tint = (filterSpec.tint + effectSpec.tint).coerceIn(-0.6f, 0.6f),
+        fade = (filterSpec.fade + effectSpec.fade).coerceIn(0f, 0.6f),
+        vignette = (filterSpec.vignette + effectSpec.vignette).coerceIn(0f, 0.9f),
+        shadowsWheel = effectSpec.shadowsWheel,
+        highlightsWheel = effectSpec.highlightsWheel
+    )
+}
+
 fun colorMatrixForGradeSpec(spec: ColorGradeSpec): ColorMatrix {
     return ColorMatrix(ColorGradingEngine.computeColorMatrixArray(spec))
 }
@@ -138,6 +188,7 @@ fun KimoLiveFilterTile(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     previewModel: Any? = null,
+    liveBitmap: ImageBitmap? = null,
     blurRadius: Dp = 0.dp,
     grainAmount: Float = 0f,
     showFavoriteButton: Boolean = false,
@@ -152,20 +203,31 @@ fun KimoLiveFilterTile(
 ) {
     val view = LocalView.current
     val scheme = MaterialTheme.colorScheme
-    val matrix = remember(gradeSpec) { colorMatrixForGradeSpec(gradeSpec) }
+    val colorFilter = remember(gradeSpec) { ColorFilter.colorMatrix(colorMatrixForGradeSpec(gradeSpec)) }
     val vignetteAlpha = (gradeSpec.vignette * 0.65f).coerceIn(0f, 0.7f)
 
-    val cardBg = when {
-        darkChrome && selected -> Color.White.copy(alpha = 0.16f)
-        darkChrome -> Color(0xFF1A1D24)
-        selected -> scheme.primaryContainer.copy(alpha = 0.65f)
-        else -> scheme.surfaceContainerLow
-    }
-    val borderColor = when {
-        selected -> scheme.primary
-        darkChrome -> Color.White.copy(alpha = 0.16f)
-        else -> scheme.outlineVariant.copy(alpha = 0.5f)
-    }
+    val selectionScale by animateFloatAsState(
+        targetValue = if (selected) 1.035f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        label = "filter_tile_scale"
+    )
+    val cardBg by animateColorAsState(
+        targetValue = when {
+            darkChrome && selected -> Color.White.copy(alpha = 0.18f)
+            darkChrome -> Color(0xFF1A1D24)
+            selected -> scheme.primaryContainer.copy(alpha = 0.65f)
+            else -> scheme.surfaceContainerLow
+        },
+        label = "filter_tile_bg"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = when {
+            selected -> if (darkChrome) Color.White else scheme.primary
+            darkChrome -> Color.White.copy(alpha = 0.14f)
+            else -> scheme.outlineVariant.copy(alpha = 0.5f)
+        },
+        label = "filter_tile_border"
+    )
     val textColor = when {
         selected && !darkChrome -> scheme.primary
         darkChrome -> Color.White
@@ -182,6 +244,10 @@ fun KimoLiveFilterTile(
         border = BorderStroke(if (selected) 2.dp else 1.dp, borderColor),
         modifier = modifier
             .width(tileWidth)
+            .graphicsLayer {
+                scaleX = selectionScale
+                scaleY = selectionScale
+            }
             .testTag(testTag)
     ) {
         Column {
@@ -193,28 +259,42 @@ fun KimoLiveFilterTile(
                     .background(Color(0xFF101319))
             ) {
                 val blurMod = if (blurRadius > 0.dp) Modifier.blur(blurRadius) else Modifier
-                if (previewModel != null) {
-                    AsyncImage(
-                        model = previewModel,
-                        contentDescription = label,
-                        contentScale = ContentScale.Crop,
-                        colorFilter = ColorFilter.colorMatrix(matrix),
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .then(blurMod)
-                    )
-                } else {
-                    // Clean procedural studio reference landscape/portrait tones evaluated through the SAME grade matrix
-                    StudioSampleFrameCanvas(
-                        gradeSpec = gradeSpec,
-                        accentHintColor = accentHintColor,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .then(blurMod)
-                    )
+                when {
+                    liveBitmap != null -> {
+                        Image(
+                            bitmap = liveBitmap,
+                            contentDescription = label,
+                            contentScale = ContentScale.Crop,
+                            colorFilter = colorFilter,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .then(blurMod)
+                        )
+                    }
+                    previewModel != null -> {
+                        AsyncImage(
+                            model = previewModel,
+                            contentDescription = label,
+                            contentScale = ContentScale.Crop,
+                            colorFilter = colorFilter,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .then(blurMod)
+                        )
+                    }
+                    else -> {
+                        // Clean procedural studio reference landscape/portrait tones evaluated through the SAME grade matrix
+                        StudioSampleFrameCanvas(
+                            gradeSpec = gradeSpec,
+                            accentHintColor = accentHintColor,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .then(blurMod)
+                        )
+                    }
                 }
 
-                // Optical matte vignette & subtle analog film grain when active
+                // Optical matte vignette & fast cached film grain when active
                 if (vignetteAlpha > 0.04f || grainAmount > 0.02f) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         if (vignetteAlpha > 0.04f) {
@@ -347,26 +427,36 @@ private fun StudioSampleFrameCanvas(
     }
 }
 
+private val CACHED_TILE_GRAIN_POINTS: FloatArray = run {
+    // 96 deterministic normalized (x, y, polarity) grain specks — zero per-frame PRNG loops
+    val out = FloatArray(96 * 3)
+    var seed = 1337
+    for (i in 0 until 96) {
+        seed = (seed * 1103515245 + 12345) and 0x7fffffff
+        out[i * 3] = (seed % 1000) / 1000f
+        seed = (seed * 1103515245 + 12345) and 0x7fffffff
+        out[i * 3 + 1] = (seed % 1000) / 1000f
+        seed = (seed * 1103515245 + 12345) and 0x7fffffff
+        out[i * 3 + 2] = if ((seed and 1) == 0) 1f else 0f
+    }
+    out
+}
+
 private fun DrawScope.drawFilmGrainOverlay(amount: Float) {
     val alpha = (amount * 0.18f).coerceIn(0f, 0.22f)
-    val step = 6.dp.toPx().coerceAtLeast(4f)
-    var seed = 1337
-    var y = 2f
-    while (y < size.height) {
-        var x = 2f
-        while (x < size.width) {
-            seed = (seed * 1103515245 + 12345) and 0x7fffffff
-            val bright = (seed % 100) / 100f
-            if (bright > 0.48f) {
-                drawCircle(
-                    color = if (bright > 0.75f) Color.White.copy(alpha = alpha) else Color.Black.copy(alpha = alpha),
-                    radius = 1.1f,
-                    center = Offset(x, y)
-                )
-            }
-            x += step
-        }
-        y += step
+    val lightColor = Color.White.copy(alpha = alpha)
+    val darkColor = Color.Black.copy(alpha = alpha)
+    var i = 0
+    while (i < CACHED_TILE_GRAIN_POINTS.size) {
+        val x = CACHED_TILE_GRAIN_POINTS[i] * size.width
+        val y = CACHED_TILE_GRAIN_POINTS[i + 1] * size.height
+        val isLight = CACHED_TILE_GRAIN_POINTS[i + 2] > 0.5f
+        drawCircle(
+            color = if (isLight) lightColor else darkColor,
+            radius = 1.05f,
+            center = Offset(x, y)
+        )
+        i += 3
     }
 }
 

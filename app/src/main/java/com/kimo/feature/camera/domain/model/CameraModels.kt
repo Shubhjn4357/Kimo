@@ -1,6 +1,9 @@
 package com.kimo.feature.camera.domain.model
 
 import androidx.compose.ui.graphics.Color
+import com.kimo.core.audio.MusicMoodFilter
+import com.kimo.core.audio.MusicSourceFilter
+import com.kimo.core.audio.StudioMusicTrack
 import com.kimo.core.model.AspectRatioPreset
 import com.kimo.feature.camera.data.audio.CameraSoundConfig
 import kotlinx.serialization.Serializable
@@ -475,7 +478,14 @@ data class CameraUiState(
     val statusBanner: String? = null,
     val errorBanner: String? = null,
     val captureMode: CameraCaptureMode = CameraCaptureMode.VIDEO,
-    val soundConfig: CameraSoundConfig = CameraSoundConfig()
+    val soundConfig: CameraSoundConfig = CameraSoundConfig(),
+    val musicCatalogTracks: List<StudioMusicTrack> = emptyList(),
+    val musicSearchQuery: String = "",
+    val musicMood: MusicMoodFilter = MusicMoodFilter.FEATURED,
+    val musicSource: MusicSourceFilter = MusicSourceFilter.ALL,
+    val isLoadingMusicCatalog: Boolean = false,
+    val downloadingMusicTrackId: String? = null,
+    val shutterFlashNonce: Int = 0
 ) {
     val activeFilter: CameraFilterPreset
         get() = CameraFilterCatalog.byId(activeFilterId)

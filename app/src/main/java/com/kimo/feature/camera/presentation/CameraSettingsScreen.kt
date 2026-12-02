@@ -1,0 +1,369 @@
+package com.kimo.feature.camera.presentation
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.kimo.core.database.AppSettings
+import com.kimo.core.model.AspectRatioPreset
+import com.kimo.core.ui.icons.AppIcons
+import com.kimo.design.components.StudioIconButton
+import com.kimo.design.components.StudioSurfaceCard
+import com.kimo.design.tokens.KimoSpacing
+import com.kimo.feature.camera.domain.model.CameraColorMode
+import com.kimo.feature.camera.domain.model.CameraMicSource
+import com.kimo.feature.camera.domain.model.CameraQualityConfig
+import com.kimo.feature.camera.domain.model.CameraResolution
+
+/**
+ * Dedicated full-screen Camera Settings page (iPhone-inspired):
+ * Reached from the quick-toggle drawer inside the Camera for full quality, framing, audio,
+ * storage, and interactive camera sound customization.
+ */
+@Composable
+fun CameraSettingsScreen(
+    cameraViewModel: CameraViewModel,
+    appSettings: AppSettings,
+    onSetCameraSoundsEnabled: (Boolean) -> Unit,
+    onSetCameraZoomSoundEnabled: (Boolean) -> Unit,
+    onSetCameraShutterSoundEnabled: (Boolean) -> Unit,
+    onSetCameraRecordSoundEnabled: (Boolean) -> Unit,
+    onSetCameraCountdownSoundEnabled: (Boolean) -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val state by cameraViewModel.uiState.collectAsStateWithLifecycle()
+
+    Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        containerColor = MaterialTheme.colorScheme.background,
+        modifier = modifier.testTag("camera_settings_screen")
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .statusBarsPadding()
+                .navigationBarsPadding(),
+            contentAlignment = Alignment.TopCenter
+        ) {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 760.dp)
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = KimoSpacing.md, vertical = KimoSpacing.sm),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    StudioIconButton(
+                        icon = AppIcons.Back,
+                        contentDescription = "Back to camera",
+                        onClick = onBack,
+                        testTag = "camera_settings_back_btn"
+                    )
+                    Text(
+                        text = "Camera Settings",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+
+                // Storage Strip
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = if (state.isLowStorage) {
+                        MaterialTheme.colorScheme.errorContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(14.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (state.isLowStorage) AppIcons.WarningFilled else AppIcons.Storage,
+                            contentDescription = "Storage",
+                            tint = if (state.isLowStorage) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "${state.availableStorageMb} MB free • ~${state.estimatedRecordingMb} MB est.",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                            Text(
+                                text = state.quality.saveLocationLabel + if (state.quality.saveToGalleryCopy) " + Gallery" else "",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+
+                // Video Format Card
+                StudioSurfaceCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(
+                            text = "Format",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+
+                        CameraOptionChipRow(title = "Resolution") {
+                            CameraResolution.entries.forEach { res ->
+                                val supported = res in state.capabilities.supportedResolutions
+                                FilterChip(
+                                    selected = state.quality.resolution == res,
+                                    enabled = supported,
+                                    onClick = { cameraViewModel.updateQuality { it.copy(resolution = res) } },
+                                    label = { Text(res.label, maxLines = 1, softWrap = false) },
+                                    modifier = Modifier.testTag("cam_set_res_${res.name.lowercase()}")
+                                )
+                            }
+                        }
+
+                        CameraOptionChipRow(title = "Frame Rate") {
+                            listOf(24, 30, 60).forEach { fps ->
+                                val supported = fps in state.capabilities.supportedFps
+                                FilterChip(
+                                    selected = state.quality.fps == fps,
+                                    enabled = supported,
+                                    onClick = { cameraViewModel.updateQuality { it.copy(fps = fps) } },
+                                    label = { Text("${fps}fps", maxLines = 1, softWrap = false) },
+                                    modifier = Modifier.testTag("cam_set_fps_$fps")
+                                )
+                            }
+                        }
+
+                        CameraOptionChipRow(title = "Color") {
+                            CameraColorMode.entries.forEach { mode ->
+                                val supported = mode == CameraColorMode.SDR || state.capabilities.supportsHdr
+                                FilterChip(
+                                    selected = state.quality.colorMode == mode,
+                                    enabled = supported,
+                                    onClick = { cameraViewModel.updateQuality { it.copy(colorMode = mode) } },
+                                    label = { Text(mode.label, maxLines = 1, softWrap = false) }
+                                )
+                            }
+                        }
+
+                        CameraOptionChipRow(title = "Aspect Ratio") {
+                            listOf(
+                                AspectRatioPreset.PORTRAIT_9_16,
+                                AspectRatioPreset.SOCIAL_4_5,
+                                AspectRatioPreset.SQUARE_1_1,
+                                AspectRatioPreset.LANDSCAPE_16_9
+                            ).forEach { ratio ->
+                                FilterChip(
+                                    selected = state.quality.aspectRatio == ratio,
+                                    onClick = { cameraViewModel.updateQuality { it.copy(aspectRatio = ratio) } },
+                                    label = { Text(ratio.label, maxLines = 1, softWrap = false) }
+                                )
+                            }
+                        }
+
+                        CameraOptionChipRow(title = "Max Length") {
+                            listOf(30 to "30s", 60 to "1m", 180 to "3m", 300 to "5m", 600 to "10m").forEach { (sec, lbl) ->
+                                FilterChip(
+                                    selected = state.quality.maxDurationSeconds == sec,
+                                    onClick = { cameraViewModel.updateQuality { it.copy(maxDurationSeconds = sec) } },
+                                    label = { Text(lbl, maxLines = 1, softWrap = false) }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Framing & Stabilization Card
+                StudioSurfaceCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = "Composition & Capture",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        CameraSwitchItem(
+                            title = "Stabilization",
+                            checked = state.quality.videoStabilizationEnabled && state.capabilities.supportsVideoStabilization,
+                            enabled = state.capabilities.supportsVideoStabilization,
+                            onCheckedChange = { v -> cameraViewModel.updateQuality { it.copy(videoStabilizationEnabled = v) } }
+                        )
+                        CameraSwitchItem(
+                            title = "Grid Overlay",
+                            checked = state.quality.showGrid,
+                            onCheckedChange = { v -> cameraViewModel.updateQuality { it.copy(showGrid = v) } }
+                        )
+                        CameraSwitchItem(
+                            title = "Horizon Level",
+                            checked = state.quality.showLevelIndicator,
+                            onCheckedChange = { v -> cameraViewModel.updateQuality { it.copy(showLevelIndicator = v) } }
+                        )
+                        CameraSwitchItem(
+                            title = "Save to Gallery",
+                            checked = state.quality.saveToGalleryCopy,
+                            onCheckedChange = { v -> cameraViewModel.updateQuality { it.copy(saveToGalleryCopy = v) } }
+                        )
+                    }
+                }
+
+                // Audio & Mic Card
+                StudioSurfaceCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = "Microphone",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        CameraSwitchItem(
+                            title = "Record Audio",
+                            checked = state.quality.recordAudio && state.micAvailable,
+                            enabled = state.micAvailable,
+                            onCheckedChange = { v -> cameraViewModel.updateQuality { it.copy(recordAudio = v) } }
+                        )
+                        CameraOptionChipRow(title = "Input Mode") {
+                            CameraMicSource.entries.forEach { mic ->
+                                FilterChip(
+                                    selected = state.quality.micSource == mic,
+                                    enabled = state.quality.recordAudio && state.micAvailable,
+                                    onClick = { cameraViewModel.updateQuality { it.copy(micSource = mic) } },
+                                    label = { Text(mic.label, maxLines = 1, softWrap = false) }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Camera Sounds Card (synced directly with SettingsDataStore)
+                StudioSurfaceCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = "Camera Sounds",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        CameraSwitchItem(
+                            title = "Enable Sounds",
+                            checked = appSettings.cameraSoundsEnabled,
+                            onCheckedChange = onSetCameraSoundsEnabled
+                        )
+                        if (appSettings.cameraSoundsEnabled) {
+                            CameraSwitchItem(
+                                title = "Zoom Ticks",
+                                checked = appSettings.cameraZoomSoundEnabled,
+                                onCheckedChange = onSetCameraZoomSoundEnabled
+                            )
+                            CameraSwitchItem(
+                                title = "Photo Shutter",
+                                checked = appSettings.cameraShutterSoundEnabled,
+                                onCheckedChange = onSetCameraShutterSoundEnabled
+                            )
+                            CameraSwitchItem(
+                                title = "Record Start / Stop",
+                                checked = appSettings.cameraRecordSoundEnabled,
+                                onCheckedChange = onSetCameraRecordSoundEnabled
+                            )
+                            CameraSwitchItem(
+                                title = "Countdown Chime",
+                                checked = appSettings.cameraCountdownSoundEnabled,
+                                onCheckedChange = onSetCameraCountdownSoundEnabled
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(24.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun CameraOptionChipRow(
+    title: String,
+    content: @Composable () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            softWrap = false
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            content()
+        }
+    }
+}
+
+@Composable
+private fun CameraSwitchItem(
+    title: String,
+    checked: Boolean,
+    enabled: Boolean = true,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+            color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            softWrap = false
+        )
+        Switch(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled)
+    }
+}

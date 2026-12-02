@@ -1,5 +1,4 @@
 package com.kimo.design.components
-import com.kimo.core.ui.icons.AppIcons
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
@@ -13,9 +12,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -27,34 +24,22 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.kimo.design.tokens.KimoHaptics
 
 data class FloatingGlassNavItem(
@@ -66,12 +51,9 @@ data class FloatingGlassNavItem(
 )
 
 /**
- * Compact frosted dynamic-color floating bottom navigation bar:
- * - Primary pill houses the 2 core workspace tabs (Create & Projects) with a spring-animated active capsule.
- * - Adjacent circular frosted More button opens secondary destinations (Templates, AI Models, Settings).
- *
- * Uses MaterialTheme.colorScheme directly so Android 12+ Material You dynamic wallpaper colors,
- * Light/Dark mode, and user Settings accent palettes stay synchronized automatically.
+ * Clean full-width rounded-capsule bottom tab bar modeled after the reference design:
+ * - Lives in Scaffold's bottomBar tray so it NEVER overlaps the Camera viewfinder or page content.
+ * - Sleek matte capsule with crisp sliding rounded pill behind the active icon.
  */
 @Composable
 fun FloatingGlassBottomNavBar(
@@ -79,270 +61,121 @@ fun FloatingGlassBottomNavBar(
     selectedIndex: Int,
     hapticsEnabled: Boolean,
     onSelectIndex: (Int) -> Unit,
-    moreItems: List<FloatingGlassNavItem> = emptyList(),
-    selectedMoreId: String? = null,
-    onSelectMoreItem: (FloatingGlassNavItem) -> Unit = {},
+    forceDarkChrome: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     if (items.isEmpty()) return
 
     val view = LocalView.current
     val scheme = MaterialTheme.colorScheme
-    val isDarkSurface = scheme.background.luminance() < 0.5f
+    val useDark = forceDarkChrome || scheme.background.luminance() < 0.5f
 
-    val hasSelectedPrimary = selectedIndex in items.indices
-    val safePillIndex = selectedIndex.coerceIn(0, items.lastIndex)
-    val isMoreSelected = !hasSelectedPrimary && selectedMoreId != null
+    val safeIndex = selectedIndex.coerceIn(0, items.lastIndex)
+    val hasSelection = selectedIndex in items.indices
 
-    // Clean frosted backdrop derived from active MaterialTheme ColorScheme (no decorative gradients)
-    val frostSurfaceColor = if (isDarkSurface) {
-        scheme.surfaceContainerHigh.copy(alpha = 0.90f)
-    } else {
-        scheme.surfaceContainerLowest.copy(alpha = 0.94f)
-    }
-    val frostBorderColor = if (isDarkSurface) {
-        scheme.outlineVariant.copy(alpha = 0.48f)
-    } else {
-        scheme.outlineVariant.copy(alpha = 0.55f)
-    }
-    val activePillAlpha by animateFloatAsState(
-        targetValue = if (hasSelectedPrimary) 1f else 0f,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "active_pill_alpha"
-    )
-    val activePillColor = scheme.primary
+    val trayBackground = if (useDark) Color(0xFF0A0C10) else scheme.background
+    val capsuleBackground = if (useDark) Color(0xFF171B22) else scheme.surfaceContainerHigh
+    val capsuleBorder = if (useDark) Color.White.copy(alpha = 0.06f) else scheme.outlineVariant.copy(alpha = 0.5f)
+    val activeIndicatorColor = if (useDark) Color(0xFF282E38) else scheme.primaryContainer
+    val activeIconColor = if (useDark) Color.White else scheme.onPrimaryContainer
+    val inactiveIconColor = if (useDark) Color.White.copy(alpha = 0.68f) else scheme.onSurfaceVariant
 
-    var moreMenuExpanded by remember { mutableStateOf(false) }
-
-    Row(
+    Box(
         modifier = modifier
             .fillMaxWidth()
+            .background(trayBackground)
             .navigationBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically
+            .padding(horizontal = 20.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center
     ) {
-        // Compact 2-item Frosted Pill (Create + Projects)
         Box(
             modifier = Modifier
-                .widthIn(max = 264.dp)
-                .weight(1f, fill = false)
+                .widthIn(max = 420.dp)
                 .fillMaxWidth()
-                .height(58.dp)
-                .shadow(
-                    elevation = 12.dp,
-                    shape = CircleShape,
-                    ambientColor = Color.Black.copy(alpha = 0.18f),
-                    spotColor = Color.Black.copy(alpha = 0.18f)
-                )
+                .height(54.dp)
                 .clip(CircleShape)
-                .background(frostSurfaceColor)
-                .border(width = 1.dp, color = frostBorderColor, shape = CircleShape)
+                .background(capsuleBackground)
+                .border(1.dp, capsuleBorder, CircleShape)
                 .padding(4.dp)
                 .testTag("floating_glass_bottom_nav")
         ) {
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val slotWidth = maxWidth / items.size
-                val animatedPillOffset by animateDpAsState(
-                    targetValue = slotWidth * safePillIndex,
+                val animatedOffset by animateDpAsState(
+                    targetValue = slotWidth * safeIndex,
                     animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioLowBouncy,
+                        dampingRatio = Spring.DampingRatioNoBouncy,
                         stiffness = Spring.StiffnessMediumLow
                     ),
-                    label = "active_nav_pill_offset"
+                    label = "bottom_nav_pill_offset"
+                )
+                val indicatorAlpha by animateFloatAsState(
+                    targetValue = if (hasSelection) 1f else 0f,
+                    animationSpec = spring(stiffness = Spring.StiffnessMedium),
+                    label = "bottom_nav_pill_alpha"
                 )
 
-                // Spring-animated sliding pill indicator when Create or Projects is active
+                // Sliding rounded pill indicator
                 Box(
                     modifier = Modifier
-                        .offset(x = animatedPillOffset)
+                        .offset(x = animatedOffset)
                         .width(slotWidth)
                         .fillMaxHeight()
-                        .padding(1.dp)
-                        .graphicsLayer { alpha = activePillAlpha }
-                        .shadow(
-                            elevation = if (hasSelectedPrimary) 4.dp else 0.dp,
-                            shape = CircleShape,
-                            ambientColor = scheme.primary.copy(alpha = 0.25f),
-                            spotColor = scheme.primary.copy(alpha = 0.25f)
-                        )
+                        .graphicsLayer { alpha = indicatorAlpha }
                         .clip(CircleShape)
-                        .background(activePillColor)
+                        .background(activeIndicatorColor)
                         .testTag("floating_glass_active_pill")
                 )
 
                 Row(
                     modifier = Modifier.fillMaxSize(),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceEvenly
                 ) {
                     items.forEachIndexed { index, item ->
-                        val isSelected = hasSelectedPrimary && index == safePillIndex
-                        val contentColor by animateColorAsState(
-                            targetValue = if (isSelected) {
-                                scheme.onPrimary
-                            } else {
-                                scheme.onSurfaceVariant
-                            },
+                        val isSelected = hasSelection && index == safeIndex
+                        val tint by animateColorAsState(
+                            targetValue = if (isSelected) activeIconColor else inactiveIconColor,
                             animationSpec = spring(stiffness = Spring.StiffnessMedium),
-                            label = "nav_item_color_$index"
+                            label = "nav_icon_tint_$index"
                         )
                         val iconScale by animateFloatAsState(
-                            targetValue = if (isSelected) 1.08f else 0.96f,
+                            targetValue = if (isSelected) 1.08f else 0.98f,
                             animationSpec = spring(
                                 dampingRatio = Spring.DampingRatioMediumBouncy,
                                 stiffness = Spring.StiffnessMedium
                             ),
-                            label = "nav_item_scale_$index"
+                            label = "nav_icon_scale_$index"
                         )
 
-                        Row(
+                        Box(
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight()
                                 .clip(CircleShape)
                                 .clickable(
                                     interactionSource = remember { MutableInteractionSource() },
-                                    indication = ripple(
-                                        bounded = true,
-                                        color = scheme.primary
-                                    ),
+                                    indication = ripple(bounded = true, color = activeIconColor),
                                     onClick = {
                                         KimoHaptics.performSnapTick(view, hapticsEnabled)
                                         onSelectIndex(index)
                                     }
                                 )
                                 .testTag(item.testTag),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-                            verticalAlignment = Alignment.CenterVertically
+                            contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = if (isSelected) item.selectedIcon else item.unselectedIcon,
                                 contentDescription = item.label,
-                                tint = contentColor,
+                                tint = tint,
                                 modifier = Modifier
-                                    .size(20.dp)
+                                    .size(23.dp)
                                     .graphicsLayer {
                                         scaleX = iconScale
                                         scaleY = iconScale
                                     }
                             )
-                            Text(
-                                text = item.label,
-                                color = contentColor,
-                                fontSize = 12.sp,
-                                lineHeight = 14.sp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
                         }
-                    }
-                }
-            }
-        }
-
-        if (moreItems.isNotEmpty()) {
-            Spacer(modifier = Modifier.width(10.dp))
-
-            // Adjacent circular frosted More button opening secondary studio destinations
-            Box {
-                val moreContainerTint by animateColorAsState(
-                    targetValue = if (isMoreSelected || moreMenuExpanded) {
-                        scheme.primary
-                    } else {
-                        frostSurfaceColor
-                    },
-                    animationSpec = spring(stiffness = Spring.StiffnessMedium),
-                    label = "more_btn_bg"
-                )
-                val moreIconTint by animateColorAsState(
-                    targetValue = if (isMoreSelected || moreMenuExpanded) {
-                        scheme.onPrimary
-                    } else {
-                        scheme.onSurfaceVariant
-                    },
-                    animationSpec = spring(stiffness = Spring.StiffnessMedium),
-                    label = "more_btn_fg"
-                )
-
-                Surface(
-                    onClick = {
-                        KimoHaptics.performSnapTick(view, hapticsEnabled)
-                        moreMenuExpanded = true
-                    },
-                    shape = CircleShape,
-                    color = moreContainerTint,
-                    modifier = Modifier
-                        .size(58.dp)
-                        .shadow(
-                            elevation = 12.dp,
-                            shape = CircleShape,
-                            ambientColor = Color.Black.copy(alpha = 0.18f),
-                            spotColor = Color.Black.copy(alpha = 0.18f)
-                        )
-                        .border(width = 1.dp, color = frostBorderColor, shape = CircleShape)
-                        .testTag("nav_more_button")
-                ) {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = AppIcons.More,
-                            contentDescription = "More destinations",
-                            tint = moreIconTint,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
-                }
-
-                DropdownMenu(
-                    expanded = moreMenuExpanded,
-                    onDismissRequest = { moreMenuExpanded = false },
-                    shape = RoundedCornerShape(20.dp),
-                    containerColor = scheme.surfaceContainerHigh,
-                    modifier = Modifier.testTag("nav_more_dropdown_menu")
-                ) {
-                    moreItems.forEach { moreItem ->
-                        val active = moreItem.id == selectedMoreId
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = moreItem.label,
-                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (active) scheme.primary else scheme.onSurface,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = if (active) moreItem.selectedIcon else moreItem.unselectedIcon,
-                                    contentDescription = null,
-                                    tint = if (active) scheme.primary else scheme.onSurfaceVariant
-                                )
-                            },
-                            trailingIcon = if (active) {
-                                {
-                                    Icon(
-                                        imageVector = AppIcons.Check,
-                                        contentDescription = "Active",
-                                        tint = scheme.primary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            } else {
-                                null
-                            },
-                            onClick = {
-                                KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                moreMenuExpanded = false
-                                onSelectMoreItem(moreItem)
-                            },
-                            modifier = Modifier.testTag(moreItem.testTag)
-                        )
                     }
                 }
             }

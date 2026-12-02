@@ -7,6 +7,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,6 +16,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -38,13 +41,25 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.Canvas
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.text.style.TextOverflow
+import com.kimo.core.audio.MusicMoodFilter
+import com.kimo.core.audio.MusicSourceFilter
 import com.kimo.core.audio.SoundLibraryCatalog
 import com.kimo.core.audio.SoundLibraryItem
+import com.kimo.core.audio.StudioMusicTrack
 import com.kimo.core.ui.icons.AppIcons
 import com.kimo.core.ui.icons.AudioIcons
 import com.kimo.core.ui.icons.EditorIcons
@@ -74,6 +89,14 @@ import kotlin.math.roundToInt
 @Composable
 fun CameraActiveToolSheet(
     state: CameraUiState,
+    liveTileBitmap: ImageBitmap? = null,
+    musicCatalogTracks: List<StudioMusicTrack> = emptyList(),
+    musicMoodFilter: MusicMoodFilter = MusicMoodFilter.FEATURED,
+    musicSourceFilter: MusicSourceFilter = MusicSourceFilter.ALL,
+    isLoadingMusicCatalog: Boolean = false,
+    downloadingMusicTrackId: String? = null,
+    onSearchMusic: (query: String, mood: MusicMoodFilter, source: MusicSourceFilter) -> Unit = { _, _, _ -> },
+    onSelectCatalogTrack: (StudioMusicTrack) -> Unit = {},
     onDismiss: () -> Unit,
     onSelectSoundItem: (SoundLibraryItem) -> Unit,
     onImportMusic: () -> Unit,
@@ -138,6 +161,13 @@ fun CameraActiveToolSheet(
             when (activeTool) {
                 CameraTool.MUSIC -> MusicToolContent(
                     music = state.music,
+                    catalogTracks = musicCatalogTracks,
+                    moodFilter = musicMoodFilter,
+                    sourceFilter = musicSourceFilter,
+                    isLoading = isLoadingMusicCatalog,
+                    downloadingTrackId = downloadingMusicTrackId,
+                    onSearch = onSearchMusic,
+                    onSelectTrack = onSelectCatalogTrack,
                     onSelectSoundItem = onSelectSoundItem,
                     onImportMusic = onImportMusic,
                     onToggleMusicPreview = onToggleMusicPreview,
@@ -167,6 +197,7 @@ fun CameraActiveToolSheet(
                     activeId = state.activeFilterId,
                     intensity = state.filterIntensity,
                     favorites = state.favoriteFilterIds,
+                    liveTileBitmap = liveTileBitmap,
                     onSelect = onSelectFilter,
                     onIntensity = onSetFilterIntensity,
                     onToggleFavorite = onToggleFavoriteFilter,
@@ -179,6 +210,7 @@ fun CameraActiveToolSheet(
                 )
                 CameraTool.EFFECTS -> EffectsToolContent(
                     state = state,
+                    liveTileBitmap = liveTileBitmap,
                     onSelect = onSelectEffect,
                     onIntensity = onSetEffectIntensity,
                     onReset = onResetEffect,
@@ -193,47 +225,229 @@ fun CameraActiveToolSheet(
 @Composable
 private fun MusicToolContent(
     music: CameraMusicConfig,
+    catalogTracks: List<StudioMusicTrack>,
+    moodFilter: MusicMoodFilter,
+    sourceFilter: MusicSourceFilter,
+    isLoading: Boolean,
+    downloadingTrackId: String?,
+    onSearch: (query: String, mood: MusicMoodFilter, source: MusicSourceFilter) -> Unit,
+    onSelectTrack: (StudioMusicTrack) -> Unit,
     onSelectSoundItem: (SoundLibraryItem) -> Unit,
     onImportMusic: () -> Unit,
     onToggleMusicPreview: () -> Unit,
     onUpdateMusic: ((CameraMusicConfig) -> CameraMusicConfig) -> Unit
 ) {
+    var query by remember { mutableStateOf("") }
+
+    // Top row: Search + Local Import + Preview active
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        OutlinedTextField(
+            value = query,
+            onValueChange = {
+                query = it
+                onSearch(it, moodFilter, sourceFilter)
+            },
+            placeholder = { Text("Search free CC0 / Openverse…", fontSize = 12.sp, maxLines = 1) },
+            singleLine = true,
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedTextColor = Color.White,
+                unfocusedTextColor = Color.White,
+                focusedBorderColor = Color.White.copy(alpha = 0.45f),
+                unfocusedBorderColor = Color.White.copy(alpha = 0.22f),
+                focusedPlaceholderColor = Color.White.copy(alpha = 0.48f),
+                unfocusedPlaceholderColor = Color.White.copy(alpha = 0.48f)
+            ),
+            shape = CircleShape,
+            modifier = Modifier
+                .weight(1f)
+                .height(46.dp)
+                .testTag("camera_music_search_field")
+        )
         CameraCompactActionPill(
             label = "Import",
             icon = AudioIcons.AudioFile,
             onClick = onImportMusic,
             testTag = "camera_music_import_btn"
         )
-        if (music.enabled && !music.localPath.isNullOrBlank()) {
-            Button(onClick = onToggleMusicPreview, modifier = Modifier.testTag("camera_music_preview_btn")) {
-                Icon(EditorIcons.Play, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Preview")
-            }
-            IconButton(onClick = { onUpdateMusic { it.copy(enabled = false, title = "", localPath = null) } }) {
-                Icon(AppIcons.Delete, contentDescription = "Remove music", tint = Color(0xFFF87171))
-            }
-        }
     }
 
-    // Built-in local offline catalog
+    // Source Filter Pills (All | Openverse | Archive | Offline)
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        SoundLibraryCatalog.builtInSounds.take(10).forEach { item ->
+        MusicSourceFilter.entries.forEach { src ->
             FilterChip(
-                selected = music.trackId == item.id && music.enabled,
-                onClick = { onSelectSoundItem(item) },
-                label = { Text(item.name, maxLines = 1) }
+                selected = sourceFilter == src,
+                onClick = { onSearch(query, moodFilter, src) },
+                label = { Text(src.label, maxLines = 1, softWrap = false) }
             )
+        }
+    }
+
+    // Mood Pills (Featured | Cinematic | Lo-Fi | Upbeat | Ambient | Acoustic | SFX)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        MusicMoodFilter.entries.forEach { mood ->
+            FilterChip(
+                selected = moodFilter == mood,
+                onClick = { onSearch(query, mood, sourceFilter) },
+                label = { Text(mood.label, maxLines = 1, softWrap = false) }
+            )
+        }
+    }
+
+    // Active track quick bar
+    if (music.enabled && music.title.isNotBlank()) {
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = Color.White.copy(alpha = 0.10f),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+            ) {
+                Icon(AudioIcons.MusicNotes, contentDescription = null, tint = Color(0xFFFF005C), modifier = Modifier.size(18.dp))
+                Text(
+                    text = music.title,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color.White,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                CameraCompactActionPill(
+                    label = "Play",
+                    icon = EditorIcons.Play,
+                    onClick = onToggleMusicPreview,
+                    testTag = "camera_music_preview_btn"
+                )
+                IconButton(
+                    onClick = { onUpdateMusic { it.copy(enabled = false, title = "", localPath = null) } },
+                    modifier = Modifier.size(30.dp)
+                ) {
+                    Icon(AppIcons.Delete, contentDescription = "Remove music", tint = Color(0xFFF87171), modifier = Modifier.size(18.dp))
+                }
+            }
+        }
+    }
+
+    // Open-Source Track Cards (Openverse + Internet Archive + Offline CC0)
+    if (isLoading && catalogTracks.isEmpty()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 10.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("Loading free library…", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.78f))
+        }
+    } else {
+        val displayTracks = catalogTracks.take(12)
+        if (displayTracks.isEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                SoundLibraryCatalog.builtInSounds.take(8).forEach { item ->
+                    FilterChip(
+                        selected = music.trackId == item.id && music.enabled,
+                        onClick = { onSelectSoundItem(item) },
+                        label = { Text(item.name, maxLines = 1, softWrap = false) }
+                    )
+                }
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                displayTracks.forEach { track ->
+                    val isSelected = music.trackId == track.id && music.enabled
+                    val isBusy = downloadingTrackId == track.id
+                    Surface(
+                        onClick = { onSelectTrack(track) },
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (isSelected) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.06f),
+                        border = BorderStroke(
+                            1.dp,
+                            if (isSelected) Color.White else Color.White.copy(alpha = 0.12f)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("camera_music_track_${track.id}")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                        ) {
+                            // Mini waveform visual preview
+                            Canvas(
+                                modifier = Modifier
+                                    .width(38.dp)
+                                    .height(22.dp)
+                            ) {
+                                val bars = track.waveformBars.ifEmpty { listOf(0.3f, 0.7f, 0.5f, 0.9f, 0.4f, 0.8f, 0.5f, 0.3f) }
+                                val count = bars.size.coerceAtMost(10)
+                                val slot = size.width / count
+                                val accent = Color(track.accentColorHex)
+                                for (i in 0 until count) {
+                                    val bh = (bars[i] * size.height).coerceAtLeast(3f)
+                                    drawRoundRect(
+                                        color = if (isSelected) Color.White else accent,
+                                        topLeft = Offset(i * slot + 1f, (size.height - bh) / 2f),
+                                        size = Size((slot - 2f).coerceAtLeast(1.5f), bh),
+                                        cornerRadius = CornerRadius(2f, 2f)
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = track.title,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${track.source.label} • ${track.durationMs / 1000L}s",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                    color = Color.White.copy(alpha = 0.65f),
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                            if (isBusy) {
+                                CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                            } else {
+                                Icon(
+                                    imageVector = if (isSelected) AppIcons.CheckCircleFilled else AppIcons.Add,
+                                    contentDescription = if (isSelected) "Selected" else "Use track",
+                                    tint = if (isSelected) Color(0xFF22C55E) else Color.White,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -248,25 +462,14 @@ private fun MusicToolContent(
                 FilterChip(
                     selected = music.mixMode == mode,
                     onClick = { onUpdateMusic { it.copy(mixMode = mode) } },
-                    label = { Text(mode.label) }
+                    label = { Text(mode.label, maxLines = 1, softWrap = false) }
                 )
             }
         }
-
-        DarkSlider("Music Volume", "${(music.volume * 100).roundToInt()}%", music.volume, 0f..1.2f) { v ->
+        DarkSlider("Volume", "${(music.volume * 100).roundToInt()}%", music.volume, 0f..1.2f) { v ->
             onUpdateMusic { it.copy(volume = v) }
         }
-        val maxTrim = music.durationMs.coerceAtLeast(2_000L).toFloat()
-        DarkSlider("Trim Start", "${music.trimStartMs / 1000}s", music.trimStartMs.toFloat(), 0f..(maxTrim * 0.8f)) { v ->
-            onUpdateMusic { it.copy(trimStartMs = v.toLong(), trimEndMs = it.trimEndMs.coerceAtLeast(v.toLong() + 1000L)) }
-        }
-        DarkSlider("Fade In / Out", "${music.fadeInMs}ms", music.fadeInMs.toFloat(), 0f..3000f) { v ->
-            onUpdateMusic { it.copy(fadeInMs = v.toLong(), fadeOutMs = v.toLong()) }
-        }
-        DarkToggle("Loop soundtrack", music.loop) { v -> onUpdateMusic { it.copy(loop = v) } }
-        DarkToggle("Preserve separate audio track for Editor", music.preserveSeparateAudioTrack) { v ->
-            onUpdateMusic { it.copy(preserveSeparateAudioTrack = v) }
-        }
+        DarkToggle("Loop track", music.loop) { v -> onUpdateMusic { it.copy(loop = v) } }
     }
 }
 
@@ -415,6 +618,7 @@ private fun FiltersToolContent(
     activeId: String,
     intensity: Float,
     favorites: Set<String>,
+    liveTileBitmap: ImageBitmap?,
     onSelect: (String) -> Unit,
     onIntensity: (Float) -> Unit,
     onToggleFavorite: (String) -> Unit,
@@ -431,13 +635,13 @@ private fun FiltersToolContent(
         FilterChip(
             selected = selectedCategory == null,
             onClick = { selectedCategory = null },
-            label = { Text("All", fontSize = 11.sp) }
+            label = { Text("All", fontSize = 11.sp, maxLines = 1, softWrap = false) }
         )
         CameraFilterCategory.entries.forEach { cat ->
             FilterChip(
                 selected = selectedCategory == cat,
                 onClick = { selectedCategory = cat },
-                label = { Text(cat.label, fontSize = 11.sp) }
+                label = { Text(cat.label, fontSize = 11.sp, maxLines = 1, softWrap = false) }
             )
         }
     }
@@ -447,24 +651,25 @@ private fun FiltersToolContent(
         else CameraFilterCatalog.presets.filter { it.category == selectedCategory || it.id == CameraFilterCatalog.NONE.id }
     }
 
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
+    LazyRow(
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        visible.forEach { preset ->
+        items(items = visible, key = { it.id }) { preset ->
             val selected = preset.id == activeId
             val isFav = preset.id in favorites
-            val tileGrade = remember(preset.id, selected, intensity) {
+            val effectiveIntensity = if (selected) intensity else 1f
+            val tileGrade = remember(preset.id, effectiveIntensity) {
                 cameraFilterToColorGradeSpec(
                     preset = preset,
-                    intensity = if (selected) intensity else 1f
+                    intensity = effectiveIntensity
                 )
             }
             KimoLiveFilterTile(
                 label = preset.name,
                 gradeSpec = tileGrade,
+                liveBitmap = liveTileBitmap,
                 selected = selected,
                 showFavoriteButton = preset.id != CameraFilterCatalog.NONE.id,
                 isFavorite = isFav,
@@ -472,7 +677,7 @@ private fun FiltersToolContent(
                 accentHintColor = Color(preset.previewSwatchHex),
                 darkChrome = true,
                 tileWidth = 76.dp,
-                previewHeight = 56.dp,
+                previewHeight = 58.dp,
                 onClick = { onSelect(preset.id) },
                 testTag = "camera_filter_${preset.id}"
             )
@@ -523,35 +728,37 @@ private fun RetouchToolContent(
 @Composable
 private fun EffectsToolContent(
     state: CameraUiState,
+    liveTileBitmap: ImageBitmap?,
     onSelect: (CameraEffectKind) -> Unit,
     onIntensity: (Float) -> Unit,
     onReset: () -> Unit,
     onOpenAiModels: () -> Unit
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
+    LazyRow(
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        CameraEffectKind.entries.forEach { kind ->
+        items(items = CameraEffectKind.entries, key = { it.name }) { kind ->
             val unavailableAi = kind.requiresOptionalModel && !state.segmentationModelInstalled
             val selected = state.activeEffect.kind == kind && (kind == CameraEffectKind.NONE || state.activeEffect.enabled)
-            val gradeSpec = remember(kind, selected, state.activeEffect.intensity) {
+            val effectiveIntensity = if (selected) state.activeEffect.intensity else 0.7f
+            val gradeSpec = remember(kind, effectiveIntensity) {
                 cameraEffectToColorGradeSpec(
                     kind = kind,
-                    intensity = if (selected) state.activeEffect.intensity else 0.7f
+                    intensity = effectiveIntensity
                 )
             }
             KimoLiveFilterTile(
                 label = if (unavailableAi) "Get Blur" else kind.label,
                 gradeSpec = gradeSpec,
+                liveBitmap = liveTileBitmap,
                 selected = selected,
                 blurRadius = if (kind == CameraEffectKind.BG_BLUR) 2.5.dp else 0.dp,
                 grainAmount = if (kind == CameraEffectKind.SUBTLE_GRAIN) 0.55f else 0f,
                 darkChrome = true,
                 tileWidth = 82.dp,
-                previewHeight = 56.dp,
+                previewHeight = 58.dp,
                 onClick = {
                     if (unavailableAi) onOpenAiModels() else onSelect(kind)
                 },

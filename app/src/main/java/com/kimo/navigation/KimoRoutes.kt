@@ -15,7 +15,7 @@ data object CameraCreateRoute
 data object SavedRoute
 
 @Serializable
-data object InsightsRoute
+data object CameraSettingsRoute
 
 @Serializable
 data object HomeRoute

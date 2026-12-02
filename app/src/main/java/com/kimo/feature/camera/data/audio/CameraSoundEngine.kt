@@ -8,6 +8,7 @@ import android.media.MediaActionSound
 import android.os.Build
 import android.os.SystemClock
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.PI
 import kotlin.math.exp
 import kotlin.math.sin
@@ -21,13 +22,17 @@ data class CameraSoundConfig(
 )
 
 /**
- * Low-latency tactile camera sound engine generating authentic mechanical zoom detents ("tick-tick"),
+ * Ultra-low-latency tactile camera sound engine generating authentic mechanical zoom detents ("tick-tick"),
  * photo shutter release ("chichak"), video record start/stop clicks, and studio timer chimes.
- * Every sound category is individually toggleable from App Settings.
+ *
+ * Uses pre-allocated MODE_STATIC AudioTrack buffers for sub-millisecond playback with zero
+ * per-tick allocation or Thread.sleep stalls during rapid 120Hz zoom gestures.
  */
 class CameraSoundEngine {
 
     private val executor = Executors.newSingleThreadExecutor()
+    private val released = AtomicBoolean(false)
+
     private val mediaActionSound: MediaActionSound? = runCatching {
         MediaActionSound().apply {
             load(MediaActionSound.SHUTTER_CLICK)
@@ -44,11 +49,35 @@ class CameraSoundEngine {
     private val countdownTickPcm = synthesizeBellChimePcm(freqHz = 980.0, durationMs = 75)
     private val countdownFinalPcm = synthesizeBellChimePcm(freqHz = 1480.0, durationMs = 150)
 
+    // Pre-warmed static tracks for zero-allocation instant playback
+    private var zoomTickTrack: AudioTrack? = null
+    private var focusLockTrack: AudioTrack? = null
+    private var shutterTrack: AudioTrack? = null
+    private var recordStartTrack: AudioTrack? = null
+    private var recordStopTrack: AudioTrack? = null
+    private var countdownTrack: AudioTrack? = null
+    private var countdownFinalTrack: AudioTrack? = null
+
     @Volatile
     private var config = CameraSoundConfig()
 
     @Volatile
     private var lastZoomTickMs = 0L
+
+    private val zoomTickPending = AtomicBoolean(false)
+
+    init {
+        executor.execute {
+            if (released.get()) return@execute
+            zoomTickTrack = createStaticTrack(zoomTickPcm, volume = 0.42f)
+            focusLockTrack = createStaticTrack(zoomTickPcm, volume = 0.28f)
+            shutterTrack = createStaticTrack(shutterClickPcm, volume = 0.85f)
+            recordStartTrack = createStaticTrack(recordStartPcm, volume = 0.72f)
+            recordStopTrack = createStaticTrack(recordStopPcm, volume = 0.72f)
+            countdownTrack = createStaticTrack(countdownTickPcm, volume = 0.60f)
+            countdownFinalTrack = createStaticTrack(countdownFinalPcm, volume = 0.68f)
+        }
+    }
 
     fun updateConfig(newConfig: CameraSoundConfig) {
         config = newConfig
@@ -56,101 +85,150 @@ class CameraSoundEngine {
 
     fun playZoomTick() {
         val c = config
-        if (!c.masterEnabled || !c.zoomTickEnabled) return
+        if (!c.masterEnabled || !c.zoomTickEnabled || released.get()) return
         val now = SystemClock.uptimeMillis()
-        if (now - lastZoomTickMs < 42L) return
+        if (now - lastZoomTickMs < 32L) return
         lastZoomTickMs = now
-        playPcmAsync(zoomTickPcm, volume = 0.42f)
+        // Coalesce burst ticks so fast zoom drags never build up a delayed queue
+        if (!zoomTickPending.compareAndSet(false, true)) return
+        executor.execute {
+            zoomTickPending.set(false)
+            if (!released.get()) {
+                replayStaticTrack(zoomTickTrack)
+            }
+        }
     }
 
     fun playShutterClick() {
         val c = config
-        if (!c.masterEnabled || !c.shutterEnabled) return
+        if (!c.masterEnabled || !c.shutterEnabled || released.get()) return
         executor.execute {
+            if (released.get()) return@execute
             runCatching { mediaActionSound?.play(MediaActionSound.SHUTTER_CLICK) }
-            playPcmSync(shutterClickPcm, volume = 0.85f)
+            replayStaticTrack(shutterTrack)
         }
     }
 
     fun playRecordStart() {
         val c = config
-        if (!c.masterEnabled || !c.recordEnabled) return
+        if (!c.masterEnabled || !c.recordEnabled || released.get()) return
         executor.execute {
+            if (released.get()) return@execute
             runCatching { mediaActionSound?.play(MediaActionSound.START_VIDEO_RECORDING) }
-            playPcmSync(recordStartPcm, volume = 0.72f)
+            replayStaticTrack(recordStartTrack)
         }
     }
 
     fun playRecordStop() {
         val c = config
-        if (!c.masterEnabled || !c.recordEnabled) return
+        if (!c.masterEnabled || !c.recordEnabled || released.get()) return
         executor.execute {
+            if (released.get()) return@execute
             runCatching { mediaActionSound?.play(MediaActionSound.STOP_VIDEO_RECORDING) }
-            playPcmSync(recordStopPcm, volume = 0.72f)
+            replayStaticTrack(recordStopTrack)
         }
     }
 
     fun playFocusLock() {
         val c = config
-        if (!c.masterEnabled || !c.zoomTickEnabled) return
-        playPcmAsync(zoomTickPcm, volume = 0.30f)
+        if (!c.masterEnabled || !c.zoomTickEnabled || released.get()) return
+        executor.execute {
+            if (!released.get()) {
+                replayStaticTrack(focusLockTrack)
+            }
+        }
     }
 
     fun playCountdownBeep(isFinal: Boolean) {
         val c = config
-        if (!c.masterEnabled || !c.countdownEnabled) return
-        playPcmAsync(if (isFinal) countdownFinalPcm else countdownTickPcm, volume = 0.62f)
-    }
-
-    private fun playPcmAsync(pcm: ShortArray, volume: Float) {
+        if (!c.masterEnabled || !c.countdownEnabled || released.get()) return
         executor.execute {
-            playPcmSync(pcm, volume)
+            if (!released.get()) {
+                replayStaticTrack(if (isFinal) countdownFinalTrack else countdownTrack)
+            }
         }
     }
 
-    private fun playPcmSync(pcm: ShortArray, volume: Float) {
-        runCatching {
-            val byteSize = pcm.size * 2
-            val attrs = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+    private fun createStaticTrack(pcm: ShortArray, volume: Float): AudioTrack? = runCatching {
+        val byteSize = pcm.size * 2
+        val attrs = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build()
+        val format = AudioFormat.Builder()
+            .setSampleRate(SAMPLE_RATE)
+            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+            .build()
+        val track = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            AudioTrack.Builder()
+                .setAudioAttributes(attrs)
+                .setAudioFormat(format)
+                .setBufferSizeInBytes(byteSize)
+                .setTransferMode(AudioTrack.MODE_STATIC)
                 .build()
-            val format = AudioFormat.Builder()
-                .setSampleRate(SAMPLE_RATE)
-                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                .build()
-            val track = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                AudioTrack.Builder()
-                    .setAudioAttributes(attrs)
-                    .setAudioFormat(format)
-                    .setBufferSizeInBytes(byteSize)
-                    .setTransferMode(AudioTrack.MODE_STATIC)
-                    .build()
-            } else {
-                @Suppress("DEPRECATION")
-                AudioTrack(
-                    AudioManager.STREAM_SYSTEM,
-                    SAMPLE_RATE,
-                    AudioFormat.CHANNEL_OUT_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT,
-                    byteSize,
-                    AudioTrack.MODE_STATIC
-                )
-            }
-            track.setVolume(volume.coerceIn(0f, 1f))
-            track.write(pcm, 0, pcm.size)
-            track.play()
-            val durationMs = ((pcm.size * 1000L) / SAMPLE_RATE) + 25L
-            Thread.sleep(durationMs)
-            track.stop()
+        } else {
+            @Suppress("DEPRECATION")
+            AudioTrack(
+                AudioManager.STREAM_SYSTEM,
+                SAMPLE_RATE,
+                AudioFormat.CHANNEL_OUT_MONO,
+                AudioFormat.ENCODING_PCM_16BIT,
+                byteSize,
+                AudioTrack.MODE_STATIC
+            )
+        }
+        if (track.state != AudioTrack.STATE_INITIALIZED) {
             track.release()
+            return null
+        }
+        track.setVolume(volume.coerceIn(0f, 1f))
+        track.write(pcm, 0, pcm.size)
+        track
+    }.getOrNull()
+
+    private fun replayStaticTrack(track: AudioTrack?) {
+        val t = track ?: return
+        runCatching {
+            if (t.state != AudioTrack.STATE_INITIALIZED) return
+            if (t.playState == AudioTrack.PLAYSTATE_PLAYING) {
+                t.pause()
+                t.flush()
+            } else {
+                t.stop()
+            }
+            t.reloadStaticData()
+            t.play()
         }
     }
 
     fun release() {
-        runCatching { mediaActionSound?.release() }
-        runCatching { executor.shutdownNow() }
+        if (!released.compareAndSet(false, true)) return
+        executor.execute {
+            listOf(
+                zoomTickTrack,
+                focusLockTrack,
+                shutterTrack,
+                recordStartTrack,
+                recordStopTrack,
+                countdownTrack,
+                countdownFinalTrack
+            ).forEach { track ->
+                runCatching {
+                    track?.stop()
+                    track?.release()
+                }
+            }
+            zoomTickTrack = null
+            focusLockTrack = null
+            shutterTrack = null
+            recordStartTrack = null
+            recordStopTrack = null
+            countdownTrack = null
+            countdownFinalTrack = null
+            runCatching { mediaActionSound?.release() }
+        }
+        runCatching { executor.shutdown() }
     }
 
     companion object {

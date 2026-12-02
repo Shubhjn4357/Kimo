@@ -12,8 +12,12 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.kimo.application.KimoContainer
+import com.kimo.core.audio.MusicMoodFilter
+import com.kimo.core.audio.MusicSourceFilter
+import com.kimo.core.audio.OpenSourceMusicRepository
 import com.kimo.core.audio.SoundLibraryCatalog
 import com.kimo.core.audio.SoundLibraryItem
+import com.kimo.core.audio.StudioMusicTrack
 import com.kimo.core.database.AppSettings
 import com.kimo.core.model.AspectRatioPreset
 import com.kimo.core.model.EditorProject
@@ -68,6 +72,7 @@ class CameraViewModel(
     private val appContext: Context,
     private val repository: CameraStudioRepository,
     private val recordingProcessor: CameraRecordingProcessor,
+    private val openSourceMusicRepository: OpenSourceMusicRepository,
     private val isSegmentationModelInstalled: () -> Boolean
 ) : ViewModel() {
 
@@ -77,14 +82,33 @@ class CameraViewModel(
     private val _uiState = MutableStateFlow(CameraUiState())
     val uiState: StateFlow<CameraUiState> = _uiState.asStateFlow()
 
+    private val _musicCatalogTracks = MutableStateFlow<List<StudioMusicTrack>>(emptyList())
+    val musicCatalogTracks: StateFlow<List<StudioMusicTrack>> = _musicCatalogTracks.asStateFlow()
+
+    private val _musicMoodFilter = MutableStateFlow(MusicMoodFilter.FEATURED)
+    val musicMoodFilter: StateFlow<MusicMoodFilter> = _musicMoodFilter.asStateFlow()
+
+    private val _musicSourceFilter = MutableStateFlow(MusicSourceFilter.ALL)
+    val musicSourceFilter: StateFlow<MusicSourceFilter> = _musicSourceFilter.asStateFlow()
+
+    private val _isLoadingMusicCatalog = MutableStateFlow(false)
+    val isLoadingMusicCatalog: StateFlow<Boolean> = _isLoadingMusicCatalog.asStateFlow()
+
+    private val _downloadingMusicTrackId = MutableStateFlow<String?>(null)
+    val downloadingMusicTrackId: StateFlow<String?> = _downloadingMusicTrackId.asStateFlow()
+
     private var countdownJob: Job? = null
+    private var musicSearchJob: Job? = null
+    private var zoomAnimJob: Job? = null
     private var musicPlayer: MediaPlayer? = null
     private var isPreviewingMusicOnly = false
     private var lastZoomTickStep = -1
+    private var lastUserZoomDispatchMs = 0L
 
     init {
         refreshPermissionsAndHardware()
         observePersistedData()
+        refreshOpenSourceMusic(query = "", mood = MusicMoodFilter.FEATURED, source = MusicSourceFilter.ALL)
     }
 
     fun syncSoundSettings(settings: AppSettings) {
@@ -229,25 +253,76 @@ class CameraViewModel(
         cameraController.applyFlashMode(next, _uiState.value.lensFacing)
     }
 
+    /**
+     * Immediate zero-latency zoom dispatch used by continuous pinch-to-zoom and semicircular dial drags.
+     */
     fun setZoomRatio(ratio: Float) {
+        zoomAnimJob?.cancel()
+        zoomAnimJob = null
+        dispatchZoomImmediate(ratio, playTick = true)
+    }
+
+    /**
+     * Butter-smooth logarithmic zoom transition (~210ms) when tapping discrete lens stops (0.5x, 1x, 2x, 3x, 5x).
+     * Immediately cancelled if the user starts pinching or dragging.
+     */
+    fun animateZoomTo(targetRatio: Float) {
+        val caps = _uiState.value.capabilities
+        val target = targetRatio.coerceIn(caps.minZoomRatio, caps.maxZoomRatio)
+        val start = _uiState.value.zoomRatio.coerceIn(caps.minZoomRatio, caps.maxZoomRatio)
+        if (kotlin.math.abs(target - start) < 0.015f) {
+            dispatchZoomImmediate(target, playTick = true)
+            return
+        }
+        zoomAnimJob?.cancel()
+        soundEngine.playZoomTick()
+        zoomAnimJob = viewModelScope.launch {
+            val startLog = kotlin.math.ln(start.coerceAtLeast(0.1f).toDouble())
+            val endLog = kotlin.math.ln(target.coerceAtLeast(0.1f).toDouble())
+            val durationMs = 210L
+            val t0 = android.os.SystemClock.uptimeMillis()
+            while (true) {
+                val elapsed = android.os.SystemClock.uptimeMillis() - t0
+                val raw = (elapsed.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                // Smooth cubic ease-out for cinematic optical lens glide
+                val eased = 1f - (1f - raw) * (1f - raw) * (1f - raw)
+                val interp = kotlin.math.exp(startLog + (endLog - startLog) * eased).toFloat()
+                dispatchZoomImmediate(interp, playTick = false)
+                if (raw >= 1f) break
+                delay(12L)
+            }
+            dispatchZoomImmediate(target, playTick = false)
+            zoomAnimJob = null
+        }
+    }
+
+    private fun dispatchZoomImmediate(ratio: Float, playTick: Boolean) {
         val caps = _uiState.value.capabilities
         val clamped = ratio.coerceIn(caps.minZoomRatio, caps.maxZoomRatio)
-        val step = (clamped * 10f).roundToInt()
-        if (lastZoomTickStep != -1 && step != lastZoomTickStep) {
-            soundEngine.playZoomTick()
+        lastUserZoomDispatchMs = android.os.SystemClock.uptimeMillis()
+        if (playTick) {
+            val step = (clamped * 10f).roundToInt()
+            if (lastZoomTickStep != -1 && step != lastZoomTickStep) {
+                soundEngine.playZoomTick()
+            }
+            lastZoomTickStep = step
+        } else {
+            lastZoomTickStep = (clamped * 10f).roundToInt()
         }
-        lastZoomTickStep = step
-        _uiState.update { it.copy(zoomRatio = clamped) }
         cameraController.setZoomRatio(clamped)
+        if (kotlin.math.abs(_uiState.value.zoomRatio - clamped) > 0.003f) {
+            _uiState.update { it.copy(zoomRatio = clamped) }
+        }
     }
 
     fun onZoomObserved(ratio: Float) {
-        val step = (ratio * 10f).roundToInt()
-        if (lastZoomTickStep != -1 && step != lastZoomTickStep) {
-            soundEngine.playZoomTick()
+        // Ignore echo callbacks during user-driven gestures/animations to prevent redundant recompositions & double ticks
+        val now = android.os.SystemClock.uptimeMillis()
+        if (zoomAnimJob?.isActive == true || (now - lastUserZoomDispatchMs) < 160L) return
+        if (kotlin.math.abs(_uiState.value.zoomRatio - ratio) > 0.008f) {
+            lastZoomTickStep = (ratio * 10f).roundToInt()
+            _uiState.update { it.copy(zoomRatio = ratio) }
         }
-        lastZoomTickStep = step
-        _uiState.update { it.copy(zoomRatio = ratio) }
     }
 
     fun setExposureIndex(index: Int) {
@@ -416,7 +491,73 @@ class CameraViewModel(
         }
     }
 
-    // Music
+    // Music (Openverse + Internet Archive + Offline CC0)
+    fun refreshOpenSourceMusic(
+        query: String = _uiState.value.musicSearchQuery,
+        mood: MusicMoodFilter = _uiState.value.musicMood,
+        source: MusicSourceFilter = _uiState.value.musicSource
+    ) {
+        _musicMoodFilter.value = mood
+        _musicSourceFilter.value = source
+        _isLoadingMusicCatalog.value = true
+        _uiState.update {
+            it.copy(
+                musicSearchQuery = query,
+                musicMood = mood,
+                musicSource = source,
+                isLoadingMusicCatalog = true
+            )
+        }
+        musicSearchJob?.cancel()
+        musicSearchJob = viewModelScope.launch {
+            val tracks = runCatching {
+                openSourceMusicRepository.searchCatalog(query = query, mood = mood, source = source)
+            }.getOrDefault(emptyList())
+            _musicCatalogTracks.value = tracks
+            _isLoadingMusicCatalog.value = false
+            _uiState.update {
+                it.copy(
+                    musicCatalogTracks = tracks,
+                    isLoadingMusicCatalog = false
+                )
+            }
+        }
+    }
+
+    fun selectOpenSourceMusicTrack(track: StudioMusicTrack) {
+        viewModelScope.launch {
+            _downloadingMusicTrackId.value = track.id
+            _uiState.update { it.copy(downloadingMusicTrackId = track.id) }
+            val file = openSourceMusicRepository.ensureLocalFile(track)
+            _downloadingMusicTrackId.value = null
+            if (file != null && file.exists()) {
+                val durMs = track.durationMs.coerceAtLeast(1_000L)
+                _uiState.update {
+                    it.copy(
+                        downloadingMusicTrackId = null,
+                        music = it.music.copy(
+                            enabled = true,
+                            trackId = track.id,
+                            title = track.title,
+                            localPath = file.absolutePath,
+                            durationMs = durMs,
+                            trimStartMs = 0L,
+                            trimEndMs = durMs
+                        ),
+                        statusBanner = "Track ready: ${track.title.take(24)}"
+                    )
+                }
+            } else {
+                _uiState.update {
+                    it.copy(
+                        downloadingMusicTrackId = null,
+                        errorBanner = "Could not load track"
+                    )
+                }
+            }
+        }
+    }
+
     fun selectLocalSoundLibraryItem(item: SoundLibraryItem) {
         viewModelScope.launch(Dispatchers.IO) {
             val ready = SoundLibraryCatalog.ensureSoundFileReady(appContext, item)
@@ -662,8 +803,11 @@ class CameraViewModel(
         soundEngine.playShutterClick()
         val useFrontScreenFlash = state.lensFacing == CameraLensFacing.FRONT &&
             (state.flashMode == CameraFlashMode.ON || state.flashMode == CameraFlashMode.TORCH)
-        if (useFrontScreenFlash) {
-            _uiState.update { it.copy(screenFlashActive = true) }
+        _uiState.update {
+            it.copy(
+                screenFlashActive = if (useFrontScreenFlash) true else it.screenFlashActive,
+                shutterFlashNonce = it.shutterFlashNonce + 1
+            )
         }
         val photoFile = File(
             recordingProcessor.recordingsDirectory(),
@@ -1027,6 +1171,8 @@ class CameraViewModel(
     override fun onCleared() {
         super.onCleared()
         countdownJob?.cancel()
+        zoomAnimJob?.cancel()
+        musicSearchJob?.cancel()
         stopMusicPlayback()
         soundEngine.release()
         cameraController.shutdown()
@@ -1041,6 +1187,7 @@ class CameraViewModel(
                         appContext = container.appContext,
                         repository = container.cameraStudioRepository,
                         recordingProcessor = container.cameraRecordingProcessor,
+                        openSourceMusicRepository = container.openSourceMusicRepository,
                         isSegmentationModelInstalled = {
                             container.mediaPipeNeuralVisionRuntime.hasAnyInstalledVisionModel()
                         }
