@@ -1,0 +1,193 @@
+# Kimo Studio — 18-Phase Implementation Roadmap (`IMPLEMENTATION_ROADMAP.md`)
+
+**Audit Phase:** Phase 1 — Full Repository and Product Audit  
+**Source of Truth:** `/plan.md`  
+**Execution Policy:** Strictly sequential, one phase at a time. Each phase must compile cleanly (`compile_applet`), pass relevant JVM/Robolectric tests (`gradle :app:testDebugUnitTest`), preserve preview-to-export parity where applicable, and satisfy the Definition of Done before starting the next phase.
+
+---
+
+## Architecture & Module Mapping (Android Kotlin + Jetpack Compose)
+
+To preserve existing working Android modules while eliminating god-files (`StudioShellScreen.kt` = 3,678 lines, `StudioTimelineSection.kt` = 1,623 lines, `CameraViewModel.kt` = 1,304 lines), the rebuild progressively organizes `app/src/main/java/com/kimo/` into clean feature packages:
+
+```text
+app/src/main/java/com/kimo/
+├── design/
+│   ├── tokens/        # Phase 2: KimoTokens, KimoColorScheme, KimoTypography, KimoLayout, KimoMotion
+│   ├── icons/         # Phase 3: Internal custom SVG ImageVector icon library (KimoIcons)
+│   └── components/    # Phase 3: KimoSlider, KimoButton, KimoToggle, KimoBottomDrawer, KimoCard, etc.
+├── navigation/        # Phase 4: KimoApp shell, adaptive bottom bar / rail, routes
+├── features/
+│   ├── ideas/         # Phase 4: Edits-style Ideas & Stickies masonry hub + Collections
+│   ├── inspiration/   # Phase 4: Inspiration / Templates discovery hub
+│   ├── projects/      # Phase 4: Clean Projects management hub
+│   ├── settings/      # Phases 2, 4, 18: Theme/Accent presets, camera/editor/performance settings
+│   ├── camera/        # Phases 5–6: Modularized capture, sensors, zoom, focus/EV, slow-mo, greenscreen, teleprompter, review
+│   └── studio/        # Phases 7–12: Modularized canvas, timeline, clips, curves, typography, captions, audio, motion, effects
+└── core/
+    ├── motion/        # Phases 3, 11: Shared physics/easing/Bezier engine + 17 presets + 60 recipes
+    ├── effects/       # Phases 12, 15: 200+ procedural GPU effects & transitions registry
+    ├── fonts/         # Phase 10: 200+ on-demand searchable Google Fonts repository + cache
+    ├── ai/            # Phase 13: Firebase AI Logic Creative Director
+    ├── rendering/     # Phase 14: Unified GLSL/Media3 render graph, pooled scrubber, DeviceRenderProfile
+    └── export/        # Phase 16: High-parity exporter, smart fallback, autosave & crash recovery
+```
+
+---
+
+## Sequential Phase Execution Plan (Phases 2 → 18)
+
+### Phase 2 — Complete Design Token System
+- **Depends On:** Phase 1
+- **Key Modules:** `design/tokens/KimoTokens.kt`, `design/tokens/KimoTheme.kt`, `design/tokens/KimoMotionTokens.kt`, `core/database/SettingsDataStore.kt`, `features/settings/SettingsScreen.kt`
+- **Deliverables:**
+  - Full semantic color tokens (`background`, `elevatedBackground`, `surface`, `secondarySurface`, `textPrimary`, `textSecondary`, `disabledText`, `border`, `divider`, `primaryAccent`, `secondaryAccent`, `active`, `selected`, `warning`, `error`, `success`, `recording`, `playback`, `audioWaveform`, `videoWaveform`, `selectionHandles`).
+  - Complete typography, spacing, control-height, touch-target (48dp min), icon-size, panel-dimension, radius, border, elevation, and blur token scales.
+  - Dark, Light, System Dynamic, User-Selected Accent Color (with WCAG AA contrast derivation), and Saved Theme Presets persisted in DataStore.
+  - Sweep and eliminate all 221 hardcoded `Color(0x...)` literals across the app.
+- **Exit Gate:** `compile_applet` passes; grep confirms `Color(0x` restricted strictly to `design/tokens/` definitions and user preset swatches; Light & Dark themes render consistently across all screens.
+
+### Phase 3 — Custom Component System & Internal SVG Icon Library
+- **Depends On:** Phase 2
+- **Key Modules:** `design/components/` (`KimoSlider.kt`, `KimoButton.kt`, `KimoToggle.kt`, `KimoBottomDrawer.kt`, `KimoSegmentedControl.kt`, `KimoFloatingBar.kt`, `KimoCard.kt`), `design/icons/KimoIcons.kt`, `core/ui/icons/AppIcons.kt` (compatibility shim → migration), `app/build.gradle.kts`
+- **Deliverables:**
+  - Signature `KimoSlider` with slim rounded track and curved vertical `2×4` pill thumb that expands smoothly on touch/drag with haptic detents and double-tap reset.
+  - Complete custom button, toggle, segmented control, chip, badge, tooltip, and unified `KimoBottomDrawer` family replacing all 54 M3 `Slider`, 21 `ModalBottomSheet`, and 14 `Switch` calls.
+  - 100% internally authored custom SVG `ImageVector` icon library (`KimoIcons`) with consistent stroke weight and active/inactive states; remove `libs.phosphor.icon` from `build.gradle.kts`.
+  - Centralized `LocalKimoMotion` physics engine honoring `reducedMotionEnabled`.
+- **Exit Gate:** `compile_applet` passes; zero Phosphor icon imports; zero stock Material 3 `Slider`/`ModalBottomSheet`/`Switch` in feature screens.
+
+### Phase 4 — App Shell, Navigation & Creator Hub (`Ideas` / `Projects` / `Inspiration`)
+- **Depends On:** Phases 2–3
+- **Key Modules:** `navigation/KimoApp.kt`, `features/ideas/IdeasHubScreen.kt`, `features/studio/SavedStudioScreen.kt`, `features/studio/TemplatesScreen.kt`
+- **Deliverables:**
+  - Instagram Edits-inspired `Ideas` screen matching `/public/assets/aistudio/image_8da8341f.png`: top `Stickies`, `Saved`, `Collections` tiles + 2-column masonry grid of video covers and pastel sticky notes.
+  - Clean 5-destination compact bottom navigation bar (mobile) & adaptive `NavigationRail` (tablet/foldable `>= 600.dp`) with safe-area and IME keyboard awareness.
+  - Media-required entry guard preserved; clean project creation, rename, duplicate, search, and delete flows.
+- **Exit Gate:** `compile_applet` + navigation & hub unit tests pass.
+
+### Phase 5 — Reengineered iPhone-Inspired Camera Capture Engine
+- **Depends On:** Phases 2–4
+- **Key Modules:** `feature/camera/` (modularized into `capture/`, `sensors/`, `zoom/`, `focus/`, `greenscreen/`, `recording/`)
+- **Deliverables:**
+  - Single consolidated `CameraOrientationSensor` (fixing duplicate accelerometer listeners `CAM-06`).
+  - True Camera2-derived optical zoom stops (`CAM-04`) + container-proportional logarithmic curved zoom dial with optical haptic detents.
+  - Smooth Tap-to-Focus + AE/AF Lock long-press + coupled iPhone-style vertical EV sun drag.
+  - Dedicated `SLOW_MO` capture mode querying hardware high-speed 60/120/240fps capability (`CAM-03`).
+  - Real-time GPU `SurfaceProcessor` / GLSL Horizontal Lock (`CAM-01`) and GPU Green Screen supporting both **photo and video** backdrops (`CAM-02`) with preview-to-recording parity.
+- **Exit Gate:** `compile_applet` + `CameraStudioVerificationTest` expanded and passing.
+
+### Phase 6 — Camera Settings, Teleprompter, Opener Cards & Clip Review Drawer
+- **Depends On:** Phase 5
+- **Key Modules:** `feature/camera/presentation/TeleprompterOverlay.kt`, `ClipReviewDock.kt`, `CameraToolSheets.kt`, `CameraViewModel.kt`, `core/database/CameraPreferencesDataStore.kt`
+- **Deliverables:**
+  - Container-normalized teleprompter dragging/resizing with complete DataStore persistence (`CAM-07`).
+  - Opener title cards preserved as editable `TrackType.TEXT` clips on editor handoff or optional burn-in (`CAM-05`).
+  - Rebuilt `ClipReviewDock` using `KimoBottomDrawer` with true decoded `VideoSize` aspect-fit playback, quick trim, delete, re-record, and instant import to editor (`CAM-08`).
+  - Hardware-derived resolution/FPS/HDR settings, unlimited recording with low-storage/thermal safeguards, and smooth permission recovery.
+- **Exit Gate:** `compile_applet` + camera persistence & review unit tests pass.
+
+### Phase 7 — Media Library, Audio Extraction, Voiceover & Licensed Music System
+- **Depends On:** Phases 3–4
+- **Key Modules:** `core/audio/`, `features/studio/audio/`, `core/media/`
+- **Deliverables:**
+  - One-tap **Extract Audio** from any video clip into an independent editable audio track.
+  - Real-time timeline **Voiceover Recorder** with live level metering, countdown, and automatic waveform clip insertion.
+  - Categorized **Music & Sound Effects** drawer with beat markers, trim/fade-in/fade-out, volume keyframing, and clear licensing attribution.
+- **Exit Gate:** `compile_applet` + audio extraction & timeline sync tests pass.
+
+### Phase 8 — True Multi-Point Tone Curve & Interactive Cubic Bezier Easing Editor
+- **Depends On:** Phases 2–3
+- **Key Modules:** `features/studio/color/KimoToneCurveEditor.kt`, `core/color/SplineLutGenerator.kt`, `features/studio/motion/KimoBezierCurveEditor.kt`
+- **Deliverables:**
+  - Monotonic cubic Hermite spline Tone Curve editor (`ED-01`): Master/R/G/B channels, tap-to-add points, smooth X/Y drag, double-tap/drag-off remove, real luminance histogram, 256-entry 1D LUT shared by GPU preview and export.
+  - Interactive Cubic Bezier easing editor (`ED-05`) with draggable P1/P2 handles, overshoot support, named presets, and live animated motion dot persisted on keyframes.
+- **Exit Gate:** `compile_applet` + unit tests verifying spline interpolation passes exactly through every control point (`f(x_i) == y_i`) and monotonic bounds hold.
+
+### Phase 9 — Reengineered Multi-Track Timeline & Edits Studio Workspace
+- **Depends On:** Phases 3–4, 7–8
+- **Key Modules:** Decomposed `features/studio/` (`StudioShellScreen.kt` < 500 lines, `StudioTopBar.kt`, `StudioTimelineWorkspace.kt`, `StudioTimelineTracks.kt`, `StudioContextualDock.kt`, `StudioTransportBar.kt`)
+- **Deliverables:**
+  - Match `/public/assets/aistudio/image_8da8341f.png` hierarchy: compact top bar (`X`, project dropdown, resolution pill, `Export`), unobstructed rounded canvas, crisp transport row (`Play`, `00:00 / 00:53`, `Undo`/`Redo`).
+  - Single continuous draggable preview/timeline splitter replacing the transport collapse chevron (`ED-02`).
+  - Persistent high-contrast rounded-square inline `+` button on the video track (`ED-03`).
+  - Live visual trim handle scrubbing with magnetic snap haptics (`ED-04`).
+  - Clean two-mode bottom dock (`Global`: Audio/Text/Voice/Captions/Overlay/Sticker/Sound vs. `Selected Clip`: `<`/Split/Animate/Adjust/Duplicate/Replace/Delete) eliminating redundant floating selection bars (`UX-05`, `ED-06`).
+- **Exit Gate:** `compile_applet` + `StudioEditorUxUnitTest` expanded and passing; `StudioShellScreen.kt` modularized cleanly.
+
+### Phase 10 — Typography Engine (200+ Fonts) & Pro Captions System
+- **Depends On:** Phases 3, 9
+- **Key Modules:** `core/fonts/FontCatalogRepository.kt`, `features/studio/typography/`, `core/subtitles/`
+- **Deliverables:**
+  - On-demand searchable 200+ Google Fonts catalog (categories: Sans, Serif, Display, Handwritten, Monospace, Editorial; favorites; instant lazy download + disk caching; never loads all 200 at once).
+  - Full text controls: weight, tracking, line height, outline, shadow, glow, background pill, alignment, curve/warp, opacity.
+  - Pro Captions engine: word-level timing, active-word highlight, karaoke/pop/typewriter styles, full styling parity between preview and burn-in export.
+- **Exit Gate:** `compile_applet` + font catalog search/cache and caption timing unit tests pass.
+
+### Phase 11 — Motion Design Engine (17 Named Presets + 60 Animation Recipes + Keyframes)
+- **Depends On:** Phases 8–10
+- **Key Modules:** `core/motion/MotionPresetEngine.kt`, `core/motion/AnimationRecipeRegistry.kt`, `features/studio/motion/`
+- **Deliverables:**
+  - All 17 named creative motion presets + 60 reusable parameterizable animation recipes (In, Out, Loop, Text per-word/char, Camera motion).
+  - Visual keyframe diamond lane on timeline clips with custom Bezier easing (`Phase 8`), copy/paste keyframes, and synchronized playback.
+- **Exit Gate:** `compile_applet` + deterministic keyframe & preset evaluation tests pass.
+
+### Phase 12 — 200+ Procedural Visual Effects & Motion Graphics Registry
+- **Depends On:** Phases 11, 14 (shared shader primitives)
+- **Key Modules:** `core/effects/EffectsRegistry.kt`, `core/effects/shaders/`, `features/studio/effects/`
+- **Deliverables:**
+  - Parameterized, lazily instantiated registry of 200+ real visual effects, film/LUT looks, optical glows, distortions, retro/VHS/CRT, light leaks, split-screens, vignettes, particles, and motion graphics overlays—all built from reusable GPU shader primitives.
+  - Category tabs, search, favorites, real-time intensity/parameter sliders (`KimoSlider`), and live thumbnails.
+- **Exit Gate:** `compile_applet` + registry completeness & shader parameter validation tests pass.
+
+### Phase 13 — AI Creative Director (Firebase AI Logic / Gemini)
+- **Depends On:** Phases 4, 9–11
+- **Key Modules:** `core/ai/FirebaseGeminiMediaAnalyzer.kt`, `core/ai/AiCreativeDirector.kt`, `features/studio/ai/`
+- **Deliverables:**
+  - Fix invalid `"gemini-3.8-flash"` model ID (`APP-05`) → valid `gemini-2.5-flash` via Firebase AI Logic (`Firebase.ai`) with structured JSON output.
+  - Creator-controlled AI Creative Director: scene pacing & smart-cut suggestions, hook/title/script generator, caption polish, template/effect/music recommendations with one-tap preview & undoable apply.
+  - Graceful offline and error states (zero fake hardcoded AI answers).
+- **Exit Gate:** `compile_applet` + JSON schema parsing & failure-handling unit tests pass.
+
+### Phase 14 — Unified GPU-Accelerated Rendering Engine & Performance Optimization
+- **Depends On:** Phases 8, 11–12
+- **Key Modules:** `core/rendering/RenderGraphCompiler.kt`, `core/rendering/GlShaderEffects.kt`, `core/rendering/PooledFrameExtractor.kt`, `core/rendering/DeviceRenderProfile.kt`
+- **Deliverables:**
+  - Single unified render graph shared by live preview and export—eliminating `HardwarePreviewBuffer` vs. `StudioEffectBuilder` divergence (`RND-04`).
+  - Animated two-pass separable GLSL blur shader wired to `KeyframeProperty.BLUR` (`RND-03`) and 1D Tone Curve LUT shader (`ED-01`).
+  - Pooled frame extractor with memory-bounded `LruCache` replacing per-bucket `MediaMetadataRetriever` (`RND-05`).
+  - `DeviceRenderProfile` for adaptive preview proxies and thermal/memory safety (`RND-06`).
+- **Exit Gate:** `compile_applet` + rendering graph parity & cache eviction unit tests pass.
+
+### Phase 15 — Professional GPU Transitions Engine
+- **Depends On:** Phase 14
+- **Key Modules:** `core/motion/TimelineTransitionLibrary.kt`, `core/effects/transitions/GpuTransitionShaders.kt`
+- **Deliverables:**
+  - Full categorized GPU transition library (Cross Dissolve, Dip to Black/White, Directional Wipes, Whip Pan with Motion Blur, Zoom Burst/Punch, Spin, Blur Dissolve, Glitch, Light Flash, Spring Pop, Film Burn, Radial Wipe).
+  - 100% preview-to-export parity (`RND-01`): every transition compiles into Media3 `GlEffect` for MP4 export with adjustable duration and easing.
+- **Exit Gate:** `compile_applet` + transition curve & export-graph inclusion tests pass.
+
+### Phase 16 — Export Pipeline, Autosave & Crash Recovery
+- **Depends On:** Phases 14–15
+- **Key Modules:** `core/export/BasicMediaExporter.kt`, `core/storage/ProjectRecoveryManager.kt`, `features/studio/export/`
+- **Deliverables:**
+  - Faithful export retry strategy preserving all color grades, transitions, blur/motion keyframes, and text/caption burn-ins (`RND-02`).
+  - Hardware-derived resolution/FPS/HDR/bitrate selector with accurate file-size estimation, live progress/cancel, gallery save, and share sheet.
+  - Periodic debounced autosave + crash-recovery prompt on relaunch + missing-media batch relink.
+- **Exit Gate:** `compile_applet` + export config, fallback policy, and crash recovery tests pass.
+
+### Phase 17 — Automated QA, Verification & Performance Benchmarks
+- **Depends On:** Phases 2–16
+- **Key Modules:** `app/src/test/java/com/kimo/` (JVM + Robolectric test suites)
+- **Deliverables:**
+  - Comprehensive automated verification covering Camera, Editor, Timeline, Curves, Fonts, Effects, Transitions, AI Director schema, Rendering Graph, Export, and Recovery.
+  - Produce all 5 Phase 17 reports: `CAMERA_TEST_REPORT.md`, `EDITOR_TEST_REPORT.md`, `UI_UX_TEST_REPORT.md`, `RENDERING_BENCHMARKS.md`, `REGRESSION_REPORT.md`.
+- **Exit Gate:** `gradle :app:testDebugUnitTest` passes 100% with zero regressions.
+
+### Phase 18 — Final Product Polish & Release Readiness
+- **Depends On:** Phase 17
+- **Deliverables:**
+  - Full visual, accessibility (`contentDescription`, 48dp targets, contrast, font scaling), and localization (`strings.xml` zero raw copy) audit pass across every screen.
+  - Remove dead code, duplicate controls, unused assets/dependencies, and stale legacy docs.
+  - Deliver final commercial-readiness Feature Implementation Matrix.
+- **Exit Gate:** Clean `compile_applet` + full test suite green + release readiness checklist verified.

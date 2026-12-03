@@ -1,739 +1,2124 @@
-# MASTER MISSION: ADAPTIVE VIDEO EDITOR UX, TIMELINE, KEYFRAMES, AUDIO, COLOR GRADING AND MEDIA WORKFLOW OVERHAUL
+# MASTER AGENTIC PROMPT
+# COMPLETE CREATOR STUDIO REBUILD
+## iPhone-Inspired Camera × Instagram Edits-Inspired Video Editor × Professional Motion Design Engine
 
-## SYSTEM ROLE
+**MISSION TYPE:** Full Application UX/UI Redesign + Camera Reengineering + Video Editor Reconstruction + Motion Graphics + GPU Rendering + AI-Assisted Editing
 
-Act as a Principal Android Video Editor Engineer, Kotlin Architect, Interaction Designer, Motion Graphics Engineer, Audio Processing Engineer and QA Lead.
+**IMPLEMENTATION SCOPE:** Entire application, including every screen, workflow, shared component, camera control, editor tool, media workflow, animation, effect, and export pipeline.
 
-Your mission is to upgrade the existing Android video editing application (**Kimo Editor**, `com.kimo` / `com.aistudio.brandmotion.kxmpzq`) into a professional, intuitive, responsive and fully editable mobile creative studio.
-
-The existing UI has a good visual foundation. Preserve its overall design language, dark appearance, rounded controls, floating contextual toolbar, premium appearance and existing navigation where appropriate — while enforcing **strict design, color, and layout consistency** across every screen using semantic Material 3 theme tokens (zero hardcoded palette leaks, consistent spacing/shapes, accessible 48dp touch targets, adaptive phone/tablet layouts).
-
-However, the current editing experience is too complicated and has several functional bugs.
-
-This is a functional and UX remediation project, not merely a visual redesign.
-
-You must inspect the actual code, reproduce the bugs, implement the improvements and verify every workflow **one phase at a time**.
-
-Do not create mock screens or placeholder buttons.
+**EXECUTION LIMIT:** 18 implementation phases.
 
 ---
 
-## PRESERVED EXISTING APPLICATION BASELINE (COMPLETED)
+# PART A — MISSION AND NON-NEGOTIABLE RULES
 
-Preserve and build upon the verified compiling Android codebase (`compile_applet` & `NeuralRuntimesUnitTest` passing):
+## 1. Your role
 
-- **App Identity & Build**: `namespace = "com.kimo"`, `applicationId = "com.aistudio.brandmotion.kxmpzq"`, `minSdk = 24`, `targetSdk = 36`, `compileSdk = 36.1`, `arm64-v8a` ABI filter, Jetpack Compose + Material 3 + Media3 `1.11.1` + Room `2.7.0` (schema v3) + DataStore + KSP + Kotlin `2.4.21` + ONNX Runtime Android `1.22.0` + MediaPipe Tasks Vision `0.10.21`.
-- **Working Core Systems to Preserve**:
-  - **Persistence & Settings**: `KimoDatabase` (projects, models, AI cache), `SettingsDataStore`, `ProjectRepository`, `ModelRegistryRepository`, `BrandKitRepository`.
-  - **Media & Offline Intelligence**: `MediaImportEngine`, Photo Picker / SAF import, `BulkMediaUploadSheet`, `MultiVideoAnalysisEngine`, `LocalVisionIntelligenceEngine` (MediaPipe BlazeFace / Selfie Segmentation + deterministic Laplacian/saliency), `OnnxWhisperAsrRuntime`, `ShrutiAsrEngine`, `SmartClipsScreen`, `ModelDownloadManager`, `ModelsScreen`.
-  - **Multi-Track Studio & Motion**: `StudioShellScreen`, `StudioInteractiveCanvas`, `StudioTimelineSection`, `TimelineEngine`, `TimelineCommandStack`, `MotionCurveEvaluator`, `MotionPresetEngine`, `StudioEffectBuilder`.
-  - **Audio, Subtitles & Export**: `AudioPcmExtractor`, `SpeechNoiseCleanDsp`, `KimoSpeechAudioProcessor`, `OfflineTtsVoiceoverEngine`, `SubtitleStyleEngine`, `SubtitleTranslationEngine`, `SubtitleBurnInOverlay`, `DeviceCodecProber`, `BasicMediaExporter`, `ExportOutputVerifier`.
-  - **Navigation**: `KimoApp`, `FloatingGlassBottomNavBar`, tablet `NavigationRail`.
+Act as a complete senior engineering and design team:
+
+- Principal Mobile Application Architect.
+- Product Design Director.
+- iOS Interaction Designer.
+- Android Camera Engineer.
+- Professional Video Editing Engineer.
+- Computer Vision Engineer.
+- GPU Rendering Engineer.
+- Motion Graphics Technical Director.
+- React/React Native/TypeScript Engineer, where applicable.
+- Accessibility and Performance Engineer.
+- QA Automation Engineer.
+
+Your job is to transform the existing application into a professional creator studio.
+
+The final application should combine:
+
+1. The simple creator workflow of Instagram Edits.
+2. The camera ergonomics and interaction quality of iPhone.
+3. The editing flexibility of CapCut and professional NLE applications.
+4. The motion graphics and compositing capabilities of After Effects and DaVinci Resolve.
+5. Intelligent AI-assisted visual editing.
+
+Do not simply redesign the existing screens while leaving the old functionality untouched.
+
+Rework the complete application architecture where required, while preserving and migrating working functionality.
+
+## 2. Mandatory implementation rules
+
+1. Inspect the entire repository before implementation.
+2. Discover the actual framework, runtime, camera API, rendering pipeline and build system.
+3. Preserve working functionality and project data.
+4. Never invent API support or device capabilities.
+5. Never create fake controls, fake previews or simulated exports.
+6. Never display a success message when an operation has not actually completed.
+7. Do not leave dead buttons, placeholder features or disconnected UI.
+8. Do not create duplicated services or competing rendering engines.
+9. Use strict TypeScript wherever the project supports TypeScript. Avoid `any`.
+10. Reuse the application's existing design tokens and infrastructure where valid.
+11. Write reusable, typed components, not one-off visual workarounds.
+12. Make actual video and camera behavior the source of truth.
+13. Make all editing non-destructive.
+14. Test each implementation phase before proceeding.
+15. Do not stop after generating an implementation plan. Execute it.
+
+If a feature cannot be supported on a particular device, provide a truthful capability-based fallback.
+
+The agent must make reasonable engineering decisions without repeatedly interrupting the implementation for confirmation.
 
 ---
 
-## PHASE EXECUTION TRACKER (SINGLE PHASE AT A TIME)
+# PART B — PRODUCT EXPERIENCE
 
-| Phase | Title | Status |
-|---:|---|---|
-| **0** | Audit Existing Editor & Design Consistency | **COMPLETED** (`docs/editor-audit.md`, `docs/editor-bug-report.md`, `docs/editor-interaction-spec.md`) |
-| **1** | Adaptive Editor Layout & App-Wide Design/Color Consistency | **COMPLETED** (`KimoTokens`, `StudioWorkspaceComponents`, adaptive `StudioShellScreen`, zero `KimoPalette` leaks outside theme) |
-| **2** | Correct Video Import and Selection | **COMPLETED** (`MediaLibraryState`, `SelectedMediaState`, `TimelineSelectionState`, `PreviewSelectionState`, `StudioMediaLibraryDrawer`, zero auto-select on import) |
-| **3** | Automatic Audio Extraction | **COMPLETED** (`AudioExtractionManager`, `AudioExtractionOutcome`, `waveformCacheKey`, `linkedAudioClipId`, `detach`/`relink`) |
-| **4** | Collapsible and Expandable Track System | **COMPLETED** (13 `TrackType`s, animated compact/expanded tracks, pin toggle, stable time-to-pixel ruler) |
-| **5** | Complete Keyframe System Redesign | **COMPLETED** (State-aware floating icon, direct-manipulation auto-keyframing, Method A/B removal, 16 `KeyframeProperty`s, `HOLD`+curves, Keyframe Inspector) |
-| **6** | Fix Non-Destructive Transform and Filter Persistence | **COMPLETED** (Per-project `Mutex`, debounced+flushed persistence, non-stale sliders, crop/anchor/reset actions, single-track export opacity `RgbMatrix`) |
-| **7** | Fix Playback Controls and Alignment | **COMPLETED** (Symmetrical 3-zone `StudioTransportBar`: LEFT Undo+Prev, CENTER mathematical Play/Pause, RIGHT Next+Redo+More, timecode strip) |
-| **8** | Automatic Caption System Repair | **COMPLETED** (`MultiSourceCaptionEngine`, 7 explicit `CaptionSourceTarget`s, PCM slicing, multi-video timeline mapping, speaker/word/punctuation config) |
-| **9** | Voiceover Studio | **COMPLETED** (`LiveVoiceoverRecorder`, `AudioRecord` 44.1kHz WAV, Pause/Resume/Stop/Preview/Retake/Delete/Save, live waveform, monitor-video switch, duration-preserving `DurationPreservingPitchShifter`, full DSP) |
-| **10** | Dedicated Audio Denoise Studio | **COMPLETED** (`StudioAudioVoiceoverDrawer` Denoise Studio tab, Auto/Manual modes, `captureNoiseFloorFromAsset`, 50/60Hz Hum/De-Hiss/Wind DSP, A/B bypass compare, reset, AI Models link) |
-| **11** | Professional Color Grading Studio | **COMPLETED** (`ColorGradingEngine`, `ColorGradeSpec`, 13 preset categories / 26 presets, 14 basic + RGB/HSL + Color Wheels + `.cube` LUT parser, Before/After toggle, custom presets, live GPU `ColorMatrix` + Media3 `RgbMatrix` export) |
-| **12** | Project Library Enhancement | **COMPLETED** (Rich `ProjectEntity` + `MIGRATION_3_4`, `MediaMetadataRetriever` representative covers, separate project vs export covers, search/sort/filter/favorite/rename/duplicate/delete, status badges) |
-| **13** | Dedicated Video Thumbnail Studio | **COMPLETED** (`ThumbnailStudioEngine`, `ThumbnailStudioScreen`, `ThumbnailStudioRoute`, 5 presets + Custom W/H, drag layers, frame capture, Photo Picker cutout/bg, templates, offline JPEG renderer) |
-| **14** | Automatic Filler Word Detection and Removal | **COMPLETED** (`FillerWordDetector` EN+HI/Hinglish lexicon + acoustic pause/burst VAD, `FillerCutEngine` frame-snapped linked video+audio ripple cuts + 15ms fades + undo all, `StudioFillerRemovalDrawer`) |
-| **15** | Sound Library and Sound Effects | **COMPLETED** (`SoundLibraryCatalog` 10 categories + procedural CC0-1.0 WAV synth + Document Picker local import + favorites/recents, `StudioSoundLibraryDrawer` search/sort/waveform/live `MediaPlayer` preview/timeline attach) |
-| **16** | Dedicated Audio Customization Panel | **COMPLETED** (`StudioAudioCustomPanel` with live waveform+fade+keyframe Canvas, Volume+Keyframe, Fade In/Out, Speed/Pitch, Pan/Channels, 3-band EQ, Voice Preset, Reverb, Compressor, Normalize, Auto-Duck, Loop, Trim/Split/Replace/Reset + live/export `SpeechNoiseCleanDsp` fade/keyframe parity) |
-| **17** | Image and Media Asset Studio | **IN PROGRESS** |
-| **18** | Unified Non-Destructive Editing Architecture | Pending |
-| **19** | Performance and Animation | Pending |
-| **20** | Testing and Acceptance Criteria | Pending |
+## 3. Product design direction
+
+Create a premium mobile creator studio.
+
+### Visual personality
+
+- Dark-first visual language.
+- Optional light mode.
+- Deep neutral backgrounds.
+- High-contrast text.
+- Crisp typography.
+- Rounded and smoothly curved controls.
+- Compact layouts.
+- Carefully controlled accent color.
+- Restrained glass materials.
+- Subtle background blur.
+- Spatial depth.
+- Fluid transitions.
+- Tactile interactions.
+- High-quality visual previews.
+
+Avoid:
+
+- Excessive cards.
+- Excessive borders.
+- Heavy shadows.
+- Oversized buttons.
+- Repeated labels.
+- Decorative information.
+- Multiple background colors without purpose.
+- Inconsistent corner radii.
+- Random icon styles.
+- Large empty areas.
+- Overcrowded toolbars.
+- Excessive explanatory text.
+
+The interface must appear clean even when the application contains hundreds of features.
+
+## 4. Complete application navigation
+
+Audit current navigation and establish a unified information architecture.
+
+Recommended product structure:
+
+### Home / Projects
+
+- Recent projects.
+- Continue editing.
+- Create new project.
+- New camera recording.
+- Import media.
+- Project folders.
+- Draft recovery.
+- Saved templates.
+- Recent exports.
+
+### Ideas / Inspiration
+
+- Creative idea notes.
+- Saved references.
+- Animation references.
+- Reusable creative concepts.
+- Saved styles.
+- Motion templates.
+- Recent creative assets.
+
+Do not create a social feed unless it serves an existing product requirement.
+
+### Camera
+
+- Direct capture.
+- Recording presets.
+- Teleprompter.
+- Green screen.
+- Filters.
+- Camera settings.
+- Recording review.
+
+### Editor
+
+- Full video preview.
+- Multi-track timeline.
+- Editing tools.
+- Effects.
+- Transitions.
+- Captions.
+- Text.
+- Stickers.
+- Overlays.
+- B-roll.
+- Audio.
+- Motion graphics.
+- Color grading.
+- Keyframes.
+
+### Asset Library
+
+- Music.
+- Sound effects.
+- Images.
+- Videos.
+- Fonts.
+- Stickers.
+- SVG graphics.
+- 3D models.
+- Templates.
+- Saved effects.
+
+### Settings
+
+- Theme.
+- Typography.
+- Default export quality.
+- Camera preferences.
+- Performance preferences.
+- Storage management.
+- Privacy and permissions.
+- Customization.
+
+Use a compact navigation system with a small number of primary destinations. Keep advanced functions inside contextual tools.
+
+The editor and camera must always have clear entry and exit paths.
 
 ---
 
-# PHASE 0: AUDIT EXISTING EDITOR [COMPLETED]
+# PART C — COMPLETE DESIGN SYSTEM AND COMPONENT REBUILD
 
-Inspect the complete existing application before changing it.
+## PHASE 1 — FULL REPOSITORY AND PRODUCT AUDIT
 
-Identify:
+Before writing implementation code, inspect:
 
-- Video import implementation.
-- Media selection state.
-- Timeline implementation.
-- Audio extraction pipeline.
-- Audio and video track relationship.
-- Keyframe implementation.
-- Transform property storage.
-- Opacity implementation.
-- Scale and rotation persistence.
-- Filter implementation.
-- Undo/redo implementation.
-- Subtitle generation.
-- Voiceover implementation.
-- Audio mixing.
+### Application
+
+- All routes and screens.
+- Main navigation.
+- Authentication, if present.
+- Project creation and persistence.
+- Media import.
+- Camera lifecycle.
+- Editor state.
+- Export functionality.
+- Shared component library.
+- Theme provider.
+- Settings.
+- Localization.
+
+### Camera
+
+- Camera initialization.
+- Front/back camera switching.
+- Zoom calculations.
+- Focus and exposure.
+- Resolution selection.
+- FPS selection.
+- Sensor orientation.
+- Stabilization.
+- Filters.
+- Green screen.
+- Recording lifecycle.
+- Permission lifecycle.
+- Review drawer.
+
+### Editor
+
+- Video decoder.
+- Playback system.
+- Timeline.
+- Clip manipulation.
+- Audio synchronization.
+- Text rendering.
+- Caption system.
+- Effects registry.
+- Transition engine.
+- GPU rendering.
 - Export pipeline.
-- Project persistence.
-- Thumbnail generation.
-- Navigation and bottom toolbars.
-- App-wide design, color token, and layout consistency.
 
-Reproduce the reported bugs.
+### Existing defects
 
-Deliverables created:
+Reproduce and document every issue described in the supplied specifications.
 
-- `docs/editor-audit.md`
-- `docs/editor-bug-report.md`
-- `docs/editor-interaction-spec.md`
+Create:
 
-Preserve working functionality. Do not replace the entire editor with a new implementation unless the existing architecture is fundamentally unusable.
+- `APP_AUDIT.md`
+- `UX_UI_AUDIT.md`
+- `CAMERA_AUDIT.md`
+- `EDITOR_AUDIT.md`
+- `RENDERING_AUDIT.md`
+- `FEATURE_GAP_MATRIX.md`
+- `IMPLEMENTATION_ROADMAP.md`
+
+Every defect must include reproduction steps, root cause, affected module, severity and proposed fix.
+
+Do not replace an existing subsystem until its behavior and dependencies are understood.
+
+## PHASE 2 — COMPLETE DESIGN TOKEN SYSTEM
+
+Build a centralized design system.
+
+Use tokens for:
+
+### Colors
+
+- Background.
+- Elevated background.
+- Surface.
+- Secondary surface.
+- Text primary.
+- Text secondary.
+- Disabled text.
+- Border.
+- Divider.
+- Primary accent.
+- Secondary accent.
+- Active.
+- Selected.
+- Warning.
+- Error.
+- Success.
+- Recording.
+- Playback.
+- Audio waveform.
+- Video waveform.
+- Selection handles.
+
+### Typography
+
+- Font family.
+- Font weight.
+- Dynamic size.
+- Line height.
+- Letter spacing.
+- Paragraph spacing.
+- Display.
+- Heading.
+- Subtitle.
+- Body.
+- Label.
+- Caption.
+- Numeric display.
+
+### Layout
+
+- Spacing scale.
+- Control heights.
+- Touch target size.
+- Icon sizes.
+- Panel dimensions.
+- Safe-area dimensions.
+- Timeline density.
+- Corner radius.
+- Blur.
+- Elevation.
+- Border width.
+
+Every visual component must derive its appearance from these tokens.
+
+No random hardcoded colors, font sizes or border radii throughout the application.
+
+Support:
+
+- Dark theme.
+- Light theme.
+- User-selected accent colors.
+- Saved theme presets.
+- Dynamic system appearance.
+- Scalable typography.
+- Accessible contrast.
+
+Use the same theme across Home, Camera, Editor, Drawers, Settings and Export.
+
+## PHASE 3 — CUSTOM COMPONENT SYSTEM
+
+Rebuild the shared UI component system.
+
+### Absolute requirement
+
+Do not use Material UI buttons, Material sliders or prebuilt Material component styling as the default appearance across the application.
+
+Create an internally controlled custom component library.
+
+Create reusable components for:
+
+- Buttons.
+- Icon buttons.
+- Tool buttons.
+- Toggle controls.
+- Segmented selectors.
+- Sliders.
+- Numeric controls.
+- Color pickers.
+- Font selectors.
+- Bottom drawers.
+- Drag handles.
+- Context menus.
+- Tabs.
+- Input fields.
+- Search.
+- Tooltips.
+- Progress indicators.
+- Loading skeletons.
+- Empty states.
+- Confirmation controls.
+- Media thumbnails.
+- Preview cards.
+- Timeline tracks.
+- Keyframe markers.
+- Waveforms.
+
+### Custom icon system
+
+Build a complete, internally authored SVG icon library.
+
+Do not import Lucide, Material Icons, Tabler or another ready-made icon pack.
+
+Each icon must have:
+
+- Consistent geometry.
+- Consistent stroke width.
+- Consistent corner treatment.
+- Filled and outlined active states where appropriate.
+- Standard dimensions.
+- Theme-aware colors.
+- Semantic accessibility labels.
+
+Create custom SVG icons for every application tool.
+
+Support subtle interaction animations:
+
+- Stroke drawing.
+- Fill transition.
+- Scale response.
+- Rotation only when meaningful.
+- Smooth state morphing.
+- Active-state indication.
+
+Do not animate the whole camera-switch icon through an unnecessary inversion. The camera-switch icon must communicate switching clearly.
+
+### Custom button
+
+Build one shared button engine with:
+
+- Primary.
+- Secondary.
+- Tertiary.
+- Ghost.
+- Icon-only.
+- Destructive.
+- Compact.
+- Loading.
+- Disabled.
+
+Use consistent sizing and touch areas.
+
+Buttons must look compact without becoming difficult to tap.
+
+### Custom signature slider
+
+Create a custom slider. Do not use the Material Slider.
+
+Required visual:
+
+- Slim track.
+- Smooth rounded ends.
+- No unwanted outlines or intersecting decorative lines.
+- Theme-based track.
+- Accurate value mapping.
+- Animated active track.
+- Haptic feedback where supported.
+- Live numeric value.
+- Fine adjustment.
+- Drag cancellation.
+- Accessibility support.
+
+When the user interacts, expand the thumb into the requested distinctive 2 × 4 arrangement of curved vertical pill shapes.
+
+During interaction:
+
+1. Expand the thumb smoothly.
+2. Increase the track visibility.
+3. Show the live value.
+4. Allow precise dragging.
+5. Animate back to its compact state when released.
+
+This component must be reused across camera controls, color grading, effect intensity, audio volume and editor properties.
+
+### Custom bottom drawers
+
+All ordinary tool configuration must use contextual bottom drawers instead of scattered modal dialogs.
+
+Support:
+
+- Collapsed.
+- Medium.
+- Expanded.
+- Full-screen when necessary.
+- Drag resizing.
+- Swipe dismissal.
+- Preview content.
+- Contextual actions.
+- Persistent editing state.
+
+A drawer must retain the context of the screen behind it.
+
+Display only one ordinary active drawer at a time.
+
+Use the OS-native permission prompt, media picker and share sheet when platform integration requires it.
+
+### Immersive contextual expansion
+
+When a user taps a side option, animate the control into an expanded contextual panel.
+
+The panel should visually emerge from its originating control or edge, expand with a natural curve, and return to the original position when dismissed.
+
+Use shared geometry, spring dynamics and coordinated opacity.
+
+Avoid unrelated full-screen transitions for simple setting changes.
 
 ---
 
-# PHASE 1: ADAPTIVE EDITOR LAYOUT & DESIGN CONSISTENCY [COMPLETED]
+# PART D — COMPLETE CAMERA REENGINEERING
 
-Establish app-wide design/color/layout consistency (`LocalKimoSemanticColors`, eliminating hardcoded `KimoPalette` leaks across screens and drawers, enforcing 48dp touch targets and cohesive spacing/shapes) and redesign the editor around three primary regions:
+## PHASE 4 — CAMERA UI AND INTERACTION REDESIGN
 
-1. Preview Canvas.
-2. Adaptive Timeline.
-3. Contextual Editing Panel.
+Treat the camera as an independent professional capture environment.
 
-## 1.1 Preview canvas
+### Viewfinder
 
-Keep the preview as the primary workspace.
+- Full available preview area.
+- Correct camera aspect ratio.
+- Minimal overlay.
+- Safe-area-aware layout.
+- Clean framing guides.
+- Dynamic resolution indicator.
+- Dynamic FPS indicator.
+- Accurate zoom display.
+- Clear recording state.
+- Minimal persistent controls.
 
-Requirements:
+Show secondary tools only when requested.
 
-- Maintain correct aspect ratio.
-- Support portrait, landscape and square projects.
-- Support pinch zoom.
-- Support pan.
-- Support drag positioning.
-- Support selection outlines.
-- Show transformation handles when an element is selected.
-- Show contextual floating controls.
-- Allow direct manipulation of selected elements.
-- Show accurate playback frames.
-- Avoid unnecessary controls over the video.
+### Camera layout
 
-The preview must reflect current editing properties.
+Top region:
 
-## 1.2 Contextual floating toolbar
+- Close.
+- Recording settings.
+- Resolution.
+- Frame rate.
+- Additional capture settings.
 
-When the user taps a video, image, text, audio element or overlay, show a floating contextual toolbar.
+Preview area:
 
-Position it intelligently so it does not obstruct the selected content.
+- Camera stream.
+- Focus indicator.
+- Exposure control.
+- Composition guides.
+- Subject positioning.
+- Interactive overlays.
 
-For a selected visual layer, provide:
+Bottom region:
 
-- Keyframe.
-- Replace.
-- Duplicate.
-- Lock/unlock.
-- Delete.
-- More options.
+- Gallery/recent capture.
+- Camera modes.
+- Main shutter.
+- Camera switch.
+- Quick controls.
 
-For audio, provide:
+Adapt the layout to portrait, landscape-left and landscape-right.
 
-- Volume.
-- Fade.
-- Denoise.
-- Speed.
-- Replace.
-- Duplicate.
-- Delete.
+### Camera switch
 
-For text and captions, provide:
+- Use a clean custom rotate-camera icon.
+- Double-tap the viewfinder to switch front/back, using a gesture recognizer that does not conflict with normal focus and control interactions.
+- Maintain camera state where possible.
+- Animate the switch subtly.
+- Do not rotate or invert the icon in an awkward manner.
 
-- Edit.
-- Style.
-- Animation.
-- Position.
-- Duplicate.
-- Delete.
+### Zoom system — critical bug fix
 
-The toolbar must adapt to the selected layer type.
-
-Use contextual controls instead of displaying every advanced option simultaneously.
-
-## 1.3 Adaptive timeline
-
-The timeline must occupy a consistent bottom workspace.
+Fix the current mismatch between drag movement and the displayed zoom value.
 
 Requirements:
 
-- Horizontal scrolling.
-- Zoom in/out.
-- Accurate playhead positioning.
-- Snapping.
-- Trim handles.
-- Split.
-- Duplicate.
+1. Calculate zoom using the actual hardware camera zoom range.
+2. Remove the hardcoded 12.9× maximum.
+3. Read `minZoom`, `maxZoom` and supported lens capabilities from the camera backend.
+4. Display actual live zoom continuously during the gesture.
+5. Keep the zoom value and drag position mathematically synchronized.
+6. Support smooth zoom interpolation.
+7. Avoid sudden camera jumps when switching between physical lenses.
+8. Calibrate the gesture sensitivity.
+9. Support pinch zoom and the dedicated zoom controller.
+
+Quick zoom stops:
+
+- 1×.
+- 2×.
+- 3×.
+- 5×.
+
+Display only supported and meaningful quick stops.
+
+When the user holds the center zoom controller, show supported quick zoom stops.
+
+During continuous zoom dragging, display one live numeric zoom value, not a row of competing values.
+
+Use device capabilities to determine the actual available maximum.
+
+Do not show a fake 5× control when the camera cannot provide it.
+
+### Zoom pill redesign
+
+- Correct pill curvature.
+- Correct alignment.
+- No unwanted lines or rough outlines.
+- Smooth active-state fill.
+- Accurate central handle.
+- Consistent spacing.
+- Stable value display.
+
+The zoom animation must not shake the viewfinder.
+
+## PHASE 5 — CAMERA CONTROLS AND SENSOR SYSTEM
+
+### Focus and exposure
+
+On viewfinder tap:
+
+1. Detect the selected focus location.
+2. Display a clean focus rectangle.
+3. Lock or adjust focus where supported.
+4. Display a minimal vertical exposure slider next to the focus indicator.
+5. Use a slim line and a horizontal center handle.
+6. Support upward and downward gesture adjustment.
+7. Show a live EV value.
+
+The requested target range is -5 to +5 EV, but the actual range must follow the camera device's supported exposure-compensation range.
+
+Never report unsupported exposure settings as applied.
+
+### Orientation system
+
+Implement two independent systems:
+
+**UI orientation**
+- Detect portrait.
+- Landscape left.
+- Landscape right.
+- Animate UI orientation smoothly.
+- Maintain the correct viewfinder and controls.
+- Support optional orientation lock.
+
+**Horizon and stabilization**
+- Horizon level indicator.
+- Level-lock toggle.
+- Device orientation sensing.
+- Electronic stabilization where supported.
+- Optical stabilization where supported.
+- Stabilization status indication.
+
+Use sensor filtering and hysteresis to prevent orientation flickering or unwanted rotation.
+
+Do not confuse horizon levelling with image stabilization.
+
+### Dedicated slow-motion mode
+
+Do not treat slow motion as merely the ordinary playback-speed slider.
+
+Create a distinct Slow Motion camera mode.
+
+When activated:
+
+- Switch to a supported high frame rate.
+- Display available slow-motion capture rates.
+- Adapt recording configuration.
+- Show slow-motion controls.
+- Provide speed options based on captured FPS.
+- Preserve original high-frame-rate media metadata.
+- Add appropriate slow-motion segment controls to the editor timeline.
+
+Do not expose 120 FPS if the camera cannot record it at the selected resolution.
+
+### Resolution and frame rate
+
+Remove the artificial 720p-only restriction.
+
+Support capability-based choices:
+
+- 720p.
+- 1080p.
+- 2K.
+- 4K.
+- 8K where the hardware and capture API genuinely support it.
+
+Frame rates:
+
+- 24 FPS.
+- 25 FPS.
+- 30 FPS.
+- 50 FPS.
+- 60 FPS.
+- 120 FPS.
+- 240 FPS where supported.
+
+Only display valid resolution/FPS combinations.
+
+Use real camera profiles, supported codecs, sensor modes and encoder capabilities.
+
+Show unavailable options as disabled only when doing so is helpful. Explain the actual restriction.
+
+### Recording duration
+
+Remove the arbitrary three-recording limit.
+
+Allow recording until actual system limitations are reached, including:
+
+- Free storage.
+- Hardware encoder limits.
+- Thermal limits.
+- Camera API limits.
+- Configured safety limits.
+
+Support segmented recording where necessary and reconstruct the resulting recording correctly.
+
+Never truncate or lose earlier segments.
+
+## PHASE 6 — GREEN SCREEN, FILTERS AND LIVE CAMERA EFFECTS
+
+### Green screen
+
+Rebuild green screen completely.
+
+The current implementation must not simply tint or paint the preview with green.
+
+Correct workflow:
+
+1. Capture live camera frames.
+2. Run foreground segmentation or chroma-key processing.
+3. Generate a foreground alpha mask.
+4. Refine mask edges.
+5. Remove green spill.
+6. Composite the foreground over the chosen background.
+7. Render the complete composite through the GPU pipeline.
+8. Match preview and final recording output.
+
+Background options:
+
+- Solid colors.
+- User images.
+- User videos.
+- Built-in licensed assets.
+- Transparent background where supported.
+
+Support:
+
+- Edge feathering.
+- Spill suppression.
+- Key tolerance.
+- Mask refinement.
+- Subject isolation.
+- Temporal smoothing.
+- Subject tracking.
+- Background scaling.
+- Background blur.
+
+If AI segmentation is unavailable, provide a real chroma-key fallback.
+
+### Filters
+
+- Build a searchable filter library.
+- Display real video previews.
+- Apply filters immediately.
+- Expose filter intensity.
+- Support before/after comparison.
+- Support non-destructive stacking.
+- Keep filter color behavior consistent.
+
+Do not run expensive full-resolution inference continuously in the camera preview.
+
+### Filter and effect preview cards
+
+Create compact preview cards that show:
+
+- Actual sample footage or image.
+- Correct aspect ratio.
+- Motion demonstration.
+- Effect name.
+- Selected state.
+- Play/preview control.
+
+Support portrait 3:4 previews and landscape 4:3 previews according to the asset and tool context. Never force all media into the same incorrect crop.
+
+Every preview must represent the actual effect being applied.
+
+Remove or disable an effect if it has no functioning implementation.
+
+## PHASE 7 — TELEPROMPTER AND RECORDING REVIEW
+
+### Teleprompter
+
+Create a fully interactive teleprompter window.
+
+Support:
+
+- Drag to move.
+- Edge and corner resize.
+- Adjustable font size.
+- Adjustable text width.
+- Line spacing.
+- Text alignment.
+- Scrolling speed.
+- Countdown.
+- Pause/resume.
+- Current-line highlighting.
+- Active speech alignment where reliable.
+- Script progress.
+- Recording synchronization.
+- Background opacity.
+- Full transparency option.
+
+The current active line should remain visually clear while recording.
+
+Persist the user's preferred teleprompter position and size.
+
+### Review drawer
+
+After recording, show a proper review experience.
+
+Include:
+
+- Video preview.
+- Play/pause.
+- Retake.
 - Delete.
-- Lock.
-- Visibility.
-- Mute.
-- Track reordering where supported.
+- Use clip.
+- Add another take.
+- Add to existing project.
+- Clip duration.
+- Resolution/FPS information.
 
-The selected track should automatically expand.
+Important fixes:
 
-Non-selected tracks should collapse into compact rows.
+- Respect the original media aspect ratio.
+- Stop forcing all previews into a fixed 4:3 rectangle.
+- Use actual recording dimensions.
+- Use correct portrait and landscape orientation metadata.
+- Avoid distortion and unwanted cropping.
+- Keep review playback synchronized with clip duration.
 
-When another track is selected:
+The camera must continue functioning without needing to restart the application after permissions change.
 
-- Expand the newly selected track.
-- Collapse the previously expanded track.
-- Preserve its scroll position.
-- Keep the playhead position unchanged.
-
-Do not expand every track simultaneously.
-
-Provide a clear visual distinction between selected and unselected tracks.
+Implement immediate permission-state updates and camera lifecycle recovery.
 
 ---
 
-# PHASE 2: CORRECT VIDEO IMPORT AND SELECTION [COMPLETED]
+# PART E — COMPLETE EDITOR RECONSTRUCTION
 
-The current editor automatically selects the imported video.
+## PHASE 8 — EDITOR WORKSPACE REDESIGN
 
-Remove this behavior.
+Build the editor around a clear visual hierarchy.
 
-Importing media must NOT automatically activate it as the editing selection.
+### Main workspace
 
-Implement explicit selection.
+1. Compact top toolbar.
+2. Large preview canvas.
+3. Contextual selected-layer controls.
+4. Timeline.
+5. Compact bottom tool dock.
+6. Contextual bottom drawer.
+
+The preview canvas must receive the greatest practical available space.
+
+### Top toolbar
+
+- Back/project navigation.
+- Project name.
+- Undo.
+- Redo.
+- Preview quality.
+- Export.
+
+Avoid redundant controls.
+
+### Preview canvas
+
+Support:
+
+- Fit.
+- Fill.
+- Actual size.
+- Fullscreen.
+- Safe zones.
+- Aspect-ratio guides.
+- Layer selection.
+- Drag and resize handles.
+- Transform controls.
+- Text overlay editing.
+- Mask previews.
+- Playback preview.
+
+Any selected object must be editable directly on the canvas.
+
+### Canvas application bug — mandatory
+
+Fix the existing text overlay issue.
+
+Currently, the application reports that text has been applied without actually displaying it in the canvas.
 
 Required workflow:
 
-1. User imports one or multiple videos.
-2. Application displays the imported media.
-3. User can select a video.
-4. User can deselect the currently selected video.
-5. User can select another video.
-6. User can add selected media to the timeline.
-7. User can replace an existing timeline clip.
-8. User can preview imported media without adding it to the timeline.
+1. Create the text layer.
+2. Update the authoritative editor state.
+3. Register the layer on the timeline.
+4. Render the layer in the composition.
+5. Update the preview.
+6. Persist the layer.
+7. Confirm the applied operation only after successful state and render updates.
 
-Support:
-
-- Single selection.
-- Multiple selection where the operation supports it.
-- Select all.
-- Clear selection.
-- Preview.
-- Add to timeline.
-- Replace selected clip.
-- Remove from project media library.
-
-Do not confuse imported media with timeline clips.
-
-Maintain separate states:
-
-- `MediaLibraryState`
-- `SelectedMediaState`
-- `TimelineSelectionState`
-- `PreviewSelectionState`
-
-Use stable media IDs rather than filenames as identity.
-
-Do not automatically replace existing timeline clips.
+Apply the same consistency rule to images, stickers, overlays and effects.
 
 ---
 
-# PHASE 3: AUTOMATIC AUDIO EXTRACTION [COMPLETED]
+## PHASE 9 — MULTI-TRACK TIMELINE REBUILD
 
-Whenever a video is added to the timeline, automatically extract or prepare its audio.
+The timeline must support accurate, fluid multi-track editing.
 
-The user must not need to manually extract audio.
+Tracks:
 
-Create a linked audio track for every video clip containing an audio stream.
-
-```text
-VIDEO TRACK
-[================ VIDEO CLIP ================]
-
-AUDIO TRACK
-[================ AUDIO WAVEFORM ============]
-```
-
-Requirements:
-
-- Extract audio locally.
-- Generate waveform data.
-- Preserve original timestamps.
-- Preserve source synchronization.
-- Support video-only files.
-- Detect missing audio tracks.
-- Avoid repeatedly extracting unchanged media.
-- Cache extracted audio.
-- Reuse cached audio across editing sessions.
-- Support source audio replacement and detachment.
-- Support mute and volume independently.
-- Maintain a relationship between original video and extracted audio.
-
-Use a stable relationship:
-
-- `sourceVideoId`
-- `linkedAudioId`
-- `sourceStartTime`
-- `sourceEndTime`
-- `timelineStartTime`
-- `timelineEndTime`
-- `offsetMs`
-
-Audio extraction must run asynchronously.
-
-Never block the UI while extracting audio.
-
-If audio extraction fails, show an actionable error and preserve the video clip.
-
----
-
-# PHASE 4: COLLAPSIBLE AND EXPANDABLE TRACK SYSTEM [COMPLETED]
-
-Implement adaptive track expansion for ALL supported tracks.
-
-Track types:
-
-- Video.
-- Extracted video audio.
+- Main video.
+- Additional video.
+- Image overlays.
+- B-roll.
+- Text.
+- Captions.
+- Stickers.
+- Motion graphics.
 - Music.
 - Voiceover.
 - Sound effects.
-- Text.
-- Subtitles.
-- Images.
-- Overlays.
-- Stickers.
-- Graphics.
-- Adjustment layers.
+- Extracted audio.
+- Effects.
+- Masks.
 
-Default state:
+### Timeline redesign
 
-- Compact height.
-- Minimal waveform or thumbnail preview.
-- Track name and selection indicator.
+- Compact tracks.
+- Clear clip boundaries.
+- Visible selected state.
+- Accurate thumbnails.
+- Proper waveforms.
+- Frame-accurate playhead.
+- Smooth horizontal scrolling.
+- Snap-to-playhead.
+- Snap-to-clip.
+- Zoom controls.
+- Multi-select.
+- Ripple edit.
+- Split.
+- Trim.
+- Duplicate.
+- Delete.
+- Reorder.
+- Track mute.
+- Track lock.
+- Track visibility.
+- Undo/redo.
 
-Expanded state:
+### Timeline resizing bug
 
-- Larger waveform or thumbnails.
-- Trim handles.
-- Additional controls.
-- Keyframe markers.
-- Layer-specific editing.
+Remove the separate up/down chevron control and duplicate expansion button.
 
-Only the currently active track should normally occupy the expanded workspace.
+Create one central horizontal drag handle.
 
-Provide optional pinned tracks for advanced users.
+The user must be able to:
 
-Use smooth height transitions.
+- Drag the handle upward to expand the timeline.
+- Drag downward to shrink it.
+- Adjust the available preview space.
+- Keep the selected clip and playhead intact.
+- Remember the preferred timeline height.
 
-Do not animate timeline geometry in a way that changes the actual time-to-pixel mapping unexpectedly.
+The drag handle becomes the sole visual resizing control.
 
----
+### Inline media insertion
 
-# PHASE 5: COMPLETE KEYFRAME SYSTEM REDESIGN
+Remove the unnecessary dedicated inline-media insertion option.
 
-This is a major priority.
+Add one compact `+` action immediately after the last clip or at the appropriate clip insertion point.
 
-The existing keyframe interface is too complicated.
+On tap, open a contextual bottom drawer with:
 
-Replace it with a contextual, direct-manipulation keyframe workflow.
+- Upload media.
+- Record a new clip.
+- Choose existing project media.
+- Add image.
+- Add video.
 
-## 5.1 Basic keyframe workflow
+Fix the current hidden `+` button underneath the video track.
 
-Example: User wants to create a zoom animation.
+Do not allow the button to be obscured by a clip or track boundary.
 
-1. Select a video clip.
-2. Move the playhead to the starting frame.
-3. Tap the floating keyframe button.
-4. The current transform values are saved.
-5. Move the playhead to the ending frame.
-6. Pinch to zoom.
-7. Drag to reposition.
-8. Change opacity or rotation if desired.
-9. The system creates or updates the ending keyframe.
-10. The animation interpolates automatically.
+### Curves and keyframes
 
-The user should not need to navigate through a complicated property editor to create basic animations.
-
-## 5.2 Dynamic keyframe icon
-
-Implement a state-aware keyframe control.
-
-States:
-
-- `NO_KEYFRAME`: Show a plus icon.
-- `KEYFRAME_AT_CURRENT_TIME`: Show a filled keyframe indicator or minus/remove icon.
-- `KEYFRAME_EXISTS_ELSEWHERE`: Show the normal add-keyframe action and visually indicate nearby keyframes.
-
-The icon must update immediately when the playhead moves.
-
-When a keyframe is removed, restore the add state.
-
-## 5.3 Keyframe removal
-
-Support two methods:
-
-- **METHOD A**: Tap the active keyframe icon to remove the keyframe at the current playhead.
-- **METHOD B**: Show a keyframe marker on the timeline. Allow dragging the playhead or keyframe selector onto the marker and display the remove action.
-
-Never delete a keyframe merely because the user drags across it. Deletion must be explicit.
-
-## 5.4 Direct manipulation
-
-When the user taps the preview, show the contextual floating toolbar.
-
-When keyframe editing is active, allow:
-
-- Pinch zoom.
-- Drag position.
-- Rotation gesture.
-- Opacity adjustment.
-- Filter adjustment.
-- Crop.
-- Scale.
-- Anchor position.
-- Other supported properties.
-
-Changes must apply at the current playhead time.
-
-## 5.5 Keyframe interpolation
+Fix the existing broken curve editor.
 
 Support:
 
-- Linear.
-- Ease in.
-- Ease out.
-- Ease in-out.
-- Cubic Bezier.
-- Hold/step.
+- Position curves.
+- Scale curves.
+- Rotation curves.
+- Opacity curves.
+- Speed curves.
+- Volume curves.
+- RGB curves.
+- Color adjustment curves.
+- Custom Bezier handles.
 
-Provide optional advanced curve controls. Keep advanced curve editing out of the default workflow.
+All keyframe points and handles must align accurately with the timeline and coordinate system.
 
-## 5.6 Keyframe data model
+Support separate red, green, blue and luminance curves.
 
-Use typed data structures (`Keyframe`: `id`, `layerId`, `property`, `timestampMs`, `value`, `interpolation`, `bezierControlPoints`, `enabled`).
-
-Support keyframes for: Position X, Position Y, Scale X, Scale Y, Rotation, Opacity, Crop, Volume, Color properties, Blur, Supported effects, Text animation properties.
-
-Create a single common animation evaluation engine.
-
-## 5.7 Dedicated keyframe tab
-
-Add an optional dedicated animation tab showing:
-
-- Property list.
-- Keyframe timeline.
-- Current values.
-- Previous keyframe / Next keyframe.
-- Add/remove keyframe.
-- Interpolation.
-- Copy/paste keyframes.
-- Delete selected keyframe.
-- Reset property.
-
-The basic workflow must remain possible directly on the preview canvas.
+Do not render arbitrary RGB controls that do not correspond to the actual rendering pipeline.
 
 ---
 
-# PHASE 6: FIX NON-DESTRUCTIVE TRANSFORM AND FILTER PERSISTENCE
+## PHASE 10 — VIDEO, IMAGE, AUDIO AND TEXT INSPECTORS
 
-Critical bug:
+Create a universal contextual inspector.
 
-The user decreases opacity, navigates away and returns, and the value resets to 100%. The same problem occurs with scale, rotation and filters.
+When a layer is selected, automatically display the appropriate editing controls.
 
-Implement a persistent non-destructive property model. All editing operations must be represented as editable project data until final export.
+### Video inspector
 
-Store:
+- Position.
+- Scale.
+- Rotation.
+- Crop.
+- Opacity.
+- Blend mode.
+- Playback speed.
+- Stabilization.
+- Color grading.
+- Filters.
+- Effects.
+- Masks.
+- Keyframes.
+- Audio controls.
 
-- Original source reference.
-- Base transform.
-- Animated transform.
-- Opacity (`0f..1f`).
+### Image inspector
+
+- Position.
+- Size.
+- Crop.
+- Rotation.
+- Corner radius.
+- Border.
+- Shadow.
+- Background removal.
+- Blur.
+- Mask.
+- Blend mode.
+- Keyframes.
+- Animation.
+
+### Text inspector
+
+When selecting text or captions, show text-specific controls.
+
+- Text content.
+- Font family.
+- Font weight.
+- Font size.
+- Letter spacing.
+- Line height.
+- Alignment.
+- Text color.
+- Active-word color.
+- Accent color.
+- Highlight color.
+- Background.
+- Background opacity.
+- Outline.
+- Outline width.
+- Shadow.
+- Blur.
+- Gradient.
+- Glow.
+- Text spacing.
+- Text layout.
+- Corner radius.
+- Entrance animation.
+- Exit animation.
+- Loop animation.
+- 3D extrusion.
+- Material.
+- Perspective.
+- Subject occlusion.
+
+Every setting must update the canvas and the selected layer immediately.
+
+### Audio inspector
+
+- Volume.
+- Fade in.
+- Fade out.
+- Trim.
+- Split.
+- Speed.
+- Pitch.
+- Gain.
+- Noise reduction.
+- Voice enhancement.
+- Channel settings.
+- Keyframes.
+- Audio effects.
+
+### Extract audio
+
+Add a dedicated **Extract Audio** function.
+
+When selected:
+
+1. Extract the original clip's audio.
+2. Create a separate audio track.
+3. Preserve original timing.
+4. Link the extracted audio to the source clip initially.
+5. Allow independent editing.
+6. Allow mute and delete without damaging the source.
+7. Preserve synchronization during trims and moves.
+
+Handle silent clips and unsupported audio tracks gracefully.
+
+---
+
+# PART F — MOTION DESIGN AND EFFECT SYSTEM
+
+## PHASE 11 — FULL MOTION GRAPHICS AND TEMPLATE ENGINE
+
+Create a complete motion graphics environment.
+
+Do not build isolated demo animations.
+
+Create reusable, customizable templates driven by shared rendering primitives.
+
+### Creative preset library
+
+Implement the named creative references from the supplied specification:
+
+- Orbit.
+- Couch Wall.
+- UI World.
+- Frame Break.
+- Digital Zoom.
+- Phone Mockup.
+- Checklist.
+- Headline Wall.
+- Zoom-Through Cut.
+- Chart Grow.
+- Pull-Back Reveal.
+- Green Screen.
+- Paper Cut.
+- Doodle Boil.
+- Vertigo.
+- Glass Type.
+- Cover Story.
+
+Treat these as template recipes with actual rendering behavior.
+
+Where the original reference is ambiguous, research the intended visual technique and document the interpretation.
+
+### Template requirements
+
+Every template must allow modification of:
+
+- Text.
+- Typography.
+- Colors.
+- Accent colors.
+- Images.
+- Video.
+- Backgrounds.
+- Layer order.
+- Blur.
+- Opacity.
+- Corner radius.
+- Shadows.
+- Borders.
+- Animation speed.
+- Easing.
+- Motion paths.
+- Duration.
+- Stagger.
 - Scale.
 - Rotation.
 - Position.
-- Crop.
-- Filters.
-- Color adjustments.
-- Effect stack.
-- Keyframes.
-- Layer order.
-- Audio properties.
+- Mask.
+- Particle settings.
+- 3D depth.
+- Material.
+- Effects.
 
-Separate: `OriginalAsset`, `EditableProjectState`, `RenderedPreview`, `ExportedOutput`.
+Templates must support preview, application and subsequent editing.
 
-The original source must never be modified. Every editor screen must read the same project state. Use one source of truth for property values.
+### Motion graphics types
 
-Do not reset values when switching tabs, collapsing tracks, selecting another clip, opening advanced settings, returning to the timeline, reopening a project, or rebuilding the preview.
+Implement:
 
-Implement explicit property reset actions. Undo and redo must restore previous values. Commit changes transactionally (serialized persistence via per-project Mutex). Never bake transforms into intermediate video files during normal editing. Only final export renders the complete effect stack (including single-track opacity).
+- Kinetic typography.
+- Shape morphing.
+- Liquid motion.
+- Particle animation.
+- Follow-path animation.
+- Motion trails.
+- Echo.
+- Ghosting.
+- Spring dynamics.
+- Elastic motion.
+- Bounce.
+- Squash and stretch.
+- Anticipation.
+- Follow-through.
+- Staggered reveals.
+- Text masks.
+- Animated SVG paths.
+- Shape repeaters.
+- Procedural patterns.
+- 2.5D animations.
+- Depth-aware graphics.
+- 3D object motion.
+- Animated diagrams.
+- Charts and explainers.
+- Whiteboard drawing.
+
+### The supplied 60 animation recipes
+
+Preserve and register the following named animation recipes:
+
+**Typography (1–15)**
+
+1. Hormozi Pop Captions.
+2. Word-Locked Match Cut.
+3. Typewriter Terminal.
+4. 3D Extruded Text Flip.
+5. Liquid Mask Reveal.
+6. Glitch RGB Split.
+7. Highlighter Stroke.
+8. Elastic Rubber Band.
+9. Circular Text Orbit.
+10. Scramble / Cipher Decode.
+11. Kinetic Staircase.
+12. Newspaper Cutout Ransom.
+13. Blur-to-Sharp Focus.
+14. Gradient Shimmer Text.
+15. Split-Screen Counter.
+
+**Camera and spatial effects (16–30)**
+
+16. Behind-the-Head Text.
+17. Face-Tracked Orbit.
+18. Smooth Punch-In Zoom.
+19. Handheld Camera Shake.
+20. 2.5D Parallax Photo.
+21. Dolly Zoom / Vertigo.
+22. Whip Pan Transition.
+23. Picture-in-Picture Dock.
+24. Spotlight Vignette.
+25. 3D Card Flip Transition.
+26. Ken Burns Drift.
+27. Fisheye / Lens Warp.
+28. Split-Screen Comparison.
+29. Infinite Tunnel Zoom.
+30. Stabilized Subject Lock.
+
+**UI and product demos (31–45)**
+
+31. Glassmorphism Card Tilt.
+32. Ghost Cursor Click.
+33. Code Diff Highlight.
+34. iOS Notification Stack.
+35. Bento Grid Assembly.
+36. Browser Window Scroll.
+37. Toggle Switch and Slider.
+38. Search Bar Autocomplete.
+39. 3D Device Mockup Spin.
+40. Timeline Scrubber Playhead.
+41. Chat Bubble Conversation.
+42. Confetti and Particle Burst.
+43. Skeleton Loading Shimmer.
+44. Magnifying Loupe.
+45. App Icon Dock Bounce.
+
+**Data visualization and education (46–60)**
+
+46. Vox Paper Cutout.
+47. Glowing Map Route.
+48. Bar Chart Race.
+49. Manim Equation Morph.
+50. 2D Stickman in 3D World.
+51. Node and Network Graph.
+52. Self-Drawing Line Chart.
+53. Radial Pie / Donut Fill.
+54. Whiteboard Hand Sketch.
+55. 3D Globe Pin Drop.
+56. Audio Waveform Spectrum.
+57. Venn Diagram Overlap.
+58. Flowchart Logic Tree.
+59. Heatmap Pulse.
+60. Countdown and Progress Ring.
+
+All these recipes must be available through the template/effect registry.
+
+Build the additional professional effects and transition families in the supplied effect catalogue, including camera moves, Ken Burns, 2.5D/3D, cinematic lens effects, film treatments, distortion, dissolve, shape, motion-impact and typography effects.
+
+The registry target is at least 200 unique usable presets and recipes, not 200 fake buttons.
+
+A preset can combine multiple shared rendering primitives, but its output must be verified.
+
+## PHASE 12 — PROFESSIONAL TRANSITIONS AND EFFECT ENGINE
+
+Create an extensible effects architecture.
+
+Each effect must contain:
+
+- Unique ID.
+- Name.
+- Description.
+- Category.
+- Version.
+- Preview.
+- Default configuration.
+- Typed parameters.
+- Supported media.
+- GPU requirements.
+- CPU fallback.
+- Keyframe support.
+- Mask support.
+- Export support.
+- Performance rating.
+- Implementation state.
+
+Support complete families:
+
+### Camera movement
+
+Ken Burns, dolly, push, pull, pan, tilt, truck, crane, orbit, tracking, handheld, Steadicam simulation, gimbal simulation, drone reveal, whip pan, crash zoom, snap zoom, focus pull, rack focus, parallax, Dutch angle and vertigo.
+
+### Transitions
+
+Cross dissolve, dip to black, dip to white, additive dissolve, blur dissolve, film burn, light leak, whip pan, zoom transition, push, slide, spin, roll, flip, page curl, page peel, iris, radial wipe, luma wipe, shape morph, liquid warp, displacement, glitch, datamosh, pixel sort, mosaic, shatter, slice, blinds, 3D fold, mirror, ripple, swirl, infinite zoom, motion impact and spring transition.
+
+### Visual effects
+
+Bloom, glow, halation, film grain, lens flare, anamorphic flare, vignette, volumetric light, god rays, smoke, fog, rain, snow, dust, sparks, lightning, heat distortion, VHS, CRT, scanlines, chromatic aberration, RGB split, solarization, halftone, posterization, cartoon, sketch, watercolor and double exposure.
+
+### Typography
+
+Character reveal, word reveal, typewriter, scramble, split text, 3D extrusion, chrome, glass, neon, holographic, metallic, liquid text, particle text, mask reveal, stroke reveal, outline, perspective, text on path, depth-aware captions and subject-aware occlusion.
+
+### Animation mathematics
+
+- Linear.
+- Ease In.
+- Ease Out.
+- Ease In Out.
+- Cubic Bezier.
+- Spring.
+- Damped Spring.
+- Elastic.
+- Bounce.
+- Back.
+- Overshoot.
+- Anticipation.
+- Smoothstep.
+- Smootherstep.
+- Custom Bezier curves.
+
+All animations must be synchronized to composition time and actual frame timestamps.
+
+No uncontrolled timers for timeline animation.
 
 ---
 
-# PHASE 7: FIX PLAYBACK CONTROLS AND ALIGNMENT
+# PART G — AI INTELLIGENCE AND ASSET SYSTEM
 
-The playback toolbar currently has inconsistent alignment. Redesign it around a symmetrical central playback control.
+## PHASE 13 — AI CREATIVE DIRECTOR
 
-Required arrangement:
+Build an AI Creative Director that understands the actual footage and creates a structured edit plan.
 
-- **LEFT**: Undo, Previous frame or previous clip.
-- **CENTER**: Play/Pause (mathematically centered).
-- **RIGHT**: Next frame or next clip, Redo, More options.
+### Inputs
 
-Requirements:
+- Video.
+- Image.
+- Audio.
+- Transcript.
+- User instructions.
+- Selected subject.
+- Reference image.
+- Reference video.
+- Chosen style.
+- Selected animation template.
 
-- Center play/pause exactly within the preview control region.
-- Maintain equal visual spacing, consistent icon dimensions, and 48dp touch targets.
-- Keep playhead time readable.
-- Avoid irregular spacing across screen sizes; stay reachable on small phones; support landscape layout.
-- Use a responsive layout rather than hardcoded screen coordinates.
+### Analysis
+
+- Scene detection.
+- Scene transitions.
+- Shot classification.
+- Person detection.
+- Face tracking.
+- Object detection.
+- Hand tracking.
+- Pose detection.
+- Subject segmentation.
+- Depth estimation.
+- Camera-motion estimation.
+- Optical flow.
+- Saliency detection.
+- Speech transcription.
+- Word timestamps.
+- Audio beat analysis.
+- Music section detection.
+
+### AI decision-making
+
+AI should determine:
+
+- Which effect is suitable.
+- Where it should start.
+- Where it should stop.
+- What element should be animated.
+- How the animation should move.
+- Which asset should be selected.
+- Which subject should remain visible.
+- Whether a transition is needed.
+- What text should be emphasized.
+- What should appear in foreground or background.
+
+### Example instruction
+
+"Create a cinematic smartphone explanation video. Slowly push towards the speaker, show a floating 3D smartphone, add animated specification callouts, place the title behind the speaker, and use a clean zoom-through transition."
+
+The agent must produce a validated, editable effect graph and preview.
+
+Do not generate uncontrolled output or apply effects to the wrong objects.
+
+### Subject-aware visual effects
+
+Support:
+
+- Subject-aware title placement.
+- Behind-person typography.
+- Foreground sticker placement.
+- Object-tracked labels.
+- Animated highlights.
+- Face-tracked elements.
+- Hand-tracked effects.
+- Dynamic B-roll.
+- Object-aware zoom.
+- Subject isolation.
+- Background replacement.
+- Depth-aware compositing.
+- Environment-aware particles.
+
+### Context-aware B-roll
+
+Analyze narration and visuals together.
+
+If someone talks about:
+
+- A smartphone: show the relevant phone.
+- An automobile: retrieve relevant automotive assets.
+- A computer chip: show a semiconductor or processor visual.
+- A city: use contextually relevant architecture or location assets.
+- A scientific subject: generate explanatory diagrams or appropriate scientific visuals.
+
+Prefer relevant reference imagery, licensed stock media or 3D assets.
+
+Never insert random unrelated futuristic imagery.
 
 ---
 
-# PHASE 8: AUTOMATIC CAPTION SYSTEM REPAIR
+## PHASE 14 — ASSET, MUSIC AND FONT LIBRARY
 
-Current bug: Auto-captioning only works on a hardcoded single video/audio asset. Correct target-resolution logic.
+### Asset discovery
 
-## 8.1 Target selection
+Investigate integrations with:
 
-Add an explicit transcription source selector:
-
-1. Selected video.
-2. All timeline videos.
-3. All video audio tracks.
-4. Selected audio track.
-5. Voiceover track.
-6. Music track where speech detection is requested.
-7. Entire timeline audio mix.
-
-Do not automatically use the currently selected visual clip when the user explicitly chooses another source.
-
-## 8.2 Caption generation
-
-Pipeline: Audio source resolution -> Audio extraction -> Voice activity detection -> ASR -> Timestamp normalization -> Sentence segmentation -> Word timing where supported -> Subtitle generation -> Timeline insertion.
-
-Support Hindi, English and Hinglish where the installed ASR model supports them.
-
-## 8.3 Multi-video captioning
-
-For multiple videos: process each source independently, map transcript timestamps to timeline positions, respect source trimming and clip offsets, handle repeated clips, avoid duplicate captions, preserve speaker information where available, and skip timeline gaps.
-
-## 8.4 Caption configuration
-
-Provide: Source selector, Language, Auto-detect, Translation target, Word-level captions where supported, Sentence-level fallback, Speaker labels, Punctuation, Filler-word detection, Caption templates, Preview. Generated subtitles must be editable.
-
----
-
-# PHASE 9: VOICEOVER STUDIO
-
-Add a dedicated live microphone recording workflow alongside existing offline TTS.
-
-Required UI:
-
-- Large record button.
-- Recording timer.
-- Pause/resume.
-- Stop.
-- Playback.
-- Retake.
-- Save.
-- Delete.
-- Waveform preview.
-
-Request microphone permission only when recording is initiated. Use Android `AudioRecord` or appropriate native recording implementation.
-
-## Voiceover editing
-
-Support: Volume, Pitch shifting (proper duration-preserving pitch-shifting DSP), Playback speed, Fade in, Fade out, Trim, Split, Noise reduction, Equalizer, Compression, Reverb, Voice effects, Channel configuration, Audio normalization.
-
-Support recording while previewing video with configurable monitoring/playback behavior. Keep voiceover independent from original video audio.
-
----
-
-# PHASE 10: DEDICATED AUDIO DENOISE STUDIO
-
-Add a dedicated Denoise tool and contextual audio controls.
+- Pexels.
+- Pixabay.
+- Openverse.
+- Wikimedia Commons.
+- Poly Haven.
+- Kenney.
+- Sketchfab.
+- BlenderKit.
+- SVG Repo.
+- LottieFiles.
+- Rive.
+- Open-source illustration collections.
+- Other suitable open asset providers.
 
 Provide:
 
-1. Automatic noise reduction.
-2. Manual noise reduction.
-3. Noise profile capture where supported.
-4. Voice isolation.
-5. Background hum reduction.
-6. Hiss reduction.
-7. Wind noise reduction.
-8. Noise strength.
-9. Voice preservation.
-10. Preview A/B comparison.
+- Asset search.
+- Local import.
+- Preview.
+- Relevance ranking.
+- Licensing information.
+- Attribution.
+- Source URL.
+- Resolution.
+- Format.
+- Aspect ratio.
+- Caching.
+- Duplicate detection.
+- Download progress.
 
-Use efficient local DSP first; optional local AI denoise models via the model marketplace. Never run denoising on the UI thread. Always preserve original audio; store processed audio as a non-destructive effect or derived cache; allow bypass and reset.
+Only use assets where the actual license permits the intended use.
 
----
+### Music library
 
-# PHASE 11: PROFESSIONAL COLOR GRADING STUDIO
+Create a dedicated audio selection drawer.
 
-Add a dedicated Color tab (separate from basic video properties).
+Each item should display:
 
-## Basic controls
-
-Exposure, Brightness, Contrast, Saturation, Temperature, Tint, Highlights, Shadows, Whites, Blacks, Vibrance, Sharpness, Vignette, Fade.
-
-## Advanced controls
-
-- **RGB**: Red, Green, Blue, individual channel curves.
-- **HSL**: Hue, Saturation, Luminance.
-- **Color wheels**: Shadows, Midtones, Highlights.
-- **Additional tools**: RGB curves, Luma curve, White balance, Color balance, LUT import, LUT intensity, Custom color palette, Before/after comparison.
-
-## Preset library
-
-Professionally tuned categories: Cinematic, Film, Warm, Cool, Vintage, Moody, Portrait, Travel, Documentary, Product, Night, Black and white, Social media.
-
-Each preset: preview thumbnail, name, short description, adjustable intensity, apply, save as custom preset, reset.
-
-Centralize grading parameters in `ColorGradeSpec`. Use GPU shaders / GPU rendering for real-time preview with equivalent grading operations in final export.
-
----
-
-# PHASE 12: PROJECT LIBRARY ENHANCEMENT
-
-Upgrade the project browser so each entry displays:
-
-- Project thumbnail.
-- Project name.
-- Last modified date.
+- Waveform or track artwork.
+- Track name.
 - Duration.
+- Artist/source.
+- Category.
+- Play/pause button.
+- License information.
+- Add button.
+
+Support:
+
+- Background music.
+- Sound effects.
+- Voiceover.
+- Recorded narration.
+- Local audio import.
+- Audio extraction.
+- Volume and fade controls.
+- Music waveform previews.
+- Beat detection.
+- Beat markers.
+
+Do not stream copyrighted music from unauthorized sources.
+
+### Typography library: minimum 200 font families
+
+Implement a searchable font library with at least 200 distinct selectable font families.
+
+Use appropriate open-font catalogues, such as Google Fonts, and locally imported licensed fonts.
+
+Support:
+
+- Family.
+- Weight.
+- Width.
+- Style.
+- Variable font axes.
+- Italics.
+- Serif.
+- Sans serif.
+- Display.
+- Monospace.
+- Handwritten.
+- Decorative.
+- Condensed.
+- Rounded.
+- Geometric.
+- Experimental.
+- Multilingual.
+- Indic language font families.
+
+Requirements:
+
+1. Search fonts.
+2. Preview with actual user text.
+3. Compare font families.
+4. Filter by category and weight.
+5. Load selected font on demand.
+6. Cache fonts.
+7. Preserve font selection across projects.
+8. Display missing-font warnings.
+9. Preserve font metadata during project migration.
+
+Do not package 200 full font binaries into the initial application bundle.
+
+Use lazy loading and appropriate subsets.
+
+Track licensing and attribution for every imported font.
+
+---
+
+# PART H — RENDERING AND PERFORMANCE
+
+## PHASE 15 — GPU RENDERING, PREVIEW AND TRANSITION PIPELINE
+
+The existing live-rendering system is causing lag. Rebuild the rendering pipeline based on measured bottlenecks.
+
+Do not assume that enabling GPU rendering automatically fixes performance.
+
+### Rendering architecture
+
+Separate:
+
+1. Camera capture rendering.
+2. Live camera effects.
+3. Editor preview.
+4. Timeline compositing.
+5. AI analysis.
+6. Final export.
+
+All should use shared effect definitions and compatible parameters.
+
+Use available technology according to the actual runtime:
+
+- Native Metal/Core Image where suitable on Apple platforms.
+- CameraX/Camera2 and supported GPU APIs on Android.
+- WebGL2/WebGPU where suitable in browser-based environments.
+- FFmpeg or existing native encoders for offline export.
+- WASM for appropriate CPU processing.
+- Three.js for 3D scene composition.
+- Canvas/SVG for appropriate lightweight 2D operations.
+
+Do not add a new rendering library just because it is popular.
+
+### Three mandatory rendering sub-phases
+
+**Rendering A: Preview buffer**
+
+- Hardware-accelerated texture processing.
+- Reusable texture pools.
+- Frame caching.
+- Proxy previews.
+- Adaptive resolution.
+- Efficient color grading.
+- Shader caching.
+- Avoid redundant frame decoding.
+
+**Rendering B: Transition engine**
+
+- Shared transition primitives.
+- Frame-accurate transition timing.
+- Multi-track blending.
+- Cross-clip synchronization.
+- Mask transitions.
+- Shader transitions.
+- GPU compositing.
+- Deterministic preview.
+- Reusable transition caches.
+
+**Rendering C: Export pipeline**
+
+- Full-quality source rendering.
+- Consistent effect parameters.
+- Audio synchronization.
+- Encoder selection.
+- Format validation.
+- Progress reporting.
+- Cancellation and recovery.
+- No missing effects.
+
+### Performance rules
+
+- Do not execute costly ML inference for every rendered frame.
+- Analyze representative frames and interpolate tracked data where safe.
+- Cache depth, masks and object tracking.
+- Use proxy media.
+- Limit expensive shader passes.
+- Reduce preview quality dynamically when necessary.
+- Handle memory pressure.
+- Handle GPU context loss.
+- Release decoded frames.
+- Reuse buffers.
+- Avoid duplicating camera sessions.
+- Adapt to thermal status.
+- Use an efficient render queue.
+
+Target a responsive UI and stable 30/60 FPS preview according to device capability.
+
+Provide Draft, Balanced, High and Maximum quality modes.
+
+Do not pretend unsupported devices can render maximum quality in real time.
+
+---
+
+# PART I — PERSISTENCE, EXPORT AND FINAL INTEGRATION
+
+## PHASE 16 — PROJECT AND MEDIA MANAGEMENT
+
+Create a reliable project system.
+
+Each project must preserve:
+
+- Original media references.
+- Source metadata.
+- Clips.
+- Tracks.
+- Track ordering.
+- Clip transforms.
+- Trim points.
+- Keyframes.
+- Effects.
+- Transitions.
+- Text.
+- Captions.
+- Images.
+- Stickers.
+- Audio.
+- Masks.
+- Font references.
+- Asset references.
+- Export settings.
+
+Support:
+
+- Autosave.
+- Project recovery.
+- Draft restoration.
+- Save states.
+- Undo/redo history.
+- Duplicate project.
+- Project folders.
+- Project migration.
+- Missing media recovery.
+- Asset relinking.
+- Safe project deletion.
+
+Do not destructively overwrite original recordings.
+
+Use a versioned project schema.
+
+### Export
+
+Support format and quality options according to actual rendering support.
+
+- 720p.
+- 1080p.
+- 2K.
+- 4K.
+- 8K where supported.
+- 24/25/30/50/60/120 FPS where the source and encoder combination permits.
+- H.264.
+- H.265/HEVC where available.
+- Appropriate HDR formats where genuinely supported.
+
+Expose:
+
 - Resolution.
 - Frame rate.
-- Number of media assets.
-- Project status.
+- Bitrate/quality.
+- Codec.
+- Aspect ratio.
+- Audio quality.
+- File size estimate.
+- Output location.
 
-Support: Create project, Rename, Duplicate, Delete, Search, Sort, Filter, Favorite, Resume editing.
+Export must render all applied effects, overlays, masks, titles, animations and audio.
 
-## Thumbnail management
-
-Generate thumbnail automatically from a representative frame. Allow the user to: select a frame from timeline, import an image, create a thumbnail from a template, add text/graphics, apply filters, crop, reposition, resize, change typography. Optional AI-assisted thumbnail option (manual workflow must work without any downloaded model). Keep project thumbnail separate from video export thumbnail.
-
----
-
-# PHASE 13: DEDICATED VIDEO THUMBNAIL STUDIO
-
-Create a thumbnail editing workspace supporting:
-
-- Custom canvas sizes, YouTube thumbnails, Reels covers, Shorts covers, Social media covers, Custom aspect ratio.
-- Drag-and-drop direct canvas manipulation.
-- Independent editable layers: Image, Text, Backgrounds, Shapes, Stickers, Cutout subjects, Shadows, Outlines, Gradients, Filters, Typography, Templates.
-- Optional person detection / background removal via existing media intelligence engine.
-- Template previews.
+Provide a warning when a requested output requires fallback or is unsupported.
 
 ---
 
-# PHASE 14: AUTOMATIC FILLER WORD DETECTION AND REMOVAL [COMPLETED]
+# PART J — QUALITY ASSURANCE AND DEPLOYMENT
 
-Build a dedicated local Filler Removal workflow.
+## PHASE 17 — FULL APPLICATION WORKFLOW VERIFICATION
 
-Detect common filler expressions:
+Test every workflow from beginning to end.
 
-- **English**: Um, Uh, Hmm, You know, Like (when used as filler), repeated unnecessary phrases.
-- **Hindi**: मतलब, अ..., उम, तो..., वो..., repeated hesitation phrases.
-- User-customized filler dictionaries. Distinguish meaningful speech from filler usage.
+### Camera workflows
 
-## Pipeline & Synchronized Editing
+- Permission granted.
+- Permission denied.
+- Permission changed in settings.
+- Permission restored while app is running.
+- Camera switching.
+- Zoom.
+- Focus.
+- EV.
+- Recording.
+- Pause/resume.
+- Slow motion.
+- Green screen.
+- Teleprompter.
+- Filters.
+- Landscape orientation.
+- Leveling.
+- Stabilization.
+- Media review.
+- Re-recording.
+- Import to editor.
 
-1. Select audio source -> Extract audio -> VAD -> Transcribe -> Detect filler candidates -> Inspect word timestamps & surrounding pauses -> Generate removal suggestions -> Preview proposed edits -> Manual accept/reject -> Synchronized timeline cuts -> Smooth audio crossfades & zero-crossing-aware cuts -> Preview final result.
-2. Cut/ripple-edit linked video and audio while preserving independent music/voiceover tracks and frame-aware trim points. Never modify original media destructively.
-3. Review list: Timestamp, Detected word, Confidence, Suggested action, Preview, Accept, Reject.
-4. Modes: Remove filler only, Remove filler + long pauses, Reduce pauses, Manual review only, Undo all changes.
+### Editor workflows
+
+- New project.
+- Import media.
+- Record media.
+- Split.
+- Trim.
+- Add inline media.
+- Move clip.
+- Delete clip.
+- Add audio.
+- Extract audio.
+- Add text.
+- Apply caption.
+- Change typography.
+- Apply animation.
+- Add transitions.
+- Add effects.
+- Edit keyframes.
+- Resize timeline.
+- Preview.
+- Autosave.
+- Reopen project.
+- Export.
+- Re-import exported video.
+
+### UI workflows
+
+- Tap.
+- Double tap.
+- Long press.
+- Drag.
+- Swipe.
+- Pinch.
+- Rotate.
+- Bottom drawer expand/collapse.
+- Keyboard display.
+- Safe-area changes.
+- System orientation change.
+- Dark/light theme.
+- Font scaling.
+
+### Performance
+
+Test on:
+
+- Low-end devices.
+- Mid-range devices.
+- High-end devices.
+- Integrated GPU.
+- Unsupported GPU.
+- Limited memory.
+- High resolution media.
+- Long recordings.
+- Multiple tracks.
+- Multiple effects.
+
+Test for:
+
+- Memory leaks.
+- Crashes.
+- Frame drops.
+- Audio drift.
+- Camera freezes.
+- Preview/export mismatch.
+- Wrong aspect ratios.
+- Incorrect zoom values.
+- Corrupted projects.
+- Missing overlays.
+- Incorrect masks.
+
+Produce:
+
+- `CAMERA_TEST_REPORT.md`
+- `EDITOR_TEST_REPORT.md`
+- `UI_UX_TEST_REPORT.md`
+- `RENDERING_BENCHMARKS.md`
+- `REGRESSION_REPORT.md`
+
+## PHASE 18 — FINAL PRODUCT POLISH AND RELEASE READINESS
+
+Review the entire application as if it were a commercial product release.
+
+Check:
+
+- Visual consistency.
+- Component consistency.
+- Font consistency.
+- Icon consistency.
+- Motion consistency.
+- Correct alignment.
+- Correct touch targets.
+- Accessible labels.
+- Localization.
+- Loading states.
+- Error states.
+- Empty states.
+- Permission recovery.
+- Offline behavior.
+- Project recovery.
+- Asset licensing.
+- Storage usage.
+- Battery usage.
+- Thermal management.
+- Export reliability.
+- Installation and upgrade behavior.
+
+Perform a complete visual pass on every screen.
+
+Remove:
+
+- Unused components.
+- Dead code.
+- Duplicate controls.
+- Unnecessary text.
+- Unused assets.
+- Unused dependencies.
+- Broken features.
+- Placeholder cards.
+- Decorative but nonfunctional buttons.
+
+Do not delete a function simply because its implementation is difficult. Fix it or clearly document why it cannot be supported.
+
+Deliver a final feature matrix with:
+
+- Feature.
+- Previous behavior.
+- New behavior.
+- Implementation status.
+- Test result.
+- Known limitation.
+- Relevant module.
+
+The application must be genuinely usable from opening the app through recording, editing, exporting and reopening a project.
 
 ---
 
-# PHASE 15: SOUND LIBRARY AND SOUND EFFECTS [COMPLETED]
+# PART K — REQUIRED ARCHITECTURE AND ENGINEERING STANDARDS
 
-Add a dedicated Sound Library supporting built-in bundled sound assets (with documented licenses — no unlicensed copyrighted music) and user-imported local sound files via Android document picker.
+## 5. Suggested module architecture
 
-Categories: Music, Cinematic, Ambient, Transitions, Impacts, Whooshes, UI sounds, Nature, Human sounds, Background atmosphere.
+First inspect the repository and adapt this structure. Do not duplicate existing working modules.
 
-Each item: Name, Category, Duration, Waveform, Preview, Attribution/license, Add to timeline.
+```text
+src/
+  app/
+  navigation/
+  core/
+    config/
+    errors/
+    lifecycle/
+    permissions/
+    performance/
+    storage/
+  design-system/
+    tokens/
+    themes/
+    components/
+    icons/
+    animations/
+  features/
+    home/
+    projects/
+    ideas/
+    inspiration/
+    camera/
+      capture/
+      sensors/
+      zoom/
+      focus/
+      exposure/
+      recording/
+      teleprompter/
+      greenscreen/
+      filters/
+      review/
+    editor/
+      canvas/
+      timeline/
+      clips/
+      tracks/
+      keyframes/
+      inspector/
+      audio/
+      typography/
+      captions/
+      assets/
+    effects/
+      core/
+      registry/
+      transitions/
+      shaders/
+      particles/
+      animation/
+      presets/
+    ai/
+      director/
+      scene-analysis/
+      segmentation/
+      tracking/
+      depth/
+      transcription/
+      asset-search/
+    media/
+    music/
+    fonts/
+    export/
+    settings/
+  services/
+  hooks/
+  state/
+  workers/
+  tests/
+```
 
-Controls: Search, Category filters, Favorites, Recent, Sort by duration, Preview playback.
+### Code requirements
 
----
+- Full TypeScript.
+- No unnecessary `any`.
+- Typed component props.
+- Runtime schema validation.
+- Consistent naming.
+- Reusable hooks.
+- Centralized constants.
+- No duplicated theme tokens.
+- No business logic inside large UI components.
+- Clean state management.
+- Explicit resource cleanup.
+- Feature-oriented modules.
 
-# PHASE 16: DEDICATED AUDIO CUSTOMIZATION PANEL [COMPLETED]
+Prefer multiple focused modules over oversized files.
 
-When selecting a sound or audio clip, open the contextual audio editor with:
+Preserve a clear boundary between UI, application state, media processing and rendering.
 
-Volume, Fade in, Fade out, Speed, Pitch, Pan, Equalizer, Noise reduction, Compression, Reverb, Normalize, Ducking (e.g., auto-duck music under voiceover), Loop, Trim, Split, Replace, Reset, manual volume keyframes, and waveform preview. All effects remain non-destructive until export.
+## 6. Shared motion system
 
----
+One shared motion engine must power:
 
-# PHASE 17: IMAGE AND MEDIA ASSET STUDIO [COMPLETED]
+- Navigation transitions.
+- Bottom drawers.
+- Button feedback.
+- Icon interactions.
+- Tool expansion.
+- Timeline resizing.
+- Effect previews.
+- Layer selection.
+- Inspector transitions.
+- Camera overlays.
+- Text animation.
+- Video transitions.
 
-Treat images as first-class timeline assets supporting:
+Support:
 
-Import image, preview before import, multiple images, image sequence, duration, crop, scale, rotation, position, opacity, filters, color grading, keyframes, transitions, pan & zoom, Ken Burns animation, background, border, mask, blend mode, local graphics & transparent PNGs.
+- Spring physics.
+- Cubic Bezier.
+- Damped motion.
+- Overshoot.
+- Follow-through.
+- Stagger.
+- Gesture-driven transitions.
 
-Media picker with Grid/List view, Search, Sort, Preview, Selection, and explicit Import confirmation (never auto-adding without confirmation).
+Use reduced-motion settings.
 
----
+Never use decorative pulsing or blinking when there is no genuine live status.
 
-# PHASE 18: UNIFIED NON-DESTRUCTIVE EDITING ARCHITECTURE [COMPLETED]
+## 7. Definition of done
 
-Unify all editing state under one single-source-of-truth project model (`Project`, `Timeline`, `Track`, `Clip`, `Layer`, `Transform`, `Keyframe`, `Effect`, `AudioEffect`, `ColorGrade`, `Subtitle`, `AssetReference`).
+A feature is complete only when:
 
-Implement: Command-based editing operations, Undo/Redo, Autosave, Project recovery, Transactional persistence, Edit history, Stable object IDs, Versioned project serialization, Draft state and commit policy (never writing every animation frame/slider pixel to disk).
+1. Its interface exists.
+2. Its component has correct states.
+3. Its underlying service works.
+4. Its state is persisted when required.
+5. Its real operation can be demonstrated.
+6. Its preview is accurate.
+7. Its export output is correct where applicable.
+8. Its failure states are handled.
+9. It passes automated or documented manual tests.
 
----
+A button that changes color is not an implementation.
 
-# PHASE 19: PERFORMANCE AND ANIMATION [COMPLETED]
+A preview that does not match the final video is not an implementation.
 
-Keep the main thread free with proper coroutine dispatchers and GPU acceleration.
+A toast without a real operation is not an implementation.
 
-Optimize: Video preview, Timeline thumbnails, Audio waveforms, Keyframe interpolation, Color grading, Audio effects, Subtitle preview, Gesture interactions using lazy timeline rendering, thumbnail/waveform caching, proxy previews, debounced expensive ops, bounded queues, and task cancellation.
+An effect that exists only in a catalogue is not an implementation.
 
-Smooth native animations for track expansion, floating toolbar, tab transitions, bottom panels, property selection, keyframe state, asset picker, and preview controls. Meaningful haptics for keyframe add/remove, snap, split, selection, record start/stop, and export complete.
+## 8. Execution strategy
 
----
+Work sequentially through the 18 phases.
 
-# PHASE 20: TESTING AND ACCEPTANCE CRITERIA [COMPLETED]
+For each phase:
 
-Verify every reported bug and mandatory test suite across:
+1. Inspect.
+2. Identify dependencies.
+3. Plan exact modules.
+4. Implement.
+5. Integrate.
+6. Run tests.
+7. Fix regressions.
+8. Update documentation.
+9. Mark actual completion.
+10. Continue to the next phase.
 
-- Import & explicit selection.
-- Automatic linked audio extraction & sync.
-- Collapsible/expandable timeline & snapping.
-- Keyframes & interpolation persistence.
-- Non-destructive transform & filter persistence.
-- Multi-source auto-captions (EN/HI/Hinglish).
-- Live mic voiceover & pitch shifting.
-- Audio denoise A/B, bypass, undo & export.
-- Color grading presets, custom presets & persistence.
-- Synchronized filler word removal & undo.
-- Project library & thumbnail management.
-- End-to-end export validation (resolution, FPS, audio, effects, subtitles, keyframes, color grading, untouched source assets).
+Do not implement unrelated features simultaneously if that risks breaking the camera, editor or rendering pipeline.
 
-Generate:
+Maintain a single source of truth for editor state, camera configuration, project data and rendering parameters.
 
-- `docs/editor-remediation-report.md`
-- `docs/interaction-test-report.md`
-- `docs/performance-report.md`
-- `docs/export-validation-report.md`
+## 9. Final deliverables
 
----
+Produce:
 
-# FINAL REQUIREMENTS
+- Full rebuilt application.
+- New component design system.
+- Custom SVG icon library.
+- Theme token system.
+- Responsive navigation.
+- Reengineered camera.
+- Complete camera settings and recording workflows.
+- Reengineered multi-track editor.
+- Timeline resize and inline insertion.
+- Working media review.
+- Working audio extraction.
+- Full typography and caption customization.
+- 200+ font families in the searchable font catalogue.
+- 200+ usable effect and motion-graphic recipes.
+- AI Creative Director.
+- GPU-accelerated rendering.
+- Professional transitions.
+- Music and licensed asset library.
+- Export and recovery.
+- Automated and manual QA reports.
+- Technical architecture documentation.
+- Final feature implementation matrix.
 
-- Do not mark a feature complete just because its UI exists.
-- Every button, slider, keyframe, linked audio track, subtitle, denoise effect, color preset, filler cut, and export must perform its real operation and persist cleanly.
-- Keep original assets untouched.
-- Implement incrementally, compile after every major phase, and report completion status honestly with any unresolved issues clearly identified.
+## 10. Final instruction
+
+Do not treat this project as an ordinary UI polishing task.
+
+Treat it as a complete product transformation.
+
+The priority is:
+
+**First: usability and correctness.**
+
+**Second: rendering stability and performance.**
+
+**Third: professional creative capabilities.**
+
+**Fourth: visual polish and motion quality.**
+
+The result must feel like one carefully designed creator studio, not several unrelated applications joined together.
+
+Keep the editor powerful but visually compact. Keep the camera immersive but easy to control. Keep AI helpful but let the creator retain complete creative control.
+
+Build real functionality, preserve the application's identity, and verify every workflow before declaring the rebuild complete. Do not promise 8K, 120 FPS or a particular optical zoom on every phone. Derive all available settings from actual camera and encoder capabilities.
+
+
+
+Do not load 200 fonts or run 200 effects simultaneously. Load assets on demand, reuse rendering primitives, cache results and use device-adaptive quality.
