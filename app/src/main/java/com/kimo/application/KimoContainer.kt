@@ -73,18 +73,14 @@ class KimoContainer(context: Context) {
             }
         )
     }
-    fun resolveInstalledWhisperModelFiles(language: AsrLanguage): WhisperModelFiles? {
-        val preferredIds = when (language) {
-            AsrLanguage.ENGLISH -> listOf("whisper_tiny_en_onnx", "whisper_tiny_multi_onnx", "whisper_small_multi_onnx")
-            else -> listOf("whisper_tiny_multi_onnx", "whisper_small_multi_onnx", "whisper_tiny_en_onnx")
-        }
-        for (id in preferredIds) {
-            val spec = modelRegistryRepository.catalog.firstOrNull { it.id == id } ?: continue
-            val dir = modelDownloadManager.getInstalledModelDir(spec) ?: continue
-            val resolved = OnnxWhisperAsrRuntime.resolveModelFiles(spec.id, spec.name, dir)
-            if (resolved != null) return resolved
-        }
-        return null
+    fun resolveInstalledWhisperModelFiles(
+        @Suppress("UNUSED_PARAMETER") language: AsrLanguage,
+        preferredModelId: String? = null
+    ): WhisperModelFiles? {
+        val targetId = preferredModelId?.takeIf { it.isNotBlank() } ?: return null
+        val spec = modelRegistryRepository.catalog.firstOrNull { it.id == targetId } ?: return null
+        val dir = modelDownloadManager.getInstalledModelDir(spec) ?: return null
+        return OnnxWhisperAsrRuntime.resolveModelFiles(spec.id, spec.name, dir)
     }
     val localMediaAnalyzer: LocalMediaAnalyzer by lazy {
         LocalMediaAnalyzer(
@@ -172,11 +168,10 @@ class KimoContainer(context: Context) {
         com.kimo.engine.transcription.UnifiedSpeechTranscriptionEngine(
             localShrutiAsrEngine = localShrutiAsrEngine,
             isShrutiInstalled = {
-                resolveInstalledWhisperModelFiles(AsrLanguage.AUTO) != null ||
-                    modelRegistryRepository.catalog.any { spec ->
-                        spec.category == com.kimo.core.model.ModelCategory.SPEECH_TO_TEXT &&
-                            modelDownloadManager.getInstalledModelFile(spec) != null
-                    }
+                modelRegistryRepository.catalog.any { spec ->
+                    spec.category == com.kimo.core.model.ModelCategory.SPEECH_TO_TEXT &&
+                        modelDownloadManager.getInstalledModelFile(spec) != null
+                }
             }
         )
     }

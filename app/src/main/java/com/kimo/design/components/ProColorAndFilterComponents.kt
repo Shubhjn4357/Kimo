@@ -31,8 +31,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -1071,16 +1069,17 @@ fun KimoDaVinciColorWheel(
                         softWrap = false
                     )
                 }
-                Slider(
+                StudioSlider(
+                    label = "",
+                    valueText = "",
                     value = lumaValue.coerceIn(lumaRange.start, lumaRange.endInclusive),
                     onValueChange = onLumaChange,
                     valueRange = lumaRange,
-                    colors = SliderDefaults.colors(
-                        thumbColor = Color.White,
-                        activeTrackColor = scheme.primary,
-                        inactiveTrackColor = Color.White.copy(alpha = 0.16f)
-                    ),
-                    modifier = Modifier.height(26.dp)
+                    compact = true,
+                    activeColor = scheme.primary,
+                    inactiveColor = Color.White.copy(alpha = 0.16f),
+                    thumbIdleColor = Color.White,
+                    testTag = "color_wheel_luma_slider"
                 )
             }
         }

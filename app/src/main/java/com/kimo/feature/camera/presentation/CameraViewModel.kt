@@ -123,6 +123,25 @@ class CameraViewModel(
         _uiState.update { it.copy(soundConfig = cfg) }
     }
 
+    fun syncVisionModelSelection(
+        settings: AppSettings,
+        catalog: List<com.kimo.core.model.LocalModelSpec>,
+        installedIds: Set<String>
+    ) {
+        val selectedId = settings.selectedVisionModelId?.takeIf { it.isNotBlank() }
+        val spec = selectedId?.let { id ->
+            catalog.firstOrNull { it.id == id && it.category == com.kimo.core.model.ModelCategory.VISION }
+        }
+        val selectedReady = selectedId != null && selectedId in installedIds
+        _uiState.update {
+            it.copy(
+                selectedVisionModelId = selectedId,
+                selectedVisionModelLabel = spec?.name,
+                segmentationModelInstalled = selectedReady
+            )
+        }
+    }
+
     private fun observePersistedData() {
         viewModelScope.launch {
             repository.preferencesFlow.collect { prefs ->
@@ -182,7 +201,7 @@ class CameraViewModel(
                 micAvailable = CameraPermissionManager.hasMicrophoneHardware(appContext),
                 availableStorageMb = storage.availableMb,
                 isLowStorage = storage.isLowStorage,
-                segmentationModelInstalled = runCatching { isSegmentationModelInstalled() }.getOrDefault(false),
+                segmentationModelInstalled = it.selectedVisionModelId != null && runCatching { isSegmentationModelInstalled() }.getOrDefault(false),
                 voiceFollowingAvailableOffline = speechOffline
             )
         }

@@ -34,6 +34,7 @@ data class KimoSemanticColors(
     val warning: Color,
     val info: Color,
     val destructive: Color,
+    val rulerNeedle: Color,
     val dottedCanvasBackground: Color,
     val dottedCanvasDot: Color,
     val dottedCanvasText: Color,
@@ -56,6 +57,7 @@ private val DarkKimoSemanticColors = KimoSemanticColors(
     warning = Color(0xFFF6C667),
     info = Color(0xFFBCE3FA),
     destructive = Color(0xFFFF7A85),
+    rulerNeedle = KimoPalette.HardwareRed,
     dottedCanvasBackground = Color(0xFFEAF1F8),
     dottedCanvasDot = Color(0xFF9EB0C7).copy(alpha = 0.35f),
     dottedCanvasText = Color(0xFF0E1420),
@@ -78,6 +80,7 @@ private val LightKimoSemanticColors = KimoSemanticColors(
     warning = Color(0xFFB4690E),
     info = Color(0xFF0D6494),
     destructive = Color(0xFFBA1A1A),
+    rulerNeedle = KimoPalette.HardwareRed,
     dottedCanvasBackground = Color(0xFFEAF1F8),
     dottedCanvasDot = Color(0xFF9EB0C7).copy(alpha = 0.42f),
     dottedCanvasText = Color(0xFF0E1420),
@@ -91,6 +94,16 @@ object KimoDesign {
         @Composable
         @ReadOnlyComposable
         get() = LocalKimoSemanticColors.current
+
+    val layout: KimoLayoutTokens
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalKimoLayout.current
+
+    val motion: KimoMotionTokens
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalKimoMotion.current
 }
 
 private fun darkStudioScheme(accentPalette: AccentPalette) = when (accentPalette) {
@@ -117,9 +130,10 @@ private fun darkStudioScheme(accentPalette: AccentPalette) = when (accentPalette
         surfaceContainerHigh = KimoPalette.StudioSurfaceElevated,
         surfaceContainerHighest = KimoPalette.StudioSurfaceBright,
         outline = KimoPalette.StudioOutline,
+        outlineVariant = KimoPalette.StudioDividerDark,
         error = KimoPalette.ErrorCoral,
         onError = KimoPalette.OnAccentDark,
-        errorContainer = Color(0xFF471B22),
+        errorContainer = KimoPalette.ErrorContainerDark,
         onErrorContainer = KimoPalette.ErrorCoral
     )
     AccentPalette.LAVENDER_SKY -> darkColorScheme(
@@ -142,9 +156,10 @@ private fun darkStudioScheme(accentPalette: AccentPalette) = when (accentPalette
         surfaceContainerHigh = KimoPalette.StudioSurfaceElevated,
         surfaceContainerHighest = KimoPalette.StudioSurfaceBright,
         outline = KimoPalette.StudioOutline,
+        outlineVariant = KimoPalette.StudioDividerDark,
         error = KimoPalette.ErrorCoral,
         onError = KimoPalette.OnAccentDark,
-        errorContainer = Color(0xFF471B22),
+        errorContainer = KimoPalette.ErrorContainerDark,
         onErrorContainer = KimoPalette.ErrorCoral
     )
     AccentPalette.PRO_AMBER -> darkColorScheme(
@@ -167,9 +182,10 @@ private fun darkStudioScheme(accentPalette: AccentPalette) = when (accentPalette
         surfaceContainerHigh = KimoPalette.StudioSurfaceElevated,
         surfaceContainerHighest = KimoPalette.StudioSurfaceBright,
         outline = KimoPalette.StudioOutline,
+        outlineVariant = KimoPalette.StudioDividerDark,
         error = KimoPalette.ErrorCoral,
         onError = KimoPalette.OnAccentDark,
-        errorContainer = Color(0xFF471B22),
+        errorContainer = KimoPalette.ErrorContainerDark,
         onErrorContainer = KimoPalette.ErrorCoral
     )
 }
@@ -192,16 +208,17 @@ private fun lightStudioScheme(accentPalette: AccentPalette) = when (accentPalett
         onSurface = KimoPalette.LightTextPrimary,
         surfaceVariant = KimoPalette.LightSurfaceVariant,
         onSurfaceVariant = KimoPalette.LightTextSecondary,
-        surfaceContainerLowest = Color(0xFFFFFFFF),
-        surfaceContainerLow = Color(0xFFF6F9FD),
-        surfaceContainer = Color(0xFFEDF2F8),
-        surfaceContainerHigh = Color(0xFFE3EBF4),
-        surfaceContainerHighest = Color(0xFFD9E3EF),
-        outline = Color(0xFFCBD5E4),
-        error = Color(0xFFBA1A1A),
+        surfaceContainerLowest = KimoPalette.LightSurface,
+        surfaceContainerLow = KimoPalette.LightContainerLow,
+        surfaceContainer = KimoPalette.LightContainer,
+        surfaceContainerHigh = KimoPalette.LightContainerHigh,
+        surfaceContainerHighest = KimoPalette.LightContainerHighest,
+        outline = KimoPalette.LightOutline,
+        outlineVariant = KimoPalette.LightDivider,
+        error = KimoPalette.LightError,
         onError = Color.White,
-        errorContainer = Color(0xFFFFDAD6),
-        onErrorContainer = Color(0xFF410002)
+        errorContainer = KimoPalette.LightErrorContainer,
+        onErrorContainer = KimoPalette.LightOnErrorContainer
     )
     AccentPalette.LAVENDER_SKY -> lightColorScheme(
         primary = Color(0xFF6348C9),
@@ -226,10 +243,11 @@ private fun lightStudioScheme(accentPalette: AccentPalette) = when (accentPalett
         surfaceContainerHigh = Color(0xFFE4E0F2),
         surfaceContainerHighest = Color(0xFFDAD4EC),
         outline = Color(0xFFCBC4E0),
-        error = Color(0xFFBA1A1A),
+        outlineVariant = Color(0xFFDAD4EC),
+        error = KimoPalette.LightError,
         onError = Color.White,
-        errorContainer = Color(0xFFFFDAD6),
-        onErrorContainer = Color(0xFF410002)
+        errorContainer = KimoPalette.LightErrorContainer,
+        onErrorContainer = KimoPalette.LightOnErrorContainer
     )
     AccentPalette.PRO_AMBER -> lightColorScheme(
         primary = Color(0xFFB45309),
@@ -254,10 +272,11 @@ private fun lightStudioScheme(accentPalette: AccentPalette) = when (accentPalett
         surfaceContainerHigh = Color(0xFFEBE0D3),
         surfaceContainerHighest = Color(0xFFE2D5C5),
         outline = Color(0xFFD5C6B5),
-        error = Color(0xFFBA1A1A),
+        outlineVariant = Color(0xFFE2D5C5),
+        error = KimoPalette.LightError,
         onError = Color.White,
-        errorContainer = Color(0xFFFFDAD6),
-        onErrorContainer = Color(0xFF410002)
+        errorContainer = KimoPalette.LightErrorContainer,
+        onErrorContainer = KimoPalette.LightOnErrorContainer
     )
 }
 
@@ -266,6 +285,9 @@ fun KimoTheme(
     themeMode: ThemeMode = ThemeMode.DARK,
     dynamicColor: Boolean = false,
     accentPalette: AccentPalette = AccentPalette.ICE_MINT,
+    customAccentArgb: Long? = null,
+    reducedMotion: Boolean = false,
+    layoutTokens: KimoLayoutTokens = DefaultKimoLayoutTokens,
     content: @Composable () -> Unit
 ) {
     val isDark = when (themeMode) {
@@ -274,11 +296,13 @@ fun KimoTheme(
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
     }
 
+    val customColor = KimoColorEngine.colorFromArgbLong(customAccentArgb)
     val colorScheme = when {
         dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
             val context = LocalContext.current
             if (isDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
+        customColor != null -> KimoColorEngine.buildCustomAccentColorScheme(customColor, isDark)
         isDark -> darkStudioScheme(accentPalette)
         else -> lightStudioScheme(accentPalette)
     }
@@ -301,7 +325,13 @@ fun KimoTheme(
         )
     }
 
-    CompositionLocalProvider(LocalKimoSemanticColors provides semanticColors) {
+    val motionTokens = KimoMotionTokens(reducedMotion = reducedMotion)
+
+    CompositionLocalProvider(
+        LocalKimoSemanticColors provides semanticColors,
+        LocalKimoLayout provides layoutTokens,
+        LocalKimoMotion provides motionTokens
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = KimoTypography,

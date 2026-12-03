@@ -114,6 +114,8 @@ data class OnDemandModelPrompt(
     val title: String,
     val description: String,
     val requiredModels: List<LocalModelSpec>,
+    val selectedModelId: String? = null,
+    val onSelectModel: ((String?) -> Unit)? = null,
     val continueLabel: String = "Continue",
     val allowContinueWithoutModel: Boolean = false,
     val skipActionLabel: String? = null,
@@ -708,9 +710,7 @@ class MainViewModel(
                 "Inspecting ${leadVisual.displayName} locally",
                 0.38f
             )
-            val mirageInstalled = modelStates.value.any {
-                it.id == "mirage_v1" && it.installStatus == ModelInstallStatus.INSTALLED.name
-            }
+            val mirageInstalled = isSelectedVisionModelInstalled()
             val analysis = runCatching {
                 container.hybridMediaAnalyzer.analyze(
                     asset = leadVisual,
@@ -757,7 +757,8 @@ class MainViewModel(
 
         val asrAsset = importedAssets.firstOrNull { it.mediaType == MediaType.VIDEO || it.mediaType == MediaType.AUDIO }
             ?: importedAssets.firstOrNull()
-        val shrutiInstalled = hasAnyAsrModelInstalled()
+        val selectedAsrId = settings.value.selectedAsrModelId
+        val shrutiInstalled = isSelectedAsrModelInstalled()
         if (shrutiInstalled || enriched.notes.isNotBlank()) {
             onStageUpdate(
                 "Generating offline subtitles…",
@@ -772,6 +773,7 @@ class MainViewModel(
                     scriptNotes = enriched.notes,
                     totalDurationUs = enriched.durationUs.coerceAtLeast(3_000_000L),
                     shrutiModelInstalled = shrutiInstalled,
+                    preferredModelId = selectedAsrId,
                     forceRefresh = false
                 )
             }.getOrNull()
@@ -800,12 +802,14 @@ class MainViewModel(
             !bypassModelPrompt &&
             notes.isBlank() &&
             items.any { it.mediaType != MediaType.IMAGE } &&
-            !hasAnyAsrModelInstalled()
+            !isSelectedAsrModelInstalled()
         ) {
             _onDemandModelPrompt.value = OnDemandModelPrompt(
                 title = "Speech Models",
-                description = "Download an offline speech model for auto captions.",
+                description = "Choose & download any offline speech model (no default pre-selected).",
                 requiredModels = resolveAsrModelsForLanguage(_asrLanguage.value),
+                selectedModelId = settings.value.selectedAsrModelId,
+                onSelectModel = ::setSelectedAsrModelId,
                 continueLabel = "Continue",
                 allowContinueWithoutModel = true,
                 skipActionLabel = "Skip Captions",
@@ -966,12 +970,14 @@ class MainViewModel(
             !bypassModelPrompt &&
             current.notes.isBlank() &&
             items.any { it.mediaType != MediaType.IMAGE } &&
-            !hasAnyAsrModelInstalled()
+            !isSelectedAsrModelInstalled()
         ) {
             _onDemandModelPrompt.value = OnDemandModelPrompt(
                 title = "Speech Models",
-                description = "Download an offline speech model for auto captions.",
+                description = "Choose & download any offline speech model (no default pre-selected).",
                 requiredModels = resolveAsrModelsForLanguage(_asrLanguage.value),
+                selectedModelId = settings.value.selectedAsrModelId,
+                onSelectModel = ::setSelectedAsrModelId,
                 continueLabel = "Continue",
                 allowContinueWithoutModel = true,
                 skipActionLabel = "Skip Captions",
@@ -2908,6 +2914,26 @@ class MainViewModel(
         }
     }
 
+    fun selectedAsrModelSpec(): LocalModelSpec? {
+        val id = settings.value.selectedAsrModelId ?: return null
+        return modelCatalog.firstOrNull { it.id == id && it.category == ModelCategory.SPEECH_TO_TEXT }
+    }
+
+    fun selectedVisionModelSpec(): LocalModelSpec? {
+        val id = settings.value.selectedVisionModelId ?: return null
+        return modelCatalog.firstOrNull { it.id == id && it.category == ModelCategory.VISION }
+    }
+
+    fun isSelectedAsrModelInstalled(): Boolean {
+        val id = settings.value.selectedAsrModelId ?: return false
+        return isModelInstalled(id)
+    }
+
+    fun isSelectedVisionModelInstalled(): Boolean {
+        val id = settings.value.selectedVisionModelId ?: return false
+        return isModelInstalled(id)
+    }
+
     fun hasAnyAsrModelInstalled(): Boolean {
         val asrIds = modelCatalog.filter { it.category == ModelCategory.SPEECH_TO_TEXT }.map { it.id }.toSet()
         return modelStates.value.any {
@@ -2925,10 +2951,36 @@ class MainViewModel(
     fun resolveAsrModelsForLanguage(language: AsrLanguage): List<LocalModelSpec> {
         val allAsr = modelCatalog.filter { it.category == ModelCategory.SPEECH_TO_TEXT }
         val preferredIds = when (language) {
-            AsrLanguage.ENGLISH -> listOf("whisper_tiny_en_onnx", "whisper_tiny_multi_onnx", "whisper_small_multi_onnx", "shruti_hi_en")
-            AsrLanguage.TAMIL -> listOf("whisper_tiny_multi_onnx", "whisper_small_multi_onnx", "shruti_ta", "shruti_hi_en")
-            AsrLanguage.BENGALI -> listOf("whisper_tiny_multi_onnx", "whisper_small_multi_onnx", "shruti_bn", "shruti_hi_en")
-            else -> listOf("whisper_tiny_multi_onnx", "whisper_small_multi_onnx", "whisper_tiny_en_onnx", "shruti_hi_en")
+            AsrLanguage.ENGLISH -> listOf(
+                "oriserve_hinglish_swift_onnx",
+                "oriserve_hinglish_apex_onnx",
+                "whisper_tiny_en_onnx",
+                "whisper_tiny_multi_onnx",
+                "whisper_small_multi_onnx",
+                "shruti_hi_en"
+            )
+            AsrLanguage.TAMIL -> listOf(
+                "shruti_ta",
+                "oriserve_hinglish_apex_onnx",
+                "whisper_tiny_multi_onnx",
+                "whisper_small_multi_onnx",
+                "shruti_hi_en"
+            )
+            AsrLanguage.BENGALI -> listOf(
+                "shruti_bn",
+                "oriserve_hinglish_apex_onnx",
+                "whisper_tiny_multi_onnx",
+                "whisper_small_multi_onnx",
+                "shruti_hi_en"
+            )
+            else -> listOf(
+                "oriserve_hinglish_swift_onnx",
+                "oriserve_hinglish_apex_onnx",
+                "whisper_tiny_multi_onnx",
+                "whisper_small_multi_onnx",
+                "whisper_tiny_en_onnx",
+                "shruti_hi_en"
+            )
         }
         val byId = allAsr.associateBy { it.id }
         val ordered = preferredIds.mapNotNull { byId[it] } + allAsr.filter { it.id !in preferredIds }
@@ -2939,8 +2991,10 @@ class MainViewModel(
         val lang = _asrLanguage.value
         _onDemandModelPrompt.value = OnDemandModelPrompt(
             title = "Speech Models",
-            description = "Pick any offline model for ${lang.label} captions.",
+            description = "Choose an offline speech pack for ${lang.label} captions (none default).",
             requiredModels = resolveAsrModelsForLanguage(lang),
+            selectedModelId = settings.value.selectedAsrModelId,
+            onSelectModel = ::setSelectedAsrModelId,
             continueLabel = "Generate",
             allowContinueWithoutModel = false,
             onContinue = { generateAutoSubtitles(forceRefresh = true) }
@@ -2951,8 +3005,10 @@ class MainViewModel(
         val visionModels = modelCatalog.filter { it.category == ModelCategory.VISION }
         _onDemandModelPrompt.value = OnDemandModelPrompt(
             title = "Vision Models",
-            description = "On-device face, subject & segmentation packs.",
+            description = "Choose an on-device face, subject, or segmentation pack (none default).",
             requiredModels = visionModels,
+            selectedModelId = settings.value.selectedVisionModelId,
+            onSelectModel = ::setSelectedVisionModelId,
             continueLabel = "Scan Clip",
             allowContinueWithoutModel = true,
             skipActionLabel = "Done",
@@ -2966,6 +3022,7 @@ class MainViewModel(
             title = "Translation Pack",
             description = "Offline English ↔ Hindi subtitle translation.",
             requiredModels = translationModels,
+            selectedModelId = translationModels.firstOrNull { isModelInstalled(it.id) }?.id,
             continueLabel = "Translate",
             allowContinueWithoutModel = false,
             onContinue = { translateProjectSubtitles(forceRefresh = true) }
@@ -3020,10 +3077,7 @@ class MainViewModel(
         }
 
         val mode = _aiAnalysisMode.value
-        val mirageInstalled = isModelInstalled("mirage_v1") ||
-            isModelInstalled("mediapipe_blaze_face_short") ||
-            isModelInstalled("mediapipe_selfie_segmenter") ||
-            isModelInstalled("mediapipe_efficientdet_lite0")
+        val mirageInstalled = isSelectedVisionModelInstalled()
 
         viewModelScope.launch {
             _aiAnalysisState.value = AiAnalysisUiState.Analyzing(
@@ -3240,10 +3294,15 @@ class MainViewModel(
 
         val mode = _asrMode.value
         val language = _asrLanguage.value
-        val shrutiInstalled = hasAnyAsrModelInstalled()
+        val selectedAsrId = settings.value.selectedAsrModelId
+        val shrutiInstalled = isSelectedAsrModelInstalled()
         if (mode == AsrEngineMode.LOCAL_OFFLINE && !shrutiInstalled && current.notes.isBlank()) {
             val required = resolveAsrModelsForLanguage(language)
-            val msg = "Download an offline speech model to generate captions."
+            val msg = if (selectedAsrId == null) {
+                "No speech model selected. Pick Oriserve Hinglish, Whisper, or Indic ASR to generate captions."
+            } else {
+                "Download the selected offline speech model to generate captions."
+            }
             _asrUiState.value = AsrUiState.ModelRequired(
                 requiredModels = required,
                 message = msg
@@ -3252,6 +3311,8 @@ class MainViewModel(
                 title = "Speech Models",
                 description = msg,
                 requiredModels = required,
+                selectedModelId = selectedAsrId,
+                onSelectModel = ::setSelectedAsrModelId,
                 continueLabel = "Generate",
                 allowContinueWithoutModel = false,
                 onContinue = { generateAutoSubtitles(forceRefresh = true) }
@@ -3277,6 +3338,7 @@ class MainViewModel(
                     config = config,
                     scriptNotes = current.notes,
                     shrutiModelInstalled = shrutiInstalled,
+                    preferredModelId = selectedAsrId,
                     forceRefresh = forceRefresh
                 )
                 val latest = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: current
@@ -4050,6 +4112,23 @@ class MainViewModel(
     fun setThemeMode(mode: ThemeMode) = viewModelScope.launch { container.settingsRepository.setThemeMode(mode) }
     fun setDynamicColor(enabled: Boolean) = viewModelScope.launch { container.settingsRepository.setDynamicColorEnabled(enabled) }
     fun setAccentPalette(palette: AccentPalette) = viewModelScope.launch { container.settingsRepository.setAccentPalette(palette) }
+    fun setCustomAccentArgb(argb: Long?) = viewModelScope.launch { container.settingsRepository.setCustomAccentArgb(argb) }
+    fun setSelectedAsrModelId(modelId: String?) {
+        viewModelScope.launch { container.settingsRepository.setSelectedAsrModelId(modelId) }
+        _onDemandModelPrompt.update { prompt ->
+            if (prompt != null && prompt.requiredModels.any { it.category == ModelCategory.SPEECH_TO_TEXT }) {
+                prompt.copy(selectedModelId = modelId)
+            } else prompt
+        }
+    }
+    fun setSelectedVisionModelId(modelId: String?) {
+        viewModelScope.launch { container.settingsRepository.setSelectedVisionModelId(modelId) }
+        _onDemandModelPrompt.update { prompt ->
+            if (prompt != null && prompt.requiredModels.any { it.category == ModelCategory.VISION }) {
+                prompt.copy(selectedModelId = modelId)
+            } else prompt
+        }
+    }
     fun setDefaultAspectRatio(aspect: AspectRatioPreset) = viewModelScope.launch { container.settingsRepository.setDefaultAspectRatio(aspect) }
     fun setDefaultResolution(res: ExportResolution) = viewModelScope.launch { container.settingsRepository.setDefaultResolution(res) }
     fun setDefaultFps(fps: Int) = viewModelScope.launch { container.settingsRepository.setDefaultFps(fps) }

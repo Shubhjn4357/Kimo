@@ -755,25 +755,35 @@ private fun AnimatedTemplatePreview(
     modifier: Modifier = Modifier
 ) {
     val style = templateVisualStyleFor(preset)
-    val transition = rememberInfiniteTransition(label = "tpl_anim_${preset.id}")
-    val phase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 3600, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "tpl_phase_${preset.id}"
-    )
-    val breath by transition.animateFloat(
-        initialValue = 0.98f,
-        targetValue = 1.04f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2400, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "tpl_breath_${preset.id}"
-    )
+    val reducedMotion = com.kimo.design.tokens.LocalKimoMotion.current.reducedMotion
+    val phase: Float
+    val breath: Float
+    if (reducedMotion) {
+        phase = 0.25f
+        breath = 1.0f
+    } else {
+        val transition = rememberInfiniteTransition(label = "tpl_anim_${preset.id}")
+        val animatedPhase by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 3600, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "tpl_phase_${preset.id}"
+        )
+        val animatedBreath by transition.animateFloat(
+            initialValue = 0.98f,
+            targetValue = 1.04f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 2400, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "tpl_breath_${preset.id}"
+        )
+        phase = animatedPhase
+        breath = animatedBreath
+    }
 
     val aspectRatio = (preset.defaultAspect.width.toFloat() / preset.defaultAspect.height.toFloat().coerceAtLeast(1f))
         .coerceIn(0.56f, 1.78f)

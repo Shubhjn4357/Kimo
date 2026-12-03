@@ -45,6 +45,7 @@ import com.kimo.R
 import com.kimo.core.model.AspectRatioPreset
 import com.kimo.core.model.CreationMode
 import com.kimo.core.model.ExportResolution
+import com.kimo.core.model.ModelInstallStatus
 import com.kimo.core.model.MotionTemplatePreset
 import com.kimo.features.MainViewModel
 import com.kimo.features.home.HomeCreationScreen
@@ -196,6 +197,13 @@ fun KimoApp(viewModel: MainViewModel) {
         settings.cameraCountdownSoundEnabled
     ) {
         cameraViewModel.syncSoundSettings(settings)
+    }
+    androidx.compose.runtime.LaunchedEffect(settings.selectedVisionModelId, modelStates) {
+        val installedIds = modelStates
+            .filter { it.installStatus == ModelInstallStatus.INSTALLED.name }
+            .map { it.id }
+            .toSet()
+        cameraViewModel.syncVisionModelSelection(settings, viewModel.modelCatalog, installedIds)
     }
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
@@ -368,7 +376,7 @@ fun KimoApp(viewModel: MainViewModel) {
                                 uploadTargetContext = UploadTargetContext.HomeNewProject
                                 showBulkUploadSheet = true
                             },
-                            onOpenAiModels = { navigateTopLevel(ModelsRoute) },
+                            onOpenAiModels = { viewModel.openOnDemandModelPromptForVision() },
                             onOpenCameraSettings = { navController.navigate(CameraSettingsRoute) },
                             onOpenProjectInEditor = { projectId ->
                                 navController.navigate(StudioRoute(projectId))
@@ -480,6 +488,8 @@ fun KimoApp(viewModel: MainViewModel) {
                             onViewAllProjects = {
                                 navigateTopLevel(ProjectsRoute)
                             },
+                            onSelectAsrModel = viewModel::setSelectedAsrModelId,
+                            onSelectVisionModel = viewModel::setSelectedVisionModelId,
                             modifier = Modifier.statusBarsPadding()
                         )
                     }
@@ -588,6 +598,13 @@ fun KimoApp(viewModel: MainViewModel) {
                             onThemeModeChange = viewModel::setThemeMode,
                             onDynamicColorChange = viewModel::setDynamicColor,
                             onAccentPaletteChange = viewModel::setAccentPalette,
+                            onCustomAccentChange = viewModel::setCustomAccentArgb,
+                            selectedAsrModelLabel = viewModel.selectedAsrModelSpec()?.name,
+                            selectedVisionModelLabel = viewModel.selectedVisionModelSpec()?.name,
+                            onChooseAsrModel = viewModel::openOnDemandModelPromptForAsr,
+                            onClearAsrModel = { viewModel.setSelectedAsrModelId(null) },
+                            onChooseVisionModel = viewModel::openOnDemandModelPromptForVision,
+                            onClearVisionModel = { viewModel.setSelectedVisionModelId(null) },
                             onDefaultAspectChange = viewModel::setDefaultAspectRatio,
                             onDefaultResolutionChange = viewModel::setDefaultResolution,
                             onDefaultFpsChange = viewModel::setDefaultFps,
@@ -761,7 +778,8 @@ fun KimoApp(viewModel: MainViewModel) {
                             onResetExportState = viewModel::resetExportState,
                             onSaveExportToGallery = viewModel::saveLastExportToGallery,
                             onBuildShareIntent = viewModel::buildShareExportIntent,
-                            shrutiModelInstalled = viewModel.hasAnyAsrModelInstalled(),
+                            shrutiModelInstalled = viewModel.isSelectedAsrModelInstalled(),
+                            selectedAsrModelName = viewModel.selectedAsrModelSpec()?.name,
                             translationModelInstalled = viewModel.hasTranslationModelInstalled(),
                             mediaLibraryState = mediaLibraryState,
                             selectedMediaState = selectedMediaState,

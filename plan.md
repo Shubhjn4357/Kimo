@@ -178,14 +178,13 @@ Do not create a social feed unless it serves an existing product requirement.
 
 ### Settings
 
-- Theme.
-- Typography.
+- Unified Appearance (single Dark/Light/System segmented selector, dynamic wallpaper toggle, and single accent swatch strip — no duplicate theme preset bars).
+- Typography & accessibility scaling.
 - Default export quality.
-- Camera preferences.
-- Performance preferences.
-- Storage management.
+- Camera & audio preferences.
+- AI Model Selection (explicit Speech & Vision selector defaulting strictly to None until chosen; includes Oriserve Hinglish Swift/Apex ONNX int8, Whisper, Shruti, MediaPipe, and Mirage).
+- Performance & storage management.
 - Privacy and permissions.
-- Customization.
 
 Use a compact navigation system with a small number of primary destinations. Keep advanced functions inside contextual tools.
 
@@ -452,6 +451,22 @@ During interaction:
 5. Animate back to its compact state when released.
 
 This component must be reused across camera controls, color grading, effect intensity, audio volume and editor properties.
+
+### Tactile hardware dial & ruler slider (`KimoRulerSlider` / `NothingRulerSlider`)
+
+For precision camera and timeline dial controls (Zoom, EV, Shutter, Kelvin, Filter intensity, Speed), provide a tactile canvas tick-mark ruler slider paired with:
+
+- Center hardware-red needle (`#D71921`) with subtle glow/contrast.
+- Major (every 5th step) and minor tick alpha fade toward edges.
+- Tick-aligned haptic feedback (`HapticFeedbackType.TextHandleMove` / `CLOCK_TICK`) on integer step boundaries.
+- Leica/Halide/Apple-inspired mechanical dial ergonomics and snappy spring physics (`DampingRatioLowBouncy` / `DampingRatioNoBouncy`, medium stiffness, honoring `reducedMotion`).
+
+### Lightweight Motion, Filter & Effect Preview Cards
+
+Avoid rendering live camera streams or multi-decoder video streams inside dozens of grid tiles simultaneously:
+
+- Reuse a deterministic selection of bundled studio character preview assets across Motion, Color Filter, and Visual Effect cards for crisp instant visual comparison with zero tile scroll jank.
+- Support live GPU/AGSL shader preview on the primary viewfinder and active pager without duplicating decoder sessions.
 
 ### Custom bottom drawers
 
@@ -747,18 +762,30 @@ If AI segmentation is unavailable, provide a real chroma-key fallback.
 
 Do not run expensive full-resolution inference continuously in the camera preview.
 
+### Apple Photographic Styles / Smart HDR Camera ISP & AGSL Shader Pipeline
+
+Replicate natural, non-oversharpened flagship look across preview and capture with four coordinated stages plus hardware CameraX extensions:
+
+1. **Tone Curve (Filmic Roll-off)**: Lift deep shadows (+5% to +8%) and smoothly roll off highlights using Reinhard / ACES Filmic curve in AGSL (`CAMERA_GRADE_SHADER` inside `GradedCameraPreview`) instead of linear clipping.
+2. **White Balance & Skin-Tone Protection**: Subtle warm bias (+150K to +250K, gentle `+0.02` red / `-0.016` blue shift) paired with luminance-preserving selective vibrance on low-saturation pixels while keeping whites neutral.
+3. **Micro-Contrast vs. Edge Halos**: Boost midtone local clarity cleanly without harsh cheap sharpening halos.
+4. **Wide Color Gamut & 10-bit Capture**: Request `DynamicRange.HLG_10_BIT` (or SDR with `ColorSpace.Named.DISPLAY_P3` on `ImageCapture`) when hardware supports it.
+5. **Flagship Sensor Configuration**:
+   - Query `ExtensionsManager` (`ExtensionsMode.HDR`, `ExtensionsMode.NIGHT`) for OEM multi-frame HDR/night stacking when supported.
+   - Lock full sensor framing via `ResolutionSelector` with `AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY`.
+   - Use `ImageCapture.CAPTURE_MODE_ZERO_SHUTTER_LAG` (ZSL) where supported for instant ring-buffer capture.
+   - Apply `Camera2Interop.Extender` `NOISE_REDUCTION_MODE_HIGH_QUALITY` and `EDGE_MODE_HIGH_QUALITY`.
+6. **Full-Screen Filter Pager (`FullScreenFilterPager`)**: Horizontal swipe pager driving continuous shader crossfades (`uBlend`) seamlessly over the graded viewfinder.
+
 ### Filter and effect preview cards
 
 Create compact preview cards that show:
 
-- Actual sample footage or image.
-- Correct aspect ratio.
-- Motion demonstration.
-- Effect name.
-- Selected state.
-- Play/preview control.
-
-Support portrait 3:4 previews and landscape 4:3 previews according to the asset and tool context. Never force all media into the same incorrect crop.
+- Actual bundled character artwork or sample footage matching the preset look.
+- Correct aspect ratio (3:4 portrait / 4:3 landscape per context).
+- Motion or color/shader demonstration.
+- Effect name & selected state.
+- Play/preview control where helpful.
 
 Every preview must represent the actual effect being applied.
 
@@ -827,18 +854,16 @@ Implement immediate permission-state updates and camera lifecycle recovery.
 
 ## PHASE 8 — EDITOR WORKSPACE REDESIGN
 
-Build the editor around a clear visual hierarchy.
+Build the editor around a clear, human-first visual hierarchy (Ideas -> Timeline -> Layers):
 
 ### Main workspace
 
 1. Compact top toolbar.
-2. Large preview canvas.
-3. Contextual selected-layer controls.
-4. Timeline.
+2. Large preview canvas (receiving the greatest practical available space).
+3. Clean selected-layer quick actions.
+4. Compact scrollable multi-track timeline with a visible inline `+` clip insertion button at the end of the main video track.
 5. Compact bottom tool dock.
-6. Contextual bottom drawer.
-
-The preview canvas must receive the greatest practical available space.
+6. Single active contextual bottom drawer.
 
 ### Top toolbar
 
@@ -849,7 +874,7 @@ The preview canvas must receive the greatest practical available space.
 - Preview quality.
 - Export.
 
-Avoid redundant controls.
+Avoid redundant controls and nested menus.
 
 ### Preview canvas
 
@@ -1445,6 +1470,20 @@ If someone talks about:
 Prefer relevant reference imagery, licensed stock media or 3D assets.
 
 Never insert random unrelated futuristic imagery.
+
+### Zero-Default Speech & Vision Model Selector Architecture
+
+Never auto-select or force Whisper (or any single Speech or Vision model) as an automatic default:
+
+- Persist nullable `selectedAsrModelId: String? = null` and `selectedVisionModelId: String? = null` so new installs start with **None selected (Ask per task)**.
+- Provide full model choice across Camera Green Screen / Effects, Home Creation, Auto Subtitles Drawer, Settings, and On-Demand Download drawers:
+  - **Speech Models**:
+    - `Oriserve Hinglish Swift (ONNX INT8)` (~250 MB — Hinglish, Hindi & English).
+    - `Oriserve Hinglish Apex (ONNX INT8)` (~750 MB — studio accuracy Hinglish, Hindi, English & 99 langs).
+    - `Whisper Tiny / Small (ONNX INT8)` & regional `Indic Shruti` packs (Marathi, Tamil, Bengali, Hindi+EN).
+  - **Vision Models**:
+    - `MediaPipe Person Segmentation`, `BlazeFace Neural Face Detector`, `EfficientDet Neural Detector`, and `Mirage Vision & Segmentation`.
+- On-Demand Download & Model Selector sheets must require explicit user choice or download rather than defaulting to Whisper, and Settings/Drawers must let the user clear their selection back to `None`.
 
 ---
 

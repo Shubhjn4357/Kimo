@@ -1,89 +1,275 @@
 package com.kimo.core.ui.icons
 
 import androidx.compose.ui.graphics.vector.ImageVector
-import com.adamglin.PhosphorIcons
-import com.adamglin.phosphoricons.Bold
-import com.adamglin.phosphoricons.Fill
-import com.adamglin.phosphoricons.Regular
-import com.adamglin.phosphoricons.bold.ArrowsClockwise
-import com.adamglin.phosphoricons.bold.SlidersHorizontal
-import com.adamglin.phosphoricons.fill.Lightning
-import com.adamglin.phosphoricons.fill.Record
-import com.adamglin.phosphoricons.fill.Sparkle
-import com.adamglin.phosphoricons.fill.Stop
-import com.adamglin.phosphoricons.fill.Timer
-import com.adamglin.phosphoricons.regular.Aperture
-import com.adamglin.phosphoricons.regular.ArrowsClockwise
-import com.adamglin.phosphoricons.regular.Camera
-import com.adamglin.phosphoricons.regular.CameraSlash
-import com.adamglin.phosphoricons.regular.Compass
-import com.adamglin.phosphoricons.regular.FilmSlate
-import com.adamglin.phosphoricons.regular.FlipHorizontal
-import com.adamglin.phosphoricons.regular.Gauge
-import com.adamglin.phosphoricons.regular.GridFour
-import com.adamglin.phosphoricons.regular.Lightning
-import com.adamglin.phosphoricons.regular.LightningSlash
-import com.adamglin.phosphoricons.regular.MagicWand
-import com.adamglin.phosphoricons.regular.MusicNotes
-import com.adamglin.phosphoricons.regular.Note
-import com.adamglin.phosphoricons.regular.Pause
-import com.adamglin.phosphoricons.regular.Play
-import com.adamglin.phosphoricons.regular.Screencast
-import com.adamglin.phosphoricons.regular.Scroll
-import com.adamglin.phosphoricons.regular.Sliders
-import com.adamglin.phosphoricons.regular.SlidersHorizontal
-import com.adamglin.phosphoricons.regular.Smiley
-import com.adamglin.phosphoricons.regular.Sparkle
-import com.adamglin.phosphoricons.regular.TextAlignCenter
-import com.adamglin.phosphoricons.regular.TextAlignLeft
-import com.adamglin.phosphoricons.regular.TextAlignRight
-import com.adamglin.phosphoricons.regular.Timer
-import com.adamglin.phosphoricons.regular.UserFocus
-import com.adamglin.phosphoricons.regular.VideoCamera
+import com.kimo.core.ui.icons.KimoIconGeometry.STROKE_BOLD
+import com.kimo.core.ui.icons.KimoIconGeometry.build
+import com.kimo.core.ui.icons.KimoIconGeometry.circle
+import com.kimo.core.ui.icons.KimoIconGeometry.fill
+import com.kimo.core.ui.icons.KimoIconGeometry.roundRect
+import com.kimo.core.ui.icons.KimoIconGeometry.stroke
 
 /**
- * Centralized Phosphor Icons for the Native Camera & Creator Studio.
+ * Internally authored custom SVG icons for the Native Camera & Capture Studio.
  */
 object CameraIcons {
-    val Camera: ImageVector get() = PhosphorIcons.Regular.Camera
-    val CameraSlash: ImageVector get() = PhosphorIcons.Regular.CameraSlash
-    val VideoCamera: ImageVector get() = PhosphorIcons.Regular.VideoCamera
-    val FlipCamera: ImageVector get() = PhosphorIcons.Regular.ArrowsClockwise
-    val FlipCameraBold: ImageVector get() = PhosphorIcons.Bold.ArrowsClockwise
-    val HorizonLock: ImageVector get() = PhosphorIcons.Regular.Compass
+    val Camera: ImageVector by lazy {
+        build("Camera") {
+            stroke {
+                moveTo(4f, 7.5f); lineTo(7.5f, 7.5f); lineTo(9.2f, 5f); lineTo(14.8f, 5f)
+                lineTo(16.5f, 7.5f); lineTo(20f, 7.5f); quadTo(21f, 7.5f, 21f, 8.8f)
+                lineTo(21f, 17.8f); quadTo(21f, 19f, 20f, 19f); lineTo(4f, 19f)
+                quadTo(3f, 19f, 3f, 17.8f); lineTo(3f, 8.8f); quadTo(3f, 7.5f, 4f, 7.5f); close()
+                circle(12f, 13f, 3.4f)
+            }
+        }
+    }
 
-    // Left vertical tool rail (matching creator studio controls)
-    val Music: ImageVector get() = PhosphorIcons.Regular.MusicNotes
-    val GreenScreen: ImageVector get() = PhosphorIcons.Regular.UserFocus
-    val Timer: ImageVector get() = PhosphorIcons.Regular.Timer
-    val TimerActive: ImageVector get() = PhosphorIcons.Fill.Timer
-    val Speed: ImageVector get() = PhosphorIcons.Regular.Gauge
-    val Teleprompter: ImageVector get() = PhosphorIcons.Regular.Scroll
-    val Filters: ImageVector get() = PhosphorIcons.Regular.Aperture
-    val Retouch: ImageVector get() = PhosphorIcons.Regular.MagicWand
-    val Effects: ImageVector get() = PhosphorIcons.Regular.Sparkle
-    val EffectsActive: ImageVector get() = PhosphorIcons.Fill.Sparkle
+    val CameraSlash: ImageVector by lazy {
+        build("CameraSlash") {
+            stroke {
+                moveTo(3.5f, 3.5f); lineTo(20.5f, 20.5f)
+                moveTo(6.8f, 7.5f); lineTo(4f, 7.5f); quadTo(3f, 7.5f, 3f, 8.8f)
+                lineTo(3f, 17.8f); quadTo(3f, 19f, 4f, 19f); lineTo(17.5f, 19f)
+                moveTo(11f, 5f); lineTo(14.8f, 5f); lineTo(16.5f, 7.5f); lineTo(20f, 7.5f)
+                quadTo(21f, 7.5f, 21f, 8.8f); lineTo(21f, 16.5f)
+            }
+        }
+    }
 
-    // Flash & capture controls
-    val FlashOff: ImageVector get() = PhosphorIcons.Regular.LightningSlash
-    val FlashOn: ImageVector get() = PhosphorIcons.Fill.Lightning
-    val FlashAuto: ImageVector get() = PhosphorIcons.Regular.Lightning
-    val RecordActive: ImageVector get() = PhosphorIcons.Fill.Record
-    val StopRecording: ImageVector get() = PhosphorIcons.Fill.Stop
-    val PauseRecording: ImageVector get() = PhosphorIcons.Regular.Pause
-    val ResumeRecording: ImageVector get() = PhosphorIcons.Regular.Play
+    val VideoCamera: ImageVector by lazy { MediaIcons.VideoCamera }
 
-    // Framing, hardware settings & studio overlays
-    val QualitySettings: ImageVector get() = PhosphorIcons.Regular.SlidersHorizontal
-    val QualitySettingsBold: ImageVector get() = PhosphorIcons.Bold.SlidersHorizontal
-    val Sliders: ImageVector get() = PhosphorIcons.Regular.Sliders
-    val Grid: ImageVector get() = PhosphorIcons.Regular.GridFour
-    val Level: ImageVector get() = PhosphorIcons.Regular.Screencast
-    val Mirror: ImageVector get() = PhosphorIcons.Regular.FlipHorizontal
-    val Storyboard: ImageVector get() = PhosphorIcons.Regular.FilmSlate
-    val IdeaNote: ImageVector get() = PhosphorIcons.Regular.Note
-    val FaceRetouch: ImageVector get() = PhosphorIcons.Regular.Smiley
-    val AlignLeft: ImageVector get() = PhosphorIcons.Regular.TextAlignLeft
-    val AlignCenter: ImageVector get() = PhosphorIcons.Regular.TextAlignCenter
-    val AlignRight: ImageVector get() = PhosphorIcons.Regular.TextAlignRight
+    /**
+     * Clean directional camera-switch icon (silhouette + bidirectional swap arrows)
+     * that communicates front/back switching clearly without awkward whole-icon inversion.
+     */
+    val FlipCamera: ImageVector by lazy {
+        build("FlipCamera") {
+            stroke {
+                moveTo(19f, 10.2f); arcTo(7.3f, 7.3f, 0f, false, false, 6f, 7.6f)
+                moveTo(19.4f, 5.8f); lineTo(19.2f, 10.4f); lineTo(14.8f, 10.2f)
+                moveTo(5f, 13.8f); arcTo(7.3f, 7.3f, 0f, false, false, 18f, 16.4f)
+                moveTo(4.6f, 18.2f); lineTo(4.8f, 13.6f); lineTo(9.2f, 13.8f)
+                circle(12f, 12f, 2f)
+            }
+        }
+    }
+
+    val FlipCameraBold: ImageVector by lazy {
+        build("FlipCameraBold") {
+            stroke(STROKE_BOLD) {
+                moveTo(19f, 10.2f); arcTo(7.3f, 7.3f, 0f, false, false, 6f, 7.6f)
+                moveTo(19.4f, 5.8f); lineTo(19.2f, 10.4f); lineTo(14.8f, 10.2f)
+                moveTo(5f, 13.8f); arcTo(7.3f, 7.3f, 0f, false, false, 18f, 16.4f)
+                moveTo(4.6f, 18.2f); lineTo(4.8f, 13.6f); lineTo(9.2f, 13.8f)
+                circle(12f, 12f, 2.2f)
+            }
+        }
+    }
+
+    val HorizonLock: ImageVector by lazy {
+        build("HorizonLock") {
+            stroke {
+                circle(12f, 12f, 8.8f)
+                moveTo(4.2f, 12f); lineTo(8.5f, 12f)
+                moveTo(15.5f, 12f); lineTo(19.8f, 12f)
+                moveTo(9.8f, 9.8f); lineTo(14.2f, 9.8f); lineTo(14.2f, 14.2f); lineTo(9.8f, 14.2f); close()
+            }
+        }
+    }
+
+    val Music: ImageVector by lazy { AudioIcons.MusicNotes }
+
+    val GreenScreen: ImageVector by lazy {
+        build("GreenScreen") {
+            stroke {
+                moveTo(4f, 7.5f); lineTo(4f, 5f); quadTo(4f, 4f, 5f, 4f); lineTo(7.5f, 4f)
+                moveTo(16.5f, 4f); lineTo(19f, 4f); quadTo(20f, 4f, 20f, 5f); lineTo(20f, 7.5f)
+                moveTo(20f, 16.5f); lineTo(20f, 19f); quadTo(20f, 20f, 19f, 20f); lineTo(16.5f, 20f)
+                moveTo(7.5f, 20f); lineTo(5f, 20f); quadTo(4f, 20f, 4f, 19f); lineTo(4f, 16.5f)
+                circle(12f, 9.6f, 2.5f)
+                moveTo(7.8f, 17.5f); arcTo(4.2f, 3.6f, 0f, false, true, 16.2f, 17.5f)
+            }
+        }
+    }
+
+    val Timer: ImageVector by lazy {
+        build("Timer") {
+            stroke {
+                circle(12f, 13.2f, 7.6f)
+                moveTo(9.5f, 3.2f); lineTo(14.5f, 3.2f)
+                moveTo(12f, 3.2f); lineTo(12f, 5.6f)
+                moveTo(12f, 13.2f); lineTo(15.2f, 10f)
+            }
+        }
+    }
+
+    val TimerActive: ImageVector by lazy {
+        build("TimerActive") {
+            fill {
+                circle(12f, 13.2f, 7.8f)
+            }
+            stroke(STROKE_BOLD) {
+                moveTo(9.5f, 3.2f); lineTo(14.5f, 3.2f)
+                moveTo(12f, 3.2f); lineTo(12f, 5.6f)
+            }
+        }
+    }
+
+    val Speed: ImageVector by lazy {
+        build("Speed") {
+            stroke {
+                moveTo(4.8f, 16.8f); arcTo(8.4f, 8.4f, 0f, true, true, 19.2f, 16.8f)
+                moveTo(12f, 14.2f); lineTo(16.4f, 9.4f)
+                circle(12f, 14.2f, 1.4f)
+            }
+        }
+    }
+
+    val Teleprompter: ImageVector by lazy {
+        build("Teleprompter") {
+            stroke {
+                roundRect(4.5f, 4f, 19.5f, 20f, 2.2f)
+                moveTo(8f, 8.5f); lineTo(16f, 8.5f)
+                moveTo(8f, 12f); lineTo(16f, 12f)
+                moveTo(8f, 15.5f); lineTo(13.2f, 15.5f)
+            }
+        }
+    }
+
+    val Filters: ImageVector by lazy {
+        build("Filters") {
+            stroke {
+                circle(12f, 12f, 8.6f)
+                circle(12f, 12f, 3.2f)
+                moveTo(12f, 3.4f); lineTo(14.8f, 10.6f)
+                moveTo(20.6f, 12f); lineTo(13.4f, 14.8f)
+                moveTo(12f, 20.6f); lineTo(9.2f, 13.4f)
+                moveTo(3.4f, 12f); lineTo(10.6f, 9.2f)
+            }
+        }
+    }
+
+    val Retouch: ImageVector by lazy { EditorIcons.Effects }
+    val Effects: ImageVector by lazy { AppIcons.Sparkle }
+    val EffectsActive: ImageVector by lazy { AppIcons.SparkleFilled }
+
+    val FlashOff: ImageVector by lazy {
+        build("FlashOff") {
+            stroke {
+                moveTo(3.5f, 3.5f); lineTo(20.5f, 20.5f)
+                moveTo(13.4f, 3.4f); lineTo(11f, 8.2f)
+                moveTo(13f, 10.2f); lineTo(17.8f, 10.2f); lineTo(15.6f, 13.6f)
+                moveTo(12.2f, 17.8f); lineTo(10.6f, 20.6f); lineTo(11.4f, 13.6f); lineTo(6.6f, 13.6f); lineTo(9.4f, 8.8f)
+            }
+        }
+    }
+
+    val FlashOn: ImageVector by lazy {
+        build("FlashOn") {
+            fill {
+                moveTo(13.4f, 2.8f); lineTo(5.8f, 13.4f); lineTo(11.4f, 13.4f)
+                lineTo(10.4f, 21.2f); lineTo(18.2f, 10.4f); lineTo(12.6f, 10.4f); close()
+            }
+        }
+    }
+
+    val FlashAuto: ImageVector by lazy {
+        build("FlashAuto") {
+            stroke {
+                moveTo(13.2f, 3.2f); lineTo(6.4f, 13f); lineTo(11.6f, 13f)
+                lineTo(10.6f, 20.8f); lineTo(17.6f, 10.8f); lineTo(12.4f, 10.8f); close()
+            }
+        }
+    }
+
+    val RecordActive: ImageVector by lazy {
+        build("RecordActive") {
+            fill { circle(12f, 12f, 8f) }
+        }
+    }
+
+    val StopRecording: ImageVector by lazy {
+        build("StopRecording") {
+            fill { roundRect(6f, 6f, 18f, 18f, 2.2f) }
+        }
+    }
+
+    val PauseRecording: ImageVector by lazy { EditorIcons.PauseOutline }
+    val ResumeRecording: ImageVector by lazy { EditorIcons.PlayOutline }
+
+    val QualitySettings: ImageVector by lazy { EditorIcons.Tune }
+
+    val QualitySettingsBold: ImageVector by lazy {
+        build("QualitySettingsBold") {
+            stroke(STROKE_BOLD) {
+                moveTo(4f, 8f); lineTo(20f, 8f)
+                moveTo(4f, 16f); lineTo(20f, 16f)
+                circle(9.5f, 8f, 2.2f)
+                circle(14.5f, 16f, 2.2f)
+            }
+        }
+    }
+
+    val Sliders: ImageVector by lazy {
+        build("Sliders") {
+            stroke {
+                moveTo(6.5f, 4f); lineTo(6.5f, 20f)
+                moveTo(12f, 4f); lineTo(12f, 20f)
+                moveTo(17.5f, 4f); lineTo(17.5f, 20f)
+                circle(6.5f, 9.5f, 1.8f)
+                circle(12f, 14.5f, 1.8f)
+                circle(17.5f, 8.5f, 1.8f)
+            }
+        }
+    }
+
+    val Grid: ImageVector by lazy { AppIcons.Grid }
+
+    val Level: ImageVector by lazy {
+        build("Level") {
+            stroke {
+                moveTo(3.5f, 12f); lineTo(8.5f, 12f)
+                moveTo(15.5f, 12f); lineTo(20.5f, 12f)
+                circle(12f, 12f, 3.2f)
+            }
+        }
+    }
+
+    val Mirror: ImageVector by lazy { EditorIcons.Flip }
+    val Storyboard: ImageVector by lazy { MediaIcons.FilmSlate }
+    val IdeaNote: ImageVector by lazy { MediaIcons.Document }
+    val FaceRetouch: ImageVector by lazy { MediaIcons.Sticker }
+
+    val AlignLeft: ImageVector by lazy {
+        build("AlignLeft") {
+            stroke {
+                moveTo(4f, 6.5f); lineTo(20f, 6.5f)
+                moveTo(4f, 10.5f); lineTo(14.5f, 10.5f)
+                moveTo(4f, 14.5f); lineTo(18.5f, 14.5f)
+                moveTo(4f, 18.5f); lineTo(13f, 18.5f)
+            }
+        }
+    }
+
+    val AlignCenter: ImageVector by lazy {
+        build("AlignCenter") {
+            stroke {
+                moveTo(4f, 6.5f); lineTo(20f, 6.5f)
+                moveTo(7f, 10.5f); lineTo(17f, 10.5f)
+                moveTo(5f, 14.5f); lineTo(19f, 14.5f)
+                moveTo(7.5f, 18.5f); lineTo(16.5f, 18.5f)
+            }
+        }
+    }
+
+    val AlignRight: ImageVector by lazy {
+        build("AlignRight") {
+            stroke {
+                moveTo(4f, 6.5f); lineTo(20f, 6.5f)
+                moveTo(9.5f, 10.5f); lineTo(20f, 10.5f)
+                moveTo(5.5f, 14.5f); lineTo(20f, 14.5f)
+                moveTo(11f, 18.5f); lineTo(20f, 18.5f)
+            }
+        }
+    }
 }

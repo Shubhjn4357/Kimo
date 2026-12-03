@@ -343,7 +343,7 @@ class LocalShrutiAsrEngine(
     private val context: Context,
     private val aiCacheDao: AiCacheDao,
     private val onnxWhisperRuntime: OnnxWhisperAsrRuntime? = null,
-    private val resolveWhisperModelFiles: ((AsrLanguage) -> WhisperModelFiles?)? = null
+    private val resolveWhisperModelFiles: ((AsrLanguage, String?) -> WhisperModelFiles?)? = null
 ) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
@@ -353,13 +353,15 @@ class LocalShrutiAsrEngine(
         language: AsrLanguage,
         totalDurationUs: Long,
         shrutiModelInstalled: Boolean,
+        preferredModelId: String? = null,
         preExtractedPcm: DecodedAudioPcm? = null,
         forceRefresh: Boolean = false
     ): AsrTranscriptionResult = withContext(Dispatchers.Default) {
         val assetKey = asset?.id ?: "project_script"
-        val whisperPack = resolveWhisperModelFiles?.invoke(language)
+        val whisperPack = resolveWhisperModelFiles?.invoke(language, preferredModelId)
         val neuralKey = whisperPack?.modelId ?: "no_onnx"
-        val cacheKey = "asr_${assetKey}_${language.code}_${scriptNotes.hashCode()}_${shrutiModelInstalled}_$neuralKey"
+        val selectedKey = preferredModelId ?: "none"
+        val cacheKey = "asr_${assetKey}_${language.code}_${scriptNotes.hashCode()}_${shrutiModelInstalled}_${selectedKey}_$neuralKey"
         if (!forceRefresh) {
             aiCacheDao.getByKey(cacheKey)?.let { cached ->
                 runCatching { json.decodeFromString<AsrTranscriptionResult>(cached.payloadJson) }
@@ -737,6 +739,7 @@ class HybridAsrEngine(
         scriptNotes: String,
         totalDurationUs: Long,
         shrutiModelInstalled: Boolean,
+        preferredModelId: String? = null,
         forceRefresh: Boolean = false,
         preExtractedPcmOverride: DecodedAudioPcm? = null
     ): AsrTranscriptionResult {
@@ -764,6 +767,7 @@ class HybridAsrEngine(
                         language = language,
                         totalDurationUs = totalDurationUs,
                         shrutiModelInstalled = shrutiModelInstalled,
+                        preferredModelId = preferredModelId,
                         preExtractedPcm = extractedPcm,
                         forceRefresh = forceRefresh
                     )
@@ -781,6 +785,7 @@ class HybridAsrEngine(
             language = language,
             totalDurationUs = totalDurationUs,
             shrutiModelInstalled = shrutiModelInstalled,
+            preferredModelId = preferredModelId,
             preExtractedPcm = extractedPcm,
             forceRefresh = forceRefresh
         )

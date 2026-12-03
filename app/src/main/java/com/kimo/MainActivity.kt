@@ -28,7 +28,9 @@ class MainActivity : ComponentActivity() {
             KimoTheme(
                 themeMode = settings.themeMode,
                 dynamicColor = settings.dynamicColorEnabled,
-                accentPalette = settings.accentPalette
+                accentPalette = settings.accentPalette,
+                customAccentArgb = settings.customAccentArgb,
+                reducedMotion = settings.reducedMotion
             ) {
                 KimoApp(viewModel = viewModel)
             }

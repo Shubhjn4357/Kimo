@@ -18,12 +18,10 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -36,7 +34,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kimo.core.database.AppSettings
 import com.kimo.core.model.AspectRatioPreset
 import com.kimo.core.ui.icons.AppIcons
+import com.kimo.design.components.StudioExpressiveSwitch
 import com.kimo.design.components.StudioIconButton
+import com.kimo.design.components.StudioSelectableChip
 import com.kimo.design.components.StudioSurfaceCard
 import com.kimo.design.tokens.KimoSpacing
 import com.kimo.feature.camera.domain.model.CameraColorMode
@@ -155,12 +155,13 @@ fun CameraSettingsScreen(
                         CameraOptionChipRow(title = "Resolution") {
                             CameraResolution.entries.forEach { res ->
                                 val supported = res in state.capabilities.supportedResolutions
-                                FilterChip(
+                                StudioSelectableChip(
+                                    label = res.label,
                                     selected = state.quality.resolution == res,
                                     enabled = supported,
                                     onClick = { cameraViewModel.updateQuality { it.copy(resolution = res) } },
-                                    label = { Text(res.label, maxLines = 1, softWrap = false) },
-                                    modifier = Modifier.testTag("cam_set_res_${res.name.lowercase()}")
+                                    hapticsEnabled = appSettings.hapticsEnabled,
+                                    testTag = "cam_set_res_${res.name.lowercase()}"
                                 )
                             }
                         }
@@ -168,12 +169,13 @@ fun CameraSettingsScreen(
                         CameraOptionChipRow(title = "Frame Rate") {
                             listOf(24, 30, 60, 120).forEach { fps ->
                                 val supported = fps in state.capabilities.supportedFps
-                                FilterChip(
+                                StudioSelectableChip(
+                                    label = "${fps}fps",
                                     selected = state.quality.fps == fps,
                                     enabled = supported,
                                     onClick = { cameraViewModel.updateQuality { it.copy(fps = fps) } },
-                                    label = { Text("${fps}fps", maxLines = 1, softWrap = false) },
-                                    modifier = Modifier.testTag("cam_set_fps_$fps")
+                                    hapticsEnabled = appSettings.hapticsEnabled,
+                                    testTag = "cam_set_fps_$fps"
                                 )
                             }
                         }
@@ -181,11 +183,13 @@ fun CameraSettingsScreen(
                         CameraOptionChipRow(title = "Color") {
                             CameraColorMode.entries.forEach { mode ->
                                 val supported = mode == CameraColorMode.SDR || state.capabilities.supportsHdr
-                                FilterChip(
+                                StudioSelectableChip(
+                                    label = mode.label,
                                     selected = state.quality.colorMode == mode,
                                     enabled = supported,
                                     onClick = { cameraViewModel.updateQuality { it.copy(colorMode = mode) } },
-                                    label = { Text(mode.label, maxLines = 1, softWrap = false) }
+                                    hapticsEnabled = appSettings.hapticsEnabled,
+                                    testTag = "cam_set_color_${mode.name.lowercase()}"
                                 )
                             }
                         }
@@ -197,20 +201,24 @@ fun CameraSettingsScreen(
                                 AspectRatioPreset.SQUARE_1_1,
                                 AspectRatioPreset.LANDSCAPE_16_9
                             ).forEach { ratio ->
-                                FilterChip(
+                                StudioSelectableChip(
+                                    label = ratio.label,
                                     selected = state.quality.aspectRatio == ratio,
                                     onClick = { cameraViewModel.updateQuality { it.copy(aspectRatio = ratio) } },
-                                    label = { Text(ratio.label, maxLines = 1, softWrap = false) }
+                                    hapticsEnabled = appSettings.hapticsEnabled,
+                                    testTag = "cam_set_aspect_${ratio.name.lowercase()}"
                                 )
                             }
                         }
 
                         CameraOptionChipRow(title = "Max Length") {
                             listOf(0 to "Unlimited", 30 to "30s", 60 to "1m", 180 to "3m", 300 to "5m", 600 to "10m").forEach { (sec, lbl) ->
-                                FilterChip(
+                                StudioSelectableChip(
+                                    label = lbl,
                                     selected = state.quality.maxDurationSeconds == sec,
                                     onClick = { cameraViewModel.updateQuality { it.copy(maxDurationSeconds = sec) } },
-                                    label = { Text(lbl, maxLines = 1, softWrap = false) }
+                                    hapticsEnabled = appSettings.hapticsEnabled,
+                                    testTag = "cam_set_len_$sec"
                                 )
                             }
                         }
@@ -270,11 +278,13 @@ fun CameraSettingsScreen(
                         )
                         CameraOptionChipRow(title = "Input Mode") {
                             CameraMicSource.entries.forEach { mic ->
-                                FilterChip(
+                                StudioSelectableChip(
+                                    label = mic.label,
                                     selected = state.quality.micSource == mic,
                                     enabled = state.quality.recordAudio && state.micAvailable,
                                     onClick = { cameraViewModel.updateQuality { it.copy(micSource = mic) } },
-                                    label = { Text(mic.label, maxLines = 1, softWrap = false) }
+                                    hapticsEnabled = appSettings.hapticsEnabled,
+                                    testTag = "cam_set_mic_${mic.name.lowercase()}"
                                 )
                             }
                         }
@@ -369,6 +379,11 @@ private fun CameraSwitchItem(
             maxLines = 1,
             softWrap = false
         )
-        Switch(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled)
+        StudioExpressiveSwitch(
+            checked = checked,
+            enabled = enabled,
+            onCheckedChange = onCheckedChange,
+            testTag = "cam_set_switch_${title.lowercase().replace(" ", "_")}"
+        )
     }
 }

@@ -3,6 +3,8 @@ package com.kimo.feature.camera.presentation.components
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.RenderEffect as AndroidRenderEffect
+import android.graphics.RuntimeShader
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -64,6 +66,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -104,6 +107,32 @@ import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
+
+private const val CAMERA_GRADE_SHADER = """
+    uniform shader inputShader;
+    uniform float uContrast;
+    uniform float uSaturation;
+    uniform float uWarmth;
+
+    half4 main(float2 fragCoord) {
+        half4 color = inputShader.eval(fragCoord);
+        float3 rgb = color.rgb;
+
+        // 1. Filmic S-Curve (highlight roll-off + shadow lift)
+        rgb = rgb / (rgb + 0.18) * 1.15;
+        rgb = mix(rgb, smoothstep(0.0, 1.0, rgb), uContrast - 1.0);
+
+        // 2. Subtle warmth / skin-tone protection
+        rgb.r += uWarmth;
+        rgb.b -= uWarmth * 0.8;
+
+        // 3. Luminance-preserving saturation
+        float luma = dot(rgb, float3(0.2126, 0.7152, 0.0722));
+        rgb = mix(float3(luma), rgb, uSaturation);
+
+        return half4(clamp(rgb, 0.0, 1.0), color.a);
+    }
+"""
 
 /**
  * High-performance rounded CameraX PreviewView engineered for 60/120fps fluidity:
@@ -416,6 +445,15 @@ fun CameraPreview(
                 onOpenSettings = onOpenAppSettings
             )
         } else {
+            val photographicShader = remember {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    RuntimeShader(CAMERA_GRADE_SHADER)
+                } else null
+            }
+            val applyPhotographicGrade = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                photographicShader != null &&
+                activeFilter.saturation > 0.25f
+
             AndroidView(
                 factory = { ctx ->
                     PreviewView(ctx).apply {
@@ -442,6 +480,16 @@ fun CameraPreview(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
+                        if (applyPhotographicGrade && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && photographicShader != null) {
+                            photographicShader.setFloatUniform("uContrast", 1.08f)
+                            photographicShader.setFloatUniform("uSaturation", 1.10f)
+                            photographicShader.setFloatUniform("uWarmth", 0.018f)
+                            renderEffect = AndroidRenderEffect
+                                .createRuntimeShaderEffect(photographicShader, "inputShader")
+                                .asComposeRenderEffect()
+                        } else {
+                            renderEffect = null
+                        }
                         val flip = lensFlipAnim.value
                         if (abs(flip) > 0.05f) {
                             rotationY = flip

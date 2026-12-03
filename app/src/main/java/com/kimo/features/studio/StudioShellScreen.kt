@@ -298,6 +298,7 @@ fun StudioShellScreen(
     onSaveExportToGallery: (String) -> Unit,
     onBuildShareIntent: (String) -> Intent?,
     shrutiModelInstalled: Boolean = false,
+    selectedAsrModelName: String? = null,
     translationModelInstalled: Boolean = false,
     onOpenAsrModelDownload: () -> Unit = {},
     onOpenTranslationModelDownload: () -> Unit = {},
@@ -3440,6 +3441,7 @@ fun StudioShellScreen(
                         },
                         onExportFeedback = onShowStudioNotification,
                         shrutiModelInstalled = shrutiModelInstalled,
+                        selectedAsrModelName = selectedAsrModelName,
                         translationModelInstalled = translationModelInstalled,
                         onOpenAsrModelDownload = {
                             showSubtitlesDrawer = false

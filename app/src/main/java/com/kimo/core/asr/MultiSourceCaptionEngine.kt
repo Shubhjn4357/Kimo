@@ -266,6 +266,7 @@ object MultiSourceCaptionEngine {
         config: CaptionGenerationConfig,
         scriptNotes: String,
         shrutiModelInstalled: Boolean,
+        preferredModelId: String? = null,
         forceRefresh: Boolean = false
     ): AsrTranscriptionResult = withContext(Dispatchers.Default) {
         val pcmCacheByAssetId = HashMap<String, DecodedAudioPcm?>()
@@ -304,6 +305,7 @@ object MultiSourceCaptionEngine {
                 scriptNotes = scriptChunks.getOrElse(idx) { "" },
                 totalDurationUs = clipSourceDurationUs,
                 shrutiModelInstalled = shrutiModelInstalled,
+                preferredModelId = preferredModelId,
                 forceRefresh = forceRefresh,
                 preExtractedPcmOverride = slicedPcm
             )

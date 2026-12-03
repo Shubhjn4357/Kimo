@@ -24,6 +24,8 @@ import androidx.camera.core.ZoomState
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
+import androidx.camera.extensions.ExtensionMode
+import androidx.camera.extensions.ExtensionsManager
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.video.FallbackStrategy
 import androidx.camera.video.FileOutputOptions
@@ -61,6 +63,7 @@ class CameraXController(
     private val mainExecutor = ContextCompat.getMainExecutor(context)
 
     private var cameraProvider: ProcessCameraProvider? = null
+    private var extensionsManager: ExtensionsManager? = null
     private var camera: Camera? = null
     private var videoCapture: VideoCapture<Recorder>? = null
     private var imageCapture: ImageCapture? = null
@@ -133,14 +136,38 @@ class CameraXController(
                 return@addListener
             }
 
-            val selector = when {
+            val baseSelector = when {
                 lensFacing == CameraLensFacing.FRONT && hasFront -> CameraSelector.DEFAULT_FRONT_CAMERA
                 lensFacing == CameraLensFacing.BACK && hasBack -> CameraSelector.DEFAULT_BACK_CAMERA
                 hasBack -> CameraSelector.DEFAULT_BACK_CAMERA
                 else -> CameraSelector.DEFAULT_FRONT_CAMERA
             }
 
-            val cameraInfo = runCatching { provider.getCameraInfo(selector) }.getOrNull()
+            if (extensionsManager == null) {
+                runCatching {
+                    val extFuture = ExtensionsManager.getInstanceAsync(context, provider)
+                    extFuture.addListener({
+                        extensionsManager = runCatching { extFuture.get() }.getOrNull()
+                    }, mainExecutor)
+                }
+            }
+
+            val extMgr = extensionsManager
+            val hdrExtensionAvailable = extMgr?.let {
+                runCatching { it.isExtensionAvailable(baseSelector, ExtensionMode.HDR) }.getOrDefault(false)
+            } ?: false
+            val nightExtensionAvailable = extMgr?.let {
+                runCatching { it.isExtensionAvailable(baseSelector, ExtensionMode.NIGHT) }.getOrDefault(false)
+            } ?: false
+            val selector = when {
+                extMgr != null && qualityConfig.colorMode == CameraColorMode.HDR && hdrExtensionAvailable ->
+                    runCatching { extMgr.getExtensionEnabledCameraSelector(baseSelector, ExtensionMode.HDR) }.getOrDefault(baseSelector)
+                extMgr != null && nightExtensionAvailable && qualityConfig.colorMode == CameraColorMode.SDR ->
+                    baseSelector
+                else -> baseSelector
+            }
+
+            val cameraInfo = runCatching { provider.getCameraInfo(baseSelector) }.getOrNull()
             val caps = queryCapabilities(cameraInfo, hasBack = hasBack, hasFront = hasFront)
             cachedMinZoom = caps.minZoomRatio
             cachedMaxZoom = caps.maxZoomRatio
@@ -171,14 +198,18 @@ class CameraXController(
                 cameraInfo?.let { Preview.getPreviewCapabilities(it).isStabilizationSupported } ?: false
             }.getOrDefault(false)
 
+            // 4:3 preserves full physical sensor readout instead of cropping 16:9
             val highResSelector = ResolutionSelector.Builder()
-                .setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY)
+                .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
                 .setResolutionStrategy(ResolutionStrategy.HIGHEST_AVAILABLE_STRATEGY)
                 .build()
 
             val previewBuilder = Preview.Builder()
                 .setResolutionSelector(highResSelector)
                 .setTargetFrameRate(bestFpsRange)
+            if (useHdr) {
+                previewBuilder.setDynamicRange(DynamicRange.HLG_10_BIT)
+            }
             if (qualityConfig.videoStabilizationEnabled && supportsPreviewStab) {
                 previewBuilder.setPreviewStabilizationEnabled(true)
             }
@@ -208,11 +239,17 @@ class CameraXController(
             }
             val boundVideoCapture = videoCaptureBuilder.build()
 
-            val boundImageCapture = ImageCapture.Builder()
-                .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
+            val captureMode = if (runCatching { cameraInfo?.isZslSupported == true }.getOrDefault(false)) {
+                ImageCapture.CAPTURE_MODE_ZERO_SHUTTER_LAG
+            } else {
+                ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY
+            }
+            val imageCaptureBuilder = ImageCapture.Builder()
+                .setCaptureMode(captureMode)
                 .setJpegQuality(96)
                 .setResolutionSelector(highResSelector)
-                .build()
+            applyImageCaptureQualityTuning(imageCaptureBuilder)
+            val boundImageCapture = imageCaptureBuilder.build()
 
             try {
                 detachZoomObserver()
@@ -238,22 +275,43 @@ class CameraXController(
                         )
                     }
                 }.getOrElse {
-                    // Graceful fallback on constrained hardware that supports 2 concurrent streams
+                    // Graceful fallback: retry base selector if vendor extension or 3-stream fails
                     provider.unbindAll()
-                    if (viewPort != null) {
-                        val fallbackGroup = UseCaseGroup.Builder()
-                            .addUseCase(preview)
-                            .addUseCase(boundVideoCapture)
-                            .setViewPort(viewPort)
-                            .build()
-                        provider.bindToLifecycle(lifecycleOwner, selector, fallbackGroup)
-                    } else {
-                        provider.bindToLifecycle(
-                            lifecycleOwner,
-                            selector,
-                            preview,
-                            boundVideoCapture
-                        )
+                    runCatching {
+                        if (viewPort != null) {
+                            val baseGroup = UseCaseGroup.Builder()
+                                .addUseCase(preview)
+                                .addUseCase(boundVideoCapture)
+                                .addUseCase(boundImageCapture)
+                                .setViewPort(viewPort)
+                                .build()
+                            provider.bindToLifecycle(lifecycleOwner, baseSelector, baseGroup)
+                        } else {
+                            provider.bindToLifecycle(
+                                lifecycleOwner,
+                                baseSelector,
+                                preview,
+                                boundVideoCapture,
+                                boundImageCapture
+                            )
+                        }
+                    }.getOrElse {
+                        provider.unbindAll()
+                        if (viewPort != null) {
+                            val fallbackGroup = UseCaseGroup.Builder()
+                                .addUseCase(preview)
+                                .addUseCase(boundVideoCapture)
+                                .setViewPort(viewPort)
+                                .build()
+                            provider.bindToLifecycle(lifecycleOwner, baseSelector, fallbackGroup)
+                        } else {
+                            provider.bindToLifecycle(
+                                lifecycleOwner,
+                                baseSelector,
+                                preview,
+                                boundVideoCapture
+                            )
+                        }
                     }
                 }
 
@@ -392,6 +450,21 @@ class CameraXController(
                     }
                 }
             }
+        }
+    }
+
+    @OptIn(ExperimentalCamera2Interop::class)
+    private fun applyImageCaptureQualityTuning(imageCaptureBuilder: ImageCapture.Builder) {
+        runCatching {
+            val extender = Camera2Interop.Extender(imageCaptureBuilder)
+            extender.setCaptureRequestOption(
+                CaptureRequest.NOISE_REDUCTION_MODE,
+                CaptureRequest.NOISE_REDUCTION_MODE_HIGH_QUALITY
+            )
+            extender.setCaptureRequestOption(
+                CaptureRequest.EDGE_MODE,
+                CaptureRequest.EDGE_MODE_HIGH_QUALITY
+            )
         }
     }
 

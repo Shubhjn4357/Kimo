@@ -1,10 +1,14 @@
 package com.kimo.features.settings
-import com.kimo.core.ui.icons.AppIcons
 
 import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,9 +20,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -28,9 +34,15 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.kimo.R
 import com.kimo.core.database.AccentPalette
@@ -39,12 +51,32 @@ import com.kimo.core.database.ThemeMode
 import com.kimo.core.model.AspectRatioPreset
 import com.kimo.core.model.ExportResolution
 import com.kimo.core.model.NoiseCleanPreset
+import com.kimo.core.ui.icons.AppIcons
+import com.kimo.design.components.KimoRulerSlider
 import com.kimo.design.components.StudioBorderlessButton
 import com.kimo.design.components.StudioExpressiveButtonGroup
+import com.kimo.design.components.StudioSelectableChip
 import com.kimo.design.components.StudioSettingSwitchRow
 import com.kimo.design.components.StudioSlider
 import com.kimo.design.components.StudioSurfaceCard
+import com.kimo.design.tokens.KimoPalette
 import com.kimo.design.tokens.KimoSpacing
+import kotlin.math.roundToInt
+
+private data class AccentSwatchOption(
+    val label: String,
+    val argb: Long
+)
+
+private val SettingsAccentSwatches = listOf(
+    AccentSwatchOption("Ice Cyan", 0xFFBCE3FAL),
+    AccentSwatchOption("Mint", 0xFFA8F0D8L),
+    AccentSwatchOption("Lavender", 0xFFB8B5FFL),
+    AccentSwatchOption("Studio Amber", 0xFFF6C667L),
+    AccentSwatchOption("Coral", 0xFFFF7A85L),
+    AccentSwatchOption("Hardware Red", 0xFFD71921L),
+    AccentSwatchOption("Cobalt", 0xFF3E8EDEL)
+)
 
 @Composable
 private fun CollapsibleSettingsCard(
@@ -75,7 +107,9 @@ private fun CollapsibleSettingsCard(
                 Text(
                     text = summary,
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
             Icon(
@@ -103,6 +137,13 @@ fun SettingsScreen(
     onThemeModeChange: (ThemeMode) -> Unit,
     onDynamicColorChange: (Boolean) -> Unit,
     onAccentPaletteChange: (AccentPalette) -> Unit,
+    onCustomAccentChange: (Long?) -> Unit = {},
+    selectedAsrModelLabel: String? = null,
+    selectedVisionModelLabel: String? = null,
+    onChooseAsrModel: () -> Unit = {},
+    onClearAsrModel: () -> Unit = {},
+    onChooseVisionModel: () -> Unit = {},
+    onClearVisionModel: () -> Unit = {},
     onDefaultAspectChange: (AspectRatioPreset) -> Unit,
     onDefaultResolutionChange: (ExportResolution) -> Unit,
     onDefaultFpsChange: (Int) -> Unit,
@@ -124,11 +165,20 @@ fun SettingsScreen(
     modifier: Modifier = Modifier
 ) {
     var expandAppearance by rememberSaveable { mutableStateOf(true) }
+    var expandModels by rememberSaveable { mutableStateOf(true) }
     var expandEditor by rememberSaveable { mutableStateOf(false) }
-    var expandCameraSounds by rememberSaveable { mutableStateOf(true) }
+    var expandCameraSounds by rememberSaveable { mutableStateOf(false) }
     var expandAudio by rememberSaveable { mutableStateOf(false) }
     var expandPrivacy by rememberSaveable { mutableStateOf(false) }
     var showAdvancedPerformance by remember { mutableStateOf(false) }
+
+    val activeAccentSummary = when {
+        settings.dynamicColorEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> "Wallpaper Dynamic"
+        settings.customAccentArgb != null -> {
+            SettingsAccentSwatches.firstOrNull { it.argb == settings.customAccentArgb }?.label ?: "Custom Tint"
+        }
+        else -> settings.accentPalette.label
+    }
 
     Column(
         modifier = modifier
@@ -150,10 +200,10 @@ fun SettingsScreen(
                 color = MaterialTheme.colorScheme.onBackground
             )
 
-            // Appearance & Theme
+            // Appearance & Theme (Single ThemeMode group + Wallpaper toggle + Compact Accent Swatch Strip)
             CollapsibleSettingsCard(
                 title = stringResource(R.string.settings_section_theme),
-                summary = "${settings.themeMode.label} • ${settings.accentPalette.label}",
+                summary = "${settings.themeMode.label} • $activeAccentSummary",
                 expanded = expandAppearance,
                 onToggle = { expandAppearance = !expandAppearance },
                 testTag = "settings_section_appearance_toggle"
@@ -182,19 +232,98 @@ fun SettingsScreen(
                 )
                 Spacer(modifier = Modifier.height(KimoSpacing.xs))
                 Text(
-                    text = "Studio Accent Palette",
+                    text = "Studio Accent Tint",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(modifier = Modifier.height(KimoSpacing.xs))
-                StudioExpressiveButtonGroup(
-                    items = AccentPalette.entries,
-                    selectedItem = settings.accentPalette,
-                    labelFor = { it.label },
-                    onSelect = onAccentPaletteChange,
-                    hapticsEnabled = settings.hapticsEnabled,
-                    testTagPrefix = "settings_palette"
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val isAutoSelected = settings.customAccentArgb == null
+                    StudioSelectableChip(
+                        label = "Auto",
+                        selected = isAutoSelected,
+                        onClick = {
+                            onCustomAccentChange(null)
+                            onAccentPaletteChange(AccentPalette.ICE_MINT)
+                        },
+                        hapticsEnabled = settings.hapticsEnabled,
+                        testTag = "settings_accent_auto"
+                    )
+                    SettingsAccentSwatches.forEach { swatch ->
+                        val selected = settings.customAccentArgb == swatch.argb
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(Color(swatch.argb))
+                                .border(
+                                    width = if (selected) 3.dp else 1.5.dp,
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.onSurface
+                                    } else {
+                                        MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+                                    },
+                                    shape = CircleShape
+                                )
+                                .clickable(role = Role.Button) {
+                                    onDynamicColorChange(false)
+                                    onCustomAccentChange(swatch.argb)
+                                }
+                                .semantics {
+                                    contentDescription = "Select ${swatch.label} accent color"
+                                }
+                                .testTag("settings_accent_swatch_${swatch.label.lowercase().replace(" ", "_")}"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (selected) {
+                                Icon(
+                                    imageVector = AppIcons.Check,
+                                    contentDescription = "${swatch.label} selected",
+                                    tint = KimoPalette.OnAccentDark,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // AI Models (Zero Default)
+            CollapsibleSettingsCard(
+                title = "AI Models (On-Demand)",
+                summary = "Speech: ${selectedAsrModelLabel ?: "None"} • Vision: ${selectedVisionModelLabel ?: "None"}",
+                expanded = expandModels,
+                onToggle = { expandModels = !expandModels },
+                testTag = "settings_section_models_toggle"
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    SettingsModelSlotRow(
+                        title = "Speech Recognition",
+                        selectedLabel = selectedAsrModelLabel,
+                        placeholder = "None selected — choose Oriserve Hinglish, Whisper, or Indic",
+                        onChoose = onChooseAsrModel,
+                        onClear = onClearAsrModel,
+                        hapticsEnabled = settings.hapticsEnabled,
+                        chooseTag = "settings_choose_asr_model",
+                        clearTag = "settings_clear_asr_model"
+                    )
+                    SettingsModelSlotRow(
+                        title = "Camera & Vision Effects",
+                        selectedLabel = selectedVisionModelLabel,
+                        placeholder = "None selected — choose Camera Segmentation / Vision pack",
+                        onChoose = onChooseVisionModel,
+                        onClear = onClearVisionModel,
+                        hapticsEnabled = settings.hapticsEnabled,
+                        chooseTag = "settings_choose_vision_model",
+                        clearTag = "settings_clear_vision_model"
+                    )
+                }
             }
 
             // Editor Defaults
@@ -377,16 +506,34 @@ fun SettingsScreen(
                             label = "Processing speed",
                             valueText = "${settings.inferenceThreads} CPU cores",
                             value = settings.inferenceThreads.toFloat(),
-                            onValueChange = { onInferenceThreadsChange(it.toInt().coerceIn(1, 4)) },
+                            onValueChange = { onInferenceThreadsChange(it.roundToInt().coerceIn(1, 4)) },
                             valueRange = 1f..4f,
+                            hapticsEnabled = settings.hapticsEnabled,
                             testTag = "settings_threads_slider"
                         )
-                        StudioSlider(
-                            label = "Temporary cache limit",
-                            valueText = "${settings.cacheLimitMb} MB (${cacheUsageMb} MB used)",
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Temporary cache limit",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "${settings.cacheLimitMb} MB (${cacheUsageMb} MB used)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        KimoRulerSlider(
                             value = settings.cacheLimitMb.toFloat(),
-                            onValueChange = { onCacheLimitChange(((it.toInt() / 64) * 64).coerceIn(128, 4096)) },
+                            onValueChange = { onCacheLimitChange(((it.roundToInt() / 64) * 64).coerceIn(128, 2048)) },
                             valueRange = 128f..2048f,
+                            step = 64f,
+                            hapticsEnabled = settings.hapticsEnabled,
                             testTag = "settings_cache_limit_slider"
                         )
                         StudioBorderlessButton(
@@ -407,6 +554,69 @@ fun SettingsScreen(
             }
 
             Spacer(modifier = Modifier.height(104.dp))
+        }
+    }
+}
+
+@Composable
+private fun SettingsModelSlotRow(
+    title: String,
+    selectedLabel: String?,
+    placeholder: String,
+    onChoose: () -> Unit,
+    onClear: () -> Unit,
+    hapticsEnabled: Boolean,
+    chooseTag: String,
+    clearTag: String
+) {
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = selectedLabel ?: placeholder,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = if (selectedLabel != null) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (selectedLabel != null) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                StudioSelectableChip(
+                    label = if (selectedLabel != null) "Change" else "Choose",
+                    selected = true,
+                    onClick = onChoose,
+                    hapticsEnabled = hapticsEnabled,
+                    testTag = chooseTag
+                )
+                if (selectedLabel != null) {
+                    StudioSelectableChip(
+                        label = "Clear",
+                        selected = false,
+                        onClick = onClear,
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = clearTag
+                    )
+                }
+            }
         }
     }
 }

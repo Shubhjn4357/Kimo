@@ -104,11 +104,12 @@ dependencies {
   implementation(libs.androidx.activity.compose)
   implementation(libs.androidx.camera.camera2)
   implementation(libs.androidx.camera.core)
+  implementation(libs.androidx.camera.extensions)
   implementation(libs.androidx.camera.lifecycle)
   implementation(libs.androidx.camera.video)
   implementation(libs.androidx.camera.view)
-  implementation(libs.phosphor.icon)
-  // Removed after global Phosphor Icons migration:
+  // Replaced with internally authored SVG ImageVector library (com.kimo.core.ui.icons):
+  // implementation(libs.phosphor.icon)
   // implementation(libs.androidx.compose.material.icons.core)
   // implementation(libs.androidx.compose.material.icons.extended)
   implementation(libs.androidx.compose.material3)

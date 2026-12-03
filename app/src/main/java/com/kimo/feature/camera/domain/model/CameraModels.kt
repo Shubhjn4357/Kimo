@@ -499,6 +499,8 @@ data class CameraUiState(
     val sessionTakes: List<RecordedTake> = emptyList(),
     val availableStorageMb: Long = 2048L,
     val isLowStorage: Boolean = false,
+    val selectedVisionModelId: String? = null,
+    val selectedVisionModelLabel: String? = null,
     val segmentationModelInstalled: Boolean = false,
     val voiceFollowingAvailableOffline: Boolean = false,
     val voiceFollowingListening: Boolean = false,

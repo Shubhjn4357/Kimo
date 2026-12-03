@@ -88,7 +88,8 @@ import com.kimo.design.tokens.KimoHaptics
 import com.kimo.design.tokens.KimoSpacing
 
 private data class HomeModelChoice(
-    val id: String,
+    val id: String?,
+    val category: com.kimo.core.model.ModelCategory?,
     val displayLabel: String,
     val badge: String,
     val isInstalled: Boolean
@@ -113,6 +114,8 @@ fun HomeCreationScreen(
     ) -> Unit,
     onOpenProject: (String) -> Unit,
     onViewAllProjects: () -> Unit,
+    onSelectAsrModel: (String?) -> Unit = {},
+    onSelectVisionModel: (String?) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
@@ -131,38 +134,35 @@ fun HomeCreationScreen(
         mutableStateOf(settings.defaultNoiseCleanEnabled)
     }
 
-    // Populate real models directly from the app's ModelRegistry catalog + live install status
+    // Populate real models directly from the app's ModelRegistry catalog + live install status.
+    // Strictly zero-default: "None — Ask per task" is first and selected whenever settings has no explicit choice.
     val modelChoices = remember(modelCatalog, modelStates) {
         val statusById = modelStates.associateBy { it.id }
+        val noneChoice = HomeModelChoice(
+            id = null,
+            category = null,
+            displayLabel = "None — Ask per task",
+            badge = "No Default",
+            isInstalled = false
+        )
         val catalogItems = modelCatalog.map { spec ->
             val installed = statusById[spec.id]?.installStatus == ModelInstallStatus.INSTALLED.name
             val compactName = spec.name.substringBefore("(").trim()
             val badge = if (installed) "Installed" else spec.version
             HomeModelChoice(
                 id = spec.id,
+                category = spec.category,
                 displayLabel = "$compactName ($badge)",
                 badge = badge,
                 isInstalled = installed
             )
         }
-        if (catalogItems.isNotEmpty()) {
-            catalogItems
-        } else {
-            listOf(
-                HomeModelChoice(
-                    id = "local_offline_engine",
-                    displayLabel = "On-Device Local Engine",
-                    badge = "Offline",
-                    isInstalled = true
-                )
-            )
-        }
+        listOf(noneChoice) + catalogItems
     }
 
-    var selectedModelId by rememberSaveable(modelChoices) {
-        mutableStateOf(
-            modelChoices.firstOrNull { it.isInstalled }?.id ?: modelChoices.first().id
-        )
+    val persistedModelId = settings.selectedAsrModelId ?: settings.selectedVisionModelId
+    var selectedModelId by rememberSaveable(persistedModelId) {
+        mutableStateOf(persistedModelId)
     }
     val selectedModel = remember(modelChoices, selectedModelId) {
         modelChoices.firstOrNull { it.id == selectedModelId } ?: modelChoices.first()
@@ -384,6 +384,15 @@ fun HomeCreationScreen(
                         onExpandedChange = { showModelDropdown = it },
                         onSelect = { choice ->
                             selectedModelId = choice.id
+                            when (choice.category) {
+                                com.kimo.core.model.ModelCategory.SPEECH_TO_TEXT -> onSelectAsrModel(choice.id)
+                                com.kimo.core.model.ModelCategory.VISION -> onSelectVisionModel(choice.id)
+                                null -> {
+                                    onSelectAsrModel(null)
+                                    onSelectVisionModel(null)
+                                }
+                                else -> Unit
+                            }
                         },
                         contentDescription = "Choose active studio AI model",
                         hapticsEnabled = settings.hapticsEnabled,

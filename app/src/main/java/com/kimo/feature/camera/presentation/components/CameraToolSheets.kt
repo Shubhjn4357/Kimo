@@ -27,20 +27,18 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import com.kimo.design.components.StudioBottomDrawer
+import com.kimo.design.components.StudioExpressiveSwitch
+import com.kimo.design.components.StudioSelectableChip
+import com.kimo.design.components.StudioSlider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -92,7 +90,6 @@ import kotlin.math.roundToInt
  * Full-height bottom drawer for Music Library showing track artwork/gradient thumbnail,
  * title/artist metadata, play/pause preview button, search, filters, and audio mixing controls.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CameraMusicBottomDrawer(
     state: CameraUiState,
@@ -105,12 +102,10 @@ fun CameraMusicBottomDrawer(
     onToggleMusicPreview: () -> Unit,
     onUpdateMusic: ((CameraMusicConfig) -> CameraMusicConfig) -> Unit
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var query by remember(state.musicSearchQuery) { mutableStateOf(state.musicSearchQuery) }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
+    StudioBottomDrawer(
+        onDismiss = onDismiss,
         containerColor = Color(0xFF14161D),
         contentColor = Color.White,
         modifier = Modifier.testTag("camera_music_bottom_drawer")
@@ -119,8 +114,7 @@ fun CameraMusicBottomDrawer(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(max = 560.dp)
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 6.dp),
+                .padding(horizontal = 4.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
@@ -179,17 +173,21 @@ fun CameraMusicBottomDrawer(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 MusicSourceFilter.entries.forEach { src ->
-                    FilterChip(
+                    StudioSelectableChip(
+                        label = src.label,
                         selected = state.musicSource == src,
+                        darkChrome = true,
                         onClick = { onSearchMusic(query, state.musicMood, src) },
-                        label = { Text(src.label, maxLines = 1, softWrap = false) }
+                        testTag = "camera_music_src_${src.name.lowercase()}"
                     )
                 }
                 MusicMoodFilter.entries.forEach { mood ->
-                    FilterChip(
+                    StudioSelectableChip(
+                        label = mood.label,
                         selected = state.musicMood == mood,
+                        darkChrome = true,
                         onClick = { onSearchMusic(query, mood, state.musicSource) },
-                        label = { Text(mood.label, maxLines = 1, softWrap = false) }
+                        testTag = "camera_music_mood_${mood.name.lowercase()}"
                     )
                 }
             }
@@ -260,10 +258,12 @@ fun CameraMusicBottomDrawer(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             CameraAudioMixMode.entries.forEach { mode ->
-                                FilterChip(
+                                StudioSelectableChip(
+                                    label = mode.label,
                                     selected = state.music.mixMode == mode,
+                                    darkChrome = true,
                                     onClick = { onUpdateMusic { it.copy(mixMode = mode) } },
-                                    label = { Text(mode.label, fontSize = 11.sp, maxLines = 1, softWrap = false) }
+                                    testTag = "camera_music_mix_${mode.name.lowercase()}"
                                 )
                             }
                         }
@@ -500,6 +500,8 @@ fun CameraActiveToolSheet(
             when (activeTool) {
                 CameraTool.GREEN_SCREEN -> GreenScreenToolContent(
                     config = state.greenScreen,
+                    visionModelLabel = state.selectedVisionModelLabel,
+                    onOpenAiModels = onOpenAiModels,
                     onUpdate = onUpdateGreenScreen,
                     onSetColor = onSetGreenScreenColor,
                     onSelectBackdrop = onSelectGreenScreenBackdrop,
@@ -550,12 +552,20 @@ fun CameraActiveToolSheet(
 @Composable
 private fun GreenScreenToolContent(
     config: GreenScreenConfig,
+    visionModelLabel: String?,
+    onOpenAiModels: () -> Unit,
     onUpdate: ((GreenScreenConfig) -> GreenScreenConfig) -> Unit,
     onSetColor: (GreenScreenKeyColor) -> Unit,
     onSelectBackdrop: (String, String) -> Unit,
     onPickImage: () -> Unit,
     onPickVideo: () -> Unit
 ) {
+    CameraCompactActionPill(
+        label = "Vision: ${visionModelLabel ?: "None (Tap to choose)"}",
+        icon = AppIcons.Sparkle,
+        onClick = onOpenAiModels,
+        testTag = "camera_gs_vision_model_pill"
+    )
     DarkToggle("Enable Live Green Screen", config.enabled) { v ->
         onUpdate { it.copy(enabled = v) }
     }
@@ -658,11 +668,12 @@ private fun TimerToolContent(
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         TimerCountdownMode.entries.forEach { mode ->
-            FilterChip(
+            StudioSelectableChip(
+                label = if (mode == TimerCountdownMode.CUSTOM) "${state.customTimerSeconds}s" else mode.label,
                 selected = state.timerMode == mode,
+                darkChrome = true,
                 onClick = { onSetMode(mode) },
-                label = { Text(if (mode == TimerCountdownMode.CUSTOM) "${state.customTimerSeconds}s" else mode.label) },
-                modifier = Modifier.testTag("camera_timer_${mode.name.lowercase()}")
+                testTag = "camera_timer_${mode.name.lowercase()}"
             )
         }
     }
@@ -687,11 +698,12 @@ private fun SpeedToolContent(
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         CameraSpeedMode.entries.forEach { mode ->
-            FilterChip(
+            StudioSelectableChip(
+                label = mode.label,
                 selected = current == mode,
+                darkChrome = true,
                 onClick = { onSelect(mode) },
-                label = { Text(mode.label) },
-                modifier = Modifier.testTag("camera_speed_${mode.name.lowercase()}")
+                testTag = "camera_speed_${mode.name.lowercase()}"
             )
         }
     }
@@ -721,16 +733,20 @@ private fun FiltersToolContent(
             .horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        FilterChip(
+        StudioSelectableChip(
+            label = "All",
             selected = selectedCategory == null,
+            darkChrome = true,
             onClick = { selectedCategory = null },
-            label = { Text("All", fontSize = 11.sp, maxLines = 1, softWrap = false) }
+            testTag = "camera_filter_cat_all"
         )
         CameraFilterCategory.entries.forEach { cat ->
-            FilterChip(
+            StudioSelectableChip(
+                label = cat.label,
                 selected = selectedCategory == cat,
+                darkChrome = true,
                 onClick = { selectedCategory = cat },
-                label = { Text(cat.label, fontSize = 11.sp, maxLines = 1, softWrap = false) }
+                testTag = "camera_filter_cat_${cat.name.lowercase()}"
             )
         }
     }
@@ -824,6 +840,12 @@ private fun EffectsToolContent(
     onReset: () -> Unit,
     onOpenAiModels: () -> Unit
 ) {
+    CameraCompactActionPill(
+        label = "Vision: ${state.selectedVisionModelLabel ?: "None (Tap to choose)"}",
+        icon = AppIcons.Sparkle,
+        onClick = onOpenAiModels,
+        testTag = "camera_effects_vision_model_pill"
+    )
     LazyRow(
         modifier = Modifier.fillMaxWidth(),
         contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp),
@@ -978,18 +1000,20 @@ private fun DarkSlider(
     range: ClosedFloatingPointRange<Float>,
     onChange: (Float) -> Unit
 ) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(label, style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.85f))
-            Text(valueText, style = MaterialTheme.typography.labelSmall, color = Color.White, fontWeight = FontWeight.SemiBold)
-        }
-        Slider(
-            value = value.coerceIn(range.start, range.endInclusive),
-            onValueChange = onChange,
-            valueRange = range,
-            modifier = Modifier.height(28.dp)
-        )
-    }
+    StudioSlider(
+        label = label,
+        valueText = valueText,
+        value = value,
+        onValueChange = onChange,
+        valueRange = range,
+        compact = true,
+        activeColor = MaterialTheme.colorScheme.primary,
+        inactiveColor = Color.White.copy(alpha = 0.18f),
+        labelColor = Color.White.copy(alpha = 0.85f),
+        valueTextColor = Color.White,
+        thumbIdleColor = Color.White,
+        testTag = "camera_dark_slider_${label.lowercase().replace(" ", "_")}"
+    )
 }
 
 @Composable
@@ -1004,6 +1028,10 @@ private fun DarkToggle(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(label, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.9f), modifier = Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        StudioExpressiveSwitch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            testTag = "camera_dark_switch_${label.lowercase().replace(" ", "_")}"
+        )
     }
 }

@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.kimo.core.model.AspectRatioPreset
@@ -18,15 +19,15 @@ import kotlinx.coroutines.flow.map
 private val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore(name = "kimo_settings")
 
 enum class ThemeMode(val label: String) {
-    DARK("Studio Dark"),
-    LIGHT("Studio Light"),
-    SYSTEM("Follow System")
+    DARK("Dark"),
+    LIGHT("Light"),
+    SYSTEM("Auto")
 }
 
 enum class AccentPalette(val label: String) {
-    ICE_MINT("Ice Cyan & Mint"),
-    LAVENDER_SKY("Lavender & Sky"),
-    PRO_AMBER("Slate & Cyan")
+    ICE_MINT("Ice Cyan"),
+    LAVENDER_SKY("Lavender"),
+    PRO_AMBER("Studio Amber")
 }
 
 private val defaultDynamicColorSupported: Boolean
@@ -37,6 +38,7 @@ data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val dynamicColorEnabled: Boolean = defaultDynamicColorSupported,
     val accentPalette: AccentPalette = AccentPalette.ICE_MINT,
+    val customAccentArgb: Long? = null,
     val defaultAspectRatio: AspectRatioPreset = AspectRatioPreset.PORTRAIT_9_16,
     val defaultResolution: ExportResolution = ExportResolution.FHD_1080P,
     val defaultFps: Int = 30,
@@ -52,7 +54,10 @@ data class AppSettings(
     val cameraZoomSoundEnabled: Boolean = true,
     val cameraShutterSoundEnabled: Boolean = true,
     val cameraRecordSoundEnabled: Boolean = true,
-    val cameraCountdownSoundEnabled: Boolean = true
+    val cameraCountdownSoundEnabled: Boolean = true,
+    // Strictly null by default: nothing auto-defaults to Whisper or any single Vision model.
+    val selectedAsrModelId: String? = null,
+    val selectedVisionModelId: String? = null
 )
 
 class SettingsRepository(private val context: Context) {
@@ -62,6 +67,7 @@ class SettingsRepository(private val context: Context) {
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
         val ACCENT_PALETTE = stringPreferencesKey("accent_palette")
+        val CUSTOM_ACCENT_ARGB = longPreferencesKey("custom_accent_argb")
         val DEFAULT_ASPECT = stringPreferencesKey("default_aspect")
         val DEFAULT_RESOLUTION = stringPreferencesKey("default_resolution")
         val DEFAULT_FPS = intPreferencesKey("default_fps")
@@ -78,6 +84,8 @@ class SettingsRepository(private val context: Context) {
         val CAMERA_SHUTTER_SOUND_ENABLED = booleanPreferencesKey("camera_shutter_sound_enabled")
         val CAMERA_RECORD_SOUND_ENABLED = booleanPreferencesKey("camera_record_sound_enabled")
         val CAMERA_COUNTDOWN_SOUND_ENABLED = booleanPreferencesKey("camera_countdown_sound_enabled")
+        val SELECTED_ASR_MODEL_ID = stringPreferencesKey("selected_asr_model_id")
+        val SELECTED_VISION_MODEL_ID = stringPreferencesKey("selected_vision_model_id")
     }
 
     val settingsFlow: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
@@ -86,6 +94,7 @@ class SettingsRepository(private val context: Context) {
             themeMode = prefs[Keys.THEME_MODE]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() } ?: ThemeMode.SYSTEM,
             dynamicColorEnabled = prefs[Keys.DYNAMIC_COLOR] ?: defaultDynamicColorSupported,
             accentPalette = prefs[Keys.ACCENT_PALETTE]?.let { runCatching { AccentPalette.valueOf(it) }.getOrNull() } ?: AccentPalette.ICE_MINT,
+            customAccentArgb = prefs[Keys.CUSTOM_ACCENT_ARGB],
             defaultAspectRatio = prefs[Keys.DEFAULT_ASPECT]?.let { runCatching { AspectRatioPreset.valueOf(it) }.getOrNull() } ?: AspectRatioPreset.PORTRAIT_9_16,
             defaultResolution = prefs[Keys.DEFAULT_RESOLUTION]?.let { runCatching { ExportResolution.valueOf(it) }.getOrNull() } ?: ExportResolution.FHD_1080P,
             defaultFps = prefs[Keys.DEFAULT_FPS] ?: 30,
@@ -101,7 +110,9 @@ class SettingsRepository(private val context: Context) {
             cameraZoomSoundEnabled = prefs[Keys.CAMERA_ZOOM_SOUND_ENABLED] ?: true,
             cameraShutterSoundEnabled = prefs[Keys.CAMERA_SHUTTER_SOUND_ENABLED] ?: true,
             cameraRecordSoundEnabled = prefs[Keys.CAMERA_RECORD_SOUND_ENABLED] ?: true,
-            cameraCountdownSoundEnabled = prefs[Keys.CAMERA_COUNTDOWN_SOUND_ENABLED] ?: true
+            cameraCountdownSoundEnabled = prefs[Keys.CAMERA_COUNTDOWN_SOUND_ENABLED] ?: true,
+            selectedAsrModelId = prefs[Keys.SELECTED_ASR_MODEL_ID]?.takeIf { it.isNotBlank() },
+            selectedVisionModelId = prefs[Keys.SELECTED_VISION_MODEL_ID]?.takeIf { it.isNotBlank() }
         )
     }
 
@@ -118,7 +129,20 @@ class SettingsRepository(private val context: Context) {
     }
 
     suspend fun setAccentPalette(palette: AccentPalette) {
-        context.settingsDataStore.edit { it[Keys.ACCENT_PALETTE] = palette.name }
+        context.settingsDataStore.edit {
+            it[Keys.ACCENT_PALETTE] = palette.name
+            it.remove(Keys.CUSTOM_ACCENT_ARGB)
+        }
+    }
+
+    suspend fun setCustomAccentArgb(argb: Long?) {
+        context.settingsDataStore.edit {
+            if (argb == null) {
+                it.remove(Keys.CUSTOM_ACCENT_ARGB)
+            } else {
+                it[Keys.CUSTOM_ACCENT_ARGB] = argb
+            }
+        }
     }
 
     suspend fun setDefaultAspectRatio(aspect: AspectRatioPreset) {
@@ -183,5 +207,25 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setCameraCountdownSoundEnabled(enabled: Boolean) {
         context.settingsDataStore.edit { it[Keys.CAMERA_COUNTDOWN_SOUND_ENABLED] = enabled }
+    }
+
+    suspend fun setSelectedAsrModelId(modelId: String?) {
+        context.settingsDataStore.edit {
+            if (modelId.isNullOrBlank()) {
+                it.remove(Keys.SELECTED_ASR_MODEL_ID)
+            } else {
+                it[Keys.SELECTED_ASR_MODEL_ID] = modelId
+            }
+        }
+    }
+
+    suspend fun setSelectedVisionModelId(modelId: String?) {
+        context.settingsDataStore.edit {
+            if (modelId.isNullOrBlank()) {
+                it.remove(Keys.SELECTED_VISION_MODEL_ID)
+            } else {
+                it[Keys.SELECTED_VISION_MODEL_ID] = modelId
+            }
+        }
     }
 }

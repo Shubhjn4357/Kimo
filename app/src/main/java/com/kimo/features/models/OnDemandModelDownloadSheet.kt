@@ -1,30 +1,19 @@
 package com.kimo.features.models
-import com.kimo.core.ui.icons.AppIcons
-import com.kimo.core.ui.icons.MediaIcons
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,13 +25,22 @@ import com.kimo.core.ai.ModelDownloadProgress
 import com.kimo.core.database.ModelRegistryEntity
 import com.kimo.core.model.LocalModelSpec
 import com.kimo.core.model.ModelInstallStatus
+import com.kimo.core.ui.icons.AppIcons
+import com.kimo.core.ui.icons.MediaIcons
+import com.kimo.design.components.StudioBorderlessButton
+import com.kimo.design.components.StudioBottomDrawer
+import com.kimo.design.components.StudioIconButton
+import com.kimo.design.components.StudioPrimaryPillButton
+import com.kimo.design.components.StudioProgressBar
+import com.kimo.design.components.StudioSecondaryButton
+import com.kimo.design.components.StudioSelectableChip
 import com.kimo.features.OnDemandModelPrompt
 
 /**
- * Task-scoped On-Demand Model Download bottom sheet triggered whenever a creator runs
- * Auto Subtitles, Clip Video, or Offline Translation without the required local AI pack installed.
+ * Task-scoped On-Demand Model Selection & Download bottom drawer triggered whenever a creator
+ * runs Auto Subtitles, Clip Video, Camera Effects, or Offline Translation without an explicit
+ * active model selected and installed.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun OnDemandModelDownloadSheet(
     prompt: OnDemandModelPrompt,
@@ -53,25 +51,31 @@ fun OnDemandModelDownloadSheet(
     onDismiss: () -> Unit,
     onOpenModelsLibrary: () -> Unit
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val stateById = modelStates.associateBy { it.id }
+    val selectedSpec = prompt.requiredModels.firstOrNull { it.id == prompt.selectedModelId }
+    val selectedInstalled = selectedSpec != null &&
+        stateById[selectedSpec.id]?.installStatus == ModelInstallStatus.INSTALLED.name
     val anyListedInstalled = prompt.requiredModels.any { spec ->
         stateById[spec.id]?.installStatus == ModelInstallStatus.INSTALLED.name
     }
+    val canContinue = if (prompt.onSelectModel != null) {
+        selectedSpec != null && selectedInstalled
+    } else {
+        anyListedInstalled
+    }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
+    StudioBottomDrawer(
+        onDismiss = onDismiss,
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        contentColor = MaterialTheme.colorScheme.onSurface
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier.testTag("ondemand_model_drawer")
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp)
+                .padding(horizontal = 4.dp)
                 .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -90,29 +94,74 @@ fun OnDemandModelDownloadSheet(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                IconButton(onClick = onDismiss) {
-                    Icon(AppIcons.Close, contentDescription = "Close model download drawer")
+                StudioIconButton(
+                    icon = AppIcons.Close,
+                    contentDescription = "Close model selection drawer",
+                    onClick = onDismiss,
+                    testTag = "ondemand_close_drawer"
+                )
+            }
+
+            if (prompt.onSelectModel != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Selected: ${selectedSpec?.name ?: "None (choose below)"}",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (selectedSpec != null) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("ondemand_selected_label")
+                    )
+                    if (selectedSpec != null) {
+                        StudioSelectableChip(
+                            label = "Clear",
+                            selected = false,
+                            onClick = { prompt.onSelectModel.invoke(null) },
+                            testTag = "ondemand_clear_selection"
+                        )
+                    }
                 }
             }
 
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 320.dp),
+                    .heightIn(max = 340.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 items(prompt.requiredModels, key = { it.id }) { spec ->
                     val entity = stateById[spec.id]
                     val progress = modelDownloads[spec.id]
                     val installed = entity?.installStatus == ModelInstallStatus.INSTALLED.name
+                    val isSelected = prompt.selectedModelId == spec.id
                     val isFailed = !installed && (progress?.errorMessage != null ||
                         entity?.installStatus == ModelInstallStatus.FAILED.name)
                     val isDownloading = !installed && !isFailed && (progress != null ||
                         entity?.installStatus == ModelInstallStatus.DOWNLOADING.name)
 
                     Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        shape = MaterialTheme.shapes.large
+                        color = if (isSelected) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        },
+                        shape = MaterialTheme.shapes.large,
+                        border = if (isSelected) {
+                            BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+                        } else {
+                            BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.16f))
+                        },
+                        modifier = Modifier.testTag("ondemand_card_${spec.id}")
                     ) {
                         Column(
                             modifier = Modifier
@@ -125,7 +174,11 @@ fun OnDemandModelDownloadSheet(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 8.dp)
+                                ) {
                                     Text(
                                         text = spec.name,
                                         style = MaterialTheme.typography.titleSmall,
@@ -136,53 +189,75 @@ fun OnDemandModelDownloadSheet(
                                     Text(
                                         text = "${spec.provider} • ${spec.approxSizeMb} MB • ${spec.languages.joinToString(", ").uppercase()}",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
 
-                                when {
-                                    installed -> {
-                                        Row(
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Icon(
-                                                imageVector = AppIcons.CheckCircleFilled,
-                                                contentDescription = "Installed",
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(18.dp)
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (prompt.onSelectModel != null) {
+                                        StudioSelectableChip(
+                                            label = if (isSelected) "Selected" else "Use",
+                                            selected = isSelected,
+                                            leadingIcon = if (isSelected) AppIcons.CheckCircleFilled else null,
+                                            onClick = {
+                                                prompt.onSelectModel.invoke(if (isSelected) null else spec.id)
+                                            },
+                                            testTag = "ondemand_select_${spec.id}"
+                                        )
+                                    }
+
+                                    when {
+                                        installed -> {
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Icon(
+                                                    imageVector = AppIcons.CheckCircleFilled,
+                                                    contentDescription = "Installed",
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Text(
+                                                    text = "Ready",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
+                                        }
+                                        isDownloading -> {
+                                            StudioBorderlessButton(
+                                                text = "Cancel",
+                                                onClick = { onCancelDownload(spec.id) },
+                                                testTag = "ondemand_cancel_${spec.id}"
                                             )
-                                            Text(
-                                                text = "Ready",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = MaterialTheme.colorScheme.primary
+                                        }
+                                        isFailed -> {
+                                            StudioSecondaryButton(
+                                                text = "Retry",
+                                                leadingIcon = AppIcons.Refresh,
+                                                onClick = {
+                                                    prompt.onSelectModel?.invoke(spec.id)
+                                                    onDownloadModel(spec)
+                                                },
+                                                testTag = "ondemand_retry_${spec.id}"
                                             )
                                         }
-                                    }
-                                    isDownloading -> {
-                                        TextButton(
-                                            onClick = { onCancelDownload(spec.id) },
-                                            modifier = Modifier.testTag("ondemand_cancel_${spec.id}")
-                                        ) {
-                                            Text("Cancel")
-                                        }
-                                    }
-                                    isFailed -> {
-                                        FilledTonalButton(
-                                            onClick = { onDownloadModel(spec) },
-                                            modifier = Modifier.testTag("ondemand_retry_${spec.id}")
-                                        ) {
-                                            Icon(AppIcons.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            Text(" Retry", maxLines = 1)
-                                        }
-                                    }
-                                    else -> {
-                                        Button(
-                                            onClick = { onDownloadModel(spec) },
-                                            modifier = Modifier.testTag("ondemand_download_${spec.id}")
-                                        ) {
-                                            Icon(MediaIcons.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            Text(" Download", maxLines = 1)
+                                        else -> {
+                                            StudioPrimaryPillButton(
+                                                text = "Get",
+                                                leadingIcon = MediaIcons.Download,
+                                                onClick = {
+                                                    prompt.onSelectModel?.invoke(spec.id)
+                                                    onDownloadModel(spec)
+                                                },
+                                                testTag = "ondemand_download_${spec.id}"
+                                            )
                                         }
                                     }
                                 }
@@ -198,9 +273,8 @@ fun OnDemandModelDownloadSheet(
 
                             if (isDownloading && progress != null) {
                                 val pct = (progress.progressFraction * 100).toInt().coerceIn(0, 100)
-                                LinearProgressIndicator(
-                                    progress = { progress.progressFraction.coerceIn(0f, 1f) },
-                                    modifier = Modifier.fillMaxWidth()
+                                StudioProgressBar(
+                                    progress = progress.progressFraction.coerceIn(0f, 1f)
                                 )
                                 Text(
                                     text = progress.statusText.ifBlank {
@@ -238,43 +312,38 @@ fun OnDemandModelDownloadSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (prompt.allowContinueWithoutModel && prompt.onContinueWithoutModel != null) {
-                    OutlinedButton(
+                    StudioSecondaryButton(
+                        text = prompt.skipActionLabel ?: "Skip",
                         onClick = {
                             val action = prompt.onContinueWithoutModel
                             onDismiss()
                             action()
                         },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("ondemand_continue_without_model")
-                    ) {
-                        Text(prompt.skipActionLabel ?: "Skip", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
+                        modifier = Modifier.weight(1f),
+                        testTag = "ondemand_continue_without_model"
+                    )
                 } else {
-                    TextButton(
+                    StudioBorderlessButton(
+                        text = "All Models",
                         onClick = {
                             onDismiss()
                             onOpenModelsLibrary()
                         },
-                        modifier = Modifier.testTag("ondemand_open_all_models")
-                    ) {
-                        Text("All Models")
-                    }
+                        testTag = "ondemand_open_all_models"
+                    )
                 }
 
-                Button(
+                StudioPrimaryPillButton(
+                    text = prompt.continueLabel,
+                    enabled = canContinue,
                     onClick = {
                         val action = prompt.onContinue
                         onDismiss()
                         action()
                     },
-                    enabled = anyListedInstalled,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("ondemand_continue_with_model")
-                ) {
-                    Text(prompt.continueLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
+                    modifier = Modifier.weight(1f),
+                    testTag = "ondemand_continue_with_model"
+                )
             }
         }
     }

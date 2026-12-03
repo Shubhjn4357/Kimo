@@ -28,9 +28,9 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import com.kimo.design.components.StudioSlider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -133,6 +133,7 @@ fun StudioAutoSubtitlesDrawer(
     onSeekToUs: (Long) -> Unit,
     onExportFeedback: (String, StudioNotificationType) -> Unit,
     shrutiModelInstalled: Boolean = false,
+    selectedAsrModelName: String? = null,
     translationModelInstalled: Boolean = false,
     onOpenAsrModelDownload: () -> Unit = {},
     onOpenTranslationModelDownload: () -> Unit = {},
@@ -475,18 +476,22 @@ fun StudioAutoSubtitlesDrawer(
                                     )
                                     Column {
                                         Text(
-                                            text = if (shrutiModelInstalled) "Speech Ready" else "Speech Models",
+                                            text = when {
+                                                selectedAsrModelName == null -> "No Speech Model Selected"
+                                                shrutiModelInstalled -> "Speech Ready"
+                                                else -> "Download Selected Model"
+                                            },
                                             style = MaterialTheme.typography.labelLarge,
                                             color = MaterialTheme.colorScheme.onSurface,
                                             maxLines = 1,
                                             softWrap = false
                                         )
                                         Text(
-                                            text = "Whisper • Indic Packs",
+                                            text = selectedAsrModelName ?: "Oriserve Hinglish • Whisper • Indic Packs",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,
-                                            softWrap = false
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                 }
@@ -495,7 +500,11 @@ fun StudioAutoSubtitlesDrawer(
                                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
                                 ) {
                                     Text(
-                                        text = if (shrutiModelInstalled) "Models" else "Get Pack",
+                                        text = when {
+                                            selectedAsrModelName == null -> "Choose"
+                                            shrutiModelInstalled -> "Change"
+                                            else -> "Get Pack"
+                                        },
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.SemiBold,
                                         color = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -805,60 +814,30 @@ fun StudioAutoSubtitlesDrawer(
 
                     // Font Size & Pill Opacity Sliders
                     StudioSurfaceCard(modifier = Modifier.fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = "Size",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                            Text(
-                                text = "${subtitleStyle.fontSizeSp.roundToInt()}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                        Slider(
+                        StudioSlider(
+                            label = "Size",
+                            valueText = "${subtitleStyle.fontSizeSp.roundToInt()}",
                             value = subtitleStyle.fontSizeSp.coerceIn(10f, 34f),
                             onValueChange = { size ->
                                 onUpdateSubtitleStyle(subtitleStyle.copy(fontSizeSp = size))
                             },
                             valueRange = 10f..34f,
-                            modifier = Modifier.testTag("subtitle_size_slider")
+                            compact = true,
+                            hapticsEnabled = hapticsEnabled,
+                            testTag = "subtitle_size_slider"
                         )
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = "Backdrop",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                            Text(
-                                text = "${(subtitleStyle.backgroundAlpha * 100f).roundToInt()}%",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                        Slider(
+                        StudioSlider(
+                            label = "Backdrop",
+                            valueText = "${(subtitleStyle.backgroundAlpha * 100f).roundToInt()}%",
                             value = subtitleStyle.backgroundAlpha.coerceIn(0f, 1f),
                             onValueChange = { alpha ->
                                 onUpdateSubtitleStyle(subtitleStyle.copy(backgroundAlpha = alpha))
                             },
                             valueRange = 0f..1f,
-                            modifier = Modifier.testTag("subtitle_bg_alpha_slider")
+                            compact = true,
+                            hapticsEnabled = hapticsEnabled,
+                            testTag = "subtitle_bg_alpha_slider"
                         )
                     }
 

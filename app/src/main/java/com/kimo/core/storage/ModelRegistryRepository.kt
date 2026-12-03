@@ -15,7 +15,59 @@ class ModelRegistryRepository(
     private val modelRegistryDao: ModelRegistryDao
 ) {
     val catalog: List<LocalModelSpec> = listOf(
-        // --- Real Neural Offline Speech-to-Text (ONNX Runtime Whisper) ---
+        // --- Real Neural Offline Speech-to-Text (ONNX Runtime) ---
+        LocalModelSpec(
+            id = "oriserve_hinglish_swift_onnx",
+            name = "Oriserve Hinglish Swift (ONNX INT8)",
+            provider = "Oriserve / Whisper ONNX",
+            category = ModelCategory.SPEECH_TO_TEXT,
+            version = "int8-swift",
+            approxSizeMb = 250.0,
+            downloadUrl = "https://huggingface.co/Oriserve/Whisper-Hindi2Hinglish-Swift/resolve/main/onnx/encoder_model_quantized.onnx",
+            expectedSha256 = null,
+            languages = listOf("auto", "hi-Latn", "hi", "en"),
+            licenseName = "Apache-2.0",
+            description = "Fast INT8 Hinglish + Hindi + English ONNX speech model (~250 MB) tuned for Indian creator speech and Romanized Hinglish captions.",
+            isRecommendedStarter = false,
+            companionFiles = listOf(
+                ModelCompanionFile(
+                    fileName = "decoder_model_merged_quantized.onnx",
+                    downloadUrl = "https://huggingface.co/Oriserve/Whisper-Hindi2Hinglish-Swift/resolve/main/onnx/decoder_model_merged_quantized.onnx",
+                    approxSizeMb = 148.0
+                ),
+                ModelCompanionFile(
+                    fileName = "tokens.txt",
+                    downloadUrl = "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-small/resolve/main/small-tokens.txt",
+                    approxSizeMb = 0.8
+                )
+            )
+        ),
+        LocalModelSpec(
+            id = "oriserve_hinglish_apex_onnx",
+            name = "Oriserve Hinglish Apex (ONNX INT8)",
+            provider = "Oriserve / Whisper ONNX",
+            category = ModelCategory.SPEECH_TO_TEXT,
+            version = "int8-apex",
+            approxSizeMb = 750.0,
+            downloadUrl = "https://huggingface.co/Oriserve/Whisper-Hindi2Hinglish-Apex/resolve/main/onnx/encoder_model_quantized.onnx",
+            expectedSha256 = null,
+            languages = listOf("auto", "hi-Latn", "hi", "en", "mr", "ta", "bn"),
+            licenseName = "Apache-2.0",
+            description = "High-accuracy INT8 Hinglish, Hindi & English ONNX model (~750 MB) for studio dialogue, noisy streets, and rapid code-switching.",
+            isRecommendedStarter = false,
+            companionFiles = listOf(
+                ModelCompanionFile(
+                    fileName = "decoder_model_merged_quantized.onnx",
+                    downloadUrl = "https://huggingface.co/Oriserve/Whisper-Hindi2Hinglish-Apex/resolve/main/onnx/decoder_model_merged_quantized.onnx",
+                    approxSizeMb = 440.0
+                ),
+                ModelCompanionFile(
+                    fileName = "tokens.txt",
+                    downloadUrl = "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-small/resolve/main/small-tokens.txt",
+                    approxSizeMb = 0.8
+                )
+            )
+        ),
         LocalModelSpec(
             id = "whisper_tiny_multi_onnx",
             name = "Whisper Tiny Neural ASR (Hindi + English + 99 Langs)",
@@ -28,7 +80,7 @@ class ModelRegistryRepository(
             languages = listOf("auto", "en", "hi", "hi-Latn", "mr", "ta", "bn", "es", "fr"),
             licenseName = "MIT",
             description = "100% offline neural Whisper INT8 speech-to-text running natively on ONNX Runtime for automatic spoken subtitles.",
-            isRecommendedStarter = true,
+            isRecommendedStarter = false,
             companionFiles = listOf(
                 ModelCompanionFile(
                     fileName = "tiny-decoder.int8.onnx",
@@ -105,7 +157,7 @@ class ModelRegistryRepository(
             languages = listOf("multi"),
             licenseName = "Apache-2.0",
             description = "Real neural face bounding-box detector for accurate auto-reframe, active-speaker focus, and face tracking.",
-            isRecommendedStarter = true
+            isRecommendedStarter = false
         ),
         LocalModelSpec(
             id = "mediapipe_selfie_segmenter",
@@ -119,7 +171,7 @@ class ModelRegistryRepository(
             languages = listOf("multi"),
             licenseName = "Apache-2.0",
             description = "Real neural foreground person segmentation mask for subject isolation and smart composition.",
-            isRecommendedStarter = true
+            isRecommendedStarter = false
         ),
         LocalModelSpec(
             id = "mediapipe_efficientdet_lite0",

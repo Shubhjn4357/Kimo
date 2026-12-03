@@ -15,14 +15,16 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -33,39 +35,48 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.kimo.core.ai.ModelDownloadProgress
 import com.kimo.core.model.LocalModelSpec
@@ -73,7 +84,11 @@ import com.kimo.core.model.ModelCategory
 import com.kimo.core.model.ModelInstallStatus
 import com.kimo.design.tokens.KimoDesign
 import com.kimo.design.tokens.KimoHaptics
+import com.kimo.design.tokens.KimoPalette
 import com.kimo.design.tokens.KimoSpacing
+import com.kimo.design.tokens.LocalKimoMotion
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 @Composable
 fun StudioPrimaryPillButton(
@@ -139,38 +154,52 @@ fun StudioSecondaryButton(
     testTag: String = "studio_secondary_button"
 ) {
     val view = LocalView.current
-    Button(
+    val bgColor = if (enabled) {
+        MaterialTheme.colorScheme.surfaceVariant
+    } else {
+        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+    }
+    val fgColor = if (enabled) {
+        MaterialTheme.colorScheme.onSurface
+    } else {
+        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.42f)
+    }
+    Surface(
         onClick = {
             KimoHaptics.performSnapTick(view, hapticsEnabled)
             onClick()
         },
         enabled = enabled,
         shape = CircleShape,
-        colors = ButtonDefaults.buttonColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant,
-            contentColor = MaterialTheme.colorScheme.onSurface
-        ),
-        elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp),
-        contentPadding = PaddingValues(horizontal = KimoSpacing.md, vertical = KimoSpacing.xs),
+        color = bgColor,
         modifier = modifier
             .defaultMinSize(minHeight = KimoSpacing.minTouchTarget)
+            .clip(CircleShape)
             .testTag(testTag)
     ) {
-        if (leadingIcon != null) {
-            Icon(
-                imageVector = leadingIcon,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp)
+        Row(
+            modifier = Modifier.padding(horizontal = KimoSpacing.md, vertical = KimoSpacing.xs),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (leadingIcon != null) {
+                Icon(
+                    imageVector = leadingIcon,
+                    contentDescription = null,
+                    tint = fgColor,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+            }
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelLarge,
+                color = fgColor,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
             )
-            Spacer(modifier = Modifier.width(6.dp))
         }
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelLarge,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis
-        )
     }
 }
 
@@ -374,25 +403,40 @@ fun StudioSelectableChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     leadingIcon: ImageVector? = null,
+    enabled: Boolean = true,
+    darkChrome: Boolean = false,
     hapticsEnabled: Boolean = true,
     testTag: String = "studio_chip"
 ) {
     val view = LocalView.current
     val bgColor by animateColorAsState(
-        targetValue = if (selected) {
-            MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-        } else {
-            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+        targetValue = when {
+            darkChrome && selected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
+            darkChrome -> Color.White.copy(alpha = if (enabled) 0.10f else 0.04f)
+            selected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+            else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (enabled) 0.5f else 0.25f)
         },
         label = "chip_bg"
     )
+    val contentColor = when {
+        darkChrome && selected -> Color.White
+        darkChrome -> Color.White.copy(alpha = if (enabled) 0.78f else 0.35f)
+        selected -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else 0.42f)
+    }
     Surface(
         onClick = {
             KimoHaptics.performSnapTick(view, hapticsEnabled)
             onClick()
         },
+        enabled = enabled,
         shape = CircleShape,
         color = bgColor,
+        border = if (darkChrome && selected) {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.85f))
+        } else if (darkChrome) {
+            BorderStroke(1.dp, Color.White.copy(alpha = 0.16f))
+        } else null,
         modifier = modifier
             .defaultMinSize(minHeight = KimoSpacing.minTouchTarget)
             .testTag(testTag)
@@ -406,7 +450,7 @@ fun StudioSelectableChip(
                 Icon(
                     imageVector = leadingIcon,
                     contentDescription = null,
-                    tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    tint = contentColor,
                     modifier = Modifier.size(16.dp)
                 )
                 Spacer(modifier = Modifier.width(6.dp))
@@ -414,7 +458,7 @@ fun StudioSelectableChip(
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,
-                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                color = contentColor,
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis
@@ -542,13 +586,18 @@ fun StudioCollapsibleHapticDrawer(
 @Composable
 fun StudioBottomDrawer(
     onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+    containerColor: Color = MaterialTheme.colorScheme.surface,
+    contentColor: Color = MaterialTheme.colorScheme.onSurface,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface
+        containerColor = containerColor,
+        contentColor = contentColor,
+        modifier = modifier
     ) {
         Column(
             modifier = Modifier
@@ -620,12 +669,19 @@ fun StudioNotificationBanner(
                     modifier = Modifier.weight(1f)
                 )
                 if (actionLabel != null && onAction != null) {
-                    TextButton(onClick = onAction) {
+                    Surface(
+                        onClick = onAction,
+                        shape = CircleShape,
+                        color = accent.copy(alpha = 0.14f)
+                    ) {
                         Text(
                             text = actionLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             softWrap = false,
-                            color = accent
+                            color = accent,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                         )
                     }
                 }
@@ -641,6 +697,9 @@ fun StudioNotificationBanner(
     }
 }
 
+/**
+ * Custom pill toggle switch using tactile spring thumb & TalkBack/Compose toggleable semantics.
+ */
 @Composable
 fun StudioExpressiveSwitch(
     checked: Boolean,
@@ -651,21 +710,80 @@ fun StudioExpressiveSwitch(
     testTag: String = "studio_switch"
 ) {
     val view = LocalView.current
-    Switch(
-        checked = checked,
-        enabled = enabled,
-        onCheckedChange = {
-            KimoHaptics.performSegmentSelect(view, hapticsEnabled)
-            onCheckedChange(it)
-        },
-        colors = SwitchDefaults.colors(
-            checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-            checkedTrackColor = MaterialTheme.colorScheme.primary,
-            uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            uncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant
-        ),
-        modifier = modifier.testTag(testTag)
+    val motion = LocalKimoMotion.current
+    val primary = MaterialTheme.colorScheme.primary
+    val onPrimary = MaterialTheme.colorScheme.onPrimary
+    val trackOff = MaterialTheme.colorScheme.surfaceVariant
+    val thumbOff = MaterialTheme.colorScheme.onSurfaceVariant
+    val outline = MaterialTheme.colorScheme.outline
+
+    val thumbBias by animateFloatAsState(
+        targetValue = if (checked) 1f else 0f,
+        animationSpec = motion.tactileDetentSpring(),
+        label = "studio_switch_bias"
     )
+    val trackColor by animateColorAsState(
+        targetValue = when {
+            !enabled && checked -> primary.copy(alpha = 0.42f)
+            !enabled -> trackOff.copy(alpha = 0.42f)
+            checked -> primary
+            else -> trackOff
+        },
+        animationSpec = motion.crispSpring(),
+        label = "studio_switch_track"
+    )
+    val thumbColor by animateColorAsState(
+        targetValue = when {
+            !enabled && checked -> onPrimary.copy(alpha = 0.72f)
+            !enabled -> thumbOff.copy(alpha = 0.45f)
+            checked -> onPrimary
+            else -> thumbOff
+        },
+        animationSpec = motion.crispSpring(),
+        label = "studio_switch_thumb"
+    )
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .toggleable(
+                value = checked,
+                enabled = enabled,
+                role = Role.Switch,
+                onValueChange = { next ->
+                    KimoHaptics.performSegmentSelect(view, hapticsEnabled)
+                    onCheckedChange(next)
+                }
+            )
+            .testTag(testTag)
+    ) {
+        Canvas(
+            modifier = Modifier.size(width = 50.dp, height = 28.dp)
+        ) {
+            val radius = size.height / 2f
+            drawRoundRect(
+                color = trackColor,
+                cornerRadius = CornerRadius(radius, radius)
+            )
+            if (!checked) {
+                drawRoundRect(
+                    color = outline.copy(alpha = if (enabled) 0.55f else 0.25f),
+                    cornerRadius = CornerRadius(radius, radius),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.2.dp.toPx())
+                )
+            }
+            val thumbDiameter = (if (checked) 20.dp else 16.dp).toPx()
+            val inset = (size.height - thumbDiameter) / 2f
+            val travel = size.width - thumbDiameter - inset * 2f
+            val centerX = inset + thumbDiameter / 2f + travel * thumbBias
+            drawCircle(
+                color = thumbColor,
+                radius = thumbDiameter / 2f,
+                center = Offset(centerX, size.height / 2f)
+            )
+        }
+    }
 }
 
 @Composable
@@ -725,6 +843,49 @@ fun StudioAlertDialog(
     )
 }
 
+/**
+ * Custom animated rounded-capsule progress bar replacing Material LinearProgressIndicator.
+ */
+@Composable
+fun StudioProgressBar(
+    progress: Float,
+    modifier: Modifier = Modifier,
+    trackColor: Color = MaterialTheme.colorScheme.surfaceVariant,
+    fillColor: Color = MaterialTheme.colorScheme.primary,
+    height: Dp = 6.dp
+) {
+    val motion = LocalKimoMotion.current
+    val animatedProgress by animateFloatAsState(
+        targetValue = progress.coerceIn(0f, 1f),
+        animationSpec = motion.crispSpring(),
+        label = "studio_progress_fill"
+    )
+    Canvas(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(height)
+            .clip(CircleShape)
+    ) {
+        val radius = size.height / 2f
+        drawRoundRect(
+            color = trackColor,
+            cornerRadius = CornerRadius(radius, radius)
+        )
+        val fillW = (size.width * animatedProgress).coerceIn(0f, size.width)
+        if (fillW > 0f) {
+            drawRoundRect(
+                color = fillColor,
+                size = Size(fillW.coerceAtLeast(size.height), size.height),
+                cornerRadius = CornerRadius(radius, radius)
+            )
+        }
+    }
+}
+
+/**
+ * Custom Canvas + pointerInput tactile slider featuring the signature 2x4 curved vertical pill thumb
+ * on interaction that springs back cleanly to a compact capsule on release.
+ */
 @Composable
 fun StudioSlider(
     label: String,
@@ -734,42 +895,279 @@ fun StudioSlider(
     valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
     onValueChangeFinished: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    compact: Boolean = false,
+    hapticsEnabled: Boolean = true,
+    activeColor: Color = MaterialTheme.colorScheme.primary,
+    inactiveColor: Color = MaterialTheme.colorScheme.surfaceVariant,
+    labelColor: Color = MaterialTheme.colorScheme.onSurface,
+    valueTextColor: Color = activeColor,
+    thumbIdleColor: Color = activeColor,
     testTag: String = "studio_slider"
 ) {
+    val haptic = LocalHapticFeedback.current
+    val motion = LocalKimoMotion.current
+    val span = (valueRange.endInclusive - valueRange.start).coerceAtLeast(1e-5f)
+    val clamped = value.coerceIn(valueRange.start, valueRange.endInclusive)
+    val fraction = ((clamped - valueRange.start) / span).coerceIn(0f, 1f)
+
+    var isInteracting by remember { mutableStateOf(false) }
+    var lastHapticBucket by remember { mutableIntStateOf((fraction * 20f).roundToInt()) }
+    val latestOnValueChange by rememberUpdatedState(onValueChange)
+    val latestOnFinished by rememberUpdatedState(onValueChangeFinished)
+    val latestHapticsEnabled by rememberUpdatedState(hapticsEnabled)
+
+    val expandFraction by animateFloatAsState(
+        targetValue = if (isInteracting) 1f else 0f,
+        animationSpec = motion.tactileDetentSpring(),
+        label = "studio_slider_thumb_expand"
+    )
+    val surfaceColor = MaterialTheme.colorScheme.surface
+
     Column(modifier = modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = valueText,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.primary,
-                maxLines = 1,
-                softWrap = false
-            )
+        if (label.isNotEmpty() || valueText.isNotEmpty()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = label,
+                    style = if (compact) MaterialTheme.typography.labelSmall else MaterialTheme.typography.bodyMedium,
+                    color = labelColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = valueText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = valueTextColor,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
         }
-        Slider(
-            value = value,
-            onValueChange = onValueChange,
-            onValueChangeFinished = onValueChangeFinished,
-            valueRange = valueRange,
-            colors = SliderDefaults.colors(
-                thumbColor = MaterialTheme.colorScheme.primary,
-                activeTrackColor = MaterialTheme.colorScheme.primary,
-                inactiveTrackColor = MaterialTheme.colorScheme.surfaceVariant
-            ),
-            modifier = Modifier.testTag(testTag)
-        )
+
+        val trackTouchHeight = if (compact) 34.dp else 44.dp
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(trackTouchHeight)
+                .semantics { stateDescription = valueText }
+                .pointerInput(valueRange) {
+                    val horizontalPad = 14.dp.toPx()
+                    fun fractionFromX(rawX: Float): Float {
+                        val usable = (size.width - horizontalPad * 2f).coerceAtLeast(1f)
+                        return ((rawX - horizontalPad) / usable).coerceIn(0f, 1f)
+                    }
+                    detectTapGestures(
+                        onPress = { pos ->
+                            isInteracting = true
+                            val f = fractionFromX(pos.x)
+                            val nextVal = valueRange.start + f * span
+                            latestOnValueChange(nextVal)
+                            if (latestHapticsEnabled) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                            tryAwaitRelease()
+                            isInteracting = false
+                            latestOnFinished?.invoke()
+                        }
+                    )
+                }
+                .pointerInput(valueRange) {
+                    val horizontalPad = 14.dp.toPx()
+                    fun dispatchX(rawX: Float) {
+                        val usable = (size.width - horizontalPad * 2f).coerceAtLeast(1f)
+                        val f = ((rawX - horizontalPad) / usable).coerceIn(0f, 1f)
+                        val bucket = (f * 20f).roundToInt()
+                        if (bucket != lastHapticBucket) {
+                            lastHapticBucket = bucket
+                            if (latestHapticsEnabled) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                        }
+                        latestOnValueChange(valueRange.start + f * span)
+                    }
+                    detectHorizontalDragGestures(
+                        onDragStart = { startOffset ->
+                            isInteracting = true
+                            dispatchX(startOffset.x)
+                        },
+                        onDragEnd = {
+                            isInteracting = false
+                            latestOnFinished?.invoke()
+                        },
+                        onDragCancel = {
+                            isInteracting = false
+                            latestOnFinished?.invoke()
+                        },
+                        onHorizontalDrag = { change, _ ->
+                            change.consume()
+                            dispatchX(change.position.x)
+                        }
+                    )
+                }
+                .testTag(testTag)
+        ) {
+            val horizontalPad = 14.dp.toPx()
+            val usableWidth = (size.width - horizontalPad * 2f).coerceAtLeast(1f)
+            val centerY = size.height / 2f
+            val trackH = if (compact) 4.dp.toPx() else 5.dp.toPx()
+            val thumbX = horizontalPad + usableWidth * fraction
+
+            // Inactive track capsule
+            drawRoundRect(
+                color = inactiveColor,
+                topLeft = Offset(horizontalPad, centerY - trackH / 2f),
+                size = Size(usableWidth, trackH),
+                cornerRadius = CornerRadius(trackH / 2f, trackH / 2f)
+            )
+            // Active fill capsule
+            val activeW = (thumbX - horizontalPad).coerceAtLeast(0f)
+            if (activeW > 0f) {
+                drawRoundRect(
+                    color = activeColor,
+                    topLeft = Offset(horizontalPad, centerY - trackH / 2f),
+                    size = Size(activeW, trackH),
+                    cornerRadius = CornerRadius(trackH / 2f, trackH / 2f)
+                )
+            }
+
+            // Thumb: smoothly morphs from compact capsule (idle) to 2x4 curved vertical pill grid (active)
+            val t = expandFraction.coerceIn(0f, 1f)
+            if (t < 0.08f) {
+                val capW = if (compact) 8.dp.toPx() else 10.dp.toPx()
+                val capH = if (compact) 16.dp.toPx() else 20.dp.toPx()
+                drawRoundRect(
+                    color = surfaceColor,
+                    topLeft = Offset(thumbX - capW / 2f - 1.5.dp.toPx(), centerY - capH / 2f - 1.5.dp.toPx()),
+                    size = Size(capW + 3.dp.toPx(), capH + 3.dp.toPx()),
+                    cornerRadius = CornerRadius(capW, capW)
+                )
+                drawRoundRect(
+                    color = thumbIdleColor,
+                    topLeft = Offset(thumbX - capW / 2f, centerY - capH / 2f),
+                    size = Size(capW, capH),
+                    cornerRadius = CornerRadius(capW / 2f, capW / 2f)
+                )
+            } else {
+                // Backing halo behind 2x4 curved vertical pills for contrast over the track
+                val cols = 4
+                val rows = 2
+                val pillW = (2.4f + 0.8f * t).dp.toPx()
+                val pillH = (5.0f + 2.8f * t).dp.toPx()
+                val colGap = (1.6f + 1.8f * t).dp.toPx()
+                val rowGap = (1.8f + 1.6f * t).dp.toPx()
+                val totalGridW = cols * pillW + (cols - 1) * colGap
+                val totalGridH = rows * pillH + (rows - 1) * rowGap
+                val bgPadX = 5.dp.toPx()
+                val bgPadY = 4.dp.toPx()
+
+                drawRoundRect(
+                    color = surfaceColor.copy(alpha = 0.94f),
+                    topLeft = Offset(thumbX - totalGridW / 2f - bgPadX, centerY - totalGridH / 2f - bgPadY),
+                    size = Size(totalGridW + bgPadX * 2f, totalGridH + bgPadY * 2f),
+                    cornerRadius = CornerRadius(8.dp.toPx(), 8.dp.toPx())
+                )
+                for (r in 0 until rows) {
+                    for (c in 0 until cols) {
+                        val px = thumbX - totalGridW / 2f + c * (pillW + colGap)
+                        val py = centerY - totalGridH / 2f + r * (pillH + rowGap)
+                        drawRoundRect(
+                            color = if ((c + r) % 2 == 0) thumbIdleColor else activeColor.copy(alpha = 0.88f),
+                            topLeft = Offset(px, py),
+                            size = Size(pillW, pillH),
+                            cornerRadius = CornerRadius(pillW / 2f, pillW / 2f)
+                        )
+                    }
+                }
+            }
+        }
     }
+}
+
+/**
+ * Nothing-style tactile horizontal ruler dial slider with edge-fading ticks,
+ * Hardware Red center needle, and per-tick TextHandleMove haptics.
+ */
+@Composable
+fun KimoRulerSlider(
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    valueRange: ClosedFloatingPointRange<Float> = 0f..100f,
+    step: Float = 1f,
+    modifier: Modifier = Modifier,
+    tickColor: Color = MaterialTheme.colorScheme.onSurface,
+    needleColor: Color = KimoPalette.HardwareRed,
+    hapticsEnabled: Boolean = true,
+    testTag: String = "kimo_ruler_slider"
+) {
+    val haptic = LocalHapticFeedback.current
+    val currentValue by rememberUpdatedState(value.coerceIn(valueRange.start, valueRange.endInclusive))
+    val latestOnValueChange by rememberUpdatedState(onValueChange)
+    val latestHapticsEnabled by rememberUpdatedState(hapticsEnabled)
+    val safeStep = step.coerceAtLeast(0.01f)
+    var lastTickIndex by remember { mutableIntStateOf(((currentValue - valueRange.start) / safeStep).roundToInt()) }
+
+    val tickSpacingDp = 10.dp
+    val totalSteps = ((valueRange.endInclusive - valueRange.start) / safeStep).roundToInt().coerceAtLeast(1)
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(56.dp)
+            .pointerInput(valueRange, safeStep) {
+                val pxPerStep = tickSpacingDp.toPx()
+                detectHorizontalDragGestures { change, dragAmount ->
+                    change.consume()
+                    // Dragging left increases value (physical dial behavior)
+                    val deltaValue = -(dragAmount / pxPerStep) * safeStep
+                    val newValue = (currentValue + deltaValue).coerceIn(valueRange.start, valueRange.endInclusive)
+                    val currentTickIndex = ((newValue - valueRange.start) / safeStep).roundToInt()
+                    if (currentTickIndex != lastTickIndex) {
+                        if (latestHapticsEnabled) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                        lastTickIndex = currentTickIndex
+                    }
+                    latestOnValueChange(newValue)
+                }
+            }
+            .drawBehind {
+                val centerX = size.width / 2f
+                val pxPerStep = tickSpacingDp.toPx()
+                val currentStepFloat = (currentValue - valueRange.start) / safeStep
+
+                for (i in 0..totalSteps) {
+                    val x = centerX + (i - currentStepFloat) * pxPerStep
+                    if (x < 0f || x > size.width) continue
+
+                    val isMajorTick = i % 5 == 0
+                    val tickHeight = if (isMajorTick) 20.dp.toPx() else 10.dp.toPx()
+                    val distanceFromCenter = abs(x - centerX)
+                    val alpha = (1f - (distanceFromCenter / centerX.coerceAtLeast(1f))).coerceIn(0.15f, 1f)
+
+                    drawLine(
+                        color = tickColor.copy(alpha = alpha),
+                        start = Offset(x, size.height / 2f - tickHeight / 2f),
+                        end = Offset(x, size.height / 2f + tickHeight / 2f),
+                        strokeWidth = if (isMajorTick) 2.dp.toPx() else 1.dp.toPx(),
+                        cap = StrokeCap.Round
+                    )
+                }
+
+                // Nothing Hardware Red center needle
+                drawLine(
+                    color = needleColor,
+                    start = Offset(centerX, size.height / 2f - 16.dp.toPx()),
+                    end = Offset(centerX, size.height / 2f + 16.dp.toPx()),
+                    strokeWidth = 2.5.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+            }
+            .testTag(testTag)
+    )
 }
 
 @Composable
@@ -830,14 +1228,10 @@ fun StudioModelCard(
 
         if (downloadProgress != null && (status == ModelInstallStatus.DOWNLOADING || status == ModelInstallStatus.VERIFYING)) {
             Spacer(modifier = Modifier.height(KimoSpacing.sm))
-            LinearProgressIndicator(
-                progress = { downloadProgress.progressFraction.coerceIn(0f, 1f) },
-                color = MaterialTheme.colorScheme.primary,
-                trackColor = MaterialTheme.colorScheme.surfaceVariant,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(6.dp)
-                    .clip(CircleShape)
+            StudioProgressBar(
+                progress = downloadProgress.progressFraction.coerceIn(0f, 1f),
+                fillColor = MaterialTheme.colorScheme.primary,
+                trackColor = MaterialTheme.colorScheme.surfaceVariant
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
