@@ -5,7 +5,7 @@ import com.adamglin.PhosphorIcons
 import com.adamglin.phosphoricons.Bold
 import com.adamglin.phosphoricons.Fill
 import com.adamglin.phosphoricons.Regular
-import com.adamglin.phosphoricons.bold.CameraRotate
+import com.adamglin.phosphoricons.bold.ArrowsClockwise
 import com.adamglin.phosphoricons.bold.SlidersHorizontal
 import com.adamglin.phosphoricons.fill.Lightning
 import com.adamglin.phosphoricons.fill.Record
@@ -13,9 +13,10 @@ import com.adamglin.phosphoricons.fill.Sparkle
 import com.adamglin.phosphoricons.fill.Stop
 import com.adamglin.phosphoricons.fill.Timer
 import com.adamglin.phosphoricons.regular.Aperture
+import com.adamglin.phosphoricons.regular.ArrowsClockwise
 import com.adamglin.phosphoricons.regular.Camera
-import com.adamglin.phosphoricons.regular.CameraRotate
 import com.adamglin.phosphoricons.regular.CameraSlash
+import com.adamglin.phosphoricons.regular.Compass
 import com.adamglin.phosphoricons.regular.FilmSlate
 import com.adamglin.phosphoricons.regular.FlipHorizontal
 import com.adamglin.phosphoricons.regular.Gauge
@@ -47,8 +48,9 @@ object CameraIcons {
     val Camera: ImageVector get() = PhosphorIcons.Regular.Camera
     val CameraSlash: ImageVector get() = PhosphorIcons.Regular.CameraSlash
     val VideoCamera: ImageVector get() = PhosphorIcons.Regular.VideoCamera
-    val FlipCamera: ImageVector get() = PhosphorIcons.Regular.CameraRotate
-    val FlipCameraBold: ImageVector get() = PhosphorIcons.Bold.CameraRotate
+    val FlipCamera: ImageVector get() = PhosphorIcons.Regular.ArrowsClockwise
+    val FlipCameraBold: ImageVector get() = PhosphorIcons.Bold.ArrowsClockwise
+    val HorizonLock: ImageVector get() = PhosphorIcons.Regular.Compass
 
     // Left vertical tool rail (matching creator studio controls)
     val Music: ImageVector get() = PhosphorIcons.Regular.MusicNotes

@@ -9,6 +9,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -53,8 +55,10 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -222,12 +226,14 @@ fun TeleprompterOverlay(
         TeleprompterTextAlign.CENTER -> TextAlign.Center
         TeleprompterTextAlign.RIGHT -> TextAlign.End
     }
+    val density = LocalDensity.current
+    val latestConfig by androidx.compose.runtime.rememberUpdatedState(config)
 
     Surface(
         shape = RoundedCornerShape(22.dp),
         color = Color(0xFF14161D).copy(alpha = config.backgroundOpacity.coerceIn(0.15f, 0.96f)),
         modifier = modifier
-            .fillMaxWidth(config.widthFraction.coerceIn(0.55f, 1f))
+            .fillMaxWidth(config.widthFraction.coerceIn(0.52f, 1f))
             .onPreviewKeyEvent { ev ->
                 // Bluetooth remote / keyboard media keys support
                 if (ev.type == KeyEventType.KeyDown) {
@@ -250,7 +256,39 @@ fun TeleprompterOverlay(
             }
             .testTag("teleprompter_overlay")
     ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(12.dp)) {
+            // Sleek Top Drag Handle Pill — drag anywhere on screen (horizontal & vertical)
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 4.dp)
+                    .pointerInput(Unit) {
+                        detectDragGestures { change, dragAmount ->
+                            change.consume()
+                            val cur = latestConfig
+                            val dxFrac = dragAmount.x / 460f
+                            val dyFrac = dragAmount.y / 520f
+                            onUpdateConfig { c ->
+                                c.copy(
+                                    horizontalOffsetFraction = (c.horizontalOffsetFraction + dxFrac).coerceIn(-0.25f, 0.25f),
+                                    verticalPositionFraction = (c.verticalPositionFraction + dyFrac).coerceIn(0f, 0.56f)
+                                )
+                            }
+                        }
+                    }
+                    .testTag("teleprompter_drag_handle")
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(42.dp)
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.42f))
+                )
+            }
+
             // Top Controls Row: Close, Script picker, Settings, Edit, Expand/Collapse
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -501,46 +539,73 @@ fun TeleprompterOverlay(
                             .testTag("teleprompter_body_input")
                     )
                 } else {
+                    val scriptLines = remember(draftBody) {
+                        val rawLines = draftBody.ifBlank { "Tap Edit to write your script." }
+                            .split('\n')
+                            .flatMap { line ->
+                                if (line.length <= 44) listOf(line)
+                                else line.chunked(42)
+                            }
+                            .ifEmpty { listOf("Tap Edit to write your script.") }
+                        rawLines
+                    }
+                    val activeLineIdx = remember(scrollState.value, scrollState.maxValue, scriptLines.size) {
+                        if (scriptLines.size <= 1 || scrollState.maxValue <= 0) 0
+                        else {
+                            val frac = (scrollState.value.toFloat() / scrollState.maxValue.toFloat()).coerceIn(0f, 1f)
+                            (frac * (scriptLines.size - 1)).roundToInt().coerceIn(0, scriptLines.lastIndex)
+                        }
+                    }
+
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 128.dp, max = 210.dp)
+                            .height(config.heightDp.coerceIn(110f, 340f).dp)
                             .padding(vertical = 4.dp)
                     ) {
-                        // Highlighted reading guide band near the top lens zone
-                        if (config.highlightReadingLine) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height((config.fontSizeSp * config.lineSpacingMultiplier + 8f).dp)
-                                    .align(Alignment.TopCenter)
-                                    .padding(top = 12.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(Color.White.copy(alpha = 0.12f))
-                            )
-                        }
-
                         Column(
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .verticalScroll(scrollState)
                                 .graphicsLayer {
                                     scaleX = if (config.mirrorMode) -1f else 1f
                                 }
-                                .padding(horizontal = 8.dp, vertical = 14.dp)
+                                .padding(horizontal = 6.dp, vertical = 10.dp)
+                                .testTag("teleprompter_script_text")
                         ) {
-                            Text(
-                                text = draftBody.ifBlank { "Tap Edit to write your script." },
-                                color = Color(config.textColorHex),
-                                fontSize = config.fontSizeSp.sp,
-                                lineHeight = (config.fontSizeSp * config.lineSpacingMultiplier).sp,
-                                textAlign = textAlignment,
-                                fontWeight = FontWeight.Medium,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("teleprompter_script_text")
-                            )
-                            Spacer(modifier = Modifier.height(96.dp))
+                            scriptLines.forEachIndexed { idx, lineText ->
+                                val isActiveLine = config.highlightReadingLine && idx == activeLineIdx
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (isActiveLine) Color.White.copy(alpha = 0.14f) else Color.Transparent,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            if (scriptLines.size > 1 && scrollState.maxValue > 0) {
+                                                val target = ((idx.toFloat() / (scriptLines.size - 1)) * scrollState.maxValue).roundToInt()
+                                                scope.launch { scrollState.animateScrollTo(target) }
+                                            }
+                                        }
+                                ) {
+                                    Text(
+                                        text = lineText.ifEmpty { " " },
+                                        color = if (isActiveLine) {
+                                            Color(0xFFFACC15)
+                                        } else {
+                                            Color(config.textColorHex).copy(alpha = if (idx < activeLineIdx) 0.45f else 0.72f)
+                                        },
+                                        fontSize = (if (isActiveLine) config.fontSizeSp + 1f else config.fontSizeSp).sp,
+                                        lineHeight = (config.fontSizeSp * config.lineSpacingMultiplier).sp,
+                                        textAlign = textAlignment,
+                                        fontWeight = if (isActiveLine) FontWeight.Bold else FontWeight.Medium,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 6.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(72.dp))
                         }
 
                         if (scrollCountdown > 0) {
@@ -560,49 +625,121 @@ fun TeleprompterOverlay(
                         }
                     }
 
-                    // Compact Teleprompter Playback Bar (Play/Pause, Reset, Speed, Voice-follow status)
+                    // Compact Teleprompter Playback + Inline Speed & Size Adjust Bar
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                            .padding(top = 4.dp, end = 16.dp)
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            TeleprompterMiniChip(
-                                icon = if (isScrolling) EditorIcons.Pause else EditorIcons.Play,
-                                label = if (isScrolling) "Pause" else "Scroll",
-                                highlighted = isScrolling,
-                                testTag = "teleprompter_play_pause_button",
-                                onClick = { onSetScrolling(!isScrolling) }
-                            )
-                            TeleprompterMiniChip(
-                                icon = AppIcons.Reset,
-                                label = "Top",
-                                testTag = "teleprompter_reset_button",
-                                onClick = onResetScroll
+                        TeleprompterMiniChip(
+                            icon = if (isScrolling) EditorIcons.Pause else EditorIcons.Play,
+                            label = if (isScrolling) "Pause" else "Scroll",
+                            highlighted = isScrolling,
+                            testTag = "teleprompter_play_pause_button",
+                            onClick = { onSetScrolling(!isScrolling) }
+                        )
+                        TeleprompterMiniChip(
+                            icon = AppIcons.Reset,
+                            label = "Top",
+                            testTag = "teleprompter_reset_button",
+                            onClick = onResetScroll
+                        )
+                        if (voiceFollowingListening) {
+                            Icon(
+                                imageVector = AudioIcons.MicrophoneActive,
+                                contentDescription = "Voice-following active",
+                                tint = Color(0xFF4ADE80),
+                                modifier = Modifier.size(16.dp)
                             )
                         }
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                        // Inline Speed Stepper (- / val / +)
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.White.copy(alpha = 0.10f)
                         ) {
-                            if (voiceFollowingListening) {
-                                Icon(
-                                    imageVector = AudioIcons.MicrophoneActive,
-                                    contentDescription = "Voice-following active",
-                                    tint = Color(0xFF4ADE80),
-                                    modifier = Modifier.size(16.dp)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                            ) {
+                                Text(
+                                    text = "−",
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier
+                                        .clickable {
+                                            onUpdateConfig { it.copy(scrollSpeedPxPerSec = (it.scrollSpeedPxPerSec - 8f).coerceAtLeast(12f)) }
+                                        }
+                                        .padding(horizontal = 4.dp)
+                                        .testTag("teleprompter_speed_dec")
+                                )
+                                Text(
+                                    text = "${config.scrollSpeedPxPerSec.roundToInt()}px/s",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFFFACC15),
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                                Text(
+                                    text = "+",
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier
+                                        .clickable {
+                                            onUpdateConfig { it.copy(scrollSpeedPxPerSec = (it.scrollSpeedPxPerSec + 8f).coerceAtMost(140f)) }
+                                        }
+                                        .padding(horizontal = 4.dp)
+                                        .testTag("teleprompter_speed_inc")
                                 )
                             }
-                            Text(
-                                text = "${config.scrollSpeedPxPerSec.roundToInt()} px/s",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color.White.copy(alpha = 0.78f)
-                            )
+                        }
+                        // Inline Font Size Stepper (A- / val / A+)
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.White.copy(alpha = 0.10f)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                            ) {
+                                Text(
+                                    text = "A-",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier
+                                        .clickable {
+                                            onUpdateConfig { it.copy(fontSizeSp = (it.fontSizeSp - 2f).coerceAtLeast(14f)) }
+                                        }
+                                        .padding(horizontal = 3.dp)
+                                        .testTag("teleprompter_size_dec")
+                                )
+                                Text(
+                                    text = "${config.fontSizeSp.roundToInt()}sp",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                                Text(
+                                    text = "A+",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier
+                                        .clickable {
+                                            onUpdateConfig { it.copy(fontSizeSp = (it.fontSizeSp + 2f).coerceAtMost(44f)) }
+                                        }
+                                        .padding(horizontal = 3.dp)
+                                        .testTag("teleprompter_size_inc")
+                                )
+                            }
                         }
                     }
                 }
@@ -744,6 +881,38 @@ fun TeleprompterOverlay(
                         onCheckedChange = { v -> onUpdateConfig { it.copy(voiceFollowingEnabled = v) } }
                     )
                 }
+            }
+        }
+            // Bottom-Right Corner Resize Handle (width + height)
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .size(26.dp)
+                    .padding(4.dp)
+                    .pointerInput(Unit) {
+                        detectDragGestures { change, dragAmount ->
+                            change.consume()
+                            val dHeightDp = with(density) { dragAmount.y.toDp().value }
+                            onUpdateConfig { c ->
+                                c.copy(
+                                    widthFraction = (c.widthFraction + dragAmount.x / 520f).coerceIn(0.52f, 1.0f),
+                                    heightDp = (c.heightDp + dHeightDp).coerceIn(110f, 340f)
+                                )
+                            }
+                        }
+                    }
+                    .testTag("teleprompter_resize_handle")
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(12.dp)
+                        .border(
+                            width = 2.dp,
+                            color = Color.White.copy(alpha = 0.55f),
+                            shape = RoundedCornerShape(bottomEnd = 6.dp)
+                        )
+                )
             }
         }
     }

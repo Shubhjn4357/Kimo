@@ -658,6 +658,7 @@ fun StudioFullscreenPreviewOverlay(
             onResetTransform = {},
             onDeleteAsset = { _, _ -> },
             isFullscreen = true,
+            isPlaying = isPlaying,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(top = 66.dp, bottom = 128.dp, start = 8.dp, end = 8.dp)

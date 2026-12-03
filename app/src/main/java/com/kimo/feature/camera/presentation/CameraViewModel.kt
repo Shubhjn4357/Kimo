@@ -172,9 +172,11 @@ class CameraViewModel(
     fun refreshPermissionsAndHardware() {
         val storage = CameraPermissionManager.queryStorageStatus(recordingProcessor.recordingsDirectory())
         val speechOffline = runCatching { SpeechRecognizer.isRecognitionAvailable(appContext) }.getOrDefault(false)
+        val hasCamPerm = CameraPermissionManager.hasCameraPermission(appContext)
         _uiState.update {
             it.copy(
-                cameraPermissionGranted = CameraPermissionManager.hasCameraPermission(appContext),
+                cameraPermissionGranted = hasCamPerm,
+                cameraPermissionPermanentlyDenied = if (hasCamPerm) false else it.cameraPermissionPermanentlyDenied,
                 audioPermissionGranted = CameraPermissionManager.hasAudioPermission(appContext),
                 cameraAvailable = CameraPermissionManager.hasAnyCameraHardware(appContext),
                 micAvailable = CameraPermissionManager.hasMicrophoneHardware(appContext),
@@ -193,10 +195,12 @@ class CameraViewModel(
                 cameraPermissionPermanentlyDenied = !granted && permanentlyDenied
             )
         }
+        refreshPermissionsAndHardware()
     }
 
     fun onAudioPermissionResult(granted: Boolean) {
         _uiState.update { it.copy(audioPermissionGranted = granted) }
+        refreshPermissionsAndHardware()
     }
 
     fun onCapabilitiesReady(capabilities: CameraCapabilities) {
@@ -385,6 +389,36 @@ class CameraViewModel(
         viewModelScope.launch { repository.saveQuality(updated) }
     }
 
+    fun cycleResolution() {
+        val cur = _uiState.value
+        val supported = cur.capabilities.supportedResolutions
+        if (supported.isEmpty()) return
+        val idx = supported.indexOf(cur.quality.resolution)
+        val next = supported[(idx + 1) % supported.size]
+        updateQuality { it.copy(resolution = next) }
+    }
+
+    fun cycleFps() {
+        val cur = _uiState.value
+        val supported = cur.capabilities.supportedFps.ifEmpty { listOf(30, 60) }
+        val idx = supported.indexOf(cur.quality.fps)
+        val next = supported[(idx + 1) % supported.size]
+        updateQuality { it.copy(fps = next) }
+    }
+
+    fun toggleHorizontalLock() {
+        val nextEnabled = !_uiState.value.quality.horizontalLockEnabled
+        updateQuality {
+            it.copy(
+                horizontalLockEnabled = nextEnabled,
+                videoStabilizationEnabled = if (nextEnabled) true else it.videoStabilizationEnabled
+            )
+        }
+        _uiState.update {
+            it.copy(statusBanner = if (nextEnabled) "Horizontal Lock On" else "Horizontal Lock Off")
+        }
+    }
+
     // Timer & Speed
     fun setTimerMode(mode: TimerCountdownMode) {
         _uiState.update { it.copy(timerMode = mode) }
@@ -448,12 +482,19 @@ class CameraViewModel(
         }
     }
 
+    fun selectOpener(openerId: String?) {
+        _uiState.update {
+            val toggled = if (it.activeOpenerId == openerId) null else openerId
+            it.copy(activeOpenerId = toggled)
+        }
+    }
+
     fun setEffectIntensity(intensity: Float) {
         _uiState.update { it.copy(activeEffect = it.activeEffect.copy(intensity = intensity.coerceIn(0f, 1f))) }
     }
 
     fun resetEffect() {
-        _uiState.update { it.copy(activeEffect = CameraEffectSpec()) }
+        _uiState.update { it.copy(activeEffect = CameraEffectSpec(), activeOpenerId = null) }
     }
 
     // Green Screen
@@ -463,6 +504,21 @@ class CameraViewModel(
 
     fun setGreenScreenColor(color: GreenScreenKeyColor) {
         _uiState.update { it.copy(greenScreen = it.greenScreen.copy(keyColor = color, enabled = true)) }
+    }
+
+    fun selectGreenScreenBackdrop(backdropId: String, label: String) {
+        _uiState.update {
+            it.copy(
+                greenScreen = it.greenScreen.copy(
+                    enabled = true,
+                    backdropPresetId = backdropId,
+                    backgroundUri = null,
+                    backgroundLocalPath = null,
+                    backgroundIsVideo = false,
+                    backgroundLabel = label
+                )
+            )
+        }
     }
 
     fun attachGreenScreenBackgroundUri(uri: Uri, isVideo: Boolean) {
@@ -620,11 +676,51 @@ class CameraViewModel(
         val path = m.localPath ?: return
         if (!File(path).exists()) return
         isPreviewingMusicOnly = true
+        _uiState.update { it.copy(isMusicPreviewPlaying = true) }
         startMusicPlayback(path, m)
     }
 
+    fun previewCatalogTrack(track: StudioMusicTrack) {
+        val currentMusic = _uiState.value.music
+        if (currentMusic.trackId == track.id && isPreviewingMusicOnly) {
+            stopMusicPlayback()
+            return
+        }
+        viewModelScope.launch {
+            _downloadingMusicTrackId.value = track.id
+            _uiState.update { it.copy(downloadingMusicTrackId = track.id) }
+            val file = openSourceMusicRepository.ensureLocalFile(track)
+            _downloadingMusicTrackId.value = null
+            if (file != null && file.exists()) {
+                val durMs = track.durationMs.coerceAtLeast(1_000L)
+                val updatedMusic = _uiState.value.music.copy(
+                    enabled = true,
+                    trackId = track.id,
+                    title = track.title,
+                    localPath = file.absolutePath,
+                    durationMs = durMs,
+                    trimStartMs = 0L,
+                    trimEndMs = durMs
+                )
+                isPreviewingMusicOnly = true
+                _uiState.update {
+                    it.copy(
+                        downloadingMusicTrackId = null,
+                        music = updatedMusic,
+                        isMusicPreviewPlaying = true
+                    )
+                }
+                startMusicPlayback(file.absolutePath, updatedMusic)
+            } else {
+                _uiState.update { it.copy(downloadingMusicTrackId = null, errorBanner = "Could not preview track") }
+            }
+        }
+    }
+
     private fun startMusicPlayback(path: String, config: CameraMusicConfig) {
+        val wasPreviewing = isPreviewingMusicOnly
         stopMusicPlayback()
+        isPreviewingMusicOnly = wasPreviewing
         runCatching {
             val mp = MediaPlayer().apply {
                 setDataSource(path)
@@ -636,9 +732,17 @@ class CameraViewModel(
                         runCatching { player.seekTo(config.trimStartMs.toInt()) }
                     }
                     player.start()
+                    _uiState.update { it.copy(isMusicPreviewPlaying = true) }
+                }
+                setOnCompletionListener {
+                    if (!config.loop) {
+                        isPreviewingMusicOnly = false
+                        _uiState.update { it.copy(isMusicPreviewPlaying = false) }
+                    }
                 }
                 setOnErrorListener { _, _, _ ->
                     isPreviewingMusicOnly = false
+                    _uiState.update { it.copy(isMusicPreviewPlaying = false) }
                     true
                 }
                 prepareAsync()
@@ -657,6 +761,7 @@ class CameraViewModel(
 
     fun stopMusicPlayback() {
         isPreviewingMusicOnly = false
+        _uiState.update { it.copy(isMusicPreviewPlaying = false) }
         runCatching {
             musicPlayer?.let { mp ->
                 if (mp.isPlaying) mp.stop()
@@ -864,7 +969,7 @@ class CameraViewModel(
         val useFrontScreenFlash = state.lensFacing == CameraLensFacing.FRONT &&
             (state.flashMode == CameraFlashMode.ON || state.flashMode == CameraFlashMode.TORCH)
 
-        val maxMs = state.quality.maxDurationSeconds.coerceAtLeast(5) * 1000L
+        val maxMs = if (state.quality.maxDurationSeconds <= 0) 0L else state.quality.maxDurationSeconds * 1000L
 
         cameraController.startRecording(
             outputFile = outputFile,

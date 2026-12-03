@@ -132,12 +132,16 @@ fun ClipReviewSheet(
             }
 
             if (activeTake != null) {
+                val clipRatio = (activeTake.width.toFloat() / activeTake.height.coerceAtLeast(1))
+                    .coerceIn(0.45f, 2.0f)
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(190.dp)
+                        .align(Alignment.CenterHorizontally)
+                        .heightIn(min = 120.dp, max = 260.dp)
+                        .aspectRatio(clipRatio, matchHeightConstraintsFirst = clipRatio < 1f)
                         .clip(RoundedCornerShape(16.dp))
                         .background(Color.Black)
+                        .testTag("clip_review_dynamic_preview")
                 ) {
                     if (player != null) {
                         PlayerSurface(
@@ -149,7 +153,7 @@ fun ClipReviewSheet(
                         AsyncImage(
                             model = File(activeTake.thumbnailPath),
                             contentDescription = "Recorded take preview",
-                            contentScale = ContentScale.Crop,
+                            contentScale = ContentScale.Fit,
                             modifier = Modifier.fillMaxSize()
                         )
                     }

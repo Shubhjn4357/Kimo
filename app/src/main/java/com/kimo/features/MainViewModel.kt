@@ -1725,10 +1725,9 @@ class MainViewModel(
         val clipId = _selectedClipId.value ?: return
         val updated = TimelineEngine.updateClipLabel(current, trackId, clipId, newLabel)
         if (updated != current) {
-            commandStack.pushBeforeEdit(current, "Edit Text")
-            syncUndoRedoFlags()
+            pushContinuousHistorySnapshot(current, "Edit Text")
             _activeProjectState.value = ProjectLoadState.Ready(updated)
-            persistProjectImmediately(updated)
+            scheduleDebouncedProjectSave(updated, actionLabel = "Edit Text")
         }
     }
 
@@ -2408,12 +2407,25 @@ class MainViewModel(
 
         var nextProject = current.copy(brandKit = brandKit)
         if (stampBrandCallout && brandKit.brandName.isNotBlank()) {
-            val (withCallout, _) = TimelineEngine.addTextOverlayClip(
+            val brandTextStyle = TextOverlayStyleSpec(
+                textColorHex = 0xFFFFFFFFL,
+                accentColorHex = brandKit.primaryColorHex,
+                activeColorHex = brandKit.secondaryColorHex,
+                backgroundColorHex = 0xFF0B0E14L,
+                backgroundAlpha = 0.78f
+            )
+            val (withCallout, newClipId) = TimelineEngine.addTextOverlayClip(
                 project = nextProject,
                 text = brandKit.brandName.trim(),
-                startUs = playheadUs
+                startUs = playheadUs,
+                style = brandTextStyle
             )
             nextProject = withCallout
+            val resolvedTrackId = withCallout.tracks.firstOrNull { t -> t.clips.any { it.id == newClipId } }?.id
+            if (resolvedTrackId != null) {
+                _selectedTrackId.value = resolvedTrackId
+                _selectedClipId.value = newClipId
+            }
         }
         _activeProjectState.value = ProjectLoadState.Ready(nextProject)
         viewModelScope.launch {

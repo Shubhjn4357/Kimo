@@ -207,11 +207,10 @@ fun CameraZoomSelector(
     ) {
         // Layer 1: Compact Curved Arc Pill (fades & scales down smoothly as dial expands)
         if (expandProgress < 0.98f) {
-            Box(
-                contentAlignment = Alignment.Center,
+            androidx.compose.foundation.layout.BoxWithConstraints(
                 modifier = Modifier
-                    .width(214.dp)
-                    .height(60.dp)
+                    .width(236.dp)
+                    .height(62.dp)
                     .graphicsLayer {
                         val inv = 1f - expandProgress
                         alpha = inv
@@ -219,33 +218,53 @@ fun CameraZoomSelector(
                         scaleY = 0.88f + 0.12f * inv
                     }
             ) {
+                val density = androidx.compose.ui.platform.LocalDensity.current
+                val boxWidthDp = maxWidth
+                val boxHeightDp = maxHeight
+                val boxWidthPx = with(density) { boxWidthDp.toPx() }
+                val boxHeightPx = with(density) { boxHeightDp.toPx() }
+
+                // Exact circle geometry shared by BOTH the background curved pill track and the stop labels
+                val arcRadiusPx = boxWidthPx * 0.82f
+                val arcCenterX = boxWidthPx / 2f
+                val arcCenterY = arcRadiusPx + boxHeightPx * 0.28f
+                val startDeg = -22f
+                val endDeg = 22f
+
                 Canvas(modifier = Modifier.fillMaxSize()) {
-                    val arcRadius = size.width * 0.68f
-                    val arcCenter = Offset(size.width / 2f, arcRadius + size.height * 0.28f)
-                    val topLeft = Offset(arcCenter.x - arcRadius, arcCenter.y - arcRadius)
-                    val arcSize = Size(arcRadius * 2f, arcRadius * 2f)
+                    val topLeft = Offset(arcCenterX - arcRadiusPx, arcCenterY - arcRadiusPx)
+                    val arcSize = Size(arcRadiusPx * 2f, arcRadiusPx * 2f)
                     drawArc(
-                        color = Color(0xFF1A1E26).copy(alpha = 0.86f),
-                        startAngle = 236f,
-                        sweepAngle = 68f,
+                        color = Color(0xFF151821).copy(alpha = 0.84f),
+                        startAngle = 270f + startDeg - 4f,
+                        sweepAngle = (endDeg - startDeg) + 8f,
                         useCenter = false,
                         topLeft = topLeft,
                         size = arcSize,
-                        style = Stroke(width = 36.dp.toPx(), cap = StrokeCap.Round)
+                        style = Stroke(width = 32.dp.toPx(), cap = StrokeCap.Round)
+                    )
+                    drawArc(
+                        color = Color.White.copy(alpha = 0.16f),
+                        startAngle = 270f + startDeg - 4f,
+                        sweepAngle = (endDeg - startDeg) + 8f,
+                        useCenter = false,
+                        topLeft = topLeft,
+                        size = arcSize,
+                        style = Stroke(width = 1.dp.toPx(), cap = StrokeCap.Round)
                     )
                 }
 
                 val count = stops.size
-                val startDeg = -28f
-                val endDeg = 28f
                 val closestStop = stops.minByOrNull { abs(it.ratio - displayedZoom) }
+                val pillHalfW = with(density) { 18.dp.toPx() }
+                val pillHalfH = with(density) { 13.dp.toPx() }
 
                 stops.forEachIndexed { index, stop ->
                     val frac = if (count <= 1) 0.5f else index.toFloat() / (count - 1).toFloat()
-                    val angleDeg = startDeg + frac * (endDeg - startDeg)
+                    val angleDeg = if (count <= 1) 0f else startDeg + frac * (endDeg - startDeg)
                     val rad = angleDeg * (PI / 180.0)
-                    val offsetX = (sin(rad) * 142.0).toFloat()
-                    val offsetY = ((1.0 - cos(rad)) * 138.0).toFloat() - 2f
+                    val cx = arcCenterX + (sin(rad) * arcRadiusPx).toFloat()
+                    val cy = arcCenterY - (cos(rad) * arcRadiusPx).toFloat()
 
                     val isSelected = stop == closestStop
                     val pillScale by animateFloatAsState(
@@ -262,29 +281,32 @@ fun CameraZoomSelector(
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .offset(x = offsetX.dp, y = offsetY.dp)
+                            .offset {
+                                androidx.compose.ui.unit.IntOffset(
+                                    (cx - pillHalfW).roundToInt(),
+                                    (cy - pillHalfH).roundToInt()
+                                )
+                            }
+                            .width(36.dp)
+                            .height(26.dp)
                             .graphicsLayer {
-                                rotationZ = angleDeg * 0.55f
+                                rotationZ = angleDeg * 0.45f
                                 scaleX = pillScale
                                 scaleY = pillScale
                             }
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(13.dp))
                             .background(if (isSelected) Color.White else Color.Transparent)
                             .clickable(enabled = !dialExpanded) {
                                 KimoHaptics.performSnapTick(view, latestHaptics)
                                 activeZoom = stop.ratio
                                 latestOnAnimateZoom(stop.ratio)
                             }
-                            .padding(
-                                horizontal = if (isSelected) 11.dp else 7.dp,
-                                vertical = 4.dp
-                            )
                             .testTag("camera_zoom_stop_${stop.label}")
                     ) {
                         Text(
                             text = displayLabel,
                             style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = if (isSelected) 11.5.sp else 11.sp,
+                                fontSize = if (isSelected) 11.sp else 10.5.sp,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold
                             ),
                             color = if (isSelected) Color(0xFF0E1015) else Color.White.copy(alpha = 0.90f),

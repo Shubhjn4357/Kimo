@@ -743,9 +743,18 @@ fun StudioShellScreen(
                     StudioContextualTools.resolveTools(selectedTrackType, forceGlobalTools)
                 }
 
-                // Dismiss floating tool if current tool is no longer in the active contextual tab bar
-                LaunchedEffect(contextualTools) {
-                    if (activeTool != null && activeTool !in contextualTools) {
+                var pendingOpenTool by remember(project.id) { mutableStateOf<StudioToolOption?>(null) }
+
+                // Apply deferred tool opening once contextualTools reflects the newly selected track,
+                // and dismiss floating tool only if current tool is genuinely invalid for this track.
+                LaunchedEffect(contextualTools, pendingOpenTool) {
+                    val pending = pendingOpenTool
+                    if (pending != null) {
+                        if (pending in contextualTools) {
+                            activeTool = pending
+                            pendingOpenTool = null
+                        }
+                    } else if (activeTool != null && activeTool !in contextualTools) {
                         activeTool = null
                     }
                 }
@@ -867,26 +876,6 @@ fun StudioShellScreen(
                 val activePlayheadClip = remember(timelineSnapshot) {
                     timelineSnapshot.orderedVisualClips.getOrNull(timelineSnapshot.activeClipIndex)
                 }
-                val activeVideoMutedForLinkedAudio = hasVideoSlices &&
-                    activePlayheadClip != null &&
-                    !activePlayheadClip.audioDetached &&
-                    activePlayheadClip.linkedAudioClipId != null
-
-                val isLiveVoiceRecording =
-                    voiceoverRecordingState.status == com.kimo.core.audio.VoiceoverRecordStatus.RECORDING
-                LaunchedEffect(player, baseVideoMuted, activeVideoMutedForLinkedAudio, timelineUiState.audioCompareBypass, isLiveVoiceRecording) {
-                    player?.volume = if (baseVideoMuted || activeVideoMutedForLinkedAudio || isLiveVoiceRecording) 0f else 1f
-                }
-                LaunchedEffect(isLiveVoiceRecording, monitorVideoWhileRecording) {
-                    if (isLiveVoiceRecording && monitorVideoWhileRecording) {
-                        runCatching {
-                            player?.volume = 0f
-                            player?.play()
-                        }
-                    } else if (!isLiveVoiceRecording && voiceoverRecordingState.status == com.kimo.core.audio.VoiceoverRecordStatus.STOPPED_READY) {
-                        runCatching { player?.pause() }
-                    }
-                }
 
                 // Synchronized secondary audio & voiceover slices so multi-track audio plays live with video
                 val secondaryAudioSignature = remember(project.tracks, assetMap, missingAssetIds, hasVideoSlices) {
@@ -922,21 +911,24 @@ fun StudioShellScreen(
                                 ?: return@mapNotNull null
                             val startMs = (clip.sourceStartUs / 1000L).coerceAtLeast(0L)
                             val endMs = (clip.sourceEndUs / 1000L).coerceAtLeast(startMs + 250L)
+                            val assetDurationMs = ((asset.durationUs ?: 0L) / 1000L).coerceAtLeast(0L)
+                            val needsClipping = startMs > 40L || (assetDurationMs > 0L && endMs < assetDurationMs - 80L)
+                            val mediaItemBuilder = MediaItem.Builder().setUri(uri)
+                            if (needsClipping) {
+                                mediaItemBuilder.setClippingConfiguration(
+                                    MediaItem.ClippingConfiguration.Builder()
+                                        .setStartPositionMs(startMs)
+                                        .setEndPositionMs(endMs)
+                                        .build()
+                                )
+                            }
                             PreviewPlaybackSlice(
                                 clipId = clip.id,
                                 assetId = asset.id,
                                 mediaType = MediaType.AUDIO,
                                 timelineStartUs = clip.timelineStartUs,
                                 durationUs = StudioCompositionFactory.clipDurationUs(clip).coerceAtLeast(250_000L),
-                                mediaItem = MediaItem.Builder()
-                                    .setUri(uri)
-                                    .setClippingConfiguration(
-                                        MediaItem.ClippingConfiguration.Builder()
-                                            .setStartPositionMs(startMs)
-                                            .setEndPositionMs(endMs)
-                                            .build()
-                                    )
-                                    .build()
+                                mediaItem = mediaItemBuilder.build()
                             )
                         }
                 }
@@ -971,35 +963,48 @@ fun StudioShellScreen(
                                 ?: return@mapNotNull null
                             val startMs = (clip.sourceStartUs / 1000L).coerceAtLeast(0L)
                             val endMs = (clip.sourceEndUs / 1000L).coerceAtLeast(startMs + 250L)
+                            val assetDurationMs = ((asset.durationUs ?: 0L) / 1000L).coerceAtLeast(0L)
+                            val needsClipping = startMs > 40L || (assetDurationMs > 0L && endMs < assetDurationMs - 80L)
+                            val mediaItemBuilder = MediaItem.Builder().setUri(uri)
+                            if (needsClipping) {
+                                mediaItemBuilder.setClippingConfiguration(
+                                    MediaItem.ClippingConfiguration.Builder()
+                                        .setStartPositionMs(startMs)
+                                        .setEndPositionMs(endMs)
+                                        .build()
+                                )
+                            }
                             PreviewPlaybackSlice(
                                 clipId = clip.id,
                                 assetId = asset.id,
                                 mediaType = MediaType.AUDIO,
                                 timelineStartUs = clip.timelineStartUs,
                                 durationUs = StudioCompositionFactory.clipDurationUs(clip).coerceAtLeast(250_000L),
-                                mediaItem = MediaItem.Builder()
-                                    .setUri(uri)
-                                    .setClippingConfiguration(
-                                        MediaItem.ClippingConfiguration.Builder()
-                                            .setStartPositionMs(startMs)
-                                            .setEndPositionMs(endMs)
-                                            .build()
-                                    )
-                                    .build()
+                                mediaItem = mediaItemBuilder.build()
                             )
                         }
                 }
-                val secondaryAudioPlayer = remember(project.id, secondaryAudioSlices.isNotEmpty(), deviceAudioTier) {
+                var secondaryAudioUseStockFallback by remember(project.id, secondaryAudioSignature) { mutableStateOf(false) }
+                val secondaryAudioPlayer = remember(
+                    project.id,
+                    secondaryAudioSlices.isNotEmpty(),
+                    deviceAudioTier,
+                    secondaryAudioUseStockFallback
+                ) {
                     if (secondaryAudioSlices.isEmpty()) return@remember null
                     runCatching {
-                        val rf = object : DefaultRenderersFactory(context) {
-                            override fun buildAudioSink(
-                                context: Context,
-                                enableFloatOutput: Boolean,
-                                enableAudioTrackPlaybackParams: Boolean
-                            ): AudioSink = DefaultAudioSink.Builder(context)
-                                .setAudioProcessors(arrayOf(speechAudioProcessor))
-                                .build()
+                        val rf = if (secondaryAudioUseStockFallback) {
+                            DefaultRenderersFactory(context).setEnableDecoderFallback(true)
+                        } else {
+                            object : DefaultRenderersFactory(context) {
+                                override fun buildAudioSink(
+                                    context: Context,
+                                    enableFloatOutput: Boolean,
+                                    enableAudioTrackPlaybackParams: Boolean
+                                ): AudioSink = DefaultAudioSink.Builder(context)
+                                    .setAudioProcessors(arrayOf(speechAudioProcessor))
+                                    .build()
+                            }.setEnableDecoderFallback(true)
                         }
                         ExoPlayer.Builder(context, rf)
                             .setLoadControl(DeviceAudioTierDetector.recommendedLoadControl(deviceAudioTier))
@@ -1015,7 +1020,62 @@ fun StudioShellScreen(
                     }.getOrNull()
                 }
 
+                // Mute video's embedded audio only when the clip itself is muted OR a playable linked audio slice exists
+                val linkedAudioSlicePlayable = remember(activePlayheadClip?.linkedAudioClipId, secondaryAudioSlices, secondaryAudioPlayer) {
+                    val linkedId = activePlayheadClip?.linkedAudioClipId
+                    linkedId != null && secondaryAudioPlayer != null && secondaryAudioSlices.any { it.clipId == linkedId }
+                }
+                val activeVideoMutedForLinkedAudio = hasVideoSlices &&
+                    activePlayheadClip != null &&
+                    !activePlayheadClip.audioDetached &&
+                    linkedAudioSlicePlayable
+                val activeVideoClipMuted = activePlayheadClip?.audioEnhancement?.muted == true
+
+                val isLiveVoiceRecording =
+                    voiceoverRecordingState.status == com.kimo.core.audio.VoiceoverRecordStatus.RECORDING
+                LaunchedEffect(
+                    player,
+                    baseVideoMuted,
+                    activeVideoMutedForLinkedAudio,
+                    activeVideoClipMuted,
+                    activePlayheadClip,
+                    playheadUs,
+                    timelineUiState.audioCompareBypass,
+                    isLiveVoiceRecording
+                ) {
+                    val targetVolume = when {
+                        baseVideoMuted || activeVideoMutedForLinkedAudio || activeVideoClipMuted || isLiveVoiceRecording -> 0f
+                        activePlayheadClip != null -> {
+                            val durUs = StudioCompositionFactory.clipDurationUs(activePlayheadClip)
+                            val localUs = (playheadUs - activePlayheadClip.timelineStartUs).coerceIn(0L, durUs)
+                            MotionCurveEvaluator.evaluateAudioEnvelopeVolumeAt(activePlayheadClip, localUs, durUs)
+                                .coerceIn(0f, 1f)
+                        }
+                        else -> 1f
+                    }
+                    player?.volume = targetVolume
+                }
+                LaunchedEffect(isLiveVoiceRecording, monitorVideoWhileRecording) {
+                    if (isLiveVoiceRecording && monitorVideoWhileRecording) {
+                        runCatching {
+                            player?.volume = 0f
+                            player?.play()
+                        }
+                    } else if (!isLiveVoiceRecording && voiceoverRecordingState.status == com.kimo.core.audio.VoiceoverRecordStatus.STOPPED_READY) {
+                        runCatching { player?.pause() }
+                    }
+                }
+
                 DisposableEffect(secondaryAudioPlayer, voiceoverAudioPlayer, lifecycleOwner) {
+                    val secondaryListener = object : Player.Listener {
+                        override fun onPlayerError(error: PlaybackException) {
+                            if (!secondaryAudioUseStockFallback) {
+                                Log.w("KimoStudioPlayer", "Secondary audio processor error; switching to stock decoder", error)
+                                secondaryAudioUseStockFallback = true
+                            }
+                        }
+                    }
+                    secondaryAudioPlayer?.addListener(secondaryListener)
                     val observer = LifecycleEventObserver { _, event ->
                         if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
                             runCatching { secondaryAudioPlayer?.pause() }
@@ -1025,6 +1085,7 @@ fun StudioShellScreen(
                     lifecycleOwner.lifecycle.addObserver(observer)
                     onDispose {
                         lifecycleOwner.lifecycle.removeObserver(observer)
+                        secondaryAudioPlayer?.removeListener(secondaryListener)
                         runCatching { secondaryAudioPlayer?.release() }
                         runCatching { voiceoverAudioPlayer?.release() }
                     }
@@ -1033,16 +1094,42 @@ fun StudioShellScreen(
                 LaunchedEffect(secondaryAudioPlayer, secondaryAudioSignature) {
                     if (secondaryAudioPlayer != null && secondaryAudioSlices.isNotEmpty()) {
                         runCatching {
-                            secondaryAudioPlayer.setMediaItems(secondaryAudioSlices.map { it.mediaItem })
+                            val activeIdx = secondaryAudioSlices.indexOfFirst { s ->
+                                playheadUs >= s.timelineStartUs && playheadUs < s.timelineStartUs + s.durationUs
+                            }
+                            if (activeIdx >= 0) {
+                                val slice = secondaryAudioSlices[activeIdx]
+                                val offsetMs = ((playheadUs - slice.timelineStartUs) / 1000L)
+                                    .coerceIn(0L, (slice.durationUs / 1000L).coerceAtLeast(0L))
+                                secondaryAudioPlayer.setMediaItems(secondaryAudioSlices.map { it.mediaItem }, activeIdx, offsetMs)
+                            } else {
+                                secondaryAudioPlayer.setMediaItems(secondaryAudioSlices.map { it.mediaItem })
+                            }
                             secondaryAudioPlayer.prepare()
+                            if (isPlaying && activeIdx >= 0) {
+                                secondaryAudioPlayer.play()
+                            }
                         }
                     }
                 }
                 LaunchedEffect(voiceoverAudioPlayer, secondaryVoiceoverSignature) {
                     if (voiceoverAudioPlayer != null && secondaryVoiceoverSlices.isNotEmpty()) {
                         runCatching {
-                            voiceoverAudioPlayer.setMediaItems(secondaryVoiceoverSlices.map { it.mediaItem })
+                            val activeIdx = secondaryVoiceoverSlices.indexOfFirst { s ->
+                                playheadUs >= s.timelineStartUs && playheadUs < s.timelineStartUs + s.durationUs
+                            }
+                            if (activeIdx >= 0) {
+                                val slice = secondaryVoiceoverSlices[activeIdx]
+                                val offsetMs = ((playheadUs - slice.timelineStartUs) / 1000L)
+                                    .coerceIn(0L, (slice.durationUs / 1000L).coerceAtLeast(0L))
+                                voiceoverAudioPlayer.setMediaItems(secondaryVoiceoverSlices.map { it.mediaItem }, activeIdx, offsetMs)
+                            } else {
+                                voiceoverAudioPlayer.setMediaItems(secondaryVoiceoverSlices.map { it.mediaItem })
+                            }
                             voiceoverAudioPlayer.prepare()
+                            if (isPlaying && activeIdx >= 0) {
+                                voiceoverAudioPlayer.play()
+                            }
                         }
                     }
                 }
@@ -1061,9 +1148,21 @@ fun StudioShellScreen(
                         val slice = slices[sliceIdx]
                         val offsetMs = ((targetUs - slice.timelineStartUs) / 1000L)
                             .coerceIn(0L, (slice.durationUs / 1000L).coerceAtLeast(0L))
+                        val state = auxPlayer.playbackState
+                        val isChangingItem = auxPlayer.currentMediaItemIndex != sliceIdx
                         val driftMs = kotlin.math.abs(auxPlayer.currentPosition - offsetMs)
-                        if (auxPlayer.currentMediaItemIndex != sliceIdx || driftMs > 420L) {
+                        if (state == Player.STATE_IDLE) {
+                            runCatching {
+                                auxPlayer.seekTo(sliceIdx, offsetMs)
+                                auxPlayer.prepare()
+                            }
+                        } else if (isChangingItem || state == Player.STATE_ENDED) {
                             runCatching { auxPlayer.seekTo(sliceIdx, offsetMs) }
+                        } else if (state == Player.STATE_READY) {
+                            val thresholdMs = if (shouldPlay) 420L else 180L
+                            if (driftMs > thresholdMs) {
+                                runCatching { auxPlayer.seekTo(sliceIdx, offsetMs) }
+                            }
                         }
                         if (shouldPlay && !auxPlayer.playWhenReady) {
                             runCatching { auxPlayer.play() }
@@ -1103,7 +1202,7 @@ fun StudioShellScreen(
                     }
                 }
 
-                LaunchedEffect(secondaryAudioPlayer, project.tracks, playheadUs, isPlaying) {
+                LaunchedEffect(secondaryAudioPlayer, voiceoverAudioPlayer, project.tracks, playheadUs, isPlaying) {
                     val activeAudioClip = project.tracks
                         .filter { (it.type == TrackType.AUDIO || it.type == TrackType.MUSIC || it.type == TrackType.SFX) && !it.muted }
                         .flatMap { it.clips }
@@ -1148,7 +1247,18 @@ fun StudioShellScreen(
 
                 // Dual playback clock: syncs cleanly with ExoPlayer for pure video timelines (surviving
                 // brief buffering without getting stuck), or runs smooth 60fps clock for mixed/image timelines.
-                LaunchedEffect(player, isPlaying, isVisualTimelinePureVideo, previewPlaylistSignature, playerErrorOccurred, timelineSnapshot.totalDurationUs) {
+                LaunchedEffect(
+                    player,
+                    secondaryAudioPlayer,
+                    secondaryAudioSignature,
+                    voiceoverAudioPlayer,
+                    secondaryVoiceoverSignature,
+                    isPlaying,
+                    isVisualTimelinePureVideo,
+                    previewPlaylistSignature,
+                    playerErrorOccurred,
+                    timelineSnapshot.totalDurationUs
+                ) {
                     if (!isPlaying) {
                         if (player?.playWhenReady == true || player?.isPlaying == true) {
                             runCatching { player.pause() }
@@ -1191,7 +1301,7 @@ fun StudioShellScreen(
                                     if (player.currentMediaItemIndex != sliceIdx || lastSyncedSliceIdx != sliceIdx) {
                                         lastSyncedSliceIdx = sliceIdx
                                         runCatching { player.seekTo(sliceIdx, targetOffsetMs) }
-                                    } else if (player.playbackState != Player.STATE_BUFFERING && driftMs > 650L) {
+                                    } else if (player.playbackState == Player.STATE_READY && driftMs > 650L) {
                                         runCatching { player.seekTo(sliceIdx, targetOffsetMs) }
                                     }
                                     if (!player.playWhenReady) {
@@ -1588,6 +1698,7 @@ fun StudioShellScreen(
                                             activeTool = StudioToolOption.TRANSFORM
                                         },
                                         colorCompareBefore = colorCompareBefore,
+                                        isPlaying = isPlaying,
                                         modifier = canvasModifier
                                     )
                                 }
@@ -3102,6 +3213,8 @@ fun StudioShellScreen(
                         confirmLabel = "Add to Canvas",
                         dismissLabel = stringResource(R.string.action_cancel),
                         onConfirm = {
+                            forceGlobalTools = false
+                            pendingOpenTool = StudioToolOption.EDIT_TEXT
                             onAddTextOverlay(addTextInput, playheadUs)
                             showAddTextDialog = false
                             activeTool = StudioToolOption.EDIT_TEXT

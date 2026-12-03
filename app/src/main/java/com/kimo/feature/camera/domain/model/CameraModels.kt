@@ -37,8 +37,9 @@ enum class CameraTool(val label: String) {
 enum class CameraResolution(val label: String, val shortHeight: Int, val estimatedMbps: Float) {
     HD_720P("720p", 720, 8f),
     FHD_1080P("1080p", 1080, 16f),
-    QHD_1440P("1440p", 1440, 28f),
-    UHD_4K("4K", 2160, 48f)
+    QHD_1440P("2K", 1440, 28f),
+    UHD_4K("4K", 2160, 48f),
+    UHD_8K("8K", 4320, 96f)
 }
 
 @Serializable
@@ -90,27 +91,30 @@ data class CameraQualityConfig(
     val fps: Int = 30,
     val colorMode: CameraColorMode = CameraColorMode.SDR,
     val videoStabilizationEnabled: Boolean = true,
+    val horizontalLockEnabled: Boolean = false,
     val showGrid: Boolean = true,
     val showLevelIndicator: Boolean = false,
     val recordAudio: Boolean = true,
     val micSource: CameraMicSource = CameraMicSource.UNPROCESSED,
     val aspectRatio: AspectRatioPreset = AspectRatioPreset.PORTRAIT_9_16,
-    val maxDurationSeconds: Int = 180,
+    val maxDurationSeconds: Int = 0, // 0 = Unlimited
     val saveToGalleryCopy: Boolean = false,
     val saveLocationLabel: String = "App Studio Vault"
 ) {
     /**
-     * Estimates megabytes required for a recording of [durationSeconds].
+     * Estimates megabytes required for a recording of [durationSeconds] (defaults to 60s when unlimited).
      */
     fun estimateMegabytes(durationSeconds: Int = maxDurationSeconds): Long {
+        val sampleSeconds = if (durationSeconds <= 0) 60 else durationSeconds
         val fpsScale = when {
+            fps >= 120 -> 2.15f
             fps >= 60 -> 1.45f
             fps <= 24 -> 0.85f
             else -> 1.0f
         }
         val hdrScale = if (colorMode == CameraColorMode.HDR) 1.25f else 1.0f
         val effectiveMbps = resolution.estimatedMbps * fpsScale * hdrScale
-        val megabytes = (effectiveMbps / 8f) * durationSeconds.coerceAtLeast(1)
+        val megabytes = (effectiveMbps / 8f) * sampleSeconds.coerceAtLeast(1)
         return megabytes.toLong().coerceAtLeast(2L)
     }
 }
@@ -277,14 +281,33 @@ data class GreenScreenConfig(
     val edgeSoftness: Float = 0.14f,    // 0.01..0.45
     val spillSuppression: Float = 0.45f,// 0..1
     val useOfflinePersonSegmentation: Boolean = false,
+    val backdropPresetId: String = "studio_neon",
     val backgroundUri: String? = null,
     val backgroundLocalPath: String? = null,
     val backgroundIsVideo: Boolean = false,
-    val backgroundLabel: String = "Studio Backdrop",
+    val backgroundLabel: String = "Neon Studio",
     val backgroundScale: Float = 1.0f,  // 0.5..2.5
     val backgroundOffsetX: Float = 0f,  // -0.5..0.5
     val backgroundOffsetY: Float = 0f   // -0.5..0.5
 )
+
+data class GreenScreenBackdropPreset(
+    val id: String,
+    val label: String,
+    val topHex: Long,
+    val bottomHex: Long
+)
+
+object BuiltInGreenScreenBackdrops {
+    val presets = listOf(
+        GreenScreenBackdropPreset("studio_neon", "Neon Studio", 0xFF1D2448, 0xFF0E111E),
+        GreenScreenBackdropPreset("sunset_glow", "Sunset Glow", 0xFF832A51, 0xFF28162D),
+        GreenScreenBackdropPreset("mint_desk", "Mint Studio", 0xFF124E4B, 0xFF0A1D24),
+        GreenScreenBackdropPreset("arctic_sky", "Arctic Cyan", 0xFF154E7D, 0xFF0B1C2F),
+        GreenScreenBackdropPreset("clean_white", "Soft White", 0xFFF1F5F9, 0xFFCBD5E1)
+    )
+    fun byId(id: String?): GreenScreenBackdropPreset = presets.firstOrNull { it.id == id } ?: presets.first()
+}
 
 @Serializable
 data class CameraMusicConfig(
@@ -324,13 +347,15 @@ data class TeleprompterConfig(
     val isExpanded: Boolean = true,
     val isEditing: Boolean = false,
     val scrollSpeedPxPerSec: Float = 42f,   // 12..140 px/s
-    val fontSizeSp: Float = 26f,            // 16..46 sp
+    val fontSizeSp: Float = 24f,            // 14..46 sp
     val alignment: TeleprompterTextAlign = TeleprompterTextAlign.LEFT,
     val textColorHex: Long = 0xFFFFFFFF,
     val backgroundOpacity: Float = 0.72f,   // 0.15..0.95
-    val verticalPositionFraction: Float = 0.04f, // 0.0 (lens-adjacent top) .. 0.45
+    val verticalPositionFraction: Float = 0.04f, // 0.0 .. 0.55
+    val horizontalOffsetFraction: Float = 0f,    // -0.25 .. 0.25
     val lineSpacingMultiplier: Float = 1.35f,    // 1.05..2.0
-    val widthFraction: Float = 0.92f,       // 0.55..1.0
+    val widthFraction: Float = 0.92f,       // 0.52..1.0
+    val heightDp: Float = 176f,             // 110..340 dp
     val scrollDirection: TeleprompterScrollDirection = TeleprompterScrollDirection.UP,
     val mirrorMode: Boolean = false,
     val countdownBeforeScrollSec: Int = 0,
@@ -461,8 +486,10 @@ data class CameraUiState(
     val favoriteFilterIds: Set<String> = emptySet(),
     val retouch: RetouchConfig = RetouchConfig(),
     val activeEffect: CameraEffectSpec = CameraEffectSpec(),
+    val activeOpenerId: String? = null,
     val greenScreen: GreenScreenConfig = GreenScreenConfig(),
     val music: CameraMusicConfig = CameraMusicConfig(),
+    val isMusicPreviewPlaying: Boolean = false,
     val teleprompter: TeleprompterConfig = TeleprompterConfig(),
     val teleprompterScrolling: Boolean = false,
     val teleprompterScrollResetNonce: Int = 0,
@@ -487,6 +514,9 @@ data class CameraUiState(
     val downloadingMusicTrackId: String? = null,
     val shutterFlashNonce: Int = 0
 ) {
+    val activeOpener: TitleCardSpec?
+        get() = BuiltInTitleCards.cards.firstOrNull { it.id == activeOpenerId }
+
     val activeFilter: CameraFilterPreset
         get() = CameraFilterCatalog.byId(activeFilterId)
 

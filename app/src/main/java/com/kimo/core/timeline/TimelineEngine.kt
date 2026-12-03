@@ -562,7 +562,21 @@ object TimelineEngine {
         val splitSourceUs = clip.sourceStartUs + (offsetUs * clip.speed).toLong()
         val secondClipId = "clip_${UUID.randomUUID().toString().take(8)}"
         val linkedAudioId = if (!clip.audioDetached) clip.linkedAudioClipId else null
-        val secondLinkedAudioId = if (linkedAudioId != null) {
+        val linkedAudioTrack = if (linkedAudioId != null) {
+            project.tracks.firstOrNull { t -> !t.locked && t.clips.any { it.id == linkedAudioId } }
+        } else {
+            null
+        }
+        val linkedAudioClip = linkedAudioTrack?.clips?.firstOrNull { it.id == linkedAudioId }
+        val canSplitLinkedAudio = if (linkedAudioClip != null) {
+            val audioOffsetUs = playheadUs - linkedAudioClip.timelineStartUs
+            val audioSplitSourceUs = linkedAudioClip.sourceStartUs + (audioOffsetUs * linkedAudioClip.speed).toLong()
+            audioOffsetUs >= MIN_CLIP_DURATION_US &&
+                (linkedAudioClip.sourceEndUs - audioSplitSourceUs) >= MIN_CLIP_DURATION_US
+        } else {
+            false
+        }
+        val secondLinkedAudioId = if (canSplitLinkedAudio) {
             "clip_${UUID.randomUUID().toString().take(8)}"
         } else {
             null
@@ -574,6 +588,7 @@ object TimelineEngine {
             timelineStartUs = playheadUs,
             sourceStartUs = splitSourceUs,
             linkedAudioClipId = secondLinkedAudioId,
+            audioDetached = if (linkedAudioId != null && !canSplitLinkedAudio) true else clip.audioDetached,
             keyframes = clip.keyframes.mapNotNull { kf ->
                 val shifted = kf.timeOffsetUs - offsetUs
                 if (shifted >= 0L) kf.copy(id = "kf_${UUID.randomUUID().toString().take(6)}", timeOffsetUs = shifted)
@@ -587,29 +602,23 @@ object TimelineEngine {
                     if (c.id == clipId) listOf(firstHalf, secondHalf) else listOf(c)
                 }.sortedBy { it.timelineStartUs }
                 t.copy(clips = nextClips)
-            } else if (linkedAudioId != null && secondLinkedAudioId != null && t.clips.any { it.id == linkedAudioId }) {
+            } else if (canSplitLinkedAudio && linkedAudioId != null && secondLinkedAudioId != null && t.id == linkedAudioTrack?.id) {
                 val nextClips = t.clips.flatMap { audioClip ->
                     if (audioClip.id != linkedAudioId) {
                         listOf(audioClip)
                     } else {
                         val audioOffsetUs = playheadUs - audioClip.timelineStartUs
                         val audioSplitSourceUs = audioClip.sourceStartUs + (audioOffsetUs * audioClip.speed).toLong()
-                        if (audioOffsetUs >= MIN_CLIP_DURATION_US &&
-                            (audioClip.sourceEndUs - audioSplitSourceUs) >= MIN_CLIP_DURATION_US
-                        ) {
-                            listOf(
-                                audioClip.copy(sourceEndUs = audioSplitSourceUs),
-                                audioClip.copy(
-                                    id = secondLinkedAudioId,
-                                    timelineStartUs = playheadUs,
-                                    sourceStartUs = audioSplitSourceUs,
-                                    sourceVideoClipId = secondClipId,
-                                    keyframes = emptyList()
-                                )
+                        listOf(
+                            audioClip.copy(sourceEndUs = audioSplitSourceUs),
+                            audioClip.copy(
+                                id = secondLinkedAudioId,
+                                timelineStartUs = playheadUs,
+                                sourceStartUs = audioSplitSourceUs,
+                                sourceVideoClipId = secondClipId,
+                                keyframes = emptyList()
                             )
-                        } else {
-                            listOf(audioClip)
-                        }
+                        )
                     }
                 }.sortedBy { it.timelineStartUs }
                 t.copy(clips = nextClips)

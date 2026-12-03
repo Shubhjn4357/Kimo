@@ -340,7 +340,7 @@ class CameraRecordingProcessor(
     ): EditorProject = withContext(Dispatchers.IO) {
         val exportRes = when (resolution) {
             CameraResolution.HD_720P -> ExportResolution.HD_720P
-            CameraResolution.UHD_4K -> ExportResolution.UHD_4K
+            CameraResolution.UHD_4K, CameraResolution.UHD_8K -> ExportResolution.UHD_4K
             else -> ExportResolution.FHD_1080P
         }
         val base = projectRepository.createProject(

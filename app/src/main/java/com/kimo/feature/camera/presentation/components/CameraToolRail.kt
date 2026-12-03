@@ -24,12 +24,14 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
@@ -60,11 +62,17 @@ fun CameraToolRail(
     state: CameraUiState,
     expanded: Boolean,
     hapticsEnabled: Boolean,
+    sensorUiRotationDeg: Float = 0f,
     onSetExpanded: (Boolean) -> Unit,
     onSelectTool: (CameraTool) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
+    val uiRot by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = sensorUiRotationDeg,
+        animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.8f, stiffness = 360f),
+        label = "rail_sensor_rot"
+    )
 
     AnimatedContent(
         targetState = expanded,
@@ -106,6 +114,7 @@ fun CameraToolRail(
                         badgeText = badgeText,
                         selected = isOpen,
                         active = isConfigured,
+                        iconRotationDeg = uiRot,
                         testTag = "camera_rail_${tool.name.lowercase()}",
                         onClick = {
                             KimoHaptics.performSnapTick(view, hapticsEnabled)
@@ -159,6 +168,7 @@ private fun CameraRailItem(
     badgeText: String?,
     selected: Boolean,
     active: Boolean,
+    iconRotationDeg: Float = 0f,
     testTag: String,
     onClick: () -> Unit
 ) {
@@ -178,7 +188,9 @@ private fun CameraRailItem(
                 imageVector = icon,
                 contentDescription = label,
                 tint = if (selected || active) Color.White else Color.White.copy(alpha = 0.94f),
-                modifier = Modifier.size(22.dp)
+                modifier = Modifier
+                    .size(22.dp)
+                    .graphicsLayer { rotationZ = iconRotationDeg }
             )
             if (active && !selected) {
                 Box(

@@ -7,7 +7,6 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -29,6 +28,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -40,8 +40,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,6 +59,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kimo.core.ui.icons.AppIcons
 import com.kimo.design.tokens.KimoHaptics
@@ -67,6 +72,7 @@ import com.kimo.feature.camera.domain.model.CameraTool
 import com.kimo.feature.camera.domain.model.RecordingPhase
 import com.kimo.feature.camera.permissions.CameraPermissionManager
 import com.kimo.feature.camera.presentation.components.CameraActiveToolSheet
+import com.kimo.feature.camera.presentation.components.CameraMusicBottomDrawer
 import com.kimo.feature.camera.presentation.components.CameraPreview
 import com.kimo.feature.camera.presentation.components.CameraToolRail
 import com.kimo.feature.camera.presentation.components.CameraTopBar
@@ -78,11 +84,12 @@ import com.kimo.feature.camera.presentation.components.TeleprompterOverlay
 import kotlinx.coroutines.delay
 
 /**
- * Full-bleed rounded Camera Studio modeled closely after the reference design:
- * - Rounded viewfinder (`30.dp`) sitting cleanly ABOVE Scaffold's bottom navigation capsule (0px overlap).
- * - Curved arc zoom selector + iPhone-style semicircular zoom wheel directly above shutter inside viewfinder.
- * - Left borderless icon+label rail with swipe-hide + auto-hide hierarchy so Teleprompter never overlaps tools.
- * - iPhone-inspired quick quality toggle strip + navigation to dedicated Camera Settings page.
+ * Full-bleed rounded Camera Studio:
+ * - Instant permission refresh on activity/resume & permission prompt result.
+ * - Curved arc zoom selector + iPhone-style semicircular zoom wheel.
+ * - Left borderless icon+label rail with sensor UI rotation and swipe-hide.
+ * - Music Library presented as a bottom sheet drawer with track thumbnails + preview play buttons.
+ * - Quick resolution/FPS toggle buttons + Samsung-style Horizontal Lock stabilization.
  */
 @Composable
 fun CameraScreen(
@@ -95,13 +102,27 @@ fun CameraScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val view = LocalView.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
 
-    // Auto-hide + gesture state for left side tool rail (prevents any overlap with Teleprompter or tool sheets)
     var railExpanded by remember { mutableStateOf(true) }
     var railInteractionToken by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var liveTileBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
+    var sensorUiRotationDeg by remember { mutableFloatStateOf(0f) }
+
+    // Immediately re-check permissions & hardware whenever screen resumes (e.g., returning from Android permission/Settings)
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.refreshPermissionsAndHardware()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
 
     LaunchedEffect(state.teleprompter.visible, state.activeTool) {
         if (state.teleprompter.visible || state.activeTool != null) {
@@ -169,7 +190,6 @@ fun CameraScreen(
 
     val isCapturing = state.recordingPhase == RecordingPhase.RECORDING || state.recordingPhase == RecordingPhase.PAUSED
 
-    // Outer solid obsidian frame — Scaffold bottomBar renders cleanly underneath this container (zero overlap)
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -178,7 +198,6 @@ fun CameraScreen(
             .padding(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 2.dp)
             .testTag("camera_studio_screen")
     ) {
-        // Rounded Live Camera Viewfinder matching Reference Image 1
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -202,12 +221,14 @@ fun CameraScreen(
                 onSetZoom = viewModel::setZoomRatio,
                 onSetExposure = viewModel::setExposureIndex,
                 onFocusTap = viewModel::onFocusTap,
+                onFlipCamera = viewModel::toggleLensFacing,
+                onSensorOrientationChanged = { sensorUiRotationDeg = it },
                 onReady = viewModel::onCameraReady,
                 onError = viewModel::onCameraError,
                 modifier = Modifier.fillMaxSize()
             )
 
-            // Top Bar + iPhone-style Quick Quality Toggle Drawer
+            // Top Bar + Quick Quality Toggle Drawer
             Column(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -215,13 +236,14 @@ fun CameraScreen(
             ) {
                 CameraTopBar(
                     state = state,
+                    sensorUiRotationDeg = sensorUiRotationDeg,
                     onOpenSettings = { viewModel.setShowSettingsSheet(!state.showSettingsSheet) },
+                    onToggleHorizontalLock = viewModel::toggleHorizontalLock,
                     onOpenStoryboard = { viewModel.setShowStoryboardSheet(true) },
                     onImportToEditor = onImportMediaToEditor,
                     onOpenClipReview = { viewModel.setShowClipReviewSheet(true) }
                 )
 
-                // iPhone-inspired Quick Toggle Strip (Resolution, FPS, Grid, Level, HDR + Full Settings Page)
                 AnimatedVisibility(
                     visible = state.showSettingsSheet && !isCapturing,
                     enter = fadeIn() + expandVertically(),
@@ -247,7 +269,6 @@ fun CameraScreen(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                // Resolution quick toggles
                                 CameraResolution.entries.filter { it in state.capabilities.supportedResolutions }.forEach { res ->
                                     QuickCameraPill(
                                         label = res.label,
@@ -255,15 +276,13 @@ fun CameraScreen(
                                         onClick = { viewModel.updateQuality { it.copy(resolution = res) } }
                                     )
                                 }
-                                // FPS quick toggles
-                                listOf(24, 30, 60).filter { it in state.capabilities.supportedFps }.forEach { fps ->
+                                listOf(24, 30, 60, 120).filter { it in state.capabilities.supportedFps }.forEach { fps ->
                                     QuickCameraPill(
                                         label = "${fps}fps",
                                         selected = state.quality.fps == fps,
                                         onClick = { viewModel.updateQuality { it.copy(fps = fps) } }
                                     )
                                 }
-                                // Video / Photo Mode quick toggle
                                 CameraCaptureMode.entries.forEach { mode ->
                                     QuickCameraPill(
                                         label = mode.label,
@@ -287,6 +306,11 @@ fun CameraScreen(
                                         label = "Level",
                                         selected = state.quality.showLevelIndicator,
                                         onClick = { viewModel.updateQuality { it.copy(showLevelIndicator = !it.showLevelIndicator) } }
+                                    )
+                                    QuickCameraPill(
+                                        label = "H-Lock",
+                                        selected = state.quality.horizontalLockEnabled,
+                                        onClick = viewModel::toggleHorizontalLock
                                     )
                                     if (state.capabilities.supportsHdr) {
                                         QuickCameraPill(
@@ -338,9 +362,10 @@ fun CameraScreen(
                 }
             }
 
-            // Teleprompter Overlay (pinned safely below top bar; side rail auto-collapses so zero overlap!)
+            // Draggable & Resizable Teleprompter Overlay
             if (state.teleprompter.visible) {
                 val topOffsetDp = (58 + (state.teleprompter.verticalPositionFraction * 220f).toInt()).dp
+                val xShiftDp = ((state.teleprompter.horizontalOffsetFraction * 200f).toInt()).dp
                 TeleprompterOverlay(
                     config = state.teleprompter,
                     scripts = state.scripts,
@@ -362,16 +387,18 @@ fun CameraScreen(
                     onClose = { viewModel.updateTeleprompter { it.copy(visible = false) } },
                     modifier = Modifier
                         .align(Alignment.TopCenter)
+                        .offset(x = xShiftDp)
                         .padding(top = topOffsetDp, start = 12.dp, end = 12.dp)
                 )
             }
 
-            // Left Floating Borderless Creator Tool Rail (with auto-hide + swipe gesture)
+            // Left Floating Borderless Creator Tool Rail
             if (!isCapturing) {
                 CameraToolRail(
                     state = state,
                     expanded = railExpanded,
                     hapticsEnabled = hapticsEnabled,
+                    sensorUiRotationDeg = sensorUiRotationDeg,
                     onSetExpanded = { next ->
                         railExpanded = next
                         railInteractionToken = System.currentTimeMillis()
@@ -440,7 +467,7 @@ fun CameraScreen(
                 }
             }
 
-            // Bottom Overlaid Controls INSIDE Rounded Camera Frame (matches Reference Image 1)
+            // Bottom Overlaid Controls INSIDE Rounded Camera Frame
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -448,8 +475,11 @@ fun CameraScreen(
                     .padding(bottom = 6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                // Butter-smooth spring transitions between Zoom Arc <-> Contextual Tool Sheet
-                val activeSheetKey = if (!isCapturing) state.activeTool else null
+                val activeSheetKey = if (!isCapturing && state.activeTool != CameraTool.MUSIC && state.activeTool != CameraTool.TELEPROMPTER) {
+                    state.activeTool
+                } else {
+                    null
+                }
                 AnimatedContent(
                     targetState = activeSheetKey,
                     transitionSpec = {
@@ -467,20 +497,10 @@ fun CameraScreen(
                         CameraActiveToolSheet(
                             state = state,
                             liveTileBitmap = liveTileBitmap,
-                            musicCatalogTracks = state.musicCatalogTracks,
-                            musicMoodFilter = state.musicMood,
-                            musicSourceFilter = state.musicSource,
-                            isLoadingMusicCatalog = state.isLoadingMusicCatalog,
-                            downloadingMusicTrackId = state.downloadingMusicTrackId,
-                            onSearchMusic = viewModel::refreshOpenSourceMusic,
-                            onSelectCatalogTrack = viewModel::selectOpenSourceMusicTrack,
                             onDismiss = { viewModel.selectTool(null) },
-                            onSelectSoundItem = viewModel::selectLocalSoundLibraryItem,
-                            onImportMusic = { runCatching { musicPicker.launch(arrayOf("audio/*")) } },
-                            onToggleMusicPreview = viewModel::toggleMusicPreview,
-                            onUpdateMusic = viewModel::updateMusic,
                             onUpdateGreenScreen = viewModel::updateGreenScreen,
                             onSetGreenScreenColor = viewModel::setGreenScreenColor,
+                            onSelectGreenScreenBackdrop = viewModel::selectGreenScreenBackdrop,
                             onPickGreenScreenImage = {
                                 runCatching { gsImagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
                             },
@@ -500,12 +520,12 @@ fun CameraScreen(
                             onUpdateRetouch = viewModel::updateRetouch,
                             onResetRetouch = viewModel::resetRetouch,
                             onSelectEffect = viewModel::selectEffect,
+                            onSelectOpener = viewModel::selectOpener,
                             onSetEffectIntensity = viewModel::setEffectIntensity,
                             onResetEffect = viewModel::resetEffect,
                             modifier = Modifier.padding(bottom = 6.dp)
                         )
                     } else if (state.cameraPermissionGranted && state.cameraAvailable) {
-                        // Curved Arc Zoom Pill (Long-press/Drag opens iPhone Semicircular Zoom Wheel)
                         CameraZoomSelector(
                             stops = state.capabilities.zoomStops,
                             currentZoom = state.zoomRatio,
@@ -519,10 +539,11 @@ fun CameraScreen(
                     }
                 }
 
-                // Bottom Camera Shutter Row inside rounded viewfinder (Flash, Effects, Shutter, Flip, HD 30)
+                // Bottom Camera Shutter Row
                 RecordButtonBar(
                     state = state,
                     hapticsEnabled = hapticsEnabled,
+                    sensorUiRotationDeg = sensorUiRotationDeg,
                     onCycleFlash = viewModel::cycleFlashMode,
                     onOpenEffects = { viewModel.selectTool(CameraTool.EFFECTS) },
                     onRecordTap = {
@@ -539,13 +560,33 @@ fun CameraScreen(
                     },
                     onTogglePauseResume = viewModel::togglePauseResumeRecording,
                     onFlipCamera = viewModel::toggleLensFacing,
+                    onCycleResolution = viewModel::cycleResolution,
+                    onCycleFps = viewModel::cycleFps,
                     onOpenQualitySettings = { viewModel.setShowSettingsSheet(!state.showSettingsSheet) }
                 )
             }
         }
     }
 
-    // Modal Storyboard Sheet
+    // Bottom Drawer for Music Library
+    if (state.activeTool == CameraTool.MUSIC && !isCapturing) {
+        CameraMusicBottomDrawer(
+            state = state,
+            onDismiss = {
+                viewModel.stopMusicPlayback()
+                viewModel.selectTool(null)
+            },
+            onSearchMusic = viewModel::refreshOpenSourceMusic,
+            onPreviewTrack = viewModel::previewCatalogTrack,
+            onSelectCatalogTrack = viewModel::selectOpenSourceMusicTrack,
+            onSelectSoundItem = viewModel::selectLocalSoundLibraryItem,
+            onImportMusic = { runCatching { musicPicker.launch(arrayOf("audio/*")) } },
+            onToggleMusicPreview = viewModel::toggleMusicPreview,
+            onUpdateMusic = viewModel::updateMusic
+        )
+    }
+
+    // Modal Bottom Drawer for Storyboard
     if (state.showStoryboardSheet) {
         StoryboardSheet(
             scenes = state.storyboardScenes,
@@ -558,7 +599,7 @@ fun CameraScreen(
         )
     }
 
-    // Modal Multi-Clip Review / Retake / Edit Sheet
+    // Modal Bottom Drawer for Multi-Clip Review / Retake / Edit
     if (state.showClipReviewSheet) {
         ClipReviewSheet(
             takes = state.sessionTakes,

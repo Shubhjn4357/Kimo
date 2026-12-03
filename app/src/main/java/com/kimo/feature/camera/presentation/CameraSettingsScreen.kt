@@ -166,7 +166,7 @@ fun CameraSettingsScreen(
                         }
 
                         CameraOptionChipRow(title = "Frame Rate") {
-                            listOf(24, 30, 60).forEach { fps ->
+                            listOf(24, 30, 60, 120).forEach { fps ->
                                 val supported = fps in state.capabilities.supportedFps
                                 FilterChip(
                                     selected = state.quality.fps == fps,
@@ -206,7 +206,7 @@ fun CameraSettingsScreen(
                         }
 
                         CameraOptionChipRow(title = "Max Length") {
-                            listOf(30 to "30s", 60 to "1m", 180 to "3m", 300 to "5m", 600 to "10m").forEach { (sec, lbl) ->
+                            listOf(0 to "Unlimited", 30 to "30s", 60 to "1m", 180 to "3m", 300 to "5m", 600 to "10m").forEach { (sec, lbl) ->
                                 FilterChip(
                                     selected = state.quality.maxDurationSeconds == sec,
                                     onClick = { cameraViewModel.updateQuality { it.copy(maxDurationSeconds = sec) } },
@@ -230,6 +230,11 @@ fun CameraSettingsScreen(
                             checked = state.quality.videoStabilizationEnabled && state.capabilities.supportsVideoStabilization,
                             enabled = state.capabilities.supportsVideoStabilization,
                             onCheckedChange = { v -> cameraViewModel.updateQuality { it.copy(videoStabilizationEnabled = v) } }
+                        )
+                        CameraSwitchItem(
+                            title = "Horizontal Lock",
+                            checked = state.quality.horizontalLockEnabled,
+                            onCheckedChange = { v -> cameraViewModel.updateQuality { it.copy(horizontalLockEnabled = v) } }
                         )
                         CameraSwitchItem(
                             title = "Grid Overlay",

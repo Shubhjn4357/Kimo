@@ -164,45 +164,169 @@ class SubtitleBurnInOverlay(
     ) {
         if (clips.isEmpty()) return
         val minEdge = minOf(targetWidth, targetHeight).toFloat()
-        val baseSizePx = (minEdge * 0.052f).coerceIn(28f, 92f)
 
         clips.forEach { clip ->
+            val labelRaw = clip.label.ifBlank { return@forEach }
+            val style = clip.textStyle
             val localUs = (presentationTimeUs - clip.timelineStartUs).coerceAtLeast(0L)
+            val clipDurUs = TimelineEngine.clipDurationUs(clip).coerceAtLeast(1L)
             val t = MotionCurveEvaluator.evaluateTransformAt(clip, localUs)
-            val alphaInt = (t.opacity.coerceIn(0f, 1f) * 255f).roundToInt()
+            val tr = com.kimo.core.motion.TimelineTransitionLibrary.evaluateClipTransitions(
+                inTransition = clip.inTransition,
+                outTransition = clip.outTransition,
+                localUs = localUs,
+                clipDurationUs = clipDurUs
+            )
+
+            val animProgress = (localUs.toFloat() / 650_000f).coerceIn(0f, 1f)
+            val clipProgress = (localUs.toFloat() / clipDurUs.toFloat()).coerceIn(0f, 1f)
+            val waveVal = kotlin.math.sin((localUs / 220_000.0) * Math.PI).toFloat()
+            val motionScale = when (style.motion) {
+                com.kimo.core.model.TextOverlayMotion.POP_IN ->
+                    if (animProgress < 0.6f) 0.55f + (animProgress / 0.6f) * 0.55f
+                    else 1.10f - ((animProgress - 0.6f) / 0.4f) * 0.10f
+                com.kimo.core.model.TextOverlayMotion.BOUNCE -> 1f + 0.08f * kotlin.math.abs(waveVal)
+                com.kimo.core.model.TextOverlayMotion.ZOOM_BURST -> 1.45f - 0.45f * animProgress
+                else -> 1f
+            }
+            val motionOffsetY = when (style.motion) {
+                com.kimo.core.model.TextOverlayMotion.SLIDE_UP -> (1f - animProgress) * (minEdge * 0.045f)
+                com.kimo.core.model.TextOverlayMotion.WAVE -> waveVal * (minEdge * 0.01f)
+                com.kimo.core.model.TextOverlayMotion.BOUNCE -> -kotlin.math.abs(waveVal) * (minEdge * 0.014f)
+                else -> 0f
+            }
+            val motionAlpha = when (style.motion) {
+                com.kimo.core.model.TextOverlayMotion.FADE_GLOW -> (0.45f + 0.55f * kotlin.math.abs(waveVal)).coerceIn(0.4f, 1f)
+                com.kimo.core.model.TextOverlayMotion.POP_IN,
+                com.kimo.core.model.TextOverlayMotion.SLIDE_UP,
+                com.kimo.core.model.TextOverlayMotion.ZOOM_BURST -> (animProgress * 2.1f).coerceIn(0.15f, 1f)
+                else -> 1f
+            }
+
+            val totalAlpha = (t.opacity * tr.alpha * motionAlpha).coerceIn(0f, 1f)
+            val alphaInt = (totalAlpha * 255f).roundToInt()
             if (alphaInt <= 2) return@forEach
 
-            val cx = targetWidth * 0.5f + (t.translateX * targetWidth)
-            val cy = targetHeight * 0.5f + (t.translateY * targetHeight)
+            val rawText = if (style.uppercase) labelRaw.uppercase() else labelRaw
+            val displayText = if (style.motion == com.kimo.core.model.TextOverlayMotion.TYPEWRITER) {
+                val visibleChars = (rawText.length * animProgress).roundToInt().coerceIn(1, rawText.length.coerceAtLeast(1))
+                rawText.take(visibleChars)
+            } else {
+                rawText
+            }
+            if (displayText.isBlank()) return@forEach
 
-            textPaint.typeface = Typeface.create(brandTypeface, Typeface.BOLD)
+            val baseSizePx = (minEdge * (style.fontSizeSp.coerceIn(12f, 56f) / 360f)).coerceIn(20f, 148f)
+            val tfStyle = when {
+                style.bold && style.italic -> Typeface.BOLD_ITALIC
+                style.bold -> Typeface.BOLD
+                style.italic -> Typeface.ITALIC
+                else -> Typeface.NORMAL
+            }
+            val resolvedTypeface = Typeface.create(brandTypeface, tfStyle)
+            textPaint.typeface = resolvedTypeface
             textPaint.textSize = baseSizePx
-            textPaint.color = Color.WHITE
-            textPaint.alpha = alphaInt
+            textPaint.letterSpacing = (style.letterSpacingSp / 24f).coerceIn(-0.08f, 0.45f)
 
-            val label = clip.label.ifBlank { return@forEach }
-            val textWidth = textPaint.measureText(label)
+            strokePaint.typeface = resolvedTypeface
+            strokePaint.textSize = baseSizePx
+            strokePaint.letterSpacing = textPaint.letterSpacing
+
+            val words = displayText.split(Regex("\\s+")).filter { it.isNotEmpty() }
+            val activeWordIdx = if (words.size > 1) {
+                (clipProgress * words.size).toInt().coerceIn(0, words.lastIndex)
+            } else -1
+
+            val maxTextW = targetWidth * 0.86f
+            val wrappedLines = wrapWordsWithIndices(words, textPaint, maxTextW)
             val fm = textPaint.fontMetrics
-            val textHeight = fm.descent - fm.ascent
-            val padX = baseSizePx * 0.55f
-            val padY = baseSizePx * 0.30f
+            val lineHeight = (fm.descent - fm.ascent) * 1.16f
+            val maxLineW = wrappedLines.maxOfOrNull { line ->
+                textPaint.measureText(line.joinToString(" ") { it.second })
+            } ?: textPaint.measureText(displayText)
+            val blockH = (wrappedLines.size.coerceAtLeast(1) * lineHeight)
+
+            val padX = baseSizePx * 0.52f
+            val padY = baseSizePx * 0.28f
+            val boxW = maxLineW + padX * 2f
+            val boxH = blockH + padY * 2f
+
+            val cx = targetWidth * 0.5f + ((t.translateX + tr.translateXFraction) * targetWidth)
+            val cy = targetHeight * 0.5f + ((t.translateY + tr.translateYFraction) * targetHeight) + motionOffsetY
 
             canvas.save()
             canvas.translate(cx, cy)
-            canvas.rotate(t.rotationDegrees)
-            canvas.scale(t.scaleX.coerceIn(0.2f, 4f), t.scaleY.coerceIn(0.2f, 4f))
-
-            val box = RectF(
-                -(textWidth / 2f + padX),
-                -(textHeight / 2f + padY),
-                textWidth / 2f + padX,
-                textHeight / 2f + padY
+            canvas.rotate(t.rotationDegrees + tr.rotationDegrees)
+            canvas.scale(
+                (t.scaleX * tr.scaleX * motionScale).coerceIn(0.2f, 4f),
+                (t.scaleY * tr.scaleY * motionScale).coerceIn(0.2f, 4f)
             )
-            pillPaint.color = Color.argb((alphaInt * 0.68f).roundToInt(), 11, 13, 18)
-            canvas.drawRoundRect(box, baseSizePx * 0.35f, baseSizePx * 0.35f, pillPaint)
 
-            val baseline = -(fm.ascent + fm.descent) / 2f
-            canvas.drawText(label, -textWidth / 2f, baseline, textPaint)
+            val box = RectF(-boxW / 2f, -boxH / 2f, boxW / 2f, boxH / 2f)
+            val cornerPx = (style.cornerRadiusDp / 24f) * baseSizePx
+            val bgAlphaInt = (style.backgroundAlpha.coerceIn(0f, 1f) * totalAlpha * 255f).roundToInt()
+            if (bgAlphaInt > 4) {
+                val bgRgb = style.backgroundColorHex.toInt()
+                pillPaint.color = Color.argb(bgAlphaInt, Color.red(bgRgb), Color.green(bgRgb), Color.blue(bgRgb))
+                canvas.drawRoundRect(box, cornerPx, cornerPx, pillPaint)
+            }
+
+            if (style.shadowEnabled || style.motion == com.kimo.core.model.TextOverlayMotion.FADE_GLOW) {
+                val shRgb = if (style.motion == com.kimo.core.model.TextOverlayMotion.FADE_GLOW) {
+                    style.accentColorHex.toInt()
+                } else {
+                    style.shadowColorHex.toInt()
+                }
+                val blurPx = ((style.shadowBlurRadius / 24f) * baseSizePx).coerceIn(2f, 36f)
+                textPaint.setShadowLayer(
+                    blurPx,
+                    0f,
+                    2f,
+                    Color.argb(alphaInt, Color.red(shRgb), Color.green(shRgb), Color.blue(shRgb))
+                )
+            } else {
+                textPaint.clearShadowLayer()
+            }
+
+            val outlineRgb = style.outlineColorHex.toInt()
+            strokePaint.color = Color.argb(alphaInt, Color.red(outlineRgb), Color.green(outlineRgb), Color.blue(outlineRgb))
+            strokePaint.strokeWidth = ((style.outlineWidthDp / 24f) * baseSizePx * 2.2f).coerceIn(1.5f, 18f)
+
+            val textRgb = style.textColorHex.toInt()
+            val accentRgb = style.accentColorHex.toInt()
+            val activeRgb = style.activeColorHex.toInt()
+            val spaceW = textPaint.measureText(" ")
+            var cursorY = -boxH / 2f + padY - fm.ascent
+
+            wrappedLines.forEach { lineWords ->
+                val lineText = lineWords.joinToString(" ") { it.second }
+                val lineW = textPaint.measureText(lineText)
+                var cursorX = when (style.alignment) {
+                    "left" -> -boxW / 2f + padX
+                    "right" -> boxW / 2f - padX - lineW
+                    else -> -lineW / 2f
+                }
+                lineWords.forEachIndexed { idxInLine, (globalIdx, word) ->
+                    val wordColor = when {
+                        words.size > 1 && globalIdx == activeWordIdx &&
+                            (style.activeColorHex and 0x00FFFFFFL) != (style.textColorHex and 0x00FFFFFFL) -> activeRgb
+                        words.size > 1 && globalIdx == words.lastIndex &&
+                            (style.accentColorHex and 0x00FFFFFFL) != (style.textColorHex and 0x00FFFFFFL) -> accentRgb
+                        else -> textRgb
+                    }
+                    textPaint.color = Color.argb(alphaInt, Color.red(wordColor), Color.green(wordColor), Color.blue(wordColor))
+                    if (style.outlineEnabled && style.outlineWidthDp > 0.2f) {
+                        canvas.drawText(word, cursorX, cursorY, strokePaint)
+                    }
+                    canvas.drawText(word, cursorX, cursorY, textPaint)
+                    cursorX += textPaint.measureText(word)
+                    if (idxInLine < lineWords.lastIndex) cursorX += spaceW
+                }
+                cursorY += lineHeight
+            }
+            textPaint.clearShadowLayer()
+            textPaint.letterSpacing = 0f
+            strokePaint.letterSpacing = 0f
             canvas.restore()
         }
     }

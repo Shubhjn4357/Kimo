@@ -123,7 +123,7 @@ fun CameraSettingsSheet(
                     "60 FPS is not supported by this camera sensor."
                 } else null
             ) {
-                listOf(24, 30, 60).forEach { fps ->
+                listOf(24, 30, 60, 120).forEach { fps ->
                     val supported = fps in state.capabilities.supportedFps
                     FilterChip(
                         selected = state.quality.fps == fps,
@@ -169,7 +169,7 @@ fun CameraSettingsSheet(
 
             // Max Duration
             SettingsChipGroup(title = "Max Clip Duration") {
-                listOf(30 to "30s", 60 to "1m", 180 to "3m", 300 to "5m", 600 to "10m").forEach { (sec, lbl) ->
+                listOf(0 to "Unlimited", 30 to "30s", 60 to "1m", 180 to "3m", 300 to "5m", 600 to "10m").forEach { (sec, lbl) ->
                     FilterChip(
                         selected = state.quality.maxDurationSeconds == sec,
                         onClick = { onUpdateQuality { it.copy(maxDurationSeconds = sec) } },
@@ -197,6 +197,12 @@ fun CameraSettingsSheet(
                 checked = state.quality.videoStabilizationEnabled && state.capabilities.supportsVideoStabilization,
                 enabled = state.capabilities.supportsVideoStabilization,
                 onCheckedChange = { v -> onUpdateQuality { it.copy(videoStabilizationEnabled = v) } }
+            )
+            SettingsSwitchRow(
+                title = "Horizontal Lock",
+                subtitle = "Counter-rotates frame to keep horizon flat while moving",
+                checked = state.quality.horizontalLockEnabled,
+                onCheckedChange = { v -> onUpdateQuality { it.copy(horizontalLockEnabled = v) } }
             )
             SettingsSwitchRow(
                 title = "Rule-of-Thirds Grid",

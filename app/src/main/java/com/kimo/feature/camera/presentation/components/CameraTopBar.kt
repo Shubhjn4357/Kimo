@@ -16,6 +16,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -31,16 +32,27 @@ import com.kimo.feature.camera.domain.model.CameraColorMode
 import com.kimo.feature.camera.domain.model.CameraUiState
 import com.kimo.feature.camera.domain.model.RecordingPhase
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.ui.graphics.graphicsLayer
+
 @Composable
 fun CameraTopBar(
     state: CameraUiState,
+    sensorUiRotationDeg: Float = 0f,
     onOpenSettings: () -> Unit,
+    onToggleHorizontalLock: () -> Unit = {},
     onOpenStoryboard: () -> Unit,
     onImportToEditor: () -> Unit,
     onOpenClipReview: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val isRecording = state.recordingPhase == RecordingPhase.RECORDING || state.recordingPhase == RecordingPhase.PAUSED
+    val uiRot by animateFloatAsState(
+        targetValue = sensorUiRotationDeg,
+        animationSpec = spring(dampingRatio = 0.8f, stiffness = 360f),
+        label = "topbar_sensor_rot"
+    )
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -48,7 +60,7 @@ fun CameraTopBar(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Left: Import media shortcut OR Recording status pill
+        // Left: Import media shortcut OR Recording status pill (no 3-min limit!)
         if (isRecording) {
             Surface(
                 shape = CircleShape,
@@ -70,13 +82,19 @@ fun CameraTopBar(
                         text = formatDurationMs(state.recordingDurationMs),
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
-                        color = Color.White
+                        color = Color.White,
+                        maxLines = 1,
+                        softWrap = false
                     )
-                    Text(
-                        text = "/ ${formatDurationMs(state.quality.maxDurationSeconds * 1000L)}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.72f)
-                    )
+                    if (state.quality.maxDurationSeconds > 0) {
+                        Text(
+                            text = "/ ${formatDurationMs(state.quality.maxDurationSeconds * 1000L)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.72f),
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
                 }
             }
         } else {
@@ -177,7 +195,40 @@ fun CameraTopBar(
                 }
             }
 
-            // Quality / FPS / HDR indicator pill
+            // Samsung-style Horizontal Lock (Super Steady) toggle pill
+            Surface(
+                shape = CircleShape,
+                color = if (state.quality.horizontalLockEnabled) Color(0xFFFACC15) else Color.Black.copy(alpha = 0.56f),
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .clickable(enabled = !isRecording, onClick = onToggleHorizontalLock)
+                    .testTag("camera_horizon_lock_toggle")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .padding(horizontal = 9.dp, vertical = 6.dp)
+                        .graphicsLayer { rotationZ = uiRot }
+                ) {
+                    Icon(
+                        imageVector = CameraIcons.HorizonLock,
+                        contentDescription = "Toggle Horizontal Lock stabilization",
+                        tint = if (state.quality.horizontalLockEnabled) Color.Black else Color.White,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = "Lock",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (state.quality.horizontalLockEnabled) Color.Black else Color.White,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+
+            // Quality / Settings drawer button
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = Color.Black.copy(alpha = 0.56f),
@@ -189,14 +240,16 @@ fun CameraTopBar(
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
                 ) {
                     val hdrTag = if (state.quality.colorMode == CameraColorMode.HDR) " • HDR" else ""
                     Text(
                         text = "${state.quality.resolution.label} ${state.quality.fps}$hdrTag",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
-                        color = Color.White
+                        color = Color.White,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }

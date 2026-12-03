@@ -135,6 +135,7 @@ fun StudioInteractiveCanvas(
     onFloatingAnimateLayer: () -> Unit = {},
     onFloatingPositionLayer: () -> Unit = {},
     colorCompareBefore: Boolean = false,
+    isPlaying: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
@@ -795,10 +796,14 @@ fun StudioInteractiveCanvas(
                         buildCanvasVisualLook(effects = textLayer.clip.effects, extraBlurRadius = textTr.blurDp)
                     }
 
-                    // Live text motion evaluation driven by playhead
-                    val animProgress = (textLocalUs.toFloat() / 650_000f).coerceIn(0f, 1f)
+                    // Live text motion evaluation driven by playhead.
+                    // When paused right at creation/start (t < 120ms), display resting full-opacity
+                    // form so newly added text is immediately crisp and editable on the canvas.
+                    val rawAnimProgress = (textLocalUs.toFloat() / 650_000f).coerceIn(0f, 1f)
+                    val isPausedAtStart = !isPlaying && textLocalUs < 120_000L
+                    val animProgress = if (isPausedAtStart) 1f else rawAnimProgress
                     val clipProgress = (textLocalUs.toFloat() / textDurUs.toFloat()).coerceIn(0f, 1f)
-                    val waveVal = kotlin.math.sin((textLocalUs / 220_000.0) * Math.PI).toFloat()
+                    val waveVal = if (isPausedAtStart) 0f else kotlin.math.sin((textLocalUs / 220_000.0) * Math.PI).toFloat()
                     val motionScale = when (style.motion) {
                         com.kimo.core.model.TextOverlayMotion.POP_IN ->
                             if (animProgress < 0.6f) 0.55f + (animProgress / 0.6f) * 0.55f
@@ -814,15 +819,17 @@ fun StudioInteractiveCanvas(
                         else -> 0f
                     }
                     val motionAlpha = when (style.motion) {
-                        com.kimo.core.model.TextOverlayMotion.FADE_GLOW -> (0.45f + 0.55f * abs(waveVal)).coerceIn(0.4f, 1f)
+                        com.kimo.core.model.TextOverlayMotion.FADE_GLOW ->
+                            if (isPausedAtStart) 1f else (0.45f + 0.55f * abs(waveVal)).coerceIn(0.4f, 1f)
                         com.kimo.core.model.TextOverlayMotion.POP_IN,
                         com.kimo.core.model.TextOverlayMotion.SLIDE_UP,
-                        com.kimo.core.model.TextOverlayMotion.ZOOM_BURST -> (animProgress * 2.1f).coerceIn(0.15f, 1f)
+                        com.kimo.core.model.TextOverlayMotion.ZOOM_BURST ->
+                            if (isPausedAtStart) 1f else (animProgress * 2.1f).coerceIn(0.15f, 1f)
                         else -> 1f
                     }
 
                     val rawText = if (style.uppercase) textLayer.clip.label.uppercase() else textLayer.clip.label
-                    val displayText = if (style.motion == com.kimo.core.model.TextOverlayMotion.TYPEWRITER) {
+                    val displayText = if (style.motion == com.kimo.core.model.TextOverlayMotion.TYPEWRITER && !isPausedAtStart) {
                         val visibleChars = (rawText.length * animProgress).roundToInt().coerceIn(1, rawText.length.coerceAtLeast(1))
                         rawText.take(visibleChars)
                     } else {

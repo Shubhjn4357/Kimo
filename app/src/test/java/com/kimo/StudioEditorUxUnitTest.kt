@@ -206,4 +206,85 @@ class StudioEditorUxUnitTest {
         assertEquals(StudioToolOption.ADD_MEDIA, globalOverride.first())
         assertTrue(globalOverride.contains(StudioToolOption.FORMAT))
     }
+
+    @Test
+    fun timelineEngine_splitClipAtPlayhead_keepsLinkedAudioConsistentAndPreventsOrphans() {
+        val base = sampleProjectWithBaseVideo()
+        val audioAsset = MediaAsset(
+            id = "aud_ast_v1",
+            uri = "file:///tmp/aud_v1.m4a",
+            displayName = "Intro Audio",
+            mediaType = MediaType.AUDIO,
+            durationUs = 4_000_000L
+        )
+        val linked = TimelineEngine.linkVideoClipToExtractedAudio(
+            project = base,
+            videoTrackId = "track_video_main",
+            videoClipId = "clip_v1",
+            extractedAudioAsset = audioAsset,
+            waveformCacheKey = "wf_ast_v1"
+        )
+
+        // 1) Normal mid-clip split splits both video and linked audio with matching IDs
+        val split = TimelineEngine.splitClipAtPlayhead(
+            project = linked,
+            trackId = "track_video_main",
+            clipId = "clip_v1",
+            playheadUs = 2_000_000L
+        )!!
+        val videoClips = split.tracks.first { it.type == TrackType.VIDEO }.clips
+        val audioClips = split.tracks.first { it.type == TrackType.AUDIO }.clips
+        assertEquals(2, videoClips.size)
+        assertEquals(2, audioClips.size)
+        assertEquals(audioClips[1].id, videoClips[1].linkedAudioClipId)
+        assertEquals(videoClips[1].id, audioClips[1].sourceVideoClipId)
+
+        // 2) If linked audio track is missing/short and cannot be split, secondHalf must NOT retain an orphaned linkedAudioClipId
+        val orphanedAudioProject = linked.copy(
+            tracks = linked.tracks.filterNot { it.type == TrackType.AUDIO }
+        )
+        val splitWithoutAudio = TimelineEngine.splitClipAtPlayhead(
+            project = orphanedAudioProject,
+            trackId = "track_video_main",
+            clipId = "clip_v1",
+            playheadUs = 2_000_000L
+        )!!
+        val splitVideoClips = splitWithoutAudio.tracks.first { it.type == TrackType.VIDEO }.clips
+        assertEquals(2, splitVideoClips.size)
+        assertEquals(null, splitVideoClips[1].linkedAudioClipId)
+        assertTrue(splitVideoClips[1].audioDetached)
+    }
+
+    @Test
+    fun timelineEngine_addTextOverlayAndStyle_placesVisibleTextAtPlayheadAndUpdatesStyle() {
+        val base = sampleProjectWithBaseVideo()
+        val (withText, newClipId) = TimelineEngine.addTextOverlayClip(
+            project = base,
+            text = "Creator Hook",
+            startUs = 1_200_000L
+        )
+        val textTrack = withText.tracks.first { it.type == TrackType.TEXT }
+        assertTrue(textTrack.visible)
+        val addedClip = textTrack.clips.first { it.id == newClipId }
+        assertEquals("Creator Hook", addedClip.label)
+        assertEquals(1_200_000L, addedClip.timelineStartUs)
+
+        val customStyle = addedClip.textStyle.copy(
+            bold = true,
+            uppercase = true,
+            textColorHex = 0xFFFFD54FL,
+            accentColorHex = 0xFF00E5FFL,
+            outlineEnabled = true,
+            shadowEnabled = true,
+            motion = com.kimo.core.model.TextOverlayMotion.BOUNCE
+        )
+        val styled = TimelineEngine.updateClipTextStyle(
+            project = withText,
+            trackId = textTrack.id,
+            clipId = newClipId,
+            style = customStyle
+        )
+        val updatedClip = styled.tracks.first { it.id == textTrack.id }.clips.first { it.id == newClipId }
+        assertEquals(customStyle, updatedClip.textStyle)
+    }
 }

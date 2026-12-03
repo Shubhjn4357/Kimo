@@ -90,7 +90,8 @@ class CameraXController(
         onReady: () -> Unit,
         onError: (String) -> Unit
     ) {
-        val signature = "${lensFacing.name}|${qualityConfig.resolution.name}|${qualityConfig.fps}|${qualityConfig.colorMode.name}|${qualityConfig.videoStabilizationEnabled}"
+        val previewIdentity = System.identityHashCode(previewView)
+        val signature = "$previewIdentity|${lensFacing.name}|${qualityConfig.resolution.name}|${qualityConfig.fps}|${qualityConfig.colorMode.name}|${qualityConfig.videoStabilizationEnabled}"
         if (cameraProvider != null && lastBindSignature == signature && camera != null) {
             applyFlashMode(flashMode, lensFacing)
             onReady()
@@ -152,13 +153,14 @@ class CameraXController(
             }
 
             val targetQuality = when (resolvedResolution) {
+                CameraResolution.UHD_8K -> Quality.HIGHEST
                 CameraResolution.UHD_4K -> Quality.UHD
                 CameraResolution.QHD_1440P -> Quality.UHD
                 CameraResolution.FHD_1080P -> Quality.FHD
                 CameraResolution.HD_720P -> Quality.HD
             }
             val qualitySelector = QualitySelector.fromOrderedList(
-                listOf(targetQuality, Quality.FHD, Quality.HD, Quality.SD),
+                listOf(targetQuality, Quality.UHD, Quality.FHD, Quality.HD, Quality.SD),
                 FallbackStrategy.lowerQualityOrHigherThan(Quality.SD)
             )
 
@@ -300,12 +302,14 @@ class CameraXController(
         useHdr: Boolean
     ): Int {
         val baseMbps = when (resolution) {
-            CameraResolution.UHD_4K -> 36.0
-            CameraResolution.QHD_1440P -> 22.0
+            CameraResolution.UHD_8K -> 80.0
+            CameraResolution.UHD_4K -> 42.0
+            CameraResolution.QHD_1440P -> 24.0
             CameraResolution.FHD_1080P -> 16.0
             CameraResolution.HD_720P -> 9.0
         }
         val fpsFactor = when {
+            fps >= 120 -> 1.85
             fps >= 60 -> 1.35
             fps <= 24 -> 0.90
             else -> 1.0
@@ -410,14 +414,29 @@ class CameraXController(
             videoCaps.getSupportedQualities(DynamicRange.SDR)
         }.getOrDefault(listOf(Quality.HD, Quality.FHD))
 
+        val c2Info = runCatching { Camera2CameraInfo.from(cameraInfo) }.getOrNull()
+        val streamMap = runCatching {
+            c2Info?.getCameraCharacteristic(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+        }.getOrNull()
+        val outputSizes = runCatching {
+            streamMap?.getOutputSizes(android.media.MediaRecorder::class.java)?.toList() ?: emptyList()
+        }.getOrDefault(emptyList())
+        val maxSensorShortEdge = outputSizes.maxOfOrNull { minOf(it.width, it.height) } ?: 1080
+        val maxSensorLongEdge = outputSizes.maxOfOrNull { maxOf(it.width, it.height) } ?: 1920
+
         val supportedResolutions = buildList {
-            if (Quality.HD in supportedQualities) add(CameraResolution.HD_720P)
-            if (Quality.FHD in supportedQualities) add(CameraResolution.FHD_1080P)
-            if (Quality.UHD in supportedQualities) {
+            if (Quality.HD in supportedQualities || maxSensorShortEdge >= 720) add(CameraResolution.HD_720P)
+            if (Quality.FHD in supportedQualities || maxSensorShortEdge >= 1080) add(CameraResolution.FHD_1080P)
+            if (Quality.UHD in supportedQualities || maxSensorShortEdge >= 1440) {
                 add(CameraResolution.QHD_1440P)
-                add(CameraResolution.UHD_4K)
+                if (Quality.UHD in supportedQualities || maxSensorShortEdge >= 2160) {
+                    add(CameraResolution.UHD_4K)
+                }
             }
-        }.ifEmpty { listOf(CameraResolution.HD_720P, CameraResolution.FHD_1080P) }
+            if (maxSensorShortEdge >= 4320 || maxSensorLongEdge >= 7680) {
+                add(CameraResolution.UHD_8K)
+            }
+        }.distinct().ifEmpty { listOf(CameraResolution.HD_720P, CameraResolution.FHD_1080P) }
 
         val supportedDynamicRanges = runCatching {
             cameraInfo.querySupportedDynamicRanges(setOf(DynamicRange.SDR, DynamicRange.HLG_10_BIT))
@@ -425,14 +444,18 @@ class CameraXController(
         val supportsHdr = DynamicRange.HLG_10_BIT in supportedDynamicRanges
 
         val fpsRanges: Array<Range<Int>> = runCatching {
-            Camera2CameraInfo.from(cameraInfo)
-                .getCameraCharacteristic(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+            c2Info?.getCameraCharacteristic(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
         }.getOrNull() ?: emptyArray()
+        val highSpeedRanges = runCatching {
+            streamMap?.highSpeedVideoFpsRanges ?: emptyArray()
+        }.getOrDefault(emptyArray())
+        val allRanges = fpsRanges.toList() + highSpeedRanges.toList()
 
         val supportedFps = buildList {
-            if (fpsRanges.any { it.lower <= 24 && it.upper >= 24 }) add(24)
+            if (allRanges.any { it.lower <= 24 && it.upper >= 24 }) add(24)
             add(30)
-            if (fpsRanges.any { it.upper >= 60 }) add(60)
+            if (allRanges.any { it.upper >= 60 }) add(60)
+            if (allRanges.any { it.upper >= 120 }) add(120)
         }.distinct().sorted()
 
         val exposure = cameraInfo.exposureState
