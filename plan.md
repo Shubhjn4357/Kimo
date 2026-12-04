@@ -1525,6 +1525,23 @@ Provide:
 
 Only use assets where the actual license permits the intended use.
 
+### Dedicated Assets & Sticker Picker (Categorized Drawer, Built-In Packs & Open-Source On-Demand Library)
+
+Build a dedicated, first-class **Assets & Sticker Picker** accessible directly from the Studio Editor dock (`Sticker` / `Overlay` / `Assets`) and Camera/Ideas tools using `StudioBottomDrawer`:
+
+1. **Categorized Drawer & Navigation Menu**:
+   - Top-level category menu tabs: `All`, `Stickers`, `Frames`, `Shapes`, `Badges`, `Callouts`, `Social`, `Arrows & Pointers`, `Open Library`.
+   - Secondary filter chips: `Built-In`, `Open Source`, `Vector / SVG`, `Animated`, `Color / Monochrome`, `Favorites`, and `Recently Used`.
+   - Instant debounced search bar (`StudioSearchField`) filtering both built-in packs and live open-source endpoints simultaneously.
+2. **Built-In Offline Vector Packs (Zero Wait)**:
+   - **Frames**: Polaroid, Filmstrip 35mm, Rec Viewfinder HUD, Rounded Glass Frame, VHS Retro Border, Split Collage, Minimalist Editorial Mat, Neon Glow Frame, Stamp/Postage Edge, Story Safe Frame.
+   - **Stickers**: Creator badges (`NEW`, `LINK IN BIO`, `SUBSCRIBE`, `POV`, `DAY IN LIFE`, `BTS`, `LIVE`, `REC`, `PRO`), expressive reaction badges, sparkles, tape strips, pins, arrows, checkmarks, highlight circles, and hand-drawn accents.
+   - **Shapes**: Geometric primitives (Circle, Pill, Rounded Rect, Squircle, Star, Burst, Speech Bubble, Thought Cloud, Ribbon Banner, Blob, Heart, Triangle, Hexagon, Line/Divider) with customizable fill color, stroke width, opacity, and corner radius.
+3. **Open-Source Library Integration with Dynamic On-Demand Infinite Scroll**:
+   - Connect to real open-source, attribution-safe public asset/icon/sticker APIs (e.g., **Iconify Public API** covering OpenMoji, Noto Emoji, Fluent Emoji Flat, Solar, Tabler, Phosphor/Lucide-compatible open collections + **Openverse / Wikimedia Commons CC0/CC-BY** open illustrations & stickers) via real HTTP networking (`Ktor`/`Retrofit`) — zero mock/placeholder lists.
+   - **Dynamic On-Demand Scroll Load**: Paginated `LazyVerticalGrid` that automatically fetches the next page (`limit`/`offset` or cursor) as the user approaches the end of the grid, with skeleton loading tiles, retry-on-error banner, and graceful offline fallback to built-in packs.
+   - **On-Demand Download & Disk/LRU Cache**: Render crisp vector/PNG previews lazily via Coil/SVG renderer and cache selected assets locally into the project's asset folder with full license & attribution metadata so timeline playback and MP4 export work 100% offline with preview-to-export parity.
+
 ### Music library
 
 Create a dedicated audio selection drawer.

@@ -108,8 +108,7 @@ dependencies {
   implementation(libs.androidx.camera.lifecycle)
   implementation(libs.androidx.camera.video)
   implementation(libs.androidx.camera.view)
-  // Replaced with internally authored SVG ImageVector library (com.kimo.core.ui.icons):
-  // implementation(libs.phosphor.icon)
+  // Internally authored SVG ImageVector icon library in com.kimo.core.ui.icons:
   // implementation(libs.androidx.compose.material.icons.core)
   // implementation(libs.androidx.compose.material.icons.extended)
   implementation(libs.androidx.compose.material3)

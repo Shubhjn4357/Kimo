@@ -28,6 +28,7 @@ import com.kimo.core.ui.icons.AppIconSize
 import com.kimo.core.ui.icons.AppIcons
 import com.kimo.core.ui.icons.CameraIcons
 import com.kimo.core.ui.icons.MediaIcons
+import com.kimo.design.tokens.KimoPalette
 import com.kimo.feature.camera.domain.model.CameraColorMode
 import com.kimo.feature.camera.domain.model.CameraUiState
 import com.kimo.feature.camera.domain.model.RecordingPhase
@@ -76,7 +77,7 @@ fun CameraTopBar(
                         modifier = Modifier
                             .size(9.dp)
                             .clip(CircleShape)
-                            .background(if (state.recordingPhase == RecordingPhase.PAUSED) Color(0xFFF59E0B) else Color(0xFFEF4444))
+                            .background(if (state.recordingPhase == RecordingPhase.PAUSED) KimoPalette.WarningAmber else KimoPalette.HardwareRed)
                     )
                     Text(
                         text = formatDurationMs(state.recordingDurationMs),
@@ -171,7 +172,7 @@ fun CameraTopBar(
             if (state.isLowStorage) {
                 Surface(
                     shape = CircleShape,
-                    color = Color(0xFFDC2626).copy(alpha = 0.85f),
+                    color = KimoPalette.HardwareRed.copy(alpha = 0.85f),
                     modifier = Modifier.testTag("camera_low_storage_badge")
                 ) {
                     Row(
@@ -198,7 +199,7 @@ fun CameraTopBar(
             // Samsung-style Horizontal Lock (Super Steady) toggle pill
             Surface(
                 shape = CircleShape,
-                color = if (state.quality.horizontalLockEnabled) Color(0xFFFACC15) else Color.Black.copy(alpha = 0.56f),
+                color = if (state.quality.horizontalLockEnabled) KimoPalette.FocusAmber else Color.Black.copy(alpha = 0.56f),
                 modifier = Modifier
                     .clip(CircleShape)
                     .clickable(enabled = !isRecording, onClick = onToggleHorizontalLock)

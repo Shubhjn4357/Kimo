@@ -72,6 +72,10 @@ data class CreatorIdeaEntity(
     val kind: String, // IDEA, DRAFT_SCRIPT, AUDIO_NOTE, TEMPLATE_NOTE
     val isFavorite: Boolean,
     val linkedAssetPath: String?,
+    val stickyColorHex: Long = 0xFFC5B9FFL,
+    val collectionName: String = "General",
+    val stickyOverlayNote: String = "",
+    val isPinned: Boolean = false,
     val updatedAtMs: Long
 )
 
@@ -122,7 +126,7 @@ interface StoryboardSceneDao {
 
 @Dao
 interface CreatorIdeaDao {
-    @Query("SELECT * FROM creator_ideas ORDER BY isFavorite DESC, updatedAtMs DESC")
+    @Query("SELECT * FROM creator_ideas ORDER BY isPinned DESC, isFavorite DESC, updatedAtMs DESC")
     fun observeAll(): Flow<List<CreatorIdeaEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)

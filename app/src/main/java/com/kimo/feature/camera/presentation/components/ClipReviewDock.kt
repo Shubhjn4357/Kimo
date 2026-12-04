@@ -21,11 +21,9 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -55,6 +53,7 @@ import coil.compose.AsyncImage
 import com.kimo.core.ui.icons.AppIcons
 import com.kimo.core.ui.icons.CameraIcons
 import com.kimo.core.ui.icons.EditorIcons
+import com.kimo.design.components.StudioBottomDrawer
 import com.kimo.feature.camera.domain.model.RecordedTake
 import com.kimo.feature.camera.domain.model.StoryboardScene
 import java.io.File
@@ -63,7 +62,6 @@ import java.io.File
  * Multi-clip Review, Retake, Reorder, Delete & Send-to-Editor sheet.
  * Never opens the editor automatically — user chooses Review, Retake, Continue Recording, or Edit.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ClipReviewSheet(
     takes: List<RecordedTake>,
@@ -95,15 +93,15 @@ fun ClipReviewSheet(
         onDispose { runCatching { player?.release() } }
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
+    StudioBottomDrawer(
+        onDismiss = onDismiss,
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow
     ) {
         Column(
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp)
+                .padding(vertical = 8.dp)
                 .testTag("camera_clip_review_sheet")
         ) {
             Row(
@@ -265,7 +263,6 @@ fun ClipReviewSheet(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StoryboardSheet(
     scenes: List<StoryboardScene>,
@@ -281,15 +278,15 @@ fun StoryboardSheet(
     var instructions by remember { mutableStateOf("") }
     var showAddForm by remember { mutableStateOf(scenes.isEmpty()) }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
+    StudioBottomDrawer(
+        onDismiss = onDismiss,
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow
     ) {
         Column(
             verticalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp)
+                .padding(vertical = 8.dp)
                 .testTag("camera_storyboard_sheet")
         ) {
             Row(

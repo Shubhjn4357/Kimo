@@ -31,7 +31,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -77,6 +76,7 @@ import com.kimo.design.components.StudioNotificationType
 import com.kimo.design.components.StudioPrimaryPillButton
 import com.kimo.design.components.StudioSegmentedCapsule
 import com.kimo.design.components.StudioSettingSwitchRow
+import com.kimo.design.components.StudioSlider
 import com.kimo.design.components.StudioSurfaceCard
 import com.kimo.design.tokens.KimoDesign
 import com.kimo.design.tokens.KimoHaptics
@@ -672,12 +672,16 @@ private fun DenoiseStudioTab(
                     testTag = "mixer_mute_${layer.trackId}"
                 )
             }
-            Slider(
+            StudioSlider(
+                label = "",
+                valueText = "",
                 value = layer.averageVolume.coerceIn(0f, 1.5f),
                 onValueChange = { gain -> onUpdateTrackVolume(layer.trackId, gain) },
                 valueRange = 0f..1.5f,
                 enabled = !layer.muted && layer.clips.isNotEmpty(),
-                modifier = Modifier.testTag("mixer_gain_${layer.trackId}")
+                compact = true,
+                hapticsEnabled = hapticsEnabled,
+                testTag = "mixer_gain_${layer.trackId}"
             )
         }
     }
@@ -1185,25 +1189,13 @@ private fun DspSliderRow(
     testTag: String,
     valueRange: ClosedFloatingPointRange<Float> = 0f..1f
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurface
-        )
-        Text(
-            text = valueText,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.primary
-        )
-    }
-    Slider(
+    StudioSlider(
+        label = label,
+        valueText = valueText,
         value = value.coerceIn(valueRange.start, valueRange.endInclusive),
         onValueChange = onValueChange,
         valueRange = valueRange,
-        modifier = Modifier.testTag(testTag)
+        compact = true,
+        testTag = testTag
     )
 }

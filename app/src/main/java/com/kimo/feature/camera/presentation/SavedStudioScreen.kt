@@ -21,16 +21,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -57,8 +53,13 @@ import com.kimo.core.ui.icons.CameraIcons
 import com.kimo.core.ui.icons.EditorIcons
 import com.kimo.core.ui.icons.MediaIcons
 import com.kimo.core.ui.icons.NavigationIcons
+import com.kimo.design.components.StudioAlertDialog
+import com.kimo.design.components.StudioBorderlessButton
 import com.kimo.design.components.StudioPrimaryPillButton
+import com.kimo.design.components.StudioSecondaryButton
+import com.kimo.design.components.StudioSelectableChip
 import com.kimo.design.components.StudioSurfaceCard
+import com.kimo.design.tokens.KimoDesign
 import com.kimo.design.tokens.KimoSpacing
 import com.kimo.feature.camera.data.repository.CameraStudioRepository
 import com.kimo.feature.camera.domain.model.CameraFilterCatalog
@@ -198,11 +199,12 @@ fun SavedStudioScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 SavedHubTab.entries.forEach { tab ->
-                    FilterChip(
+                    StudioSelectableChip(
+                        label = tab.label,
                         selected = selectedTab == tab,
                         onClick = { selectedTab = tab },
-                        label = { Text(tab.label, maxLines = 1) },
-                        modifier = Modifier.testTag("saved_tab_${tab.name.lowercase()}")
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "saved_tab_${tab.name.lowercase()}"
                     )
                 }
             }
@@ -306,7 +308,7 @@ fun SavedStudioScreen(
                                             Icon(
                                                 imageVector = if (proj.isFavorite) AppIcons.StarFilled else AppIcons.Star,
                                                 contentDescription = "Favorite Project",
-                                                tint = if (proj.isFavorite) Color(0xFFF59E0B) else MaterialTheme.colorScheme.onSurfaceVariant
+                                                tint = if (proj.isFavorite) KimoDesign.colors.warning else MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
                                         IconButton(onClick = { onDuplicateProject(proj.id) }) {
@@ -408,18 +410,17 @@ fun SavedStudioScreen(
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.SemiBold
                                 )
-                                OutlinedButton(
+                                StudioSecondaryButton(
+                                    text = "New Script",
+                                    leadingIcon = AppIcons.Add,
                                     onClick = {
                                         newTitle = ""
                                         newBody = ""
                                         showAddScriptDialog = true
                                     },
-                                    modifier = Modifier.testTag("saved_new_script_btn")
-                                ) {
-                                    Icon(AppIcons.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("New Script")
-                                }
+                                    hapticsEnabled = hapticsEnabled,
+                                    testTag = "saved_new_script_btn"
+                                )
                             }
                         }
                         if (scripts.isEmpty()) {
@@ -458,12 +459,13 @@ fun SavedStudioScreen(
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                         }
-                                        TextButton(
+                                        StudioBorderlessButton(
+                                            text = "Read",
+                                            selected = true,
                                             onClick = { onLaunchCameraWithScript(script.id) },
-                                            modifier = Modifier.testTag("use_script_${script.id}")
-                                        ) {
-                                            Text("Read")
-                                        }
+                                            hapticsEnabled = hapticsEnabled,
+                                            testTag = "use_script_${script.id}"
+                                        )
                                         IconButton(onClick = {
                                             scope.launch { cameraRepository.deleteScript(script.id) }
                                         }) {
@@ -487,18 +489,17 @@ fun SavedStudioScreen(
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.SemiBold
                                 )
-                                OutlinedButton(
+                                StudioSecondaryButton(
+                                    text = "Add Idea",
+                                    leadingIcon = AppIcons.Add,
                                     onClick = {
                                         newTitle = ""
                                         newBody = ""
                                         showAddIdeaDialog = true
                                     },
-                                    modifier = Modifier.testTag("saved_new_idea_btn")
-                                ) {
-                                    Icon(AppIcons.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Add Idea")
-                                }
+                                    hapticsEnabled = hapticsEnabled,
+                                    testTag = "saved_new_idea_btn"
+                                )
                             }
                         }
                         if (ideas.isEmpty()) {
@@ -542,7 +543,7 @@ fun SavedStudioScreen(
                                             Icon(
                                                 imageVector = if (idea.isFavorite) AppIcons.StarFilled else AppIcons.Star,
                                                 contentDescription = "Favorite Idea",
-                                                tint = if (idea.isFavorite) Color(0xFFF59E0B) else MaterialTheme.colorScheme.onSurfaceVariant
+                                                tint = if (idea.isFavorite) KimoDesign.colors.warning else MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
                                         IconButton(onClick = {
@@ -646,87 +647,83 @@ fun SavedStudioScreen(
     }
 
     if (showAddIdeaDialog) {
-        AlertDialog(
-            onDismissRequest = { showAddIdeaDialog = false },
-            title = { Text("New Creator Idea") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = newTitle,
-                        onValueChange = { newTitle = it },
-                        label = { Text("Hook / Idea Title") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = newBody,
-                        onValueChange = { newBody = it },
-                        label = { Text("Notes or Shot List") },
-                        minLines = 3,
-                        modifier = Modifier.fillMaxWidth()
+        StudioAlertDialog(
+            title = "New Creator Idea",
+            body = "",
+            confirmLabel = "Save",
+            dismissLabel = "Cancel",
+            onConfirm = {
+                scope.launch {
+                    cameraRepository.upsertIdea(
+                        CreatorIdea(
+                            id = "idea_${UUID.randomUUID().toString().take(8)}",
+                            title = newTitle.ifBlank { "New Video Idea" },
+                            body = newBody
+                        )
                     )
                 }
+                showAddIdeaDialog = false
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    scope.launch {
-                        cameraRepository.upsertIdea(
-                            CreatorIdea(
-                                id = "idea_${UUID.randomUUID().toString().take(8)}",
-                                title = newTitle.ifBlank { "New Video Idea" },
-                                body = newBody
-                            )
-                        )
-                    }
-                    showAddIdeaDialog = false
-                }) { Text("Save") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showAddIdeaDialog = false }) { Text("Cancel") }
+            onDismiss = { showAddIdeaDialog = false },
+            hapticsEnabled = hapticsEnabled
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = newTitle,
+                    onValueChange = { newTitle = it },
+                    label = { Text("Hook / Idea Title") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = newBody,
+                    onValueChange = { newBody = it },
+                    label = { Text("Notes or Shot List") },
+                    minLines = 3,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
-        )
+        }
     }
 
     if (showAddScriptDialog) {
-        AlertDialog(
-            onDismissRequest = { showAddScriptDialog = false },
-            title = { Text("New Teleprompter Script") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = newTitle,
-                        onValueChange = { newTitle = it },
-                        label = { Text("Script Title") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = newBody,
-                        onValueChange = { newBody = it },
-                        label = { Text("Script Body") },
-                        minLines = 4,
-                        modifier = Modifier.fillMaxWidth()
+        StudioAlertDialog(
+            title = "New Teleprompter Script",
+            body = "",
+            confirmLabel = "Save",
+            dismissLabel = "Cancel",
+            onConfirm = {
+                scope.launch {
+                    cameraRepository.upsertScript(
+                        TeleprompterScript(
+                            id = "scr_${UUID.randomUUID().toString().take(8)}",
+                            title = newTitle.ifBlank { "Untitled Script" },
+                            body = newBody.ifBlank { "Write your talking points here." }
+                        )
                     )
                 }
+                showAddScriptDialog = false
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    scope.launch {
-                        cameraRepository.upsertScript(
-                            TeleprompterScript(
-                                id = "scr_${UUID.randomUUID().toString().take(8)}",
-                                title = newTitle.ifBlank { "Untitled Script" },
-                                body = newBody.ifBlank { "Write your talking points here." }
-                            )
-                        )
-                    }
-                    showAddScriptDialog = false
-                }) { Text("Save") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showAddScriptDialog = false }) { Text("Cancel") }
+            onDismiss = { showAddScriptDialog = false },
+            hapticsEnabled = hapticsEnabled
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = newTitle,
+                    onValueChange = { newTitle = it },
+                    label = { Text("Script Title") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = newBody,
+                    onValueChange = { newBody = it },
+                    label = { Text("Script Body") },
+                    minLines = 4,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
-        )
+        }
     }
 }
 

@@ -24,7 +24,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -58,6 +57,7 @@ import com.kimo.design.components.StudioBottomDrawer
 import com.kimo.design.components.StudioExpressiveButtonGroup
 import com.kimo.design.components.StudioIconButton
 import com.kimo.design.components.StudioPrimaryPillButton
+import com.kimo.design.components.StudioSelectableChip
 import com.kimo.design.components.StudioSurfaceCard
 import com.kimo.design.tokens.KimoSpacing
 import kotlinx.coroutines.launch
@@ -260,11 +260,12 @@ fun StudioSoundLibraryDrawer(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 SoundQuickFilter.entries.forEach { qf ->
-                    FilterChip(
+                    StudioSelectableChip(
+                        label = qf.label,
                         selected = quickFilter == qf,
                         onClick = { quickFilter = qf },
-                        label = { Text(qf.label) },
-                        modifier = Modifier.testTag("sound_filter_${qf.name.lowercase()}")
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "sound_filter_${qf.name.lowercase()}"
                     )
                 }
                 Spacer(modifier = Modifier.width(4.dp))
@@ -286,17 +287,20 @@ fun StudioSoundLibraryDrawer(
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                FilterChip(
+                StudioSelectableChip(
+                    label = "All Categories",
                     selected = selectedCategory == null,
                     onClick = { selectedCategory = null },
-                    label = { Text("All Categories") }
+                    hapticsEnabled = hapticsEnabled,
+                    testTag = "sound_cat_all"
                 )
                 SoundCategory.entries.forEach { cat ->
-                    FilterChip(
+                    StudioSelectableChip(
+                        label = cat.label,
                         selected = selectedCategory == cat,
                         onClick = { selectedCategory = if (selectedCategory == cat) null else cat },
-                        label = { Text(cat.label) },
-                        modifier = Modifier.testTag("sound_cat_${cat.name.lowercase()}")
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "sound_cat_${cat.name.lowercase()}"
                     )
                 }
             }

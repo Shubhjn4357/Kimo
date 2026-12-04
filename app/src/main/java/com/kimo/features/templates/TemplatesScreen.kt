@@ -78,6 +78,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kimo.R
 import com.kimo.core.model.MotionTemplatePreset
+import com.kimo.design.tokens.KimoDesign
 import com.kimo.design.components.StudioBottomDrawer
 import com.kimo.design.components.StudioBorderlessButton
 import com.kimo.design.components.StudioExpressiveButtonGroup
@@ -218,7 +219,8 @@ fun TemplatesScreen(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = KimoSpacing.md),
+            .padding(horizontal = KimoSpacing.md)
+            .testTag("templates_screen"),
         contentAlignment = Alignment.TopCenter
     ) {
         val columns = if (maxWidth >= 680.dp) 2 else 1
@@ -825,7 +827,7 @@ private fun AnimatedTemplatePreview(
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(18.dp))
-            .background(Color(0xFF090C14))
+            .background(KimoDesign.colors.mediaStageBackground)
             .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(18.dp))
             .padding(horizontal = 10.dp, vertical = 8.dp)
     ) {

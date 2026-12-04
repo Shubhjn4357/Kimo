@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -29,7 +30,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -62,6 +62,7 @@ import com.kimo.design.components.StudioBorderlessButton
 import com.kimo.design.components.StudioIconButton
 import com.kimo.design.components.StudioPrimaryPillButton
 import com.kimo.design.components.StudioSecondaryButton
+import com.kimo.design.components.StudioSelectableChip
 import com.kimo.design.components.StudioSurfaceCard
 import com.kimo.design.tokens.KimoDesign
 import com.kimo.design.tokens.KimoHaptics
@@ -140,7 +141,9 @@ fun ProjectsScreen(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = KimoSpacing.md),
+            .imePadding()
+            .padding(horizontal = KimoSpacing.md)
+            .testTag("projects_screen"),
         contentAlignment = Alignment.TopCenter
     ) {
         val columns = if (maxWidth >= 680.dp) 2 else 1
@@ -232,18 +235,22 @@ fun ProjectsScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     ProjectFilterMode.entries.forEach { mode ->
-                        FilterChip(
+                        StudioSelectableChip(
+                            label = mode.label,
                             selected = filterMode == mode,
                             onClick = { filterMode = mode },
-                            label = { Text(mode.label, style = MaterialTheme.typography.labelSmall) }
+                            hapticsEnabled = hapticsEnabled,
+                            testTag = "projects_filter_${mode.name.lowercase()}"
                         )
                     }
                     Spacer(modifier = Modifier.width(6.dp))
                     ProjectSortMode.entries.forEach { sMode ->
-                        FilterChip(
+                        StudioSelectableChip(
+                            label = "Sort: ${sMode.label}",
                             selected = sortMode == sMode,
                             onClick = { sortMode = sMode },
-                            label = { Text("Sort: ${sMode.label}", style = MaterialTheme.typography.labelSmall) }
+                            hapticsEnabled = hapticsEnabled,
+                            testTag = "projects_sort_${sMode.name.lowercase()}"
                         )
                     }
                 }

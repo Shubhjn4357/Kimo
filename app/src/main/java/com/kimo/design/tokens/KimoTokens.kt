@@ -22,12 +22,22 @@ object KimoPalette {
     val StudioOutline = Color(0xFF2D3546)
     val StudioDividerDark = Color(0xFF222938)
 
-    // Accents: Ice Cyan, Mint Glow, Soft Lavender, Hardware Crimson
+    // Accents: Ice Cyan, Mint Glow, Soft Lavender, Hardware Crimson, Studio HUD
     val IceCyan = Color(0xFFBCE3FA)
     val MintGlow = Color(0xFFA8F0D8)
     val LavenderAccent = Color(0xFFB8B5FF)
     val HardwareRed = Color(0xFFD71921)
+    val RecordingCrimson = Color(0xFFFF005C)
+    val FocusAmber = Color(0xFFFACC15)
+    val FocusGold = Color(0xFFFFD60A)
     val OnAccentDark = Color(0xFF081018)
+
+    // Camera & Tray Dark Chrome Tokens
+    val CameraTrayBackground = Color(0xFF0A0C10)
+    val CameraTraySurface = Color(0xFF171B22)
+    val CameraTrayIndicator = Color(0xFF282E38)
+    val CameraHudSurface = Color(0xFF151821)
+    val CameraHudChip = Color(0xFF11141B)
 
     // Text
     val TextPrimary = Color(0xFFF4F7FB)
@@ -36,6 +46,7 @@ object KimoPalette {
 
     // Semantic Status
     val SuccessMint = Color(0xFF6CE5B1)
+    val ActiveEmerald = Color(0xFF4ADE80)
     val WarningAmber = Color(0xFFF6C667)
     val ErrorCoral = Color(0xFFFF7A85)
     val ErrorContainerDark = Color(0xFF471B22)
@@ -165,3 +176,27 @@ object KimoHaptics {
         }
     }
 }
+
+@Immutable
+data class StickyNoteSwatch(
+    val label: String,
+    val paperHex: Long,
+    val inkColor: Color
+)
+
+object KimoStickySwatches {
+    val DarkInk = Color(0xFF14161D)
+    val FoldShadow = Color(0x33000000)
+
+    val presets = listOf(
+        StickyNoteSwatch("Lavender", 0xFFC5B9FFL, DarkInk),
+        StickyNoteSwatch("Peach", 0xFFFAD2C4L, DarkInk),
+        StickyNoteSwatch("Butter", 0xFFF7E59AL, DarkInk),
+        StickyNoteSwatch("Sky", 0xFFBCE3FAL, DarkInk),
+        StickyNoteSwatch("Mint", 0xFFA8F0D8L, DarkInk),
+        StickyNoteSwatch("Rose", 0xFFF7BBD2L, DarkInk)
+    )
+
+    fun paperColorFor(hex: Long): Color = Color(hex)
+}
+

@@ -18,11 +18,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -48,7 +46,9 @@ import com.kimo.design.components.StudioIconButton
 import com.kimo.design.components.StudioNotificationBanner
 import com.kimo.design.components.StudioNotificationType
 import com.kimo.design.components.StudioPrimaryPillButton
+import com.kimo.design.components.StudioSelectableChip
 import com.kimo.design.components.StudioSettingSwitchRow
+import com.kimo.design.components.StudioSlider
 import com.kimo.design.components.StudioSurfaceCard
 import com.kimo.design.tokens.KimoSpacing
 import java.util.Locale
@@ -158,11 +158,12 @@ fun StudioFillerRemovalDrawer(
                     CaptionSourceTarget.VOICEOVER_TRACK,
                     CaptionSourceTarget.ENTIRE_TIMELINE_MIX
                 ).forEach { target ->
-                    FilterChip(
+                    StudioSelectableChip(
+                        label = target.label,
                         selected = selectedSource == target,
                         onClick = { selectedSource = target },
-                        label = { Text(target.label) },
-                        modifier = Modifier.testTag("filler_source_${target.name.lowercase()}")
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "filler_source_${target.name.lowercase()}"
                     )
                 }
             }
@@ -189,28 +190,15 @@ fun StudioFillerRemovalDrawer(
             )
 
             if (selectedMode != FillerRemovalMode.FILLERS_ONLY) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Minimum Pause Duration",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = "${minPauseMs}ms",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-                Slider(
+                StudioSlider(
+                    label = "Minimum Pause Duration",
+                    valueText = "${minPauseMs}ms",
                     value = minPauseMs.toFloat(),
                     onValueChange = { minPauseMs = it.roundToInt().toLong() },
                     valueRange = 400f..1800f,
-                    modifier = Modifier.testTag("filler_pause_threshold_slider")
+                    compact = true,
+                    hapticsEnabled = hapticsEnabled,
+                    testTag = "filler_pause_threshold_slider"
                 )
             }
 

@@ -12,7 +12,8 @@ enum class CameraLensFacing { FRONT, BACK }
 
 enum class CameraCaptureMode(val label: String) {
     VIDEO("Video"),
-    PHOTO("Photo")
+    PHOTO("Photo"),
+    SLOW_MO("Slow-Mo")
 }
 
 enum class CameraFlashMode(val label: String) {
@@ -141,32 +142,68 @@ data class CameraCapabilities(
         CameraResolution.FHD_1080P
     ),
     val supportedFps: List<Int> = listOf(30),
+    val highSpeedFpsOptions: List<Int> = emptyList(),
     val supportsHdr: Boolean = false,
     val supportsVideoStabilization: Boolean = false,
     val exposureRangeMin: Int = -6,
     val exposureRangeMax: Int = 6,
     val exposureStepEv: Float = 0.33f
 ) {
+    val maxSlowMoFps: Int
+        get() = (highSpeedFpsOptions + supportedFps.filter { it >= 60 }).maxOrNull() ?: 30
+
+    val supportsHardwareSlowMo: Boolean
+        get() = maxSlowMoFps >= 60
+
+    fun slowMoPlaybackMultiplier(captureFps: Int = maxSlowMoFps): Float {
+        return when {
+            captureFps >= 240 -> 0.25f
+            captureFps >= 120 -> 0.25f
+            captureFps >= 60 -> 0.5f
+            else -> 0.5f
+        }
+    }
+
     companion object {
-        fun buildZoomStops(minZoom: Float, maxZoom: Float): List<CameraZoomStop> {
+        fun buildZoomStops(
+            minZoom: Float,
+            maxZoom: Float,
+            physicalOpticalRatios: List<Float> = emptyList()
+        ): List<CameraZoomStop> {
+            val safeMin = minZoom.coerceAtLeast(0.1f)
+            val safeMax = maxZoom.coerceAtLeast(safeMin)
+            val wideLabel = when {
+                safeMin <= 0.55f -> "0.5x"
+                safeMin < 0.85f -> String.format(java.util.Locale.US, "%.1fx", safeMin)
+                else -> "0.5x"
+            }
+            val wideRatio = if (safeMin < 0.85f) safeMin else 0.5f
+
             val candidates = listOf(
-                Triple("0.5x", 0.5f, true),
+                Triple(wideLabel, wideRatio, safeMin < 0.92f),
                 Triple("1x", 1.0f, true),
-                Triple("2x", 2.0f, maxZoom >= 4.0f),
-                Triple("3x", 3.0f, maxZoom >= 6.0f),
-                Triple("5x", 5.0f, maxZoom >= 10.0f)
+                Triple("2x", 2.0f, safeMax >= 4.0f),
+                Triple("3x", 3.0f, safeMax >= 6.0f),
+                Triple("5x", 5.0f, safeMax >= 10.0f)
             )
             val stops = mutableListOf<CameraZoomStop>()
-            for ((label, ratio, opticalHint) in candidates) {
-                if (ratio >= minZoom - 0.05f && ratio <= maxZoom + 0.05f) {
-                    val clamped = ratio.coerceIn(minZoom, maxZoom)
+            for ((label, ratio, fallbackOptical) in candidates) {
+                if (ratio >= safeMin - 0.05f && ratio <= safeMax + 0.05f) {
+                    val clamped = ratio.coerceIn(safeMin, safeMax)
                     if (stops.none { kotlin.math.abs(it.ratio - clamped) < 0.15f }) {
-                        stops.add(CameraZoomStop(label, clamped, opticalHint && ratio <= 1.01f))
+                        val isHardwareOptical = if (physicalOpticalRatios.isNotEmpty()) {
+                            physicalOpticalRatios.any { optical ->
+                                kotlin.math.abs(optical - clamped) <= (clamped * 0.12f).coerceAtLeast(0.08f)
+                            } || kotlin.math.abs(clamped - 1.0f) < 0.05f
+                        } else {
+                            fallbackOptical
+                        }
+                        stops.add(CameraZoomStop(label, clamped, isHardwareOptical))
                     }
                 }
             }
             if (stops.isEmpty()) {
-                stops.add(CameraZoomStop("1x", 1.0f.coerceIn(minZoom, maxZoom), true))
+                stops.add(CameraZoomStop("1x", 1.0f.coerceIn(safeMin, safeMax), true))
             }
             return stops
         }
@@ -436,6 +473,10 @@ data class CreatorIdea(
     val kind: String = "IDEA",
     val isFavorite: Boolean = false,
     val linkedAssetPath: String? = null,
+    val stickyColorHex: Long = 0xFFC5B9FFL,
+    val collectionName: String = "General",
+    val stickyOverlayNote: String = "",
+    val isPinned: Boolean = false,
     val updatedAtMs: Long = System.currentTimeMillis()
 )
 
@@ -450,7 +491,8 @@ enum class RecordingPhase {
 data class FocusTapIndicator(
     val xFraction: Float,
     val yFraction: Float,
-    val timestampMs: Long
+    val timestampMs: Long,
+    val isAeAfLocked: Boolean = false
 )
 
 data class CameraUiState(

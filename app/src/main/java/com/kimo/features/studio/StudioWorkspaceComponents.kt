@@ -29,8 +29,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -56,6 +54,7 @@ import com.kimo.core.model.TrackType
 import com.kimo.core.translation.SubtitleDisplayMode
 import com.kimo.design.components.StudioIconButton
 import com.kimo.design.components.StudioPrimaryPillButton
+import com.kimo.design.components.StudioSlider
 import com.kimo.design.tokens.KimoDesign
 import com.kimo.design.tokens.KimoHaptics
 import java.util.Locale
@@ -757,18 +756,16 @@ fun StudioFullscreenPreviewOverlay(
                         color = stageFg.copy(alpha = 0.72f)
                     )
                 }
-                Slider(
+                StudioSlider(
+                    label = "",
+                    valueText = "",
                     value = playheadUs.toFloat().coerceIn(0f, totalDurationUs.toFloat()),
                     onValueChange = { pos -> onSeekToUs(pos.toLong()) },
                     valueRange = 0f..totalDurationUs.toFloat().coerceAtLeast(1f),
-                    colors = SliderDefaults.colors(
-                        thumbColor = MaterialTheme.colorScheme.primary,
-                        activeTrackColor = MaterialTheme.colorScheme.primary,
-                        inactiveTrackColor = stageFg.copy(alpha = 0.24f)
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("fullscreen_scrub_slider")
+                    compact = true,
+                    hapticsEnabled = hapticsEnabled,
+                    inactiveColor = stageFg.copy(alpha = 0.24f),
+                    testTag = "fullscreen_scrub_slider"
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),

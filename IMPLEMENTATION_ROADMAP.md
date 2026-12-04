@@ -87,14 +87,17 @@ app/src/main/java/com/kimo/
   - Hardware-derived resolution/FPS/HDR settings, unlimited recording with low-storage/thermal safeguards, and smooth permission recovery.
 - **Exit Gate:** `compile_applet` + camera persistence & review unit tests pass.
 
-### Phase 7 — Media Library, Audio Extraction, Voiceover & Licensed Music System
+### Phase 7 — Media Library, Dedicated Assets & Sticker Picker, Audio Extraction, Voiceover & Music System
 - **Depends On:** Phases 3–4
-- **Key Modules:** `core/audio/`, `features/studio/audio/`, `core/media/`
+- **Key Modules:** `core/assets/` (`AssetLibraryRepository.kt`, `OpenSourceStickerClient.kt`, `BuiltInAssetsCatalog.kt`), `features/studio/assets/AssetsStickerPickerDrawer.kt`, `core/audio/`, `features/studio/audio/`, `core/media/`
 - **Deliverables:**
+  - **Dedicated Assets & Sticker Picker** (`StudioBottomDrawer`): categorized drawer & menu (`Stickers`, `Frames`, `Shapes`, `Badges`, `Callouts`, `Social`, `Open Library`), filter chips (`Built-In`, `Open Source`, `Favorites`, `Recent`, style filters), and instant search across both built-in and remote catalogs.
+  - **Built-In Offline Packs**: customizable vector **Frames** (Polaroid, Filmstrip, Viewfinder HUD, Editorial Mat, Neon, Tape/Stamp), **Stickers** (Creator badges, arrows, highlights, sparkles, reactions), and **Shapes** (geometric primitives, speech bubbles, bursts, ribbons, blobs) ready instantly with color/stroke/opacity controls.
+  - **Open-Source Dynamic On-Demand Library**: live HTTP integration with open-source sticker/vector APIs (Iconify OpenMoji/Noto/Fluent Emoji & Openverse/Wikimedia CC0 illustrations) featuring **dynamic infinite scroll pagination**, local disk/LRU caching, license metadata, and graceful offline fallback.
   - One-tap **Extract Audio** from any video clip into an independent editable audio track.
   - Real-time timeline **Voiceover Recorder** with live level metering, countdown, and automatic waveform clip insertion.
   - Categorized **Music & Sound Effects** drawer with beat markers, trim/fade-in/fade-out, volume keyframing, and clear licensing attribution.
-- **Exit Gate:** `compile_applet` + audio extraction & timeline sync tests pass.
+- **Exit Gate:** `compile_applet` + asset catalog search/pagination, built-in pack, audio extraction & timeline sync tests pass.
 
 ### Phase 8 — True Multi-Point Tone Curve & Interactive Cubic Bezier Easing Editor
 - **Depends On:** Phases 2–3

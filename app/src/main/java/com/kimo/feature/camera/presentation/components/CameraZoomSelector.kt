@@ -10,6 +10,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -42,12 +43,14 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kimo.design.tokens.KimoHaptics
+import com.kimo.design.tokens.KimoPalette
 import com.kimo.feature.camera.domain.model.CameraZoomStop
 import kotlinx.coroutines.delay
 import java.util.Locale
@@ -85,8 +88,9 @@ fun CameraZoomSelector(
     var lastInteractionMs by remember { mutableLongStateOf(0L) }
     var activeZoom by remember { mutableFloatStateOf(currentZoom) }
 
-    val safeMin = minZoom.coerceAtLeast(0.5f)
+    val safeMin = minZoom.coerceAtLeast(0.1f)
     val safeMax = maxZoom.coerceAtLeast(safeMin + 0.5f)
+    var containerWidthPx by remember { mutableFloatStateOf(360f) }
     val latestOnSelectZoom by rememberUpdatedState(onSelectZoom)
     val latestOnAnimateZoom by rememberUpdatedState(onAnimateZoomTo)
     val latestStops by rememberUpdatedState(stops)
@@ -134,7 +138,9 @@ fun CameraZoomSelector(
         val logMax = ln(safeMax.toDouble())
         val currentLog = ln(activeZoom.coerceIn(safeMin, safeMax).toDouble())
         val norm = ((currentLog - logMin) / (logMax - logMin).coerceAtLeast(0.01)).toFloat()
-        val nextNorm = (norm - dragDxPx / 330f).coerceIn(0f, 1f)
+        // Container-proportional logarithmic drag span so feel is identical on compact phones and tablets
+        val normalizedSpanPx = (containerWidthPx * 0.78f).coerceAtLeast(220f)
+        val nextNorm = (norm - dragDxPx / normalizedSpanPx).coerceIn(0f, 1f)
         val rawNextZoom = exp(logMin + nextNorm * (logMax - logMin)).toFloat().coerceIn(safeMin, safeMax)
 
         // Subtle magnetic detent haptic when crossing major optical stops
@@ -147,7 +153,11 @@ fun CameraZoomSelector(
         activeZoom = rawNextZoom
 
         if (crossedStop != null) {
-            KimoHaptics.performConfirm(view, latestHaptics)
+            if (crossedStop.isOpticalEquivalent) {
+                KimoHaptics.performConfirm(view, latestHaptics)
+            } else {
+                KimoHaptics.performSegmentSelect(view, latestHaptics)
+            }
         } else if (prevStep != nextStep) {
             KimoHaptics.performSnapTick(view, latestHaptics)
         }
@@ -160,6 +170,9 @@ fun CameraZoomSelector(
         modifier = modifier
             .fillMaxWidth()
             .height(containerHeight)
+            .onSizeChanged { size ->
+                if (size.width > 0) containerWidthPx = size.width.toFloat()
+            }
             .pointerInput(safeMin, safeMax) {
                 detectDragGesturesAfterLongPress(
                     onDragStart = {
@@ -235,7 +248,7 @@ fun CameraZoomSelector(
                     val topLeft = Offset(arcCenterX - arcRadiusPx, arcCenterY - arcRadiusPx)
                     val arcSize = Size(arcRadiusPx * 2f, arcRadiusPx * 2f)
                     drawArc(
-                        color = Color(0xFF151821).copy(alpha = 0.84f),
+                        color = KimoPalette.CameraHudSurface.copy(alpha = 0.84f),
                         startAngle = 270f + startDeg - 4f,
                         sweepAngle = (endDeg - startDeg) + 8f,
                         useCenter = false,
@@ -309,7 +322,7 @@ fun CameraZoomSelector(
                                 fontSize = if (isSelected) 11.sp else 10.5.sp,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold
                             ),
-                            color = if (isSelected) Color(0xFF0E1015) else Color.White.copy(alpha = 0.90f),
+                            color = if (isSelected) KimoPalette.CameraTrayBackground else Color.White.copy(alpha = 0.90f),
                             maxLines = 1,
                             softWrap = false
                         )
@@ -335,26 +348,27 @@ fun CameraZoomSelector(
             ) {
                 Surface(
                     shape = CircleShape,
-                    color = Color(0xFF151820).copy(alpha = 0.92f),
+                    color = KimoPalette.CameraHudSurface.copy(alpha = 0.92f),
                     modifier = Modifier.clickable { dialExpanded = false }
                 ) {
                     Text(
                         text = String.format(Locale.US, "%.1fx", displayedZoom),
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
-                        color = Color(0xFFFFD60A),
+                        color = KimoPalette.FocusGold,
                         maxLines = 1,
                         softWrap = false,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
                     )
                 }
 
-                Box(
+                BoxWithConstraints(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(86.dp),
                     contentAlignment = Alignment.BottomCenter
                 ) {
+                    val dialSpreadDp = (maxWidth * 0.72f).coerceIn(148.dp, 280.dp)
                     val logMin = ln(safeMin.toDouble())
                     val logMax = ln(safeMax.toDouble())
                     val curNorm = ((ln(displayedZoom.coerceIn(safeMin, safeMax).toDouble()) - logMin) /
@@ -367,7 +381,7 @@ fun CameraZoomSelector(
                         val center = Offset(w / 2f, wheelRadius + h * 0.24f)
 
                         drawCircle(
-                            color = Color(0xFF11141B).copy(alpha = 0.88f),
+                            color = KimoPalette.CameraHudChip.copy(alpha = 0.88f),
                             radius = wheelRadius,
                             center = center
                         )
@@ -411,7 +425,7 @@ fun CameraZoomSelector(
                         val needleTop = Offset(center.x, center.y - wheelRadius + 2.dp.toPx())
                         val needleBottom = Offset(center.x, center.y - wheelRadius + 24.dp.toPx())
                         drawLine(
-                            color = Color(0xFFFFD60A),
+                            color = KimoPalette.FocusGold,
                             start = needleTop,
                             end = needleBottom,
                             strokeWidth = 2.6.dp.toPx(),
@@ -419,10 +433,10 @@ fun CameraZoomSelector(
                         )
                     }
 
-                    // Quick tap optical stops along bottom edge of dial
+                    // Container-proportional quick tap optical stops along bottom edge of dial
                     stops.forEachIndexed { idx, stop ->
                         val frac = if (stops.size <= 1) 0.5f else idx.toFloat() / (stops.size - 1).toFloat()
-                        val xOff = ((frac - 0.5f) * 164f).dp
+                        val xOff = dialSpreadDp * (frac - 0.5f)
                         val isNear = abs(stop.ratio - displayedZoom) < 0.16f
                         Box(
                             contentAlignment = Alignment.Center,

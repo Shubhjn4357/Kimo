@@ -56,6 +56,8 @@ import com.kimo.feature.camera.domain.model.RetouchConfig
 import com.kimo.feature.camera.effects.CameraLookRetouchGlEffect
 import com.kimo.feature.camera.effects.CameraVisualPreviewHelper
 import com.kimo.feature.camera.effects.ChromaKeyGlEffect
+import com.kimo.feature.camera.effects.HorizonLockGlEffect
+import com.kimo.feature.camera.sensors.HorizonRollTrack
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -94,9 +96,12 @@ class CameraRecordingProcessor(
         retouch: RetouchConfig,
         effect: CameraEffectSpec,
         greenScreen: GreenScreenConfig,
-        music: CameraMusicConfig
+        music: CameraMusicConfig,
+        horizonRollTrack: HorizonRollTrack? = null
     ): RecordedTake = withContext(Dispatchers.IO) {
+        val needsHorizonLock = quality.horizontalLockEnabled && horizonRollTrack?.hasMeaningfulTilt() == true
         val needsVideoTransform = greenScreen.enabled ||
+            needsHorizonLock ||
             (filter.id != CameraFilterCatalog.NONE.id && filterIntensity > 0.01f) ||
             !retouch.isDefault ||
             (effect.enabled && effect.kind != CameraEffectKind.NONE) ||
@@ -118,7 +123,8 @@ class CameraRecordingProcessor(
                 effect = effect,
                 greenScreen = greenScreen,
                 music = music,
-                bakeMusicIntoTake = needsAudioMix
+                bakeMusicIntoTake = needsAudioMix,
+                horizonRollTrack = if (needsHorizonLock) horizonRollTrack else null
             )
             if (success && processedFile.exists() && processedFile.length() > 8_192L) {
                 runCatching { rawFile.delete() }
@@ -169,15 +175,26 @@ class CameraRecordingProcessor(
         effect: CameraEffectSpec,
         greenScreen: GreenScreenConfig,
         music: CameraMusicConfig,
-        bakeMusicIntoTake: Boolean
+        bakeMusicIntoTake: Boolean,
+        horizonRollTrack: HorizonRollTrack? = null
     ): Boolean {
         val bgBitmap = if (greenScreen.enabled && !greenScreen.backgroundIsVideo) {
             CameraVisualPreviewHelper.loadBackgroundBitmap(greenScreen.backgroundLocalPath)
         } else null
+        val bgVideoPath = if (greenScreen.enabled && greenScreen.backgroundIsVideo) {
+            greenScreen.backgroundLocalPath?.takeIf { File(it).exists() }
+        } else null
 
         val videoEffects = mutableListOf<Effect>()
+        if (horizonRollTrack != null && horizonRollTrack.hasMeaningfulTilt()) {
+            videoEffects += HorizonLockGlEffect(horizonRollTrack)
+        }
         if (greenScreen.enabled) {
-            videoEffects += ChromaKeyGlEffect(greenScreen, bgBitmap)
+            videoEffects += ChromaKeyGlEffect(
+                config = greenScreen,
+                backgroundBitmap = bgBitmap,
+                backgroundVideoPath = bgVideoPath
+            )
         }
         val lookEffect = CameraLookRetouchGlEffect(filter, filterIntensity, retouch, effect)
         if (!lookEffect.isNoOp(1080, 1920)) {

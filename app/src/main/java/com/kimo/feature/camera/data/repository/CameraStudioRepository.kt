@@ -182,6 +182,10 @@ class CameraStudioRepository(
             kind = idea.kind,
             isFavorite = idea.isFavorite,
             linkedAssetPath = idea.linkedAssetPath,
+            stickyColorHex = idea.stickyColorHex,
+            collectionName = idea.collectionName.ifBlank { "General" },
+            stickyOverlayNote = idea.stickyOverlayNote,
+            isPinned = idea.isPinned,
             updatedAtMs = now
         )
         ideaDao.upsert(entity)
@@ -240,6 +244,10 @@ class CameraStudioRepository(
         kind = kind,
         isFavorite = isFavorite,
         linkedAssetPath = linkedAssetPath,
+        stickyColorHex = stickyColorHex,
+        collectionName = collectionName,
+        stickyOverlayNote = stickyOverlayNote,
+        isPinned = isPinned,
         updatedAtMs = updatedAtMs
     )
 }

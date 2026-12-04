@@ -26,15 +26,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -71,6 +68,11 @@ import com.kimo.core.ui.icons.AudioIcons
 import com.kimo.core.ui.icons.CameraIcons
 import com.kimo.core.ui.icons.EditorIcons
 import com.kimo.core.ui.icons.MediaIcons
+import com.kimo.design.components.StudioExpressiveSwitch
+import com.kimo.design.components.StudioSelectableChip
+import com.kimo.design.components.StudioSlider
+import com.kimo.design.tokens.KimoDesign
+import com.kimo.design.tokens.KimoPalette
 import com.kimo.feature.camera.domain.model.TeleprompterConfig
 import com.kimo.feature.camera.domain.model.TeleprompterScript
 import com.kimo.feature.camera.domain.model.TeleprompterScrollDirection
@@ -231,7 +233,7 @@ fun TeleprompterOverlay(
 
     Surface(
         shape = RoundedCornerShape(22.dp),
-        color = Color(0xFF14161D).copy(alpha = config.backgroundOpacity.coerceIn(0.15f, 0.96f)),
+        color = KimoPalette.CameraHudSurface.copy(alpha = config.backgroundOpacity.coerceIn(0.15f, 0.96f)),
         modifier = modifier
             .fillMaxWidth(config.widthFraction.coerceIn(0.52f, 1f))
             .onPreviewKeyEvent { ev ->
@@ -376,7 +378,7 @@ fun TeleprompterOverlay(
                         Icon(
                             imageVector = if (config.isEditing) AppIcons.Check else AppIcons.Edit,
                             contentDescription = if (config.isEditing) "Save script edits" else "Edit script",
-                            tint = if (config.isEditing) Color(0xFF4ADE80) else Color.White,
+                            tint = if (config.isEditing) KimoPalette.ActiveEmerald else Color.White,
                             modifier = Modifier.size(AppIconSize.Sm)
                         )
                     }
@@ -456,31 +458,34 @@ fun TeleprompterOverlay(
                         ) {
                             scripts.forEach { script ->
                                 val selected = script.id == activeScript?.id
-                                FilterChip(
-                                    selected = selected,
-                                    onClick = {
-                                        onSelectScript(script.id)
-                                        showScriptsDrawer = false
-                                    },
-                                    label = {
-                                        Text(
-                                            text = "${script.title} (${script.category})",
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    },
-                                    trailingIcon = if (scripts.size > 1) {
-                                        {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    StudioSelectableChip(
+                                        label = "${script.title} (${script.category})",
+                                        selected = selected,
+                                        darkChrome = true,
+                                        onClick = {
+                                            onSelectScript(script.id)
+                                            showScriptsDrawer = false
+                                        },
+                                        testTag = "teleprompter_script_${script.id}"
+                                    )
+                                    if (scripts.size > 1) {
+                                        IconButton(
+                                            onClick = { onDeleteScript(script.id) },
+                                            modifier = Modifier.size(28.dp)
+                                        ) {
                                             Icon(
                                                 imageVector = AppIcons.Close,
                                                 contentDescription = "Delete script",
-                                                modifier = Modifier
-                                                    .size(14.dp)
-                                                    .clickable { onDeleteScript(script.id) }
+                                                tint = Color.White.copy(alpha = 0.72f),
+                                                modifier = Modifier.size(14.dp)
                                             )
                                         }
-                                    } else null
-                                )
+                                    }
+                                }
                             }
                         }
                     }
@@ -514,10 +519,12 @@ fun TeleprompterOverlay(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         SCRIPT_CATEGORIES.forEach { cat ->
-                            FilterChip(
+                            StudioSelectableChip(
+                                label = cat,
                                 selected = draftCategory == cat,
+                                darkChrome = true,
                                 onClick = { draftCategory = cat },
-                                label = { Text(cat, fontSize = 11.sp) }
+                                testTag = "teleprompter_cat_${cat.lowercase().replace(' ', '_')}"
                             )
                         }
                     }
@@ -591,7 +598,7 @@ fun TeleprompterOverlay(
                                     Text(
                                         text = lineText.ifEmpty { " " },
                                         color = if (isActiveLine) {
-                                            Color(0xFFFACC15)
+                                            KimoDesign.colors.focusReticle
                                         } else {
                                             Color(config.textColorHex).copy(alpha = if (idx < activeLineIdx) 0.45f else 0.72f)
                                         },
@@ -651,7 +658,7 @@ fun TeleprompterOverlay(
                             Icon(
                                 imageVector = AudioIcons.MicrophoneActive,
                                 contentDescription = "Voice-following active",
-                                tint = Color(0xFF4ADE80),
+                                tint = KimoPalette.ActiveEmerald,
                                 modifier = Modifier.size(16.dp)
                             )
                         }
@@ -679,7 +686,7 @@ fun TeleprompterOverlay(
                                 Text(
                                     text = "${config.scrollSpeedPxPerSec.roundToInt()}px/s",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = Color(0xFFFACC15),
+                                    color = KimoDesign.colors.focusReticle,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
                                     softWrap = false
@@ -963,21 +970,17 @@ private fun TeleprompterSliderRow(
     range: ClosedFloatingPointRange<Float>,
     onChange: (Float) -> Unit
 ) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(label, style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.85f))
-            Text(valueText, style = MaterialTheme.typography.labelSmall, color = Color.White, fontWeight = FontWeight.SemiBold)
-        }
-        Slider(
-            value = value.coerceIn(range.start, range.endInclusive),
-            onValueChange = onChange,
-            valueRange = range,
-            modifier = Modifier.height(28.dp)
-        )
-    }
+    StudioSlider(
+        label = label,
+        valueText = valueText,
+        value = value.coerceIn(range.start, range.endInclusive),
+        onValueChange = onChange,
+        valueRange = range,
+        compact = true,
+        labelColor = Color.White.copy(alpha = 0.85f),
+        valueTextColor = Color.White,
+        inactiveColor = Color.White.copy(alpha = 0.20f)
+    )
 }
 
 @Composable
@@ -998,6 +1001,6 @@ private fun TeleprompterToggleRow(
             color = if (enabled) Color.White.copy(alpha = 0.9f) else Color.White.copy(alpha = 0.45f),
             modifier = Modifier.weight(1f)
         )
-        Switch(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled)
+        StudioExpressiveSwitch(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled)
     }
 }

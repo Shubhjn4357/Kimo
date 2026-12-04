@@ -18,7 +18,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -44,7 +43,9 @@ import com.kimo.core.ui.icons.AppIconSize
 import com.kimo.core.ui.icons.AppIcons
 import com.kimo.core.ui.icons.CameraIcons
 import com.kimo.core.ui.icons.NavigationIcons
+import com.kimo.design.components.StudioProgressBar
 import com.kimo.design.components.StudioSurfaceCard
+import com.kimo.design.tokens.KimoDesign
 import com.kimo.design.tokens.KimoSpacing
 import com.kimo.feature.camera.data.repository.CameraStudioRepository
 import com.kimo.feature.camera.permissions.CameraPermissionManager
@@ -255,7 +256,7 @@ fun InsightsStudioScreen(
                             Icon(
                                 imageVector = if (exp.succeeded) AppIcons.CheckCircle else AppIcons.Warning,
                                 contentDescription = null,
-                                tint = if (exp.succeeded) Color(0xFF10B981) else MaterialTheme.colorScheme.error
+                                tint = if (exp.succeeded) KimoDesign.colors.success else MaterialTheme.colorScheme.error
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
@@ -273,7 +274,7 @@ fun InsightsStudioScreen(
                             Text(
                                 text = if (exp.succeeded) "Saved" else "Failed",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (exp.succeeded) Color(0xFF10B981) else MaterialTheme.colorScheme.error
+                                color = if (exp.succeeded) KimoDesign.colors.success else MaterialTheme.colorScheme.error
                             )
                         }
                     }
@@ -382,8 +383,8 @@ private fun StorageUsageRow(label: String, bytes: Long, fraction: Float) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-        LinearProgressIndicator(
-            progress = { fraction.coerceIn(0f, 1f) },
+        StudioProgressBar(
+            progress = fraction.coerceIn(0f, 1f),
             modifier = Modifier.fillMaxWidth()
         )
     }

@@ -71,6 +71,7 @@ import com.kimo.core.model.ColorGradeSpec
 import com.kimo.core.model.ColorWheelOffset
 import com.kimo.core.ui.icons.AppIcons
 import com.kimo.design.tokens.KimoHaptics
+import com.kimo.design.tokens.KimoPalette
 import com.kimo.feature.camera.domain.model.CameraEffectKind
 import com.kimo.feature.camera.domain.model.CameraEffectSpec
 import com.kimo.feature.camera.domain.model.CameraFilterCatalog
@@ -216,7 +217,7 @@ fun KimoLiveFilterTile(
     val cardBg by animateColorAsState(
         targetValue = when {
             darkChrome && selected -> Color.White.copy(alpha = 0.18f)
-            darkChrome -> Color(0xFF1A1D24)
+            darkChrome -> KimoPalette.CameraTraySurface
             selected -> scheme.primaryContainer.copy(alpha = 0.65f)
             else -> scheme.surfaceContainerLow
         },
@@ -258,7 +259,7 @@ fun KimoLiveFilterTile(
                     .fillMaxWidth()
                     .height(previewHeight)
                     .clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp))
-                    .background(Color(0xFF101319))
+                    .background(KimoPalette.CameraHudChip)
             ) {
                 val blurMod = if (blurRadius > 0.dp) Modifier.blur(blurRadius) else Modifier
                 when {
@@ -329,7 +330,7 @@ fun KimoLiveFilterTile(
                         Icon(
                             imageVector = if (isFavorite) AppIcons.HeartFilled else AppIcons.Heart,
                             contentDescription = "Favorite $label",
-                            tint = if (isFavorite) Color(0xFFF43F5E) else Color.White.copy(alpha = 0.85f),
+                            tint = if (isFavorite) KimoPalette.RecordingCrimson else Color.White.copy(alpha = 0.85f),
                             modifier = Modifier.size(11.dp)
                         )
                     }
@@ -503,7 +504,7 @@ fun KimoToneCurveEditor(
 
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = Color(0xFF101319),
+        color = KimoPalette.CameraHudChip,
         border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.35f)),
         modifier = modifier
             .fillMaxWidth()
@@ -585,7 +586,7 @@ fun KimoToneCurveEditor(
                     .fillMaxWidth()
                     .height(148.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0xFF0A0C10))
+                    .background(KimoPalette.CameraTrayBackground)
                     .pointerInput(channel) {
                         detectDragGestures(
                             onDragStart = { startOffset ->
@@ -715,7 +716,7 @@ fun KimoToneCurveEditor(
                         val center = toPx(hx, hy)
                         val isSel = activeHandle == idx
                         drawCircle(
-                            color = Color(0xFF0A0C10),
+                            color = KimoPalette.CameraTrayBackground,
                             radius = if (isSel) 7.dp.toPx() else 5.5.dp.toPx(),
                             center = center
                         )
@@ -728,7 +729,7 @@ fun KimoToneCurveEditor(
                     }
                 } else {
                     val center = toPx(0.5f, midNormY)
-                    drawCircle(color = Color(0xFF0A0C10), radius = 6.5.dp.toPx(), center = center)
+                    drawCircle(color = KimoPalette.CameraTrayBackground, radius = 6.5.dp.toPx(), center = center)
                     drawCircle(color = channel.accent, radius = 6.5.dp.toPx(), center = center, style = Stroke(width = 2.2.dp.toPx()))
                 }
             }
@@ -894,7 +895,7 @@ fun KimoDaVinciColorWheel(
 
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = Color(0xFF101319),
+        color = KimoPalette.CameraHudChip,
         border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.35f)),
         modifier = modifier
             .width(152.dp)
@@ -969,7 +970,7 @@ fun KimoDaVinciColorWheel(
                     val center = Offset(size.width / 2f, size.height / 2f)
 
                     // Outer dark studio bezel
-                    drawCircle(color = Color(0xFF171B24), radius = radius, center = center)
+                    drawCircle(color = KimoPalette.CameraTraySurface, radius = radius, center = center)
 
                     // Discrete stepped chromatic sectors (clean optical color instrument without gradient haze)
                     val innerR = radius * 0.88f
@@ -993,7 +994,7 @@ fun KimoDaVinciColorWheel(
                     }
 
                     // Neutral center point + crosshairs
-                    drawCircle(color = Color(0xFF1F242D).copy(alpha = 0.72f), radius = innerR * 0.14f, center = center)
+                    drawCircle(color = KimoPalette.CameraTrayIndicator.copy(alpha = 0.72f), radius = innerR * 0.14f, center = center)
                     drawLine(
                         color = Color.White.copy(alpha = 0.25f),
                         start = Offset(center.x - innerR, center.y),

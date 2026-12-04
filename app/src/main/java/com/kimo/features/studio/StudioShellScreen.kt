@@ -53,8 +53,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -146,6 +144,7 @@ import com.kimo.design.components.StudioPrimaryPillButton
 import com.kimo.design.components.StudioSecondaryButton
 import com.kimo.design.components.StudioSelectableChip
 import com.kimo.design.components.StudioSettingSwitchRow
+import com.kimo.design.components.StudioSlider
 import com.kimo.design.components.StudioSurfaceCard
 import com.kimo.design.tokens.KimoDesign
 import com.kimo.design.tokens.KimoHaptics
@@ -2114,7 +2113,9 @@ fun StudioShellScreen(
                                             )
                                         }
                                     }
-                                    Slider(
+                                    StudioSlider(
+                                        label = "",
+                                        valueText = "",
                                         value = latestT.scaleX.coerceIn(0.25f, 3.0f),
                                         onValueChange = { s ->
                                             commitSliderEdit(latestT.copy(scaleX = s, scaleY = s), false)
@@ -2122,12 +2123,11 @@ fun StudioShellScreen(
                                         onValueChangeFinished = {
                                             commitSliderEdit(latestT, true)
                                         },
+                                        onReset = { onResetTransformProperty("scale") },
                                         valueRange = 0.25f..3.0f,
-                                        colors = SliderDefaults.colors(
-                                            thumbColor = MaterialTheme.colorScheme.primary,
-                                            activeTrackColor = MaterialTheme.colorScheme.primary
-                                        ),
-                                        modifier = Modifier.testTag("transform_scale_slider")
+                                        compact = true,
+                                        hapticsEnabled = hapticsEnabled,
+                                        testTag = "transform_scale_slider"
                                     )
 
                                     Row(
@@ -2151,7 +2151,9 @@ fun StudioShellScreen(
                                             )
                                         }
                                     }
-                                    Slider(
+                                    StudioSlider(
+                                        label = "",
+                                        valueText = "",
                                         value = latestT.rotationDegrees.coerceIn(-180f, 180f),
                                         onValueChange = { deg ->
                                             commitSliderEdit(latestT.copy(rotationDegrees = deg), false)
@@ -2159,12 +2161,12 @@ fun StudioShellScreen(
                                         onValueChangeFinished = {
                                             commitSliderEdit(latestT, true)
                                         },
+                                        onReset = { onResetTransformProperty("rotation") },
                                         valueRange = -180f..180f,
-                                        colors = SliderDefaults.colors(
-                                            thumbColor = MaterialTheme.colorScheme.secondary,
-                                            activeTrackColor = MaterialTheme.colorScheme.secondary
-                                        ),
-                                        modifier = Modifier.testTag("transform_rotation_slider")
+                                        compact = true,
+                                        hapticsEnabled = hapticsEnabled,
+                                        activeColor = MaterialTheme.colorScheme.secondary,
+                                        testTag = "transform_rotation_slider"
                                     )
 
                                     Row(
@@ -2188,7 +2190,9 @@ fun StudioShellScreen(
                                             )
                                         }
                                     }
-                                    Slider(
+                                    StudioSlider(
+                                        label = "",
+                                        valueText = "",
                                         value = latestT.opacity.coerceIn(0f, 1f),
                                         onValueChange = { op ->
                                             commitSliderEdit(latestT.copy(opacity = op), false)
@@ -2196,8 +2200,11 @@ fun StudioShellScreen(
                                         onValueChangeFinished = {
                                             commitSliderEdit(latestT, true)
                                         },
+                                        onReset = { onResetTransformProperty("opacity") },
                                         valueRange = 0f..1.0f,
-                                        modifier = Modifier.testTag("transform_opacity_slider")
+                                        compact = true,
+                                        hapticsEnabled = hapticsEnabled,
+                                        testTag = "transform_opacity_slider"
                                     )
 
                                     Row(
@@ -2221,7 +2228,9 @@ fun StudioShellScreen(
                                             )
                                         }
                                     }
-                                    Slider(
+                                    StudioSlider(
+                                        label = "",
+                                        valueText = "",
                                         value = latestT.cropLeft.coerceIn(0f, 0.4f),
                                         onValueChange = { c ->
                                             commitSliderEdit(
@@ -2232,8 +2241,11 @@ fun StudioShellScreen(
                                         onValueChangeFinished = {
                                             commitSliderEdit(latestT, true)
                                         },
+                                        onReset = { onResetTransformProperty("crop") },
                                         valueRange = 0f..0.4f,
-                                        modifier = Modifier.testTag("transform_crop_slider")
+                                        compact = true,
+                                        hapticsEnabled = hapticsEnabled,
+                                        testTag = "transform_crop_slider"
                                     )
 
                                     Row(

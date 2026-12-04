@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -21,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import com.kimo.design.components.StudioBorderlessButton
 import com.kimo.design.components.StudioBottomDrawer
 import com.kimo.design.components.StudioPrimaryPillButton
+import com.kimo.design.components.StudioProgressBar
 import com.kimo.design.components.StudioSurfaceCard
 import com.kimo.design.tokens.KimoSpacing
 import com.kimo.engine.clipranking.RankedClipEntry
@@ -116,12 +116,12 @@ fun ClipReviewSheet(
                             Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text("${scoreVal.toInt()}%", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface)
                         }
-                        LinearProgressIndicator(
-                            progress = { (scoreVal / 100f).coerceIn(0f, 1f) },
+                        StudioProgressBar(
+                            progress = (scoreVal / 100f).coerceIn(0f, 1f),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(top = 2.dp),
-                            color = MaterialTheme.colorScheme.primary,
+                            fillColor = MaterialTheme.colorScheme.primary,
                             trackColor = MaterialTheme.colorScheme.surfaceVariant
                         )
                     }

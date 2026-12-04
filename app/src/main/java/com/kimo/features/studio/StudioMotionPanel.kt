@@ -25,7 +25,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -284,24 +283,9 @@ fun StudioMotionPanel(
                 }
 
                 if (activeType != com.kimo.core.motion.TimelineTransitionType.NONE) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Duration",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = "${activeSpec.durationMs} ms",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                    Slider(
+                    StudioSlider(
+                        label = "Duration",
+                        valueText = "${activeSpec.durationMs} ms",
                         value = activeSpec.durationMs.toFloat().coerceIn(150f, 1500f),
                         onValueChange = { ms ->
                             val nextSpec = activeSpec.copy(durationMs = ms.toLong())
@@ -312,10 +296,9 @@ fun StudioMotionPanel(
                             }
                         },
                         valueRange = 150f..1500f,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(28.dp)
-                            .testTag("transition_duration_slider")
+                        compact = true,
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "transition_duration_slider"
                     )
                 }
             }
@@ -891,7 +874,7 @@ private fun LiveMotionPresetPreviewTile(
                     .fillMaxWidth()
                     .height(62.dp)
                     .clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp))
-                    .background(Color(0xFF141821)),
+                    .background(KimoDesign.colors.mediaStageBackground),
                 contentAlignment = Alignment.Center
             ) {
                 val previewBmp = previewModel as? androidx.compose.ui.graphics.ImageBitmap

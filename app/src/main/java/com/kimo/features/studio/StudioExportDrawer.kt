@@ -38,10 +38,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -86,8 +83,10 @@ import com.kimo.design.components.StudioBottomDrawer
 import com.kimo.design.components.StudioExpressiveButtonGroup
 import com.kimo.design.components.StudioNotificationType
 import com.kimo.design.components.StudioPrimaryPillButton
+import com.kimo.design.components.StudioProgressBar
 import com.kimo.design.components.StudioSecondaryButton
 import com.kimo.design.components.StudioSettingSwitchRow
+import com.kimo.design.components.StudioSlider
 import com.kimo.design.components.StudioSurfaceCard
 import com.kimo.design.tokens.KimoDesign
 import com.kimo.design.tokens.KimoHaptics
@@ -465,18 +464,18 @@ fun StudioExportDrawer(
                                     )
                                 }
                             }
-                            Slider(
+                            StudioSlider(
+                                label = "",
+                                valueText = "",
                                 value = effectiveVideoBitrateMbps.coerceIn(2f, 40f),
                                 onValueChange = { mbps ->
                                     val snapped = (mbps * 2f).roundToInt() / 2f
                                     renderProfile = renderProfile.copy(customVideoBitrateMbps = snapped)
                                 },
                                 valueRange = 2f..40f,
-                                colors = SliderDefaults.colors(
-                                    thumbColor = MaterialTheme.colorScheme.primary,
-                                    activeTrackColor = MaterialTheme.colorScheme.primary
-                                ),
-                                modifier = Modifier.testTag("export_custom_bitrate_slider")
+                                compact = true,
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "export_custom_bitrate_slider"
                             )
 
                             Spacer(modifier = Modifier.height(4.dp))
@@ -765,7 +764,7 @@ private fun LiveExportGenerationPreviewCard(
                     .heightIn(max = 216.dp)
                     .aspectRatio(aspectRatio)
                     .clip(RoundedCornerShape(18.dp))
-                    .background(Color(0xFF0A0D14)),
+                    .background(KimoDesign.colors.mediaStageBackground),
                 contentAlignment = Alignment.Center
             ) {
                 val previewWpx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
@@ -786,7 +785,7 @@ private fun LiveExportGenerationPreviewCard(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(Color(0xFF0D111A))
+                            .background(KimoDesign.colors.elevatedBackground)
                             .border(
                                 width = 1.dp,
                                 color = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
@@ -903,13 +902,10 @@ private fun LiveExportGenerationPreviewCard(
             }
 
             Spacer(modifier = Modifier.height(KimoSpacing.sm))
-            LinearProgressIndicator(
-                progress = { (exportState.progressPercent / 100f).coerceIn(0.02f, 1f) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(8.dp)
-                    .clip(RoundedCornerShape(999.dp)),
-                color = MaterialTheme.colorScheme.primary,
+            StudioProgressBar(
+                progress = (exportState.progressPercent / 100f).coerceIn(0.02f, 1f),
+                height = 8.dp,
+                fillColor = MaterialTheme.colorScheme.primary,
                 trackColor = MaterialTheme.colorScheme.surfaceVariant
             )
 

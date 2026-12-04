@@ -1262,7 +1262,7 @@ private fun SubtitleStylePreviewCard(
                 .fillMaxWidth()
                 .height(132.dp)
                 .clip(RoundedCornerShape(16.dp))
-                .background(Color(0xFF0C1018))
+                .background(KimoDesign.colors.mediaStageBackground)
                 .border(1.dp, accentColor.copy(alpha = 0.25f), RoundedCornerShape(16.dp))
                 .padding(horizontal = KimoSpacing.sm, vertical = 12.dp)
         ) {

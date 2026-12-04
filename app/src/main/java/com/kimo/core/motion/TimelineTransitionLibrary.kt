@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.kimo.core.model.ClipTransitionSpec
 import com.kimo.core.ui.icons.AppIcons
+import com.kimo.design.tokens.KimoDesign
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.exp
@@ -295,7 +296,7 @@ fun TimelineTransitionPreviewTile(
                     .fillMaxWidth()
                     .height(58.dp)
                     .clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp))
-                    .background(Color(0xFF10131A)),
+                    .background(KimoDesign.colors.mediaStageBackground),
                 contentAlignment = Alignment.Center
             ) {
                 val frameMod = Modifier

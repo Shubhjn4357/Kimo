@@ -21,7 +21,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -53,6 +52,7 @@ import com.kimo.design.components.StudioBorderlessButton
 import com.kimo.design.components.StudioExpressiveButtonGroup
 import com.kimo.design.components.StudioSegmentedCapsule
 import com.kimo.design.components.StudioSettingSwitchRow
+import com.kimo.design.components.StudioSlider
 import com.kimo.design.tokens.KimoDesign
 import com.kimo.design.tokens.KimoHaptics
 import java.util.Locale
@@ -264,79 +264,75 @@ fun StudioAudioCustomPanel(
                         }
                     }
                 }
-                Slider(
+                StudioSlider(
+                    label = "",
+                    valueText = "",
                     value = spec.volume.coerceIn(0f, 1.5f),
                     onValueChange = { onUpdateAudioSpec(spec.copy(volume = it)) },
                     onValueChangeFinished = onBeginEdit,
                     valueRange = 0f..1.5f,
-                    modifier = Modifier.testTag("audio_custom_volume_slider")
+                    compact = true,
+                    hapticsEnabled = hapticsEnabled,
+                    testTag = "audio_custom_volume_slider"
                 )
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Fade In (${spec.fadeInUs / 1000L}ms)",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Slider(
-                            value = (spec.fadeInUs / 1000L).toFloat().coerceIn(0f, 3000f),
-                            onValueChange = { ms -> onUpdateAudioSpec(spec.copy(fadeInUs = ms.roundToInt() * 1000L)) },
-                            onValueChangeFinished = onBeginEdit,
-                            valueRange = 0f..3000f,
-                            modifier = Modifier.testTag("audio_custom_fade_in_slider")
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Fade Out (${spec.fadeOutUs / 1000L}ms)",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Slider(
-                            value = (spec.fadeOutUs / 1000L).toFloat().coerceIn(0f, 3000f),
-                            onValueChange = { ms -> onUpdateAudioSpec(spec.copy(fadeOutUs = ms.roundToInt() * 1000L)) },
-                            onValueChangeFinished = onBeginEdit,
-                            valueRange = 0f..3000f,
-                            modifier = Modifier.testTag("audio_custom_fade_out_slider")
-                        )
-                    }
+                    StudioSlider(
+                        label = "Fade In",
+                        valueText = "${spec.fadeInUs / 1000L}ms",
+                        value = (spec.fadeInUs / 1000L).toFloat().coerceIn(0f, 3000f),
+                        onValueChange = { ms -> onUpdateAudioSpec(spec.copy(fadeInUs = ms.roundToInt() * 1000L)) },
+                        onValueChangeFinished = onBeginEdit,
+                        valueRange = 0f..3000f,
+                        compact = true,
+                        hapticsEnabled = hapticsEnabled,
+                        modifier = Modifier.weight(1f),
+                        testTag = "audio_custom_fade_in_slider"
+                    )
+                    StudioSlider(
+                        label = "Fade Out",
+                        valueText = "${spec.fadeOutUs / 1000L}ms",
+                        value = (spec.fadeOutUs / 1000L).toFloat().coerceIn(0f, 3000f),
+                        onValueChange = { ms -> onUpdateAudioSpec(spec.copy(fadeOutUs = ms.roundToInt() * 1000L)) },
+                        onValueChangeFinished = onBeginEdit,
+                        valueRange = 0f..3000f,
+                        compact = true,
+                        hapticsEnabled = hapticsEnabled,
+                        modifier = Modifier.weight(1f),
+                        testTag = "audio_custom_fade_out_slider"
+                    )
                 }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Speed (${String.format(Locale.US, "%.2fx", clip.speed)})",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Slider(
-                            value = clip.speed.coerceIn(0.25f, 4.0f),
-                            onValueChange = onUpdateSpeed,
-                            valueRange = 0.25f..4.0f,
-                            modifier = Modifier.testTag("audio_custom_speed_slider")
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Pitch (${String.format(Locale.US, "%.2fx", spec.pitchFactor)})",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Slider(
-                            value = spec.pitchFactor.coerceIn(0.65f, 1.45f),
-                            onValueChange = { onUpdateAudioSpec(spec.copy(pitchFactor = it)) },
-                            onValueChangeFinished = onBeginEdit,
-                            valueRange = 0.65f..1.45f,
-                            modifier = Modifier.testTag("audio_custom_pitch_slider")
-                        )
-                    }
+                    StudioSlider(
+                        label = "Speed",
+                        valueText = String.format(Locale.US, "%.2fx", clip.speed),
+                        value = clip.speed.coerceIn(0.25f, 4.0f),
+                        onValueChange = onUpdateSpeed,
+                        valueRange = 0.25f..4.0f,
+                        compact = true,
+                        hapticsEnabled = hapticsEnabled,
+                        modifier = Modifier.weight(1f),
+                        testTag = "audio_custom_speed_slider"
+                    )
+                    StudioSlider(
+                        label = "Pitch",
+                        valueText = String.format(Locale.US, "%.2fx", spec.pitchFactor),
+                        value = spec.pitchFactor.coerceIn(0.65f, 1.45f),
+                        onValueChange = { onUpdateAudioSpec(spec.copy(pitchFactor = it)) },
+                        onValueChangeFinished = onBeginEdit,
+                        valueRange = 0.65f..1.45f,
+                        compact = true,
+                        hapticsEnabled = hapticsEnabled,
+                        modifier = Modifier.weight(1f),
+                        testTag = "audio_custom_pitch_slider"
+                    )
                 }
 
                 StudioSettingSwitchRow(
@@ -368,17 +364,16 @@ fun StudioAudioCustomPanel(
                     panPct > 3 -> "R ${panPct}%"
                     else -> "Center"
                 }
-                Text(
-                    text = "Stereo Pan ($panLabel)",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Slider(
+                StudioSlider(
+                    label = "Stereo Pan",
+                    valueText = panLabel,
                     value = spec.pan.coerceIn(-1f, 1f),
                     onValueChange = { onUpdateAudioSpec(spec.copy(pan = it)) },
                     onValueChangeFinished = onBeginEdit,
                     valueRange = -1f..1f,
-                    modifier = Modifier.testTag("audio_custom_pan_slider")
+                    compact = true,
+                    hapticsEnabled = hapticsEnabled,
+                    testTag = "audio_custom_pan_slider"
                 )
 
                 Text(
@@ -413,10 +408,15 @@ fun StudioAudioCustomPanel(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Slider(
+                        StudioSlider(
+                            label = "",
+                            valueText = "",
                             value = spec.eqLowDb.coerceIn(-12f, 12f),
                             onValueChange = { onUpdateAudioSpec(spec.copy(eqLowDb = it)) },
-                            valueRange = -12f..12f
+                            valueRange = -12f..12f,
+                            compact = true,
+                            hapticsEnabled = hapticsEnabled,
+                            testTag = "audio_custom_eq_low_slider"
                         )
                     }
                     Column(modifier = Modifier.weight(1f)) {
@@ -425,10 +425,15 @@ fun StudioAudioCustomPanel(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Slider(
+                        StudioSlider(
+                            label = "",
+                            valueText = "",
                             value = spec.eqMidDb.coerceIn(-12f, 12f),
                             onValueChange = { onUpdateAudioSpec(spec.copy(eqMidDb = it)) },
-                            valueRange = -12f..12f
+                            valueRange = -12f..12f,
+                            compact = true,
+                            hapticsEnabled = hapticsEnabled,
+                            testTag = "audio_custom_eq_mid_slider"
                         )
                     }
                     Column(modifier = Modifier.weight(1f)) {
@@ -437,10 +442,15 @@ fun StudioAudioCustomPanel(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Slider(
+                        StudioSlider(
+                            label = "",
+                            valueText = "",
                             value = spec.eqHighDb.coerceIn(-12f, 12f),
                             onValueChange = { onUpdateAudioSpec(spec.copy(eqHighDb = it)) },
-                            valueRange = -12f..12f
+                            valueRange = -12f..12f,
+                            compact = true,
+                            hapticsEnabled = hapticsEnabled,
+                            testTag = "audio_custom_eq_high_slider"
                         )
                     }
                 }
@@ -469,16 +479,15 @@ fun StudioAudioCustomPanel(
                     }
                 }
 
-                Text(
-                    text = "Room Reverb (${(spec.reverbWetMix * 100f).roundToInt()}%)",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Slider(
+                StudioSlider(
+                    label = "Room Reverb",
+                    valueText = "${(spec.reverbWetMix * 100f).roundToInt()}%",
                     value = spec.reverbWetMix.coerceIn(0f, 0.75f),
                     onValueChange = { onUpdateAudioSpec(spec.copy(reverbWetMix = it)) },
                     valueRange = 0f..0.75f,
-                    modifier = Modifier.testTag("audio_custom_reverb_slider")
+                    compact = true,
+                    hapticsEnabled = hapticsEnabled,
+                    testTag = "audio_custom_reverb_slider"
                 )
             }
 
@@ -504,28 +513,27 @@ fun StudioAudioCustomPanel(
                         hapticsEnabled = hapticsEnabled,
                         testTag = "audio_custom_deepfilter_switch"
                     )
-                    Text(
-                        text = "Noise Suppression (${(spec.suppressionStrength * 100f).roundToInt()}%)",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Slider(
+                    StudioSlider(
+                        label = "Noise Suppression",
+                        valueText = "${(spec.suppressionStrength * 100f).roundToInt()}%",
                         value = spec.suppressionStrength.coerceIn(0f, 1f),
                         onValueChange = { onUpdateAudioSpec(spec.copy(suppressionStrength = it)) },
-                        valueRange = 0f..1f
+                        valueRange = 0f..1f,
+                        compact = true,
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "audio_custom_suppression_slider"
                     )
                 }
 
-                Text(
-                    text = "Dynamics Compressor (${(spec.compressionAmount * 100f).roundToInt()}%)",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Slider(
+                StudioSlider(
+                    label = "Dynamics Compressor",
+                    valueText = "${(spec.compressionAmount * 100f).roundToInt()}%",
                     value = spec.compressionAmount.coerceIn(0f, 1f),
                     onValueChange = { onUpdateAudioSpec(spec.copy(compressionAmount = it)) },
                     valueRange = 0f..1f,
-                    modifier = Modifier.testTag("audio_custom_compressor_slider")
+                    compact = true,
+                    hapticsEnabled = hapticsEnabled,
+                    testTag = "audio_custom_compressor_slider"
                 )
 
                 StudioSettingSwitchRow(

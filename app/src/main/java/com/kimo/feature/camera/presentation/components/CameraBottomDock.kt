@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kimo.core.ui.icons.AppIconSize
 import com.kimo.core.ui.icons.NavigationIcons
+import com.kimo.design.tokens.KimoDesign
 import com.kimo.design.tokens.KimoHaptics
 
 enum class CreatorStudioTab(
@@ -57,7 +58,7 @@ fun CameraBottomDock(
 ) {
     val view = LocalView.current
     val containerColor = if (darkCameraStyle) {
-        Color(0xFF0A0B0F).copy(alpha = 0.94f)
+        KimoDesign.colors.cameraTrayBackground.copy(alpha = 0.94f)
     } else {
         MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.96f)
     }

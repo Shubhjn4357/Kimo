@@ -40,6 +40,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.Observer
 import com.kimo.feature.camera.domain.model.CameraCapabilities
+import com.kimo.feature.camera.domain.model.CameraCaptureMode
 import com.kimo.feature.camera.domain.model.CameraColorMode
 import com.kimo.feature.camera.domain.model.CameraFlashMode
 import com.kimo.feature.camera.domain.model.CameraLensFacing
@@ -88,13 +89,14 @@ class CameraXController(
         lensFacing: CameraLensFacing,
         qualityConfig: CameraQualityConfig,
         flashMode: CameraFlashMode,
+        captureMode: CameraCaptureMode = CameraCaptureMode.VIDEO,
         onCapabilitiesReady: (CameraCapabilities) -> Unit,
         onZoomChanged: (Float) -> Unit,
         onReady: () -> Unit,
         onError: (String) -> Unit
     ) {
         val previewIdentity = System.identityHashCode(previewView)
-        val signature = "$previewIdentity|${lensFacing.name}|${qualityConfig.resolution.name}|${qualityConfig.fps}|${qualityConfig.colorMode.name}|${qualityConfig.videoStabilizationEnabled}"
+        val signature = "$previewIdentity|${lensFacing.name}|${captureMode.name}|${qualityConfig.resolution.name}|${qualityConfig.fps}|${qualityConfig.colorMode.name}|${qualityConfig.videoStabilizationEnabled}"
         if (cameraProvider != null && lastBindSignature == signature && camera != null) {
             applyFlashMode(flashMode, lensFacing)
             onReady()
@@ -109,6 +111,7 @@ class CameraXController(
                     lensFacing = lensFacing,
                     qualityConfig = qualityConfig,
                     flashMode = flashMode,
+                    captureMode = captureMode,
                     onCapabilitiesReady = onCapabilitiesReady,
                     onZoomChanged = onZoomChanged,
                     onReady = onReady,
@@ -191,9 +194,17 @@ class CameraXController(
                 FallbackStrategy.lowerQualityOrHigherThan(Quality.SD)
             )
 
-            val useHdr = qualityConfig.colorMode == CameraColorMode.HDR && caps.supportsHdr
-            val targetFps = if (qualityConfig.fps in caps.supportedFps) qualityConfig.fps else 30
-            val bestFpsRange = pickBestHardwareFpsRange(cameraInfo, targetFps)
+            val useHdr = qualityConfig.colorMode == CameraColorMode.HDR && caps.supportsHdr && captureMode != CameraCaptureMode.SLOW_MO
+            val targetFps = when {
+                captureMode == CameraCaptureMode.SLOW_MO -> caps.maxSlowMoFps
+                qualityConfig.fps in caps.supportedFps -> qualityConfig.fps
+                else -> 30
+            }
+            val bestFpsRange = pickBestHardwareFpsRange(
+                cameraInfo = cameraInfo,
+                targetFps = targetFps,
+                preferHighSpeed = captureMode == CameraCaptureMode.SLOW_MO
+            )
             val supportsPreviewStab = runCatching {
                 cameraInfo?.let { Preview.getPreviewCapabilities(it).isStabilizationSupported } ?: false
             }.getOrDefault(false)
@@ -377,14 +388,23 @@ class CameraXController(
     }
 
     @OptIn(ExperimentalCamera2Interop::class)
-    private fun pickBestHardwareFpsRange(cameraInfo: CameraInfo?, targetFps: Int): Range<Int> {
-        val ranges: Array<Range<Int>> = runCatching {
-            cameraInfo?.let {
-                Camera2CameraInfo.from(it)
-                    .getCameraCharacteristic(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
-            }
+    private fun pickBestHardwareFpsRange(
+        cameraInfo: CameraInfo?,
+        targetFps: Int,
+        preferHighSpeed: Boolean = false
+    ): Range<Int> {
+        val c2Info = runCatching { cameraInfo?.let { Camera2CameraInfo.from(it) } }.getOrNull()
+        val regularRanges: Array<Range<Int>> = runCatching {
+            c2Info?.getCameraCharacteristic(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
         }.getOrNull() ?: emptyArray()
+        val highSpeedRanges: Array<Range<Int>> = if (preferHighSpeed) {
+            runCatching {
+                c2Info?.getCameraCharacteristic(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+                    ?.highSpeedVideoFpsRanges ?: emptyArray()
+            }.getOrDefault(emptyArray())
+        } else emptyArray()
 
+        val ranges = (highSpeedRanges.toList() + regularRanges.toList())
         if (ranges.isEmpty()) return Range(targetFps, targetFps)
 
         // Prefer locked [targetFps, targetFps] for rock-solid frame pacing, then highest lower bound at targetFps
@@ -478,9 +498,8 @@ class CameraXController(
             return CameraCapabilities(hasBackCamera = hasBack, hasFrontCamera = hasFront)
         }
         val zoomState = cameraInfo.zoomState.value
-        val minZoom = (zoomState?.minZoomRatio ?: 1.0f).coerceAtLeast(0.5f)
+        val minZoom = (zoomState?.minZoomRatio ?: 1.0f).coerceAtLeast(0.1f)
         val maxZoom = (zoomState?.maxZoomRatio ?: 4.0f).coerceAtLeast(minZoom)
-        val zoomStops = CameraCapabilities.buildZoomStops(minZoom, maxZoom)
 
         val videoCaps = Recorder.getVideoCapabilities(cameraInfo)
         val supportedQualities = runCatching {
@@ -488,6 +507,22 @@ class CameraXController(
         }.getOrDefault(listOf(Quality.HD, Quality.FHD))
 
         val c2Info = runCatching { Camera2CameraInfo.from(cameraInfo) }.getOrNull()
+        val focalLengths = runCatching {
+            c2Info?.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.toList()
+        }.getOrNull().orEmpty().filter { it > 0f }.sorted()
+        val physicalOpticalRatios = if (focalLengths.size >= 2) {
+            val baseFocal = focalLengths.first()
+            val ratios = focalLengths.map { (it / baseFocal) * minZoom }
+            buildList {
+                if (minZoom < 0.92f) add(minZoom)
+                add(1.0f)
+                addAll(ratios.filter { it in minZoom..maxZoom })
+            }.distinct()
+        } else {
+            emptyList()
+        }
+        val zoomStops = CameraCapabilities.buildZoomStops(minZoom, maxZoom, physicalOpticalRatios)
+
         val streamMap = runCatching {
             c2Info?.getCameraCharacteristic(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
         }.getOrNull()
@@ -524,6 +559,11 @@ class CameraXController(
         }.getOrDefault(emptyArray())
         val allRanges = fpsRanges.toList() + highSpeedRanges.toList()
 
+        val highSpeedFpsOptions = buildList {
+            if (highSpeedRanges.any { it.upper >= 120 }) add(120)
+            if (highSpeedRanges.any { it.upper >= 240 }) add(240)
+        }.distinct().sorted()
+
         val supportedFps = buildList {
             if (allRanges.any { it.lower <= 24 && it.upper >= 24 }) add(24)
             add(30)
@@ -545,6 +585,7 @@ class CameraXController(
             zoomStops = zoomStops,
             supportedResolutions = supportedResolutions,
             supportedFps = supportedFps,
+            highSpeedFpsOptions = highSpeedFpsOptions,
             supportsHdr = supportsHdr,
             supportsVideoStabilization = videoCaps.isStabilizationSupported,
             exposureRangeMin = expRange.lower,
@@ -582,6 +623,27 @@ class CameraXController(
                 .build()
             cam.cameraControl.startFocusAndMetering(action)
         }
+    }
+
+    /**
+     * Long-press iPhone-style AE/AF Lock that holds focus & exposure until user taps elsewhere or unlocks.
+     */
+    fun lockFocusAndExposure(previewView: PreviewView, x: Float, y: Float) {
+        val cam = camera ?: return
+        runCatching {
+            val point = previewView.meteringPointFactory.createPoint(x, y)
+            val action = FocusMeteringAction.Builder(
+                point,
+                FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE or FocusMeteringAction.FLAG_AWB
+            )
+                .disableAutoCancel()
+                .build()
+            cam.cameraControl.startFocusAndMetering(action)
+        }
+    }
+
+    fun unlockFocusAndExposure() {
+        runCatching { camera?.cameraControl?.cancelFocusAndMetering() }
     }
 
     fun applyFlashMode(flashMode: CameraFlashMode, lensFacing: CameraLensFacing) {

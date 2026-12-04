@@ -6,8 +6,12 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -882,6 +886,53 @@ fun StudioProgressBar(
     }
 }
 
+@Composable
+fun StudioIndeterminateProgressBar(
+    modifier: Modifier = Modifier,
+    trackColor: Color = MaterialTheme.colorScheme.surfaceVariant,
+    fillColor: Color = MaterialTheme.colorScheme.primary,
+    height: Dp = 6.dp
+) {
+    val motion = LocalKimoMotion.current
+    val transition = rememberInfiniteTransition(label = "studio_indeterminate")
+    val phase by if (motion.reducedMotion) {
+        remember { mutableStateOf(0.5f) }
+    } else {
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1200)
+            ),
+            label = "studio_indeterminate_phase"
+        )
+    }
+    Canvas(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(height)
+            .clip(CircleShape)
+    ) {
+        val radius = size.height / 2f
+        drawRoundRect(
+            color = trackColor,
+            cornerRadius = CornerRadius(radius, radius)
+        )
+        val segmentW = size.width * 0.34f
+        val startX = -segmentW + (size.width + segmentW) * phase
+        drawRoundRect(
+            color = fillColor,
+            topLeft = Offset(startX.coerceAtLeast(0f), 0f),
+            size = Size(
+                width = (segmentW - (0f - startX).coerceAtLeast(0f)).coerceAtMost(size.width - startX.coerceAtLeast(0f)).coerceAtLeast(0f),
+                height = size.height
+            ),
+            cornerRadius = CornerRadius(radius, radius)
+        )
+    }
+}
+
+
 /**
  * Custom Canvas + pointerInput tactile slider featuring the signature 2x4 curved vertical pill thumb
  * on interaction that springs back cleanly to a compact capsule on release.
@@ -894,7 +945,9 @@ fun StudioSlider(
     onValueChange: (Float) -> Unit,
     valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
     onValueChangeFinished: (() -> Unit)? = null,
+    onReset: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
     compact: Boolean = false,
     hapticsEnabled: Boolean = true,
     activeColor: Color = MaterialTheme.colorScheme.primary,
@@ -914,14 +967,18 @@ fun StudioSlider(
     var lastHapticBucket by remember { mutableIntStateOf((fraction * 20f).roundToInt()) }
     val latestOnValueChange by rememberUpdatedState(onValueChange)
     val latestOnFinished by rememberUpdatedState(onValueChangeFinished)
+    val latestOnReset by rememberUpdatedState(onReset)
     val latestHapticsEnabled by rememberUpdatedState(hapticsEnabled)
+    val latestEnabled by rememberUpdatedState(enabled)
 
     val expandFraction by animateFloatAsState(
-        targetValue = if (isInteracting) 1f else 0f,
+        targetValue = if (isInteracting && enabled) 1f else 0f,
         animationSpec = motion.tactileDetentSpring(),
         label = "studio_slider_thumb_expand"
     )
     val surfaceColor = MaterialTheme.colorScheme.surface
+    val effectiveActiveColor = if (enabled) activeColor else activeColor.copy(alpha = 0.38f)
+    val effectiveThumbColor = if (enabled) thumbIdleColor else thumbIdleColor.copy(alpha = 0.45f)
 
     Column(modifier = modifier.fillMaxWidth()) {
         if (label.isNotEmpty() || valueText.isNotEmpty()) {
@@ -933,14 +990,14 @@ fun StudioSlider(
                 Text(
                     text = label,
                     style = if (compact) MaterialTheme.typography.labelSmall else MaterialTheme.typography.bodyMedium,
-                    color = labelColor,
+                    color = if (enabled) labelColor else labelColor.copy(alpha = 0.45f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = valueText,
                     style = MaterialTheme.typography.labelSmall,
-                    color = valueTextColor,
+                    color = if (enabled) valueTextColor else valueTextColor.copy(alpha = 0.45f),
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     softWrap = false
@@ -954,13 +1011,22 @@ fun StudioSlider(
                 .fillMaxWidth()
                 .height(trackTouchHeight)
                 .semantics { stateDescription = valueText }
-                .pointerInput(valueRange) {
+                .pointerInput(valueRange, enabled) {
+                    if (!latestEnabled) return@pointerInput
                     val horizontalPad = 14.dp.toPx()
                     fun fractionFromX(rawX: Float): Float {
                         val usable = (size.width - horizontalPad * 2f).coerceAtLeast(1f)
                         return ((rawX - horizontalPad) / usable).coerceIn(0f, 1f)
                     }
                     detectTapGestures(
+                        onDoubleTap = if (latestOnReset != null) {
+                            {
+                                latestOnReset?.invoke()
+                                if (latestHapticsEnabled) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                }
+                            }
+                        } else null,
                         onPress = { pos ->
                             isInteracting = true
                             val f = fractionFromX(pos.x)
@@ -975,7 +1041,8 @@ fun StudioSlider(
                         }
                     )
                 }
-                .pointerInput(valueRange) {
+                .pointerInput(valueRange, enabled) {
+                    if (!latestEnabled) return@pointerInput
                     val horizontalPad = 14.dp.toPx()
                     fun dispatchX(rawX: Float) {
                         val usable = (size.width - horizontalPad * 2f).coerceAtLeast(1f)
@@ -1027,7 +1094,7 @@ fun StudioSlider(
             val activeW = (thumbX - horizontalPad).coerceAtLeast(0f)
             if (activeW > 0f) {
                 drawRoundRect(
-                    color = activeColor,
+                    color = effectiveActiveColor,
                     topLeft = Offset(horizontalPad, centerY - trackH / 2f),
                     size = Size(activeW, trackH),
                     cornerRadius = CornerRadius(trackH / 2f, trackH / 2f)
@@ -1046,7 +1113,7 @@ fun StudioSlider(
                     cornerRadius = CornerRadius(capW, capW)
                 )
                 drawRoundRect(
-                    color = thumbIdleColor,
+                    color = effectiveThumbColor,
                     topLeft = Offset(thumbX - capW / 2f, centerY - capH / 2f),
                     size = Size(capW, capH),
                     cornerRadius = CornerRadius(capW / 2f, capW / 2f)
@@ -1075,7 +1142,7 @@ fun StudioSlider(
                         val px = thumbX - totalGridW / 2f + c * (pillW + colGap)
                         val py = centerY - totalGridH / 2f + r * (pillH + rowGap)
                         drawRoundRect(
-                            color = if ((c + r) % 2 == 0) thumbIdleColor else activeColor.copy(alpha = 0.88f),
+                            color = if ((c + r) % 2 == 0) effectiveThumbColor else effectiveActiveColor.copy(alpha = 0.88f),
                             topLeft = Offset(px, py),
                             size = Size(pillW, pillH),
                             cornerRadius = CornerRadius(pillW / 2f, pillW / 2f)

@@ -3,6 +3,7 @@ package com.kimo.feature.camera.effects
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
 import android.opengl.GLES20
 import android.opengl.GLUtils
 import androidx.compose.ui.graphics.ColorFilter
@@ -21,8 +22,12 @@ import com.kimo.feature.camera.domain.model.CameraFilterCatalog
 import com.kimo.feature.camera.domain.model.CameraFilterPreset
 import com.kimo.feature.camera.domain.model.GreenScreenConfig
 import com.kimo.feature.camera.domain.model.RetouchConfig
+import com.kimo.feature.camera.sensors.HorizonRollTrack
 import java.io.File
+import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.pow
+import kotlin.math.sin
 
 /**
  * Real OpenGL ES 2.0 GPU shader pipeline for Green Screen Chroma-Keying,
@@ -34,11 +39,12 @@ import kotlin.math.pow
 @UnstableApi
 class ChromaKeyGlEffect(
     private val config: GreenScreenConfig,
-    private val backgroundBitmap: Bitmap? = null
+    private val backgroundBitmap: Bitmap? = null,
+    private val backgroundVideoPath: String? = null
 ) : GlEffect {
 
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram {
-        return ChromaKeyShaderProgram(config, backgroundBitmap, useHdr)
+        return ChromaKeyShaderProgram(config, backgroundBitmap, backgroundVideoPath, useHdr)
     }
 
     override fun isNoOp(inputWidth: Int, inputHeight: Int): Boolean = !config.enabled
@@ -48,12 +54,16 @@ class ChromaKeyGlEffect(
 private class ChromaKeyShaderProgram(
     private val config: GreenScreenConfig,
     private val backgroundBitmap: Bitmap?,
+    private val backgroundVideoPath: String?,
     useHdr: Boolean
 ) : BaseGlShaderProgram(useHdr, 1) {
 
     private var glProgram: GlProgram? = null
     private var bgTexId: Int = 0
     private var hasBgTex: Float = 0f
+    private var videoBackdropRetriever: MediaMetadataRetriever? = null
+    private var videoBackdropDurationUs: Long = 0L
+    private var lastVideoFrameBucket: Long = -1L
 
     init {
         try {
@@ -67,19 +77,65 @@ private class ChromaKeyShaderProgram(
             glProgram = program
 
             if (backgroundBitmap != null && !backgroundBitmap.isRecycled) {
-                val tex = IntArray(1)
-                GLES20.glGenTextures(1, tex, 0)
-                bgTexId = tex[0]
-                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, bgTexId)
-                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
-                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
-                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
-                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
-                GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, backgroundBitmap, 0)
-                hasBgTex = 1f
+                uploadBitmapToBgTexture(backgroundBitmap)
+            } else if (!backgroundVideoPath.isNullOrBlank() && File(backgroundVideoPath).exists()) {
+                runCatching {
+                    val retriever = MediaMetadataRetriever().apply {
+                        setDataSource(backgroundVideoPath)
+                    }
+                    val durMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                        ?.toLongOrNull()?.coerceAtLeast(500L) ?: 3_000L
+                    videoBackdropRetriever = retriever
+                    videoBackdropDurationUs = durMs * 1000L
+                    // Pre-upload frame 0 immediately so even first frame has crisp backdrop
+                    uploadVideoBackdropFrameAt(0L)
+                }
             }
         } catch (e: Exception) {
             throw VideoFrameProcessingException(e)
+        }
+    }
+
+    private fun ensureBgTextureAllocated() {
+        if (bgTexId != 0) return
+        val tex = IntArray(1)
+        GLES20.glGenTextures(1, tex, 0)
+        bgTexId = tex[0]
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, bgTexId)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+    }
+
+    private fun uploadBitmapToBgTexture(bitmap: Bitmap) {
+        ensureBgTextureAllocated()
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, bgTexId)
+        GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bitmap, 0)
+        hasBgTex = 1f
+    }
+
+    private fun uploadVideoBackdropFrameAt(presentationTimeUs: Long) {
+        val retriever = videoBackdropRetriever ?: return
+        val dur = videoBackdropDurationUs.coerceAtLeast(500_000L)
+        val loopedUs = ((presentationTimeUs.coerceAtLeast(0L)) % dur)
+        // Quantize to ~30fps buckets (33ms) for smooth motion without per-frame decode overhead
+        val bucket = loopedUs / 33_333L
+        if (bucket == lastVideoFrameBucket) return
+        lastVideoFrameBucket = bucket
+
+        val frame = runCatching {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O_MR1) {
+                retriever.getScaledFrameAtTime(loopedUs, MediaMetadataRetriever.OPTION_CLOSEST, 720, 1280)
+            } else {
+                retriever.getFrameAtTime(loopedUs, MediaMetadataRetriever.OPTION_CLOSEST)
+            }
+        }.getOrNull() ?: return
+
+        try {
+            uploadBitmapToBgTexture(frame)
+        } finally {
+            frame.recycle()
         }
     }
 
@@ -88,6 +144,9 @@ private class ChromaKeyShaderProgram(
     override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
         val program = glProgram ?: return
         try {
+            if (videoBackdropRetriever != null) {
+                uploadVideoBackdropFrameAt(presentationTimeUs)
+            }
             program.use()
             program.setSamplerTexIdUniform("uTexSampler", inputTexId, 0)
             program.setSamplerTexIdUniform("uBgSampler", if (bgTexId != 0) bgTexId else inputTexId, 1)
@@ -113,6 +172,8 @@ private class ChromaKeyShaderProgram(
 
     override fun release() {
         super.release()
+        runCatching { videoBackdropRetriever?.release() }
+        videoBackdropRetriever = null
         runCatching { glProgram?.delete() }
         if (bgTexId != 0) {
             GLES20.glDeleteTextures(1, intArrayOf(bgTexId), 0)
@@ -171,6 +232,109 @@ private class ChromaKeyShaderProgram(
 
                 vec3 finalRgb = mix(bgColor, fgClean, mask);
                 gl_FragColor = vec4(finalRgb, 1.0);
+            }
+        """
+    }
+}
+
+/**
+ * Frame-accurate OpenGL ES 2.0 Horizontal Lock shader (fixes CAM-01 preview-to-recording parity).
+ * Counter-rotates every recorded video frame by the timestamp-interpolated roll telemetry
+ * and applies dynamic inscribed crop scaling so zero black corners appear.
+ */
+@UnstableApi
+class HorizonLockGlEffect(
+    private val rollTrack: HorizonRollTrack
+) : GlEffect {
+    override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram {
+        return HorizonLockShaderProgram(rollTrack, useHdr)
+    }
+
+    override fun isNoOp(inputWidth: Int, inputHeight: Int): Boolean = !rollTrack.hasMeaningfulTilt()
+}
+
+@UnstableApi
+private class HorizonLockShaderProgram(
+    private val rollTrack: HorizonRollTrack,
+    useHdr: Boolean
+) : BaseGlShaderProgram(useHdr, 1) {
+
+    private var glProgram: GlProgram? = null
+    private var frameAspect: Float = 9f / 16f
+
+    init {
+        try {
+            val program = GlProgram(VERTEX_SHADER, FRAGMENT_SHADER)
+            program.setBufferAttribute(
+                "aFramePosition",
+                GlUtil.getNormalizedCoordinateBounds(),
+                GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE
+            )
+            glProgram = program
+        } catch (e: Exception) {
+            throw VideoFrameProcessingException(e)
+        }
+    }
+
+    override fun configure(inputWidth: Int, inputHeight: Int): Size {
+        frameAspect = if (inputHeight > 0) inputWidth.toFloat() / inputHeight.toFloat() else (9f / 16f)
+        return Size(inputWidth, inputHeight)
+    }
+
+    override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
+        val program = glProgram ?: return
+        try {
+            val rollDeg = rollTrack.rollAtTimeUs(presentationTimeUs)
+            val rad = (-rollDeg * PI / 180.0)
+            val cropScale = HorizonRollTrack.computeAdaptiveCropScale(rollDeg, frameAspect)
+
+            program.use()
+            program.setSamplerTexIdUniform("uTexSampler", inputTexId, 0)
+            program.setFloatUniform("uCos", cos(rad).toFloat())
+            program.setFloatUniform("uSin", sin(rad).toFloat())
+            program.setFloatUniform("uScale", cropScale)
+            program.setFloatUniform("uAspect", frameAspect)
+            program.bindAttributesAndUniforms()
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+        } catch (e: Exception) {
+            throw VideoFrameProcessingException(e, presentationTimeUs)
+        }
+    }
+
+    override fun release() {
+        super.release()
+        runCatching { glProgram?.delete() }
+    }
+
+    companion object {
+        private const val VERTEX_SHADER = """
+            attribute vec4 aFramePosition;
+            varying vec2 vTexSamplingCoord;
+            void main() {
+                gl_Position = aFramePosition;
+                vTexSamplingCoord = vec2(aFramePosition.x * 0.5 + 0.5, aFramePosition.y * 0.5 + 0.5);
+            }
+        """
+
+        private const val FRAGMENT_SHADER = """
+            precision mediump float;
+            uniform sampler2D uTexSampler;
+            uniform float uCos;
+            uniform float uSin;
+            uniform float uScale;
+            uniform float uAspect;
+            varying vec2 vTexSamplingCoord;
+
+            void main() {
+                vec2 centered = (vTexSamplingCoord - vec2(0.5)) / max(uScale, 1.0);
+                // Aspect-corrected rotation preserves square pixels without shearing
+                vec2 metric = vec2(centered.x * uAspect, centered.y);
+                vec2 rotated = vec2(
+                    metric.x * uCos - metric.y * uSin,
+                    metric.x * uSin + metric.y * uCos
+                );
+                vec2 uv = vec2(rotated.x / max(uAspect, 0.1), rotated.y) + vec2(0.5);
+                gl_FragColor = texture2D(uTexSampler, clamp(uv, vec2(0.0), vec2(1.0)));
             }
         """
     }

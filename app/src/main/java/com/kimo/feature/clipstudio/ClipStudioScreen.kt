@@ -23,7 +23,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -39,9 +38,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kimo.design.components.StudioBorderlessButton
+import com.kimo.design.components.StudioIndeterminateProgressBar
 import com.kimo.design.components.StudioNotificationBanner
 import com.kimo.design.components.StudioNotificationType
 import com.kimo.design.components.StudioPrimaryPillButton
+import com.kimo.design.components.StudioProgressBar
 import com.kimo.design.components.StudioSelectableChip
 import com.kimo.design.components.StudioSurfaceCard
 import com.kimo.design.tokens.KimoSpacing
@@ -185,7 +186,7 @@ fun ClipStudioScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.primary
                         )
-                        LinearProgressIndicator(
+                        StudioIndeterminateProgressBar(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(top = 4.dp)
@@ -283,8 +284,8 @@ fun ClipStudioScreen(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
-                                LinearProgressIndicator(
-                                    progress = { uiState.overallProgress.coerceIn(0f, 1f) },
+                                StudioProgressBar(
+                                    progress = uiState.overallProgress.coerceIn(0f, 1f),
                                     modifier = Modifier.fillMaxWidth()
                                 )
                                 StudioBorderlessButton(

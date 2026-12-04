@@ -36,15 +36,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -84,8 +81,11 @@ import com.kimo.core.thumbnail.ThumbnailShapeKind
 import com.kimo.core.thumbnail.ThumbnailStudioEngine
 import com.kimo.design.components.StudioBorderlessButton
 import com.kimo.design.components.StudioExpressiveButtonGroup
+import com.kimo.design.components.StudioExpressiveSwitch
 import com.kimo.design.components.StudioIconButton
 import com.kimo.design.components.StudioSegmentedCapsule
+import com.kimo.design.components.StudioSelectableChip
+import com.kimo.design.components.StudioSlider
 import com.kimo.design.components.StudioSurfaceCard
 import com.kimo.design.tokens.KimoSpacing
 import kotlinx.coroutines.launch
@@ -697,23 +697,35 @@ fun ThumbnailStudioScreen(
                                     )
                                 }
 
-                                Text("Scale: ${(sel.scale * 100f).roundToInt()}%", style = MaterialTheme.typography.labelMedium)
-                                Slider(
+                                StudioSlider(
+                                    label = "Scale",
+                                    valueText = "${(sel.scale * 100f).roundToInt()}%",
                                     value = sel.scale,
                                     onValueChange = { layers[selIdx] = sel.copy(scale = it) },
-                                    valueRange = 0.4f..2.6f
+                                    valueRange = 0.4f..2.6f,
+                                    compact = true,
+                                    hapticsEnabled = hapticsEnabled,
+                                    testTag = "thumb_layer_scale_slider"
                                 )
-                                Text("Rotation: ${sel.rotationDeg.roundToInt()} deg", style = MaterialTheme.typography.labelMedium)
-                                Slider(
+                                StudioSlider(
+                                    label = "Rotation",
+                                    valueText = "${sel.rotationDeg.roundToInt()}°",
                                     value = sel.rotationDeg,
                                     onValueChange = { layers[selIdx] = sel.copy(rotationDeg = it) },
-                                    valueRange = -180f..180f
+                                    valueRange = -180f..180f,
+                                    compact = true,
+                                    hapticsEnabled = hapticsEnabled,
+                                    testTag = "thumb_layer_rotation_slider"
                                 )
-                                Text("Opacity: ${(sel.opacity * 100f).roundToInt()}%", style = MaterialTheme.typography.labelMedium)
-                                Slider(
+                                StudioSlider(
+                                    label = "Opacity",
+                                    valueText = "${(sel.opacity * 100f).roundToInt()}%",
                                     value = sel.opacity,
                                     onValueChange = { layers[selIdx] = sel.copy(opacity = it) },
-                                    valueRange = 0.1f..1f
+                                    valueRange = 0.1f..1f,
+                                    compact = true,
+                                    hapticsEnabled = hapticsEnabled,
+                                    testTag = "thumb_layer_opacity_slider"
                                 )
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -721,9 +733,11 @@ fun ThumbnailStudioScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text("Outline Stroke", style = MaterialTheme.typography.labelMedium)
-                                    Switch(
+                                    StudioExpressiveSwitch(
                                         checked = sel.strokeEnabled,
-                                        onCheckedChange = { layers[selIdx] = sel.copy(strokeEnabled = it) }
+                                        onCheckedChange = { layers[selIdx] = sel.copy(strokeEnabled = it) },
+                                        hapticsEnabled = hapticsEnabled,
+                                        testTag = "thumb_layer_stroke_switch"
                                     )
                                 }
                                 Row(
@@ -732,9 +746,11 @@ fun ThumbnailStudioScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text("Drop Shadow", style = MaterialTheme.typography.labelMedium)
-                                    Switch(
+                                    StudioExpressiveSwitch(
                                         checked = sel.shadowEnabled,
-                                        onCheckedChange = { layers[selIdx] = sel.copy(shadowEnabled = it) }
+                                        onCheckedChange = { layers[selIdx] = sel.copy(shadowEnabled = it) },
+                                        hapticsEnabled = hapticsEnabled,
+                                        testTag = "thumb_layer_shadow_switch"
                                     )
                                 }
                             }
@@ -751,10 +767,12 @@ fun ThumbnailStudioScreen(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 ThumbnailPresetSize.entries.forEach { sizePreset ->
-                                    FilterChip(
+                                    StudioSelectableChip(
+                                        label = sizePreset.label,
                                         selected = selectedPresetSize == sizePreset,
                                         onClick = { selectedPresetSize = sizePreset },
-                                        label = { Text(sizePreset.label, style = MaterialTheme.typography.labelSmall) }
+                                        hapticsEnabled = hapticsEnabled,
+                                        testTag = "thumb_aspect_${sizePreset.name.lowercase()}"
                                     )
                                 }
                             }
@@ -802,10 +820,11 @@ fun ThumbnailStudioScreen(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                                Switch(
+                                StudioExpressiveSwitch(
                                     checked = saveAsExportCover,
                                     onCheckedChange = { saveAsExportCover = it },
-                                    modifier = Modifier.testTag("thumb_target_export_switch")
+                                    hapticsEnabled = hapticsEnabled,
+                                    testTag = "thumb_target_export_switch"
                                 )
                             }
                         }

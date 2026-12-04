@@ -2,9 +2,11 @@
     <string name="app_name">Kimo Editor</string>
 
     <!-- Navigation -->
-    <string name="nav_create">Create</string>
+    <string name="nav_ideas">Ideas</string>
+    <string name="nav_inspiration">Inspiration</string>
+    <string name="nav_create">Camera</string>
     <string name="nav_projects">Projects</string>
-    <string name="nav_templates">Templates</string>
+    <string name="nav_templates">Inspiration</string>
     <string name="nav_models">AI Packs</string>
     <string name="nav_settings">Settings</string>
     <string name="cd_back">Navigate back</string>
@@ -57,9 +59,9 @@
     <string name="action_save">Save</string>
     <string name="action_confirm_delete">Delete</string>
 
-    <!-- Templates -->
-    <string name="templates_title">Motion Templates</string>
-    <string name="templates_subtitle">Start with a ready-made motion style or your brand kit.</string>
+    <!-- Templates / Inspiration -->
+    <string name="templates_title">Inspiration</string>
+    <string name="templates_subtitle">Video templates, camera presets, storyboards, and color looks.</string>
     <string name="templates_use_preset">Use Style</string>
 
     <!-- Models Catalog -->
@@ -166,4 +168,18 @@
     <string name="clip_studio_import_cta">Add Videos</string>
     <string name="clip_studio_analyze_cta">Find Best Moments</string>
     <string name="clip_studio_montage_cta">Create Highlight Reel</string>
+
+    <!-- Ideas Hub (Phase 4) -->
+    <string name="ideas_title">Ideas</string>
+    <string name="ideas_tile_stickies">Stickies</string>
+    <string name="ideas_tile_saved">Saved</string>
+    <string name="ideas_tile_collections">Collections</string>
+    <string name="ideas_new_sticky">New Sticky</string>
+    <string name="ideas_attach_media">Attach Visual</string>
+    <string name="ideas_empty_title">Capture your creative hooks</string>
+    <string name="ideas_empty_body">Drop sticky notes, pin visual references, save camera takes, or group shot ideas into collections.</string>
+    <string name="ideas_editor_title_new">New Sticky Note</string>
+    <string name="ideas_editor_title_edit">Edit Idea</string>
+    <string name="ideas_collection_all">All</string>
+    <string name="ideas_saved_vault_subtitle">Camera takes, teleprompter scripts, favorites, and smart clips</string>
 </resources>

@@ -65,6 +65,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kimo.core.ui.icons.AppIcons
 import com.kimo.design.tokens.KimoHaptics
+import com.kimo.design.tokens.KimoPalette
 import com.kimo.feature.camera.domain.model.CameraCaptureMode
 import com.kimo.feature.camera.domain.model.CameraColorMode
 import com.kimo.feature.camera.domain.model.CameraResolution
@@ -193,7 +194,7 @@ fun CameraScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color(0xFF0A0C10))
+            .background(KimoPalette.CameraTrayBackground)
             .statusBarsPadding()
             .padding(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 2.dp)
             .testTag("camera_studio_screen")
@@ -211,6 +212,7 @@ fun CameraScreen(
                 state = state,
                 controller = viewModel.cameraController,
                 sampleLiveTiles = shouldSampleLiveTiles,
+                hapticsEnabled = hapticsEnabled,
                 onLiveTileFrame = { liveTileBitmap = it },
                 onRequestCameraPermission = { cameraPermissionLauncher.launch(Manifest.permission.CAMERA) },
                 onOpenAppSettings = {
@@ -221,8 +223,10 @@ fun CameraScreen(
                 onSetZoom = viewModel::setZoomRatio,
                 onSetExposure = viewModel::setExposureIndex,
                 onFocusTap = viewModel::onFocusTap,
+                onUnlockAeAf = viewModel::unlockAeAf,
                 onFlipCamera = viewModel::toggleLensFacing,
                 onSensorOrientationChanged = { sensorUiRotationDeg = it },
+                onHorizonRollChanged = viewModel::onHorizonRollUpdated,
                 onReady = viewModel::onCameraReady,
                 onError = viewModel::onCameraError,
                 modifier = Modifier.fillMaxSize()
@@ -251,7 +255,7 @@ fun CameraScreen(
                 ) {
                     Surface(
                         shape = RoundedCornerShape(18.dp),
-                        color = Color(0xFF13161E).copy(alpha = 0.92f),
+                        color = KimoPalette.CameraHudSurface.copy(alpha = 0.92f),
                         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -451,7 +455,7 @@ fun CameraScreen(
             if (banner != null) {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = if (state.errorBanner != null) Color(0xFFDC2626).copy(alpha = 0.92f) else Color.Black.copy(alpha = 0.78f),
+                    color = if (state.errorBanner != null) KimoPalette.HardwareRed.copy(alpha = 0.92f) else Color.Black.copy(alpha = 0.78f),
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .padding(top = 60.dp, start = 20.dp, end = 20.dp)
@@ -539,6 +543,45 @@ fun CameraScreen(
                     }
                 }
 
+                // Compact iPhone-style Capture Mode Switcher (Video | Photo | Slow-Mo)
+                if (!isCapturing && activeSheetKey == null) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .padding(bottom = 2.dp)
+                            .testTag("camera_capture_mode_strip")
+                    ) {
+                        CameraCaptureMode.entries.forEach { mode ->
+                            val selected = state.captureMode == mode
+                            val label = if (mode == CameraCaptureMode.SLOW_MO && selected) {
+                                "${mode.label} • ${state.capabilities.maxSlowMoFps}fps"
+                            } else {
+                                mode.label
+                            }
+                            Surface(
+                                onClick = {
+                                    KimoHaptics.performSegmentSelect(view, hapticsEnabled)
+                                    viewModel.setCaptureMode(mode)
+                                },
+                                shape = CircleShape,
+                                color = if (selected) KimoPalette.FocusGold else Color.Black.copy(alpha = 0.42f),
+                                modifier = Modifier.testTag("camera_mode_${mode.name.lowercase()}")
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
+                                    color = if (selected) KimoPalette.CameraTrayBackground else Color.White.copy(alpha = 0.86f),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
                 // Bottom Camera Shutter Row
                 RecordButtonBar(
                     state = state,
@@ -547,7 +590,7 @@ fun CameraScreen(
                     onCycleFlash = viewModel::cycleFlashMode,
                     onOpenEffects = { viewModel.selectTool(CameraTool.EFFECTS) },
                     onRecordTap = {
-                        if (state.captureMode == CameraCaptureMode.VIDEO &&
+                        if (state.captureMode != CameraCaptureMode.PHOTO &&
                             state.recordingPhase == RecordingPhase.IDLE &&
                             state.quality.recordAudio &&
                             !state.audioPermissionGranted

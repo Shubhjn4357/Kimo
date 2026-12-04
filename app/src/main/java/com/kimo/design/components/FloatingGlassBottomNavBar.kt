@@ -40,6 +40,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.kimo.design.tokens.KimoDesign
 import com.kimo.design.tokens.KimoHaptics
 
 data class FloatingGlassNavItem(
@@ -73,10 +74,10 @@ fun FloatingGlassBottomNavBar(
     val safeIndex = selectedIndex.coerceIn(0, items.lastIndex)
     val hasSelection = selectedIndex in items.indices
 
-    val trayBackground = if (useDark) Color(0xFF0A0C10) else scheme.background
-    val capsuleBackground = if (useDark) Color(0xFF171B22) else scheme.surfaceContainerHigh
+    val trayBackground = if (useDark) KimoDesign.colors.cameraTrayBackground else scheme.background
+    val capsuleBackground = if (useDark) KimoDesign.colors.cameraTraySurface else scheme.surfaceContainerHigh
     val capsuleBorder = if (useDark) Color.White.copy(alpha = 0.06f) else scheme.outlineVariant.copy(alpha = 0.5f)
-    val activeIndicatorColor = if (useDark) Color(0xFF282E38) else scheme.primaryContainer
+    val activeIndicatorColor = if (useDark) KimoDesign.colors.cameraTrayIndicator else scheme.primaryContainer
     val activeIconColor = if (useDark) Color.White else scheme.onPrimaryContainer
     val inactiveIconColor = if (useDark) Color.White.copy(alpha = 0.68f) else scheme.onSurfaceVariant
 
@@ -85,12 +86,12 @@ fun FloatingGlassBottomNavBar(
             .fillMaxWidth()
             .background(trayBackground)
             .navigationBarsPadding()
-            .padding(horizontal = 20.dp, vertical = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center
     ) {
         Box(
             modifier = Modifier
-                .widthIn(max = 420.dp)
+                .widthIn(max = 460.dp)
                 .fillMaxWidth()
                 .height(54.dp)
                 .clip(CircleShape)

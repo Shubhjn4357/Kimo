@@ -23,11 +23,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -54,6 +52,8 @@ import com.kimo.design.components.KimoLiveFilterTile
 import com.kimo.design.components.KimoToneCurveEditor
 import com.kimo.design.components.StudioBorderlessButton
 import com.kimo.design.components.StudioSegmentedCapsule
+import com.kimo.design.components.StudioSelectableChip
+import com.kimo.design.components.StudioSlider
 import com.kimo.design.components.StudioSurfaceCard
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -182,17 +182,12 @@ fun StudioColorGradingPanel(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     ColorGradeCategory.entries.forEach { cat ->
-                        FilterChip(
+                        StudioSelectableChip(
+                            label = cat.label,
                             selected = selectedCategory == cat,
                             onClick = { selectedCategory = cat },
-                            label = {
-                                Text(
-                                    text = cat.label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
+                            hapticsEnabled = hapticsEnabled,
+                            testTag = "color_cat_${cat.name.lowercase()}"
                         )
                     }
                 }
@@ -517,29 +512,13 @@ private fun ColorSliderRow(
     onValueChange: (Float) -> Unit,
     testTag: String
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            softWrap = false
-        )
-        Text(
-            text = valueText,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.primary,
-            maxLines = 1,
-            softWrap = false
-        )
-    }
-    Slider(
+    StudioSlider(
+        label = label,
+        valueText = valueText,
         value = value.coerceIn(valueRange.start, valueRange.endInclusive),
         onValueChange = onValueChange,
         valueRange = valueRange,
-        modifier = Modifier.testTag(testTag)
+        compact = true,
+        testTag = testTag
     )
 }

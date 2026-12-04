@@ -27,9 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -59,8 +57,11 @@ import com.kimo.core.model.TextOverlayStyleSpec
 import com.kimo.core.ui.icons.AppIcons
 import com.kimo.core.ui.icons.EditorIcons
 import com.kimo.design.components.StudioBorderlessButton
+import com.kimo.design.components.StudioExpressiveSwitch
 import com.kimo.design.components.StudioPrimaryPillButton
 import com.kimo.design.components.StudioSegmentedCapsule
+import com.kimo.design.components.StudioSlider
+import com.kimo.design.tokens.KimoDesign
 import com.kimo.design.tokens.KimoHaptics
 import kotlin.math.PI
 import kotlin.math.abs
@@ -273,10 +274,11 @@ fun StudioTextStylePanel(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text("Outline", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                    Switch(
+                    StudioExpressiveSwitch(
                         checked = style.outlineEnabled,
                         onCheckedChange = { onUpdateStyle(style.copy(outlineEnabled = it)) },
-                        modifier = Modifier.testTag("text_outline_switch")
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "text_outline_switch"
                     )
                 }
                 if (style.outlineEnabled) {
@@ -304,10 +306,11 @@ fun StudioTextStylePanel(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text("Shadow", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                    Switch(
+                    StudioExpressiveSwitch(
                         checked = style.shadowEnabled,
                         onCheckedChange = { onUpdateStyle(style.copy(shadowEnabled = it)) },
-                        modifier = Modifier.testTag("text_shadow_switch")
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "text_shadow_switch"
                     )
                 }
                 if (style.shadowEnabled) {
@@ -554,7 +557,7 @@ private fun LiveTextMotionTile(
                     .fillMaxWidth()
                     .height(50.dp)
                     .clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp))
-                    .background(Color(0xFF121620)),
+                    .background(KimoDesign.colors.mediaStageBackground),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
@@ -674,32 +677,13 @@ private fun CompactSliderRow(
     onChange: (Float) -> Unit,
     testTag: String
 ) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Text(
-                text = valueText,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-        }
-        Slider(
-            value = value.coerceIn(range.start, range.endInclusive),
-            onValueChange = onChange,
-            valueRange = range,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(28.dp)
-                .testTag(testTag)
-        )
-    }
+    StudioSlider(
+        label = label,
+        valueText = valueText,
+        value = value.coerceIn(range.start, range.endInclusive),
+        onValueChange = onChange,
+        valueRange = range,
+        compact = true,
+        testTag = testTag
+    )
 }

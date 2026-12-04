@@ -39,6 +39,7 @@ import com.kimo.design.components.StudioBottomDrawer
 import com.kimo.design.components.StudioExpressiveSwitch
 import com.kimo.design.components.StudioSelectableChip
 import com.kimo.design.components.StudioSlider
+import com.kimo.design.tokens.KimoPalette
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -106,7 +107,7 @@ fun CameraMusicBottomDrawer(
 
     StudioBottomDrawer(
         onDismiss = onDismiss,
-        containerColor = Color(0xFF14161D),
+        containerColor = KimoPalette.CameraTraySurface,
         contentColor = Color.White,
         modifier = Modifier.testTag("camera_music_bottom_drawer")
     ) {
@@ -196,8 +197,8 @@ fun CameraMusicBottomDrawer(
             if (state.music.enabled && state.music.title.isNotBlank()) {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = Color(0xFFFF005C).copy(alpha = 0.14f),
-                    border = BorderStroke(1.dp, Color(0xFFFF005C).copy(alpha = 0.55f)),
+                    color = KimoPalette.RecordingCrimson.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, KimoPalette.RecordingCrimson.copy(alpha = 0.55f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -208,7 +209,7 @@ fun CameraMusicBottomDrawer(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(AudioIcons.MusicNotes, contentDescription = null, tint = Color(0xFFFF005C), modifier = Modifier.size(18.dp))
+                            Icon(AudioIcons.MusicNotes, contentDescription = null, tint = KimoPalette.RecordingCrimson, modifier = Modifier.size(18.dp))
                             Text(
                                 text = state.music.title,
                                 style = MaterialTheme.typography.labelLarge,
@@ -247,7 +248,7 @@ fun CameraMusicBottomDrawer(
                                 onClick = { onUpdateMusic { it.copy(enabled = false, title = "", localPath = null) } },
                                 modifier = Modifier.size(28.dp)
                             ) {
-                                Icon(AppIcons.Delete, contentDescription = "Remove music", tint = Color(0xFFF87171), modifier = Modifier.size(16.dp))
+                                Icon(AppIcons.Delete, contentDescription = "Remove music", tint = KimoPalette.ErrorCoral, modifier = Modifier.size(16.dp))
                             }
                         }
 
@@ -326,7 +327,7 @@ fun CameraMusicBottomDrawer(
                                         .clip(RoundedCornerShape(10.dp))
                                         .background(
                                             Brush.linearGradient(
-                                                colors = listOf(accent.copy(alpha = 0.92f), Color(0xFF1A1D29))
+                                                colors = listOf(accent.copy(alpha = 0.92f), KimoPalette.CameraHudSurface)
                                             )
                                         )
                                 ) {
@@ -372,7 +373,7 @@ fun CameraMusicBottomDrawer(
                                     Surface(
                                         onClick = { onPreviewTrack(track) },
                                         shape = CircleShape,
-                                        color = if (isTrackPlaying) Color(0xFFFF005C) else Color.White.copy(alpha = 0.18f),
+                                        color = if (isTrackPlaying) KimoPalette.RecordingCrimson else Color.White.copy(alpha = 0.18f),
                                         modifier = Modifier
                                             .size(36.dp)
                                             .testTag("camera_music_play_${track.id}")
@@ -389,7 +390,7 @@ fun CameraMusicBottomDrawer(
                                     Icon(
                                         imageVector = if (isSelected) AppIcons.CheckCircleFilled else AppIcons.Add,
                                         contentDescription = if (isSelected) "Selected" else "Use track",
-                                        tint = if (isSelected) Color(0xFF22C55E) else Color.White.copy(alpha = 0.72f),
+                                        tint = if (isSelected) KimoPalette.ActiveEmerald else Color.White.copy(alpha = 0.72f),
                                         modifier = Modifier.size(20.dp)
                                     )
                                 }
@@ -414,7 +415,7 @@ fun CameraMusicBottomDrawer(
                                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                                             modifier = Modifier.padding(10.dp)
                                         ) {
-                                            Icon(AudioIcons.MusicNotes, contentDescription = null, tint = Color(0xFFFF005C))
+                                            Icon(AudioIcons.MusicNotes, contentDescription = null, tint = KimoPalette.RecordingCrimson)
                                             Text(item.name, color = Color.White, modifier = Modifier.weight(1f), maxLines = 1)
                                             Icon(EditorIcons.Play, contentDescription = "Use", tint = Color.White)
                                         }
@@ -466,7 +467,7 @@ fun CameraActiveToolSheet(
 
     Surface(
         shape = RoundedCornerShape(22.dp),
-        color = Color(0xFF14161D).copy(alpha = 0.94f),
+        color = KimoPalette.CameraTraySurface.copy(alpha = 0.94f),
         tonalElevation = 6.dp,
         modifier = modifier
             .fillMaxWidth()

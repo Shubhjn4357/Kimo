@@ -68,6 +68,8 @@ import com.kimo.features.studio.StudioShellScreen
 import com.kimo.features.templates.TemplatesScreen
 import com.kimo.features.upload.BulkMediaUploadSheet
 
+import com.kimo.features.ideas.IdeasHubScreen
+
 private sealed interface UploadTargetContext {
     data object HomeNewProject : UploadTargetContext
     data class TemplateWithMedia(val preset: MotionTemplatePreset) : UploadTargetContext
@@ -93,31 +95,38 @@ private data class TopLevelNavItem(
 
 private val TOP_LEVEL_ITEMS = listOf(
     TopLevelNavItem(
-        route = CameraCreateRoute,
-        labelRes = R.string.nav_create,
-        selectedIcon = NavigationIcons.CreateSelected,
-        unselectedIcon = NavigationIcons.Create,
-        testTag = "nav_tab_create"
-    ),
-    TopLevelNavItem(
-        route = SavedRoute,
-        labelRes = R.string.nav_projects,
-        selectedIcon = NavigationIcons.SavedSelected,
-        unselectedIcon = NavigationIcons.Saved,
-        testTag = "nav_tab_saved"
+        route = IdeasRoute,
+        labelRes = R.string.nav_ideas,
+        selectedIcon = NavigationIcons.IdeasSelected,
+        unselectedIcon = NavigationIcons.Ideas,
+        testTag = "nav_tab_ideas"
     ),
     TopLevelNavItem(
         route = TemplatesRoute,
-        labelRes = R.string.nav_templates,
-        selectedIcon = NavigationIcons.TemplatesSelected,
-        unselectedIcon = NavigationIcons.Templates,
+        labelRes = R.string.nav_inspiration,
+        selectedIcon = NavigationIcons.InspirationSelected,
+        unselectedIcon = NavigationIcons.Inspiration,
         testTag = "nav_tab_templates"
+    ),
+    TopLevelNavItem(
+        route = ProjectsRoute,
+        labelRes = R.string.nav_projects,
+        selectedIcon = NavigationIcons.ProjectsGridSelected,
+        unselectedIcon = NavigationIcons.ProjectsGrid,
+        testTag = "nav_tab_projects"
+    ),
+    TopLevelNavItem(
+        route = CameraCreateRoute,
+        labelRes = R.string.nav_create,
+        selectedIcon = NavigationIcons.CameraRingSelected,
+        unselectedIcon = NavigationIcons.CameraRing,
+        testTag = "nav_tab_create"
     ),
     TopLevelNavItem(
         route = SettingsRoute,
         labelRes = R.string.nav_settings,
-        selectedIcon = AppIcons.Settings,
-        unselectedIcon = AppIcons.Settings,
+        selectedIcon = NavigationIcons.SettingsSelected,
+        unselectedIcon = NavigationIcons.Settings,
         testTag = "nav_tab_settings"
     )
 )
@@ -208,10 +217,11 @@ fun KimoApp(viewModel: MainViewModel) {
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = navBackStackEntry?.destination
-    val startDestination: Any = if (settings.onboardingCompleted) CameraCreateRoute else OnboardingRoute
+    val startDestination: Any = if (settings.onboardingCompleted) IdeasRoute else OnboardingRoute
 
     val showTopLevelChrome = currentDestination?.let { dest ->
-        dest.hasRoute<CameraCreateRoute>() ||
+        dest.hasRoute<IdeasRoute>() ||
+            dest.hasRoute<CameraCreateRoute>() ||
             dest.hasRoute<SavedRoute>() ||
             dest.hasRoute<TemplatesRoute>() ||
             dest.hasRoute<HomeRoute>() ||
@@ -237,46 +247,56 @@ fun KimoApp(viewModel: MainViewModel) {
 
         Scaffold(
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
-            containerColor = if (isCameraActive) Color(0xFF0A0C10) else MaterialTheme.colorScheme.background,
+            containerColor = if (isCameraActive) com.kimo.design.tokens.KimoDesign.colors.cameraTrayBackground else MaterialTheme.colorScheme.background,
             bottomBar = {
                 if (showTopLevelChrome && !useNavigationRail) {
-                    val capsuleNavItems = remember {
-                        listOf(
-                            FloatingGlassNavItem(
-                                id = "create",
-                                label = "Camera",
-                                selectedIcon = NavigationIcons.CreateSelected,
-                                unselectedIcon = NavigationIcons.Create,
-                                testTag = "nav_tab_create"
-                            ),
-                            FloatingGlassNavItem(
-                                id = "projects",
-                                label = "Projects",
-                                selectedIcon = NavigationIcons.SavedSelected,
-                                unselectedIcon = NavigationIcons.Saved,
-                                testTag = "nav_tab_projects"
-                            ),
-                            FloatingGlassNavItem(
-                                id = "effects",
-                                label = "Effects",
-                                selectedIcon = NavigationIcons.TemplatesSelected,
-                                unselectedIcon = NavigationIcons.Templates,
-                                testTag = "nav_tab_templates"
-                            ),
-                            FloatingGlassNavItem(
-                                id = "settings",
-                                label = "Settings",
-                                selectedIcon = AppIcons.Settings,
-                                unselectedIcon = AppIcons.Settings,
-                                testTag = "nav_tab_settings"
-                            )
+                    val capsuleNavItems = listOf(
+                        FloatingGlassNavItem(
+                            id = "ideas",
+                            label = stringResource(R.string.nav_ideas),
+                            selectedIcon = NavigationIcons.IdeasSelected,
+                            unselectedIcon = NavigationIcons.Ideas,
+                            testTag = "nav_tab_ideas"
+                        ),
+                        FloatingGlassNavItem(
+                            id = "inspiration",
+                            label = stringResource(R.string.nav_inspiration),
+                            selectedIcon = NavigationIcons.InspirationSelected,
+                            unselectedIcon = NavigationIcons.Inspiration,
+                            testTag = "nav_tab_templates"
+                        ),
+                        FloatingGlassNavItem(
+                            id = "projects",
+                            label = stringResource(R.string.nav_projects),
+                            selectedIcon = NavigationIcons.ProjectsGridSelected,
+                            unselectedIcon = NavigationIcons.ProjectsGrid,
+                            testTag = "nav_tab_projects"
+                        ),
+                        FloatingGlassNavItem(
+                            id = "camera",
+                            label = stringResource(R.string.nav_create),
+                            selectedIcon = NavigationIcons.CameraRingSelected,
+                            unselectedIcon = NavigationIcons.CameraRing,
+                            testTag = "nav_tab_create"
+                        ),
+                        FloatingGlassNavItem(
+                            id = "settings",
+                            label = stringResource(R.string.nav_settings),
+                            selectedIcon = NavigationIcons.SettingsSelected,
+                            unselectedIcon = NavigationIcons.Settings,
+                            testTag = "nav_tab_settings"
                         )
-                    }
+                    )
                     val selectedIndex = when {
-                        currentDestination?.hasRoute<CameraCreateRoute>() == true || currentDestination?.hasRoute<HomeRoute>() == true -> 0
-                        currentDestination?.hasRoute<SavedRoute>() == true || currentDestination?.hasRoute<ProjectsRoute>() == true || currentDestination?.hasRoute<ClipStudioRoute>() == true -> 1
-                        currentDestination?.hasRoute<TemplatesRoute>() == true -> 2
-                        currentDestination?.hasRoute<SettingsRoute>() == true || currentDestination?.hasRoute<ModelsRoute>() == true -> 3
+                        currentDestination?.hasRoute<IdeasRoute>() == true ||
+                            currentDestination?.hasRoute<SavedRoute>() == true ||
+                            currentDestination?.hasRoute<ClipStudioRoute>() == true -> 0
+                        currentDestination?.hasRoute<TemplatesRoute>() == true -> 1
+                        currentDestination?.hasRoute<ProjectsRoute>() == true ||
+                            currentDestination?.hasRoute<HomeRoute>() == true -> 2
+                        currentDestination?.hasRoute<CameraCreateRoute>() == true -> 3
+                        currentDestination?.hasRoute<SettingsRoute>() == true ||
+                            currentDestination?.hasRoute<ModelsRoute>() == true -> 4
                         else -> -1
                     }
                     FloatingGlassBottomNavBar(
@@ -286,9 +306,10 @@ fun KimoApp(viewModel: MainViewModel) {
                         forceDarkChrome = isCameraActive,
                         onSelectIndex = { idx ->
                             val target: Any = when (idx) {
-                                0 -> CameraCreateRoute
-                                1 -> SavedRoute
-                                2 -> TemplatesRoute
+                                0 -> IdeasRoute
+                                1 -> TemplatesRoute
+                                2 -> ProjectsRoute
+                                3 -> CameraCreateRoute
                                 else -> SettingsRoute
                             }
                             navigateTopLevel(target)
@@ -305,10 +326,21 @@ fun KimoApp(viewModel: MainViewModel) {
                 if (showTopLevelChrome && useNavigationRail) {
                     NavigationRail(
                         containerColor = MaterialTheme.colorScheme.surface,
-                        modifier = Modifier.statusBarsPadding()
+                        modifier = Modifier
+                            .statusBarsPadding()
+                            .testTag("kimo_navigation_rail")
                     ) {
                         TOP_LEVEL_ITEMS.forEach { item ->
-                            val selected = currentDestination.hasRoute(item.route::class) == true
+                            val selected = when (item.route) {
+                                IdeasRoute -> currentDestination?.hasRoute<IdeasRoute>() == true ||
+                                    currentDestination?.hasRoute<SavedRoute>() == true ||
+                                    currentDestination?.hasRoute<ClipStudioRoute>() == true
+                                ProjectsRoute -> currentDestination?.hasRoute<ProjectsRoute>() == true ||
+                                    currentDestination?.hasRoute<HomeRoute>() == true
+                                SettingsRoute -> currentDestination?.hasRoute<SettingsRoute>() == true ||
+                                    currentDestination?.hasRoute<ModelsRoute>() == true
+                                else -> currentDestination?.hasRoute(item.route::class) == true
+                            }
                             NavigationRailItem(
                                 selected = selected,
                                 onClick = { navigateTopLevel(item.route) },
@@ -341,7 +373,7 @@ fun KimoApp(viewModel: MainViewModel) {
                         OnboardingScreen(
                             onGetStarted = {
                                 viewModel.completeOnboarding()
-                                navController.navigate(CameraCreateRoute) {
+                                navController.navigate(IdeasRoute) {
                                     popUpTo<OnboardingRoute> { inclusive = true }
                                 }
                             },
@@ -357,10 +389,56 @@ fun KimoApp(viewModel: MainViewModel) {
                             onBack = { navController.popBackStack() },
                             onContinue = {
                                 viewModel.completeOnboarding()
-                                navController.navigate(CameraCreateRoute) {
+                                navController.navigate(IdeasRoute) {
                                     popUpTo<OnboardingRoute> { inclusive = true }
                                 }
                             }
+                        )
+                    }
+
+                    composable<IdeasRoute> {
+                        IdeasHubScreen(
+                            projects = projects,
+                            templatePresets = viewModel.templatePresets,
+                            cameraRepository = viewModel.kimoContainer.cameraStudioRepository,
+                            hapticsEnabled = settings.hapticsEnabled,
+                            onOpenCamera = { navigateTopLevel(CameraCreateRoute) },
+                            onOpenImportMedia = {
+                                pendingHomeDraft = PendingHomeDraft(
+                                    aspect = settings.defaultAspectRatio,
+                                    resolution = settings.defaultResolution
+                                )
+                                uploadTargetContext = UploadTargetContext.HomeNewProject
+                                showBulkUploadSheet = true
+                            },
+                            onOpenProject = { projectId ->
+                                navController.navigate(StudioRoute(projectId))
+                            },
+                            onOpenTakeInEditor = { take ->
+                                cameraViewModel.openSavedTakeInEditor(take) { project ->
+                                    navController.navigate(StudioRoute(project.id))
+                                }
+                            },
+                            onLaunchCameraWithScript = { scriptId ->
+                                cameraViewModel.openScriptInTeleprompter(scriptId)
+                                navigateTopLevel(CameraCreateRoute)
+                            },
+                            onLaunchCameraWithFilter = { filterId ->
+                                cameraViewModel.selectFilter(filterId)
+                                navigateTopLevel(CameraCreateRoute)
+                            },
+                            onUseTemplate = { preset ->
+                                uploadTargetContext = UploadTargetContext.TemplateWithMedia(preset)
+                                showBulkUploadSheet = true
+                            },
+                            onOpenSavedVault = {
+                                navController.navigate(SavedRoute) { launchSingleTop = true }
+                            },
+                            onOpenClipStudio = {
+                                navController.navigate(ClipStudioRoute) { launchSingleTop = true }
+                            },
+                            onOpenSettings = { navigateTopLevel(SettingsRoute) },
+                            modifier = Modifier.statusBarsPadding()
                         )
                     }
 

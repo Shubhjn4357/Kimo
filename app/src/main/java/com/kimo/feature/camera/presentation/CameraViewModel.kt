@@ -53,6 +53,7 @@ import com.kimo.feature.camera.domain.model.TeleprompterConfig
 import com.kimo.feature.camera.domain.model.TeleprompterScript
 import com.kimo.feature.camera.domain.model.TimerCountdownMode
 import com.kimo.feature.camera.permissions.CameraPermissionManager
+import com.kimo.feature.camera.sensors.HorizonRollTrack
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -104,6 +105,9 @@ class CameraViewModel(
     private var isPreviewingMusicOnly = false
     private var lastZoomTickStep = -1
     private var lastUserZoomDispatchMs = 0L
+    private val activeHorizonRollTrack = HorizonRollTrack()
+    @Volatile
+    private var latestRollDegrees: Float = 0f
 
     init {
         refreshPermissionsAndHardware()
@@ -355,20 +359,88 @@ class CameraViewModel(
         cameraController.setExposureIndex(clamped)
     }
 
-    fun onFocusTap(xFraction: Float, yFraction: Float) {
+    fun onFocusTap(xFraction: Float, yFraction: Float, lockAeAf: Boolean = false) {
         soundEngine.playFocusLock()
         _uiState.update {
-            it.copy(focusIndicator = FocusTapIndicator(xFraction, yFraction, System.currentTimeMillis()))
+            it.copy(
+                focusIndicator = FocusTapIndicator(
+                    xFraction = xFraction,
+                    yFraction = yFraction,
+                    timestampMs = System.currentTimeMillis(),
+                    isAeAfLocked = lockAeAf
+                ),
+                statusBanner = if (lockAeAf) "AE/AF Lock On" else it.statusBanner
+            )
+        }
+    }
+
+    fun unlockAeAf() {
+        cameraController.unlockFocusAndExposure()
+        _uiState.update {
+            it.copy(
+                focusIndicator = it.focusIndicator?.copy(isAeAfLocked = false),
+                statusBanner = "AE/AF Unlocked"
+            )
+        }
+    }
+
+    fun onHorizonRollUpdated(rollDegrees: Float) {
+        latestRollDegrees = rollDegrees
+        val cur = _uiState.value
+        if (cur.recordingPhase == RecordingPhase.RECORDING && cur.quality.horizontalLockEnabled) {
+            activeHorizonRollTrack.recordSample(cur.recordingDurationMs, rollDegrees)
         }
     }
 
     fun setCaptureMode(mode: CameraCaptureMode) {
-        val phase = _uiState.value.recordingPhase
-        if (phase != RecordingPhase.IDLE) return
-        _uiState.update { it.copy(captureMode = mode) }
+        val state = _uiState.value
+        if (state.recordingPhase != RecordingPhase.IDLE) return
+        val caps = state.capabilities
+        when (mode) {
+            CameraCaptureMode.SLOW_MO -> {
+                val slowFps = caps.maxSlowMoFps
+                val slowSpeed = if (slowFps >= 120) CameraSpeedMode.SLOW_0_25X else CameraSpeedMode.SLOW_0_5X
+                val banner = if (caps.supportsHardwareSlowMo) {
+                    "Slow-Mo • ${slowFps}fps capture (${slowSpeed.label} playback)"
+                } else {
+                    "Slow-Mo • 30fps sensor (smooth ${slowSpeed.label} playback)"
+                }
+                _uiState.update {
+                    it.copy(
+                        captureMode = mode,
+                        speedMode = slowSpeed,
+                        quality = it.quality.copy(fps = slowFps.coerceIn(30, 240)),
+                        statusBanner = banner
+                    )
+                }
+            }
+            CameraCaptureMode.VIDEO -> {
+                val restoredFps = if (state.captureMode == CameraCaptureMode.SLOW_MO && state.quality.fps > 60) {
+                    if (60 in caps.supportedFps) 60 else 30
+                } else {
+                    state.quality.fps
+                }
+                val restoredSpeed = if (state.captureMode == CameraCaptureMode.SLOW_MO) {
+                    CameraSpeedMode.NORMAL_1X
+                } else {
+                    state.speedMode
+                }
+                _uiState.update {
+                    it.copy(
+                        captureMode = mode,
+                        speedMode = restoredSpeed,
+                        quality = it.quality.copy(fps = restoredFps)
+                    )
+                }
+            }
+            CameraCaptureMode.PHOTO -> {
+                _uiState.update { it.copy(captureMode = mode) }
+            }
+        }
     }
 
     fun updateDeviceTilt(degrees: Float) {
+        latestRollDegrees = degrees
         _uiState.update { it.copy(deviceTiltDegrees = degrees) }
     }
 
@@ -990,12 +1062,20 @@ class CameraViewModel(
 
         val maxMs = if (state.quality.maxDurationSeconds <= 0) 0L else state.quality.maxDurationSeconds * 1000L
 
+        activeHorizonRollTrack.clear()
+        if (state.quality.horizontalLockEnabled) {
+            activeHorizonRollTrack.recordSample(0L, latestRollDegrees)
+        }
+
         cameraController.startRecording(
             outputFile = outputFile,
             withAudio = enableAudio,
             maxDurationMs = maxMs,
             onStarted = {
                 soundEngine.playRecordStart()
+                if (_uiState.value.quality.horizontalLockEnabled) {
+                    activeHorizonRollTrack.recordSample(0L, latestRollDegrees)
+                }
                 _uiState.update {
                     it.copy(
                         recordingPhase = RecordingPhase.RECORDING,
@@ -1014,6 +1094,9 @@ class CameraViewModel(
                 }
             },
             onDurationTick = { ms ->
+                if (_uiState.value.quality.horizontalLockEnabled) {
+                    activeHorizonRollTrack.recordSample(ms, latestRollDegrees)
+                }
                 _uiState.update { it.copy(recordingDurationMs = ms) }
             },
             onPaused = {
@@ -1074,6 +1157,9 @@ class CameraViewModel(
 
     private fun finalizeRecordedFile(rawFile: File) {
         val snapshot = _uiState.value
+        val capturedHorizonTrack = if (snapshot.quality.horizontalLockEnabled) {
+            activeHorizonRollTrack.snapshot()
+        } else null
         _uiState.update { it.copy(recordingPhase = RecordingPhase.PROCESSING) }
         viewModelScope.launch {
             val take = runCatching {
@@ -1087,7 +1173,8 @@ class CameraViewModel(
                     retouch = snapshot.retouch,
                     effect = snapshot.activeEffect,
                     greenScreen = snapshot.greenScreen,
-                    music = snapshot.music
+                    music = snapshot.music,
+                    horizonRollTrack = capturedHorizonTrack
                 )
             }.getOrNull()
 

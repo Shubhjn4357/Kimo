@@ -32,15 +32,11 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -71,7 +67,9 @@ import com.kimo.core.media.UploadActionMode
 import com.kimo.core.media.UploadProcessingState
 import com.kimo.core.model.MediaType
 import com.kimo.design.components.StudioBorderlessButton
+import com.kimo.design.components.StudioBottomDrawer
 import com.kimo.design.components.StudioPrimaryPillButton
+import com.kimo.design.components.StudioProgressBar
 import com.kimo.design.components.StudioSecondaryButton
 import com.kimo.design.components.StudioSurfaceCard
 import com.kimo.design.tokens.KimoDesign
@@ -95,7 +93,6 @@ import coil.request.ImageRequest
 import java.io.File
 import kotlin.math.roundToInt
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BulkMediaUploadSheet(
     stagedItems: List<StagedMediaItem>,
@@ -110,7 +107,6 @@ fun BulkMediaUploadSheet(
     onCancelProcessing: () -> Unit
 ) {
     val view = LocalView.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val isProcessing = processingState is UploadProcessingState.Processing
 
     // Two-tap removal state: 1st tap on an item reveals its hidden trash button; 2nd tap on trash deletes it.
@@ -192,18 +188,15 @@ fun BulkMediaUploadSheet(
         }
     }
 
-    ModalBottomSheet(
-        onDismissRequest = {
+    StudioBottomDrawer(
+        onDismiss = {
             if (!isProcessing) onDismiss()
         },
-        sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surface
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = KimoSpacing.md)
                 .padding(bottom = KimoSpacing.md)
         ) {
             // Minimal, clean sheet header
@@ -840,14 +833,12 @@ private fun UploadProcessingProgressCard(
 
         Spacer(modifier = Modifier.height(KimoSpacing.md))
 
-        LinearProgressIndicator(
-            progress = { state.progress.coerceIn(0.02f, 1f) },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(8.dp)
-                .clip(RoundedCornerShape(999.dp)),
-            color = MaterialTheme.colorScheme.primary,
-            trackColor = MaterialTheme.colorScheme.surfaceVariant
+        StudioProgressBar(
+            progress = state.progress.coerceIn(0.02f, 1f),
+            height = 8.dp,
+            fillColor = MaterialTheme.colorScheme.primary,
+            trackColor = MaterialTheme.colorScheme.surfaceVariant,
+            modifier = Modifier.fillMaxWidth()
         )
 
         Spacer(modifier = Modifier.height(10.dp))

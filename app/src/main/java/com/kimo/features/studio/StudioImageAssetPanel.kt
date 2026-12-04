@@ -22,7 +22,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -45,6 +44,7 @@ import com.kimo.core.model.ImageMaskShape
 import com.kimo.core.model.KenBurnsPreset
 import com.kimo.core.timeline.TimelineEngine
 import com.kimo.design.components.StudioExpressiveButtonGroup
+import com.kimo.design.components.StudioSlider
 import com.kimo.design.components.StudioSurfaceCard
 import com.kimo.design.tokens.KimoHaptics
 import java.util.Locale
@@ -98,7 +98,9 @@ fun StudioImageAssetPanel(
                 color = MaterialTheme.colorScheme.onSurface
             )
         }
-        Slider(
+        StudioSlider(
+            label = "",
+            valueText = "",
             value = durationSecDraft,
             onValueChange = { durationSecDraft = it },
             onValueChangeFinished = {
@@ -106,7 +108,9 @@ fun StudioImageAssetPanel(
                 onUpdateDurationUs((durationSecDraft * 1_000_000f).toLong().coerceIn(500_000L, 20_000_000L))
             },
             valueRange = 1.0f..20.0f,
-            modifier = Modifier.testTag("image_duration_slider")
+            compact = true,
+            hapticsEnabled = hapticsEnabled,
+            testTag = "image_duration_slider"
         )
 
         Spacer(modifier = Modifier.height(6.dp))
@@ -175,7 +179,9 @@ fun StudioImageAssetPanel(
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurface
         )
-        Slider(
+        StudioSlider(
+            label = "",
+            valueText = "",
             value = borderWidthDraft,
             onValueChange = { borderWidthDraft = it },
             onValueChangeFinished = {
@@ -188,7 +194,9 @@ fun StudioImageAssetPanel(
                 )
             },
             valueRange = 0f..12f,
-            modifier = Modifier.testTag("image_border_width_slider")
+            compact = true,
+            hapticsEnabled = hapticsEnabled,
+            testTag = "image_border_width_slider"
         )
 
         SwatchPickerRow(

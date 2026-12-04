@@ -5,11 +5,10 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.RenderEffect as AndroidRenderEffect
 import android.graphics.RuntimeShader
-import android.hardware.Sensor
-import android.hardware.SensorEvent
-import android.hardware.SensorEventListener
-import android.hardware.SensorManager
+import android.media.MediaMetadataRetriever
+import android.net.Uri
 import android.os.Build
+import androidx.annotation.OptIn
 import androidx.camera.view.PreviewView
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -29,6 +28,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -45,7 +45,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -63,6 +62,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shadow
@@ -74,6 +74,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -85,10 +86,18 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Observer
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.compose.PlayerSurface
 import com.kimo.core.rendering.HardwarePreviewBuffer
 import com.kimo.core.ui.icons.AppIconSize
 import com.kimo.core.ui.icons.CameraIcons
+import com.kimo.design.components.StudioPrimaryPillButton
 import com.kimo.design.components.combineCameraLookGradeSpec
+import com.kimo.design.tokens.KimoHaptics
+import com.kimo.design.tokens.KimoPalette
 import com.kimo.feature.camera.data.camera.CameraXController
 import com.kimo.feature.camera.domain.model.BuiltInGreenScreenBackdrops
 import com.kimo.feature.camera.domain.model.CameraEffectKind
@@ -96,13 +105,16 @@ import com.kimo.feature.camera.domain.model.CameraFilterCatalog
 import com.kimo.feature.camera.domain.model.CameraUiState
 import com.kimo.feature.camera.domain.model.FocusTapIndicator
 import com.kimo.feature.camera.domain.model.GreenScreenConfig
+import com.kimo.feature.camera.sensors.CameraOrientationSensor
+import com.kimo.feature.camera.sensors.HorizonRollTrack
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.Locale
+import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -134,19 +146,52 @@ private const val CAMERA_GRADE_SHADER = """
     }
 """
 
+private const val CHROMA_KEY_AGSL_SHADER = """
+    uniform shader inputShader;
+    uniform float3 uKeyColor;
+    uniform float uThreshold;
+    uniform float uSoftness;
+    uniform float uSpill;
+
+    float2 rgbToCbCr(float3 rgb) {
+        float cb = -0.168736 * rgb.r - 0.331264 * rgb.g + 0.5 * rgb.b;
+        float cr = 0.5 * rgb.r - 0.418688 * rgb.g - 0.081312 * rgb.b;
+        return float2(cb, cr);
+    }
+
+    half4 main(float2 fragCoord) {
+        half4 fg = inputShader.eval(fragCoord);
+        float3 rgb = fg.rgb;
+        float2 fgChroma = rgbToCbCr(rgb);
+        float2 keyChroma = rgbToCbCr(uKeyColor);
+        float dist = distance(fgChroma, keyChroma);
+        float mask = smoothstep(uThreshold, uThreshold + uSoftness, dist);
+
+        // Spill suppression cleans green/blue color bounce on subject edges
+        float3 keyNorm = normalize(max(uKeyColor, float3(0.001)));
+        float keyDom = max(0.0, dot(rgb, keyNorm) - max(rgb.r, min(rgb.g, rgb.b)));
+        float luma = dot(rgb, float3(0.299, 0.587, 0.114));
+        rgb = mix(rgb, float3(luma), keyDom * uSpill * (1.0 - mask * 0.6));
+
+        // Premultiplied alpha output lets the photo/video/gradient backdrop show cleanly underneath
+        return half4(clamp(rgb, 0.0, 1.0) * mask, mask);
+    }
+"""
+
 /**
  * High-performance rounded CameraX PreviewView engineered for 60/120fps fluidity:
- * - Immediate permission-grant binding without needing an app restart.
- * - Zero-cancellation continuous pinch-to-zoom + double-tap lens flip + tap-to-focus.
- * - Backgroundless vertical EV slider line (-5..+5) attached directly beside the focus box.
- * - Sensor-driven Horizontal Lock counter-rotation + smooth cardinal orientation callbacks.
- * - Live throttled GPU/chroma-key Green Screen preview + animated Opener preview overlay.
+ * - Single consolidated CameraOrientationSensor driving Horizontal Lock, HUD Level, and UI rotation (fixes CAM-06).
+ * - Zero-cancellation continuous pinch-to-zoom + double-tap lens flip + tap-to-focus + long-press AE/AF Lock.
+ * - Coupled vertical EV sun slider (-5..+5) attached directly beside the focus box.
+ * - Real-time GPU AGSL Green Screen over built-in gradients, custom photos, AND live looping ExoPlayer videos (fixes CAM-02).
+ * - Adaptive inscribed Horizontal Lock matching recorded MP4 HorizonLockGlEffect 1:1 (fixes CAM-01).
  */
 @Composable
 fun CameraPreview(
     state: CameraUiState,
     controller: CameraXController,
     sampleLiveTiles: Boolean,
+    hapticsEnabled: Boolean = true,
     onLiveTileFrame: (ImageBitmap?) -> Unit,
     onRequestCameraPermission: () -> Unit,
     onOpenAppSettings: () -> Unit,
@@ -154,14 +199,17 @@ fun CameraPreview(
     onZoomObserved: (Float) -> Unit,
     onSetZoom: (Float) -> Unit,
     onSetExposure: (Int) -> Unit,
-    onFocusTap: (Float, Float) -> Unit,
+    onFocusTap: (Float, Float, Boolean) -> Unit,
+    onUnlockAeAf: () -> Unit = {},
     onFlipCamera: () -> Unit = {},
     onSensorOrientationChanged: (Float) -> Unit = {},
+    onHorizonRollChanged: (Float) -> Unit = {},
     onReady: () -> Unit,
     onError: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val view = LocalView.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var previewViewRef by remember { mutableStateOf<PreviewView?>(null) }
     var containerSize by remember { mutableStateOf(IntSize(1, 1)) }
@@ -170,8 +218,10 @@ fun CameraPreview(
     // Track last applied GPU RenderEffect signature so AndroidView.update NEVER rebuilds RenderThread needlessly
     var lastAppliedEffectSignature by remember { mutableStateOf<String?>(null) }
 
-    // Sensor roll state read ONLY inside graphicsLayer / callback to avoid recomposing PreviewView!
+    // Single consolidated sensor state read inside graphicsLayer / HorizonLevelOverlay without recomposing PreviewView
     val continuousRollDeg = remember { mutableFloatStateOf(0f) }
+    val horizonLevelDeg = remember { mutableFloatStateOf(0f) }
+    val horizonIsLevel = remember { mutableStateOf(true) }
     var greenScreenPreviewBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
 
     val latestZoom by rememberUpdatedState(state.zoomRatio)
@@ -182,7 +232,9 @@ fun CameraPreview(
     val latestOnFlipCamera by rememberUpdatedState(onFlipCamera)
     val latestOnLiveTileFrame by rememberUpdatedState(onLiveTileFrame)
     val latestOnSensorOrientationChanged by rememberUpdatedState(onSensorOrientationChanged)
+    val latestOnHorizonRollChanged by rememberUpdatedState(onHorizonRollChanged)
     val latestHorizonLock by rememberUpdatedState(state.quality.horizontalLockEnabled)
+    val latestHaptics by rememberUpdatedState(hapticsEnabled)
 
     // Ensure preview ref clears cleanly when permission drops so re-grant remounts cleanly immediately
     LaunchedEffect(state.cameraPermissionGranted) {
@@ -193,48 +245,26 @@ fun CameraPreview(
         }
     }
 
-    // Accelerometer listener for UI orientation rotation & Samsung-style Horizontal Lock stabilization
-    DisposableEffect(Unit) {
-        val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
-        val accel = sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
-        var filteredRoll = 0f
+    // Single consolidated CameraOrientationSensor for Horizontal Lock, HUD Level, and cardinal UI rotation
+    val orientationSensor = remember(context) { CameraOrientationSensor(context) }
+    DisposableEffect(orientationSensor) {
         var lastCardinal = 0f
-        val listener = object : SensorEventListener {
-            override fun onSensorChanged(event: SensorEvent) {
-                val ax = event.values[0]
-                val ay = event.values[1]
-                // Smooth horizon angle in degrees
-                val rawDeg = Math.toDegrees(atan2(ax.toDouble(), ay.toDouble())).toFloat()
-                if (latestHorizonLock) {
-                    val clamped = rawDeg.coerceIn(-45f, 45f)
-                    filteredRoll += (clamped - filteredRoll) * 0.24f
-                    continuousRollDeg.floatValue = filteredRoll
-                } else if (abs(continuousRollDeg.floatValue) > 0.05f) {
-                    filteredRoll *= 0.8f
-                    continuousRollDeg.floatValue = if (abs(filteredRoll) < 0.2f) 0f else filteredRoll
-                }
-
-                // Quantize cardinal orientation for UI buttons/icons with hysteresis
-                val nextCardinal = when {
-                    ax > 6.8f -> 90f
-                    ax < -6.8f -> -90f
-                    ay < -6.8f -> 180f
-                    ay > 6.8f -> 0f
-                    else -> lastCardinal
-                }
-                if (nextCardinal != lastCardinal) {
-                    lastCardinal = nextCardinal
-                    latestOnSensorOrientationChanged(nextCardinal)
-                }
+        orientationSensor.start { orientation ->
+            horizonLevelDeg.floatValue = orientation.rollDegrees
+            horizonIsLevel.value = orientation.isLevel
+            if (latestHorizonLock) {
+                continuousRollDeg.floatValue = orientation.rollDegrees
+                latestOnHorizonRollChanged(orientation.rollDegrees)
+            } else if (abs(continuousRollDeg.floatValue) > 0.05f) {
+                continuousRollDeg.floatValue = 0f
             }
-
-            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
-        }
-        if (accel != null) {
-            sensorManager.registerListener(listener, accel, SensorManager.SENSOR_DELAY_GAME)
+            if (orientation.cardinalRotationDegrees != lastCardinal) {
+                lastCardinal = orientation.cardinalRotationDegrees
+                latestOnSensorOrientationChanged(lastCardinal)
+            }
         }
         onDispose {
-            sensorManager?.unregisterListener(listener)
+            orientationSensor.stop()
         }
     }
 
@@ -286,11 +316,12 @@ fun CameraPreview(
         }
     }
 
-    // Rebind CameraX whenever permission or lens/quality config changes
+    // Rebind CameraX whenever permission or lens/mode/quality config changes
     LaunchedEffect(
         state.cameraPermissionGranted,
         state.cameraAvailable,
         state.lensFacing,
+        state.captureMode,
         state.quality.resolution,
         state.quality.fps,
         state.quality.colorMode,
@@ -306,6 +337,7 @@ fun CameraPreview(
                 lensFacing = state.lensFacing,
                 qualityConfig = state.quality,
                 flashMode = state.flashMode,
+                captureMode = state.captureMode,
                 onCapabilitiesReady = onCapabilitiesReady,
                 onZoomChanged = onZoomObserved,
                 onReady = onReady,
@@ -337,7 +369,8 @@ fun CameraPreview(
         }
     }
 
-    // Live Green Screen chroma-key viewfinder compositor (~14fps at optimized preview resolution)
+    // Green Screen backdrop bitmap cache (used by GPU backdrop layer on API 33+ and fallback compositor on API < 33)
+    val useGpuAgslChromaKey = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
     val latestGsConfig by rememberUpdatedState(state.greenScreen)
     val cachedCustomBgBitmap = remember(
         state.greenScreen.backgroundLocalPath,
@@ -349,37 +382,65 @@ fun CameraPreview(
         } else null
     }
 
+    // Legacy pre-API 33 fallback compositor (API 33+ runs 60fps real-time GPU AGSL shader with zero CPU polling!)
     LaunchedEffect(
         state.greenScreen.enabled,
+        state.greenScreen.backgroundLocalPath,
+        state.greenScreen.backgroundIsVideo,
         state.cameraPermissionGranted,
         state.cameraAvailable,
         previewViewRef,
-        cachedCustomBgBitmap
+        cachedCustomBgBitmap,
+        useGpuAgslChromaKey
     ) {
-        if (!state.greenScreen.enabled || !state.cameraPermissionGranted || !state.cameraAvailable) {
+        if (useGpuAgslChromaKey || !state.greenScreen.enabled || !state.cameraPermissionGranted || !state.cameraAvailable) {
             greenScreenPreviewBitmap = null
             return@LaunchedEffect
         }
-        while (isActive) {
-            val pv = previewViewRef
-            if (pv != null && pv.width > 0 && pv.height > 0) {
-                val raw = controller.snapshotPreviewBitmap(pv)
-                if (raw != null && !raw.isRecycled) {
-                    val cfg = latestGsConfig
-                    val keyed = withContext(Dispatchers.Default) {
-                        composeGreenScreenPreviewFrame(
-                            cameraFrame = raw,
-                            config = cfg,
-                            customBackground = cachedCustomBgBitmap
-                        )
-                    }
-                    raw.recycle()
-                    if (keyed != null) {
-                        greenScreenPreviewBitmap = keyed.asImageBitmap()
+        val videoRetriever = if (state.greenScreen.backgroundIsVideo && !state.greenScreen.backgroundLocalPath.isNullOrBlank()) {
+            runCatching {
+                MediaMetadataRetriever().apply { setDataSource(state.greenScreen.backgroundLocalPath) }
+            }.getOrNull()
+        } else null
+        val videoDurMs = videoRetriever?.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+            ?.toLongOrNull()?.coerceAtLeast(500L) ?: 3_000L
+        val startMs = System.currentTimeMillis()
+        try {
+            while (isActive) {
+                val pv = previewViewRef
+                if (pv != null && pv.width > 0 && pv.height > 0) {
+                    val raw = controller.snapshotPreviewBitmap(pv)
+                    if (raw != null && !raw.isRecycled) {
+                        val cfg = latestGsConfig
+                        val keyed = withContext(Dispatchers.Default) {
+                            val dynamicBg = if (videoRetriever != null) {
+                                val elapsedUs = ((System.currentTimeMillis() - startMs) % videoDurMs) * 1000L
+                                runCatching {
+                                    videoRetriever.getFrameAtTime(elapsedUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                                }.getOrNull()
+                            } else cachedCustomBgBitmap
+                            try {
+                                composeGreenScreenPreviewFrame(
+                                    cameraFrame = raw,
+                                    config = cfg,
+                                    customBackground = dynamicBg
+                                )
+                            } finally {
+                                if (videoRetriever != null && dynamicBg != null && dynamicBg !== cachedCustomBgBitmap) {
+                                    dynamicBg.recycle()
+                                }
+                            }
+                        }
+                        raw.recycle()
+                        if (keyed != null) {
+                            greenScreenPreviewBitmap = keyed.asImageBitmap()
+                        }
                     }
                 }
+                delay(66L)
             }
-            delay(70L)
+        } finally {
+            runCatching { videoRetriever?.release() }
         }
     }
 
@@ -450,14 +511,28 @@ fun CameraPreview(
                     RuntimeShader(CAMERA_GRADE_SHADER)
                 } else null
             }
+            val chromaKeyShader = remember {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    RuntimeShader(CHROMA_KEY_AGSL_SHADER)
+                } else null
+            }
             val applyPhotographicGrade = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                 photographicShader != null &&
                 activeFilter.saturation > 0.25f
 
+            // Layer 0 (API 33+ GPU Green Screen Backdrop): Built-in gradient, full-res Photo, OR live looping ExoPlayer Video!
+            if (useGpuAgslChromaKey && state.greenScreen.enabled) {
+                GreenScreenBackdropLayer(
+                    config = state.greenScreen,
+                    customPhotoBitmap = cachedCustomBgBitmap,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
             AndroidView(
                 factory = { ctx ->
                     PreviewView(ctx).apply {
-                        // COMPATIBLE (TextureView) enables real-time GPU RenderEffect filters & live tile snapshots
+                        // COMPATIBLE (TextureView) enables real-time GPU RenderEffect filters, AGSL Green Screen & live tile snapshots
                         implementationMode = PreviewView.ImplementationMode.COMPATIBLE
                         scaleType = PreviewView.ScaleType.FILL_CENTER
                         previewViewRef = this
@@ -480,13 +555,30 @@ fun CameraPreview(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        if (applyPhotographicGrade && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && photographicShader != null) {
-                            photographicShader.setFloatUniform("uContrast", 1.08f)
-                            photographicShader.setFloatUniform("uSaturation", 1.10f)
-                            photographicShader.setFloatUniform("uWarmth", 0.018f)
-                            renderEffect = AndroidRenderEffect
-                                .createRuntimeShaderEffect(photographicShader, "inputShader")
-                                .asComposeRenderEffect()
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            val gs = state.greenScreen
+                            val baseEffect = if (applyPhotographicGrade && photographicShader != null) {
+                                photographicShader.setFloatUniform("uContrast", 1.08f)
+                                photographicShader.setFloatUniform("uSaturation", 1.10f)
+                                photographicShader.setFloatUniform("uWarmth", 0.018f)
+                                AndroidRenderEffect.createRuntimeShaderEffect(photographicShader, "inputShader")
+                            } else null
+
+                            val finalRenderEffect = if (gs.enabled && chromaKeyShader != null) {
+                                chromaKeyShader.setFloatUniform("uKeyColor", gs.keyColor.r, gs.keyColor.g, gs.keyColor.b)
+                                chromaKeyShader.setFloatUniform("uThreshold", gs.threshold.coerceIn(0.05f, 0.85f))
+                                chromaKeyShader.setFloatUniform("uSoftness", gs.edgeSoftness.coerceIn(0.01f, 0.45f))
+                                chromaKeyShader.setFloatUniform("uSpill", gs.spillSuppression.coerceIn(0f, 1f))
+                                val chromaEff = AndroidRenderEffect.createRuntimeShaderEffect(chromaKeyShader, "inputShader")
+                                if (baseEffect != null) {
+                                    AndroidRenderEffect.createChainEffect(chromaEff, baseEffect)
+                                } else {
+                                    chromaEff
+                                }
+                            } else {
+                                baseEffect
+                            }
+                            renderEffect = finalRenderEffect?.asComposeRenderEffect()
                         } else {
                             renderEffect = null
                         }
@@ -496,9 +588,12 @@ fun CameraPreview(
                             cameraDistance = 14f * density
                         }
                         if (latestHorizonLock) {
-                            rotationZ = -continuousRollDeg.floatValue
-                            scaleX = 1.20f
-                            scaleY = 1.20f
+                            val roll = continuousRollDeg.floatValue
+                            val aspect = if (size.height > 1f) size.width / size.height else (9f / 16f)
+                            val adaptiveScale = HorizonRollTrack.computeAdaptiveCropScale(roll, aspect)
+                            rotationZ = -roll
+                            scaleX = adaptiveScale
+                            scaleY = adaptiveScale
                         } else if (abs(flip) > 0.05f) {
                             val s = 1f - (abs(flip) / 14f) * 0.04f
                             scaleX = s
@@ -523,20 +618,29 @@ fun CameraPreview(
                             onDoubleTap = {
                                 latestOnFlipCamera()
                             },
+                            onLongPress = { offset ->
+                                val pv = previewViewRef ?: return@detectTapGestures
+                                controller.lockFocusAndExposure(pv, offset.x, offset.y)
+                                KimoHaptics.performConfirm(view, latestHaptics)
+                                val fx = (offset.x / containerSize.width.coerceAtLeast(1)).coerceIn(0.05f, 0.95f)
+                                val fy = (offset.y / containerSize.height.coerceAtLeast(1)).coerceIn(0.05f, 0.95f)
+                                latestOnFocusTap(fx, fy, true)
+                            },
                             onTap = { offset ->
                                 val pv = previewViewRef ?: return@detectTapGestures
                                 controller.tapToFocus(pv, offset.x, offset.y)
+                                KimoHaptics.performSnapTick(view, latestHaptics)
                                 val fx = (offset.x / containerSize.width.coerceAtLeast(1)).coerceIn(0.05f, 0.95f)
                                 val fy = (offset.y / containerSize.height.coerceAtLeast(1)).coerceIn(0.05f, 0.95f)
-                                latestOnFocusTap(fx, fy)
+                                latestOnFocusTap(fx, fy, false)
                             }
                         )
                     }
             )
 
-            // Live Chroma-Key Green Screen Compositor Layer
+            // Legacy pre-API 33 Green Screen Compositor Layer
             val gsImg = greenScreenPreviewBitmap
-            if (state.greenScreen.enabled && gsImg != null) {
+            if (!useGpuAgslChromaKey && state.greenScreen.enabled && gsImg != null) {
                 Image(
                     bitmap = gsImg,
                     contentDescription = "Live green screen chroma key preview",
@@ -545,9 +649,12 @@ fun CameraPreview(
                         .fillMaxSize()
                         .graphicsLayer {
                             if (latestHorizonLock) {
-                                rotationZ = -continuousRollDeg.floatValue
-                                scaleX = 1.20f
-                                scaleY = 1.20f
+                                val roll = continuousRollDeg.floatValue
+                                val aspect = if (size.height > 1f) size.width / size.height else (9f / 16f)
+                                val adaptiveScale = HorizonRollTrack.computeAdaptiveCropScale(roll, aspect)
+                                rotationZ = -roll
+                                scaleX = adaptiveScale
+                                scaleY = adaptiveScale
                             }
                         }
                 )
@@ -646,16 +753,18 @@ fun CameraPreview(
                 }
             }
 
-            // Self-contained smoothed Horizon Level Overlay (zero parent recompositions!)
+            // Consolidated Horizon Level Overlay (reads shared CameraOrientationSensor — zero duplicate listeners!)
             if (state.quality.showLevelIndicator) {
                 HorizonLevelOverlay(
+                    rollDegrees = horizonLevelDeg.floatValue,
+                    isLevel = horizonIsLevel.value,
                     modifier = Modifier
                         .align(Alignment.Center)
                         .size(width = 144.dp, height = 28.dp)
                 )
             }
 
-            // Self-contained spring-animated Tap-to-Focus box + sleek backgroundless vertical EV slider line (-5..+5)
+            // Spring-animated Tap-to-Focus + Long-Press AE/AF Lock + coupled vertical EV sun drag (-5..+5)
             FocusReticleOverlay(
                 focusIndicator = state.focusIndicator,
                 containerSize = containerSize,
@@ -663,7 +772,9 @@ fun CameraPreview(
                 exposureMin = state.capabilities.exposureRangeMin,
                 exposureMax = state.capabilities.exposureRangeMax,
                 exposureStepEv = state.capabilities.exposureStepEv,
-                onSetExposure = onSetExposure
+                hapticsEnabled = hapticsEnabled,
+                onSetExposure = onSetExposure,
+                onUnlockAeAf = onUnlockAeAf
             )
 
             // Active GPU Green Screen badge on viewfinder
@@ -701,7 +812,7 @@ fun CameraPreview(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color(0xFF0A0C10).copy(alpha = transitionVeilAlpha))
+                        .background(KimoPalette.CameraTrayBackground.copy(alpha = transitionVeilAlpha))
                 )
             }
 
@@ -891,43 +1002,93 @@ private fun CameraOpticalOverlay(
 }
 
 /**
- * Self-contained hardware accelerometer horizon level indicator.
+ * Live GPU backdrop layer rendered directly behind the AGSL chroma-keyed PreviewView:
+ * supports built-in studio gradients, custom full-resolution Photos, and looping Media3 ExoPlayer Videos.
  */
+@OptIn(UnstableApi::class)
 @Composable
-private fun HorizonLevelOverlay(modifier: Modifier = Modifier) {
-    val context = LocalContext.current
-    var smoothedDeg by remember { mutableFloatStateOf(0f) }
+private fun GreenScreenBackdropLayer(
+    config: GreenScreenConfig,
+    customPhotoBitmap: Bitmap?,
+    modifier: Modifier = Modifier
+) {
+    val scale = config.backgroundScale.coerceIn(0.5f, 2.5f)
+    val offsetX = config.backgroundOffsetX
+    val offsetY = config.backgroundOffsetY
+    val videoPath = config.backgroundLocalPath?.takeIf { config.backgroundIsVideo && File(it).exists() }
 
-    DisposableEffect(Unit) {
-        val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
-        val accel = sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
-        var filtered = 0f
-        val listener = object : SensorEventListener {
-            override fun onSensorChanged(event: SensorEvent) {
-                val x = event.values[0]
-                val y = event.values[1]
-                val rawDeg = Math.toDegrees(atan2(x.toDouble(), y.toDouble())).toFloat().coerceIn(-45f, 45f)
-                filtered += (rawDeg - filtered) * 0.16f
-                if (abs(filtered - smoothedDeg) > 0.25f) {
-                    smoothedDeg = filtered
-                }
+    Box(
+        modifier = modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                translationX = offsetX * size.width
+                translationY = offsetY * size.height
             }
-
-            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
-        }
-        if (accel != null) {
-            sensorManager.registerListener(listener, accel, SensorManager.SENSOR_DELAY_UI)
-        }
-        onDispose {
-            sensorManager?.unregisterListener(listener)
+            .testTag("camera_greenscreen_backdrop_layer")
+    ) {
+        when {
+            videoPath != null -> {
+                val context = LocalContext.current
+                val player = remember(videoPath) {
+                    ExoPlayer.Builder(context).build().apply {
+                        setMediaItem(MediaItem.fromUri(Uri.fromFile(File(videoPath))))
+                        repeatMode = Player.REPEAT_MODE_ALL
+                        volume = 0f
+                        playWhenReady = true
+                        prepare()
+                    }
+                }
+                DisposableEffect(player) {
+                    onDispose {
+                        runCatching { player.release() }
+                    }
+                }
+                PlayerSurface(
+                    player = player,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("camera_greenscreen_video_backdrop")
+                )
+            }
+            customPhotoBitmap != null && !customPhotoBitmap.isRecycled -> {
+                val imgBitmap = remember(customPhotoBitmap) { customPhotoBitmap.asImageBitmap() }
+                Image(
+                    bitmap = imgBitmap,
+                    contentDescription = "Green screen photo backdrop",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            else -> {
+                val preset = BuiltInGreenScreenBackdrops.byId(config.backdropPresetId)
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color(preset.topHex), Color(preset.bottomHex))
+                            )
+                        )
+                )
+            }
         }
     }
+}
 
-    val isLevel = abs(smoothedDeg) <= 1.8f
-    val levelColor = if (isLevel) Color(0xFF22C55E) else Color.White.copy(alpha = 0.82f)
-    Canvas(modifier = modifier) {
+/**
+ * Shared-sensor Horizon Level indicator (driven by [CameraOrientationSensor] — zero duplicate listeners).
+ */
+@Composable
+private fun HorizonLevelOverlay(
+    rollDegrees: Float,
+    isLevel: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val levelColor = if (isLevel) KimoPalette.ActiveEmerald else Color.White.copy(alpha = 0.84f)
+    Canvas(modifier = modifier.testTag("camera_horizon_level_overlay")) {
         val midY = size.height / 2f
-        val tiltRad = Math.toRadians(smoothedDeg.toDouble())
+        val tiltRad = Math.toRadians(rollDegrees.toDouble())
         val dx = (size.width * 0.36f * cos(tiltRad)).toFloat()
         val dy = (size.width * 0.36f * sin(tiltRad)).toFloat()
         val cx = size.width / 2f
@@ -946,7 +1107,7 @@ private fun HorizonLevelOverlay(modifier: Modifier = Modifier) {
 }
 
 /**
- * Sleek tap-to-focus box with a backgroundless vertical EV line + slim horizontal center handle (-5..+5 EV gesture).
+ * iPhone-inspired Tap-to-Focus + Long-Press AE/AF Lock reticle with coupled vertical EV sun slider (-5..+5).
  */
 @Composable
 private fun FocusReticleOverlay(
@@ -956,13 +1117,15 @@ private fun FocusReticleOverlay(
     exposureMin: Int,
     exposureMax: Int,
     exposureStepEv: Float,
-    onSetExposure: (Int) -> Unit
+    hapticsEnabled: Boolean,
+    onSetExposure: (Int) -> Unit,
+    onUnlockAeAf: () -> Unit
 ) {
+    val view = LocalView.current
     var visible by remember { mutableStateOf(false) }
     var isDraggingEv by remember { mutableStateOf(false) }
     val scale = remember { Animatable(1.36f) }
 
-    // Normalized EV in -5..+5 display scale mapped cleanly from hardware exposure index bounds
     val initialNormalizedEv = remember(exposureIndex, exposureMin, exposureMax) {
         when {
             exposureMax <= exposureMin -> 0f
@@ -979,17 +1142,17 @@ private fun FocusReticleOverlay(
         }
     }
 
-    LaunchedEffect(focusIndicator?.timestampMs, isDraggingEv) {
+    LaunchedEffect(focusIndicator?.timestampMs, focusIndicator?.isAeAfLocked, isDraggingEv) {
         if (focusIndicator != null) {
             visible = true
             if (!isDraggingEv) {
-                scale.snapTo(1.36f)
+                scale.snapTo(if (focusIndicator.isAeAfLocked) 1.46f else 1.34f)
                 scale.animateTo(
                     targetValue = 1.0f,
                     animationSpec = spring(dampingRatio = 0.68f, stiffness = 520f)
                 )
             }
-            if (!isDraggingEv) {
+            if (!isDraggingEv && !focusIndicator.isAeAfLocked) {
                 delay(2800L)
                 visible = false
             }
@@ -1005,8 +1168,8 @@ private fun FocusReticleOverlay(
         val focus = focusIndicator ?: return@AnimatedVisibility
         val density = androidx.compose.ui.platform.LocalDensity.current
         val boxSizePx = with(density) { 68.dp.roundToPx() }
-        val evAreaWidthPx = with(density) { 38.dp.roundToPx() }
-        val lineHeightPx = with(density) { 104.dp.toPx() }
+        val evAreaWidthPx = with(density) { 42.dp.roundToPx() }
+        val lineHeightPx = with(density) { 112.dp.toPx() }
         val pxX = (focus.xFraction * containerSize.width).roundToInt()
             .coerceIn(boxSizePx / 2 + 12, (containerSize.width - boxSizePx / 2 - 12).coerceAtLeast(boxSizePx))
         val pxY = (focus.yFraction * containerSize.height).roundToInt()
@@ -1017,9 +1180,31 @@ private fun FocusReticleOverlay(
         val evOffsetY = (pxY - lineHeightPx / 2f).roundToInt().coerceIn(20, (containerSize.height - lineHeightPx.roundToInt() - 20).coerceAtLeast(24))
 
         val latestOnSetExposure by rememberUpdatedState(onSetExposure)
+        val latestHaptics by rememberUpdatedState(hapticsEnabled)
 
         Box(modifier = Modifier.fillMaxSize()) {
-            // Focus Box
+            // Persistent AE/AF Lock badge at top-center (tap to unlock)
+            if (focus.isAeAfLocked) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = KimoPalette.FocusGold,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 62.dp)
+                        .clickable { onUnlockAeAf() }
+                        .testTag("camera_ae_af_lock_badge")
+                ) {
+                    Text(
+                        text = "AE/AF LOCK",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = KimoPalette.CameraTrayBackground,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            // Focus Reticle Box
             Box(
                 modifier = Modifier
                     .offset { IntOffset(pxX - boxSizePx / 2, pxY - boxSizePx / 2) }
@@ -1028,16 +1213,22 @@ private fun FocusReticleOverlay(
                         scaleX = scale.value
                         scaleY = scale.value
                     }
-                    .border(1.7.dp, Color(0xFFFACC15), RoundedCornerShape(10.dp))
+                    .border(
+                        width = if (focus.isAeAfLocked) 2.2.dp else 1.7.dp,
+                        color = if (focus.isAeAfLocked) KimoPalette.FocusGold else KimoPalette.FocusAmber,
+                        shape = RoundedCornerShape(10.dp)
+                    )
+                    .testTag("camera_focus_reticle")
             )
 
-            // Sleek no-background vertical EV line with slim horizontal middle handle (-5..+5)
+            // Coupled iPhone-style vertical EV sun slider (-5..+5)
             if (exposureMin < exposureMax) {
+                var lastEvIndex by remember(focus.timestampMs) { mutableStateOf(exposureIndex) }
                 Box(
                     modifier = Modifier
                         .offset { IntOffset(evOffsetX, evOffsetY) }
-                        .width(38.dp)
-                        .height(104.dp)
+                        .width(42.dp)
+                        .height(112.dp)
                         .pointerInput(exposureMin, exposureMax) {
                             detectVerticalDragGestures(
                                 onDragStart = { isDraggingEv = true },
@@ -1051,6 +1242,10 @@ private fun FocusReticleOverlay(
                                     } else {
                                         ((normalizedEv / 5f) * (-exposureMin)).roundToInt()
                                     }.coerceIn(exposureMin, exposureMax)
+                                    if (mappedIndex != lastEvIndex) {
+                                        lastEvIndex = mappedIndex
+                                        KimoHaptics.performSnapTick(view, latestHaptics)
+                                    }
                                     latestOnSetExposure(mappedIndex)
                                 }
                             )
@@ -1059,47 +1254,62 @@ private fun FocusReticleOverlay(
                 ) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         val cx = size.width / 2f
-                        val topY = 6.dp.toPx()
-                        val botY = size.height - 6.dp.toPx()
+                        val topY = 10.dp.toPx()
+                        val botY = size.height - 10.dp.toPx()
                         val trackH = botY - topY
-                        // Normalized -5..+5 -> 1f top, 0f bottom, 0.5f middle
                         val fracFromBottom = ((normalizedEv + 5f) / 10f).coerceIn(0f, 1f)
                         val handleY = botY - fracFromBottom * trackH
+                        val sunGap = 11.dp.toPx()
 
-                        // Thin backgroundless vertical EV track
-                        drawLine(
-                            color = Color(0xFFFACC15).copy(alpha = 0.72f),
-                            start = Offset(cx, topY),
-                            end = Offset(cx, botY),
-                            strokeWidth = 1.6.dp.toPx()
+                        // Upper and lower vertical EV guide lines broken neatly around the sun glyph
+                        if (handleY - sunGap > topY) {
+                            drawLine(
+                                color = KimoPalette.FocusAmber.copy(alpha = 0.72f),
+                                start = Offset(cx, topY),
+                                end = Offset(cx, handleY - sunGap),
+                                strokeWidth = 1.5.dp.toPx()
+                            )
+                        }
+                        if (handleY + sunGap < botY) {
+                            drawLine(
+                                color = KimoPalette.FocusAmber.copy(alpha = 0.72f),
+                                start = Offset(cx, handleY + sunGap),
+                                end = Offset(cx, botY),
+                                strokeWidth = 1.5.dp.toPx()
+                            )
+                        }
+
+                        // iPhone-style sun glyph at current EV handle position
+                        val coreR = 4.2.dp.toPx()
+                        drawCircle(
+                            color = KimoPalette.FocusGold,
+                            radius = coreR,
+                            center = Offset(cx, handleY)
                         )
-                        // Subtle center 0-EV reference tick
-                        val midY = topY + trackH / 2f
-                        drawLine(
-                            color = Color.White.copy(alpha = 0.45f),
-                            start = Offset(cx - 3.dp.toPx(), midY),
-                            end = Offset(cx + 3.dp.toPx(), midY),
-                            strokeWidth = 1.dp.toPx()
-                        )
-                        // Slim horizontal handle attached directly across the middle/current EV position
-                        drawLine(
-                            color = Color(0xFFFACC15),
-                            start = Offset(cx - 9.dp.toPx(), handleY),
-                            end = Offset(cx + 9.dp.toPx(), handleY),
-                            strokeWidth = 3.dp.toPx()
-                        )
+                        val rayInner = 6.2.dp.toPx()
+                        val rayOuter = 8.6.dp.toPx()
+                        for (i in 0 until 8) {
+                            val angle = i * (PI / 4.0)
+                            drawLine(
+                                color = KimoPalette.FocusGold,
+                                start = Offset(cx + (cos(angle) * rayInner).toFloat(), handleY + (sin(angle) * rayInner).toFloat()),
+                                end = Offset(cx + (cos(angle) * rayOuter).toFloat(), handleY + (sin(angle) * rayOuter).toFloat()),
+                                strokeWidth = 1.5.dp.toPx()
+                            )
+                        }
                     }
 
-                    // Crisp floating text readout with zero card background
+                    // Crisp floating EV readout
                     if (isDraggingEv || abs(normalizedEv) >= 0.05f) {
+                        val evValue = exposureIndex * exposureStepEv
                         Text(
-                            text = String.format("%+.1f", normalizedEv),
+                            text = String.format(Locale.US, "%+.1f", evValue),
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
                                 shadow = Shadow(Color.Black.copy(alpha = 0.85f), Offset(0f, 1f), 4f)
                             ),
-                            color = Color(0xFFFACC15),
+                            color = KimoPalette.FocusGold,
                             maxLines = 1,
                             softWrap = false,
                             modifier = Modifier
@@ -1161,19 +1371,17 @@ private fun CameraPermissionPrompt(
         )
         Spacer(modifier = Modifier.height(20.dp))
         if (permanentlyDenied) {
-            Button(
+            StudioPrimaryPillButton(
+                text = "Open App Settings",
                 onClick = onOpenSettings,
-                modifier = Modifier.testTag("camera_open_settings_button")
-            ) {
-                Text("Open App Settings")
-            }
+                testTag = "camera_open_settings_button"
+            )
         } else {
-            Button(
+            StudioPrimaryPillButton(
+                text = "Allow Camera",
                 onClick = onRequestPermission,
-                modifier = Modifier.testTag("camera_grant_permission_button")
-            ) {
-                Text("Allow Camera")
-            }
+                testTag = "camera_grant_permission_button"
+            )
         }
     }
 }

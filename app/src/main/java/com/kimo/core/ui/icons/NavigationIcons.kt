@@ -191,4 +191,115 @@ object NavigationIcons {
 
     val Highlights: ImageVector by lazy { AppIcons.Sparkle }
     val HighlightsSelected: ImageVector by lazy { AppIcons.SparkleFilled }
+
+    val Ideas: ImageVector by lazy {
+        build("NavIdeas") {
+            stroke {
+                moveTo(6.2f, 4.2f)
+                lineTo(17.8f, 4.2f)
+                quadTo(19.8f, 4.2f, 19.8f, 6.2f)
+                lineTo(19.8f, 14.8f)
+                lineTo(14.8f, 19.8f)
+                lineTo(6.2f, 19.8f)
+                quadTo(4.2f, 19.8f, 4.2f, 17.8f)
+                lineTo(4.2f, 6.2f)
+                quadTo(4.2f, 4.2f, 6.2f, 4.2f)
+                close()
+                moveTo(14.4f, 19.8f)
+                lineTo(14.4f, 16f)
+                quadTo(14.4f, 14.4f, 16f, 14.4f)
+                lineTo(19.8f, 14.4f)
+            }
+        }
+    }
+
+    val IdeasSelected: ImageVector by lazy {
+        build("NavIdeasSelected") {
+            fill {
+                moveTo(6.2f, 4.2f)
+                lineTo(17.8f, 4.2f)
+                quadTo(19.8f, 4.2f, 19.8f, 6.2f)
+                lineTo(19.8f, 14.2f)
+                lineTo(14.2f, 19.8f)
+                lineTo(6.2f, 19.8f)
+                quadTo(4.2f, 19.8f, 4.2f, 17.8f)
+                lineTo(4.2f, 6.2f)
+                quadTo(4.2f, 4.2f, 6.2f, 4.2f)
+                close()
+            }
+        }
+    }
+
+    val Inspiration: ImageVector by lazy {
+        build("NavInspiration") {
+            stroke {
+                moveTo(8f, 5.4f)
+                lineTo(18.6f, 12f)
+                lineTo(8f, 18.6f)
+                close()
+            }
+        }
+    }
+
+    val InspirationSelected: ImageVector by lazy {
+        build("NavInspirationSelected") {
+            fill {
+                moveTo(7.4f, 4.8f)
+                lineTo(19.2f, 12f)
+                lineTo(7.4f, 19.2f)
+                close()
+            }
+        }
+    }
+
+    val ProjectsGrid: ImageVector by lazy { AppIcons.Grid }
+
+    val ProjectsGridSelected: ImageVector by lazy {
+        build("NavProjectsGridSelected") {
+            fill {
+                roundRect(4f, 4f, 10.6f, 10.6f, 2f)
+                roundRect(13.4f, 4f, 20f, 10.6f, 2f)
+                roundRect(4f, 13.4f, 10.6f, 20f, 2f)
+                roundRect(13.4f, 13.4f, 20f, 20f, 2f)
+            }
+        }
+    }
+
+    val CameraRing: ImageVector by lazy {
+        build("NavCameraRing") {
+            stroke {
+                circle(12f, 12f, 8.6f)
+                circle(12f, 12f, 3.6f)
+            }
+        }
+    }
+
+    val CameraRingSelected: ImageVector by lazy {
+        build("NavCameraRingSelected") {
+            stroke(STROKE_BOLD) {
+                circle(12f, 12f, 8.6f)
+            }
+            fill {
+                circle(12f, 12f, 4.8f)
+            }
+        }
+    }
+
+    val Collections: ImageVector by lazy {
+        build("NavCollections") {
+            stroke {
+                roundRect(4.2f, 5.8f, 19.8f, 18.8f, 2.4f)
+                moveTo(4.2f, 10f); lineTo(19.8f, 10f)
+                moveTo(9.2f, 13.4f); lineTo(14.8f, 13.4f)
+            }
+        }
+    }
+
+    val CollectionsSelected: ImageVector by lazy {
+        build("NavCollectionsSelected") {
+            fill {
+                roundRect(4.2f, 5.8f, 19.8f, 18.8f, 2.4f)
+            }
+        }
+    }
 }

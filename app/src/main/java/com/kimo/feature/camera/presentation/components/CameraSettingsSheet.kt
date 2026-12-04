@@ -11,13 +11,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -27,21 +23,23 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.kimo.core.model.AspectRatioPreset
 import com.kimo.core.ui.icons.AppIcons
+import com.kimo.design.components.StudioBottomDrawer
+import com.kimo.design.components.StudioExpressiveSwitch
+import com.kimo.design.components.StudioSelectableChip
 import com.kimo.feature.camera.domain.model.CameraColorMode
 import com.kimo.feature.camera.domain.model.CameraMicSource
 import com.kimo.feature.camera.domain.model.CameraQualityConfig
 import com.kimo.feature.camera.domain.model.CameraResolution
 import com.kimo.feature.camera.domain.model.CameraUiState
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CameraSettingsSheet(
     state: CameraUiState,
     onUpdateQuality: ((CameraQualityConfig) -> CameraQualityConfig) -> Unit,
     onDismiss: () -> Unit
 ) {
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
+    StudioBottomDrawer(
+        onDismiss = onDismiss,
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow
     ) {
         Column(
@@ -49,7 +47,7 @@ fun CameraSettingsSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 8.dp)
+                .padding(vertical = 8.dp)
                 .testTag("camera_settings_sheet")
         ) {
             Text(
@@ -106,12 +104,12 @@ fun CameraSettingsSheet(
             ) {
                 CameraResolution.entries.forEach { res ->
                     val supported = res in state.capabilities.supportedResolutions
-                    FilterChip(
+                    StudioSelectableChip(
+                        label = if (supported) res.label else "${res.label} (N/A)",
                         selected = state.quality.resolution == res,
                         enabled = supported,
                         onClick = { onUpdateQuality { it.copy(resolution = res) } },
-                        label = { Text(if (supported) res.label else "${res.label} (N/A)") },
-                        modifier = Modifier.testTag("camera_res_${res.name.lowercase()}")
+                        testTag = "camera_res_${res.name.lowercase()}"
                     )
                 }
             }
@@ -125,12 +123,12 @@ fun CameraSettingsSheet(
             ) {
                 listOf(24, 30, 60, 120).forEach { fps ->
                     val supported = fps in state.capabilities.supportedFps
-                    FilterChip(
+                    StudioSelectableChip(
+                        label = "$fps FPS",
                         selected = state.quality.fps == fps,
                         enabled = supported,
                         onClick = { onUpdateQuality { it.copy(fps = fps) } },
-                        label = { Text("$fps FPS") },
-                        modifier = Modifier.testTag("camera_fps_$fps")
+                        testTag = "camera_fps_$fps"
                     )
                 }
             }
@@ -142,11 +140,12 @@ fun CameraSettingsSheet(
             ) {
                 CameraColorMode.entries.forEach { mode ->
                     val supported = mode == CameraColorMode.SDR || state.capabilities.supportsHdr
-                    FilterChip(
+                    StudioSelectableChip(
+                        label = mode.label,
                         selected = state.quality.colorMode == mode,
                         enabled = supported,
                         onClick = { onUpdateQuality { it.copy(colorMode = mode) } },
-                        label = { Text(mode.label) }
+                        testTag = "camera_color_${mode.name.lowercase()}"
                     )
                 }
             }
@@ -159,10 +158,11 @@ fun CameraSettingsSheet(
                     AspectRatioPreset.SQUARE_1_1,
                     AspectRatioPreset.LANDSCAPE_16_9
                 ).forEach { ratio ->
-                    FilterChip(
+                    StudioSelectableChip(
+                        label = ratio.label,
                         selected = state.quality.aspectRatio == ratio,
                         onClick = { onUpdateQuality { it.copy(aspectRatio = ratio) } },
-                        label = { Text(ratio.label) }
+                        testTag = "camera_ratio_${ratio.name.lowercase()}"
                     )
                 }
             }
@@ -170,10 +170,11 @@ fun CameraSettingsSheet(
             // Max Duration
             SettingsChipGroup(title = "Max Clip Duration") {
                 listOf(0 to "Unlimited", 30 to "30s", 60 to "1m", 180 to "3m", 300 to "5m", 600 to "10m").forEach { (sec, lbl) ->
-                    FilterChip(
+                    StudioSelectableChip(
+                        label = lbl,
                         selected = state.quality.maxDurationSeconds == sec,
                         onClick = { onUpdateQuality { it.copy(maxDurationSeconds = sec) } },
-                        label = { Text(lbl) }
+                        testTag = "camera_dur_$sec"
                     )
                 }
             }
@@ -181,11 +182,12 @@ fun CameraSettingsSheet(
             // Microphone Source
             SettingsChipGroup(title = "Microphone Mode") {
                 CameraMicSource.entries.forEach { mic ->
-                    FilterChip(
+                    StudioSelectableChip(
+                        label = mic.label,
                         selected = state.quality.micSource == mic,
                         enabled = state.quality.recordAudio && state.micAvailable,
                         onClick = { onUpdateQuality { it.copy(micSource = mic) } },
-                        label = { Text(mic.label) }
+                        testTag = "camera_mic_${mic.name.lowercase()}"
                     )
                 }
             }
@@ -274,6 +276,6 @@ private fun SettingsSwitchRow(
             Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Switch(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled)
+        StudioExpressiveSwitch(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled)
     }
 }

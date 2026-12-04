@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kimo.core.ui.icons.CameraIcons
 import com.kimo.design.tokens.KimoHaptics
+import com.kimo.design.tokens.KimoPalette
 import com.kimo.feature.camera.domain.model.CameraCaptureMode
 import com.kimo.feature.camera.domain.model.CameraEffectKind
 import com.kimo.feature.camera.domain.model.CameraResolution
@@ -145,7 +146,7 @@ fun RecordButtonBar(
             Icon(
                 imageVector = if (hasActiveLook) CameraIcons.EffectsActive else CameraIcons.Effects,
                 contentDescription = "Camera effects",
-                tint = if (isActiveCapture) Color.White.copy(alpha = 0.5f) else Color(0xFF101319),
+                tint = if (isActiveCapture) Color.White.copy(alpha = 0.5f) else KimoPalette.CameraHudChip,
                 modifier = Modifier.size(21.dp)
             )
         }
@@ -163,11 +164,11 @@ fun RecordButtonBar(
         )
         val innerColor by animateColorAsState(
             targetValue = when (state.recordingPhase) {
-                RecordingPhase.RECORDING -> Color(0xFFFF005C)
-                RecordingPhase.PAUSED -> Color(0xFFF59E0B)
-                RecordingPhase.COUNTDOWN -> Color(0xFFFF005C)
-                RecordingPhase.PROCESSING -> Color(0xFF64748B)
-                RecordingPhase.IDLE -> if (isPhotoMode) Color.White else Color(0xFFFF005C)
+                RecordingPhase.RECORDING -> KimoPalette.RecordingCrimson
+                RecordingPhase.PAUSED -> KimoPalette.WarningAmber
+                RecordingPhase.COUNTDOWN -> KimoPalette.RecordingCrimson
+                RecordingPhase.PROCESSING -> KimoPalette.TextMuted
+                RecordingPhase.IDLE -> if (isPhotoMode) Color.White else KimoPalette.RecordingCrimson
             },
             label = "record_inner_color"
         )
@@ -362,7 +363,7 @@ private fun MinimalCameraControlIcon(
             contentDescription = contentDescription,
             tint = when {
                 !enabled -> Color.White.copy(alpha = 0.32f)
-                active -> Color(0xFFFFD60A)
+                active -> KimoPalette.FocusGold
                 else -> Color.White
             },
             modifier = Modifier
