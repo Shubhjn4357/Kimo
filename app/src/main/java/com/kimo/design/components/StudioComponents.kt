@@ -1252,45 +1252,118 @@ fun StudioModelCard(
     hapticsEnabled: Boolean = true
 ) {
     val isBuiltIn = spec.category == ModelCategory.TEXT_TO_SPEECH || spec.downloadUrl.startsWith("system://")
-    StudioSurfaceCard(modifier = modifier.fillMaxWidth()) {
+    StudioSurfaceCard(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("model_card_${spec.id}"),
+        onClick = onActionClick
+    ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.Top
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = KimoSpacing.sm)
+            ) {
                 Text(
                     text = spec.name,
                     style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
-                Spacer(modifier = Modifier.height(2.dp))
+                val sizeLabel = if (spec.approxSizeMb > 0.0) "${spec.approxSizeMb.toInt()} MB" else "Built-in"
                 Text(
-                    text = "${spec.provider} • ${spec.licenseName}",
+                    text = "${spec.provider} • $sizeLabel",
                     style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
-            val sizeLabel = if (spec.approxSizeMb > 0.0) "${spec.approxSizeMb} MB" else "Built-in"
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceVariant
-            ) {
-                Text(
-                    text = sizeLabel,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    maxLines = 1,
-                    softWrap = false,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                )
+
+            when {
+                (status == ModelInstallStatus.DOWNLOADING || status == ModelInstallStatus.VERIFYING) && onCancelClick != null -> {
+                    StudioBorderlessButton(
+                        text = "Cancel",
+                        leadingIcon = AppIcons.Cancel,
+                        tint = KimoDesign.colors.warning,
+                        onClick = onCancelClick,
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "model_card_cancel_${spec.id}"
+                    )
+                }
+                status == ModelInstallStatus.INSTALLED && !isBuiltIn -> {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(KimoDesign.colors.success.copy(alpha = 0.14f))
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = "Ready",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = KimoDesign.colors.success,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                        if (onDeleteClick != null) {
+                            StudioIconButton(
+                                icon = AppIcons.Delete,
+                                contentDescription = "Remove ${spec.name}",
+                                tint = MaterialTheme.colorScheme.error,
+                                onClick = onDeleteClick,
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "model_card_delete_${spec.id}"
+                            )
+                        }
+                    }
+                }
+                isBuiltIn -> {
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(KimoDesign.colors.success.copy(alpha = 0.14f))
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = "Built-in",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = KimoDesign.colors.success,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+                onDownloadClick != null -> {
+                    StudioBorderlessButton(
+                        text = if (status == ModelInstallStatus.FAILED) "Retry" else "Get",
+                        leadingIcon = if (status == ModelInstallStatus.FAILED) AppIcons.Refresh else MediaIcons.Download,
+                        selected = true,
+                        onClick = onDownloadClick,
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "model_card_download_${spec.id}"
+                    )
+                }
             }
         }
-        Spacer(modifier = Modifier.height(KimoSpacing.xs))
+
+        Spacer(modifier = Modifier.height(KimoSpacing.xxs))
         Text(
             text = spec.description,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
         )
 
         if (downloadProgress != null && (status == ModelInstallStatus.DOWNLOADING || status == ModelInstallStatus.VERIFYING)) {
@@ -1311,104 +1384,30 @@ fun StudioModelCard(
             Text(
                 text = downloadProgress.errorMessage,
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.error
+                color = MaterialTheme.colorScheme.error,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
         } else if (status == ModelInstallStatus.INSTALLED && !verifiedSha256.isNullOrBlank()) {
-            Spacer(modifier = Modifier.height(KimoSpacing.xs))
-            Text(
-                text = "SHA-256 verified: ${verifiedSha256.take(14)}…",
-                style = MaterialTheme.typography.labelSmall,
-                color = KimoDesign.colors.success
-            )
-        }
-
-        Spacer(modifier = Modifier.height(KimoSpacing.sm))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            val statusColor = when (status) {
-                ModelInstallStatus.INSTALLED -> KimoDesign.colors.success
-                ModelInstallStatus.FAILED -> MaterialTheme.colorScheme.error
-                ModelInstallStatus.DOWNLOADING, ModelInstallStatus.VERIFYING -> MaterialTheme.colorScheme.primary
-                ModelInstallStatus.NOT_DOWNLOADED -> MaterialTheme.colorScheme.onSurfaceVariant
-            }
-            val statusLabel = when (status) {
-                ModelInstallStatus.INSTALLED -> "Ready Offline"
-                ModelInstallStatus.NOT_DOWNLOADED -> "Not Downloaded"
-                ModelInstallStatus.DOWNLOADING -> "Downloading…"
-                ModelInstallStatus.VERIFYING -> "Verifying SHA-256…"
-                ModelInstallStatus.FAILED -> "Retry Needed"
-            }
-            Box(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(statusColor.copy(alpha = 0.14f))
-                    .padding(horizontal = 10.dp, vertical = 5.dp)
-            ) {
-                Text(
-                    text = statusLabel,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = statusColor,
-                    maxLines = 1,
-                    softWrap = false
-                )
-            }
-
+            Spacer(modifier = Modifier.height(4.dp))
             Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                when {
-                    (status == ModelInstallStatus.DOWNLOADING || status == ModelInstallStatus.VERIFYING) && onCancelClick != null -> {
-                        StudioBorderlessButton(
-                            text = "Cancel",
-                            leadingIcon = AppIcons.Cancel,
-                            tint = KimoDesign.colors.warning,
-                            onClick = onCancelClick,
-                            hapticsEnabled = hapticsEnabled,
-                            testTag = "model_card_cancel_${spec.id}"
-                        )
-                    }
-                    status == ModelInstallStatus.INSTALLED && !isBuiltIn -> {
-                        if (onVerifyClick != null) {
-                            StudioBorderlessButton(
-                                text = "Verify",
-                                leadingIcon = AppIcons.ShieldVerified,
-                                onClick = onVerifyClick,
-                                hapticsEnabled = hapticsEnabled,
-                                testTag = "model_card_verify_${spec.id}"
-                            )
-                        }
-                        if (onDeleteClick != null) {
-                            StudioBorderlessButton(
-                                text = "Delete",
-                                leadingIcon = AppIcons.Delete,
-                                tint = MaterialTheme.colorScheme.error,
-                                onClick = onDeleteClick,
-                                hapticsEnabled = hapticsEnabled,
-                                testTag = "model_card_delete_${spec.id}"
-                            )
-                        }
-                    }
-                    !isBuiltIn && onDownloadClick != null -> {
-                        StudioBorderlessButton(
-                            text = if (status == ModelInstallStatus.FAILED) "Retry" else "Download",
-                            leadingIcon = MediaIcons.Download,
-                            selected = true,
-                            onClick = onDownloadClick,
-                            hapticsEnabled = hapticsEnabled,
-                            testTag = "model_card_download_${spec.id}"
-                        )
-                    }
-                }
-                StudioBorderlessButton(
-                    text = "Details",
-                    onClick = onActionClick,
-                    hapticsEnabled = hapticsEnabled,
-                    testTag = "model_card_action_${spec.id}"
+                Text(
+                    text = "Verified • ${verifiedSha256.take(10)}…",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = KimoDesign.colors.success
                 )
+                if (onVerifyClick != null) {
+                    StudioBorderlessButton(
+                        text = "Re-check",
+                        onClick = onVerifyClick,
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "model_card_verify_${spec.id}"
+                    )
+                }
             }
         }
     }

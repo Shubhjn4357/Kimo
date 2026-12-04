@@ -6,6 +6,7 @@ import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.PowerManager
 import android.provider.MediaStore
 import android.speech.SpeechRecognizer
 import androidx.lifecycle.ViewModel
@@ -105,6 +106,7 @@ class CameraViewModel(
     private var isPreviewingMusicOnly = false
     private var lastZoomTickStep = -1
     private var lastUserZoomDispatchMs = 0L
+    private var lastThermalStorageSampleMs = 0L
     private val activeHorizonRollTrack = HorizonRollTrack()
     @Volatile
     private var latestRollDegrees: Float = 0f
@@ -159,8 +161,10 @@ class CameraViewModel(
                             textColorHex = prefs.teleprompter.textColorHex,
                             backgroundOpacity = prefs.teleprompter.backgroundOpacity,
                             verticalPositionFraction = prefs.teleprompter.verticalPositionFraction,
+                            horizontalOffsetFraction = prefs.teleprompter.horizontalOffsetFraction,
                             lineSpacingMultiplier = prefs.teleprompter.lineSpacingMultiplier,
                             widthFraction = prefs.teleprompter.widthFraction,
+                            heightDp = prefs.teleprompter.heightDp,
                             scrollDirection = prefs.teleprompter.scrollDirection,
                             mirrorMode = prefs.teleprompter.mirrorMode,
                             countdownBeforeScrollSec = prefs.teleprompter.countdownBeforeScrollSec,
@@ -196,6 +200,7 @@ class CameraViewModel(
         val storage = CameraPermissionManager.queryStorageStatus(recordingProcessor.recordingsDirectory())
         val speechOffline = runCatching { SpeechRecognizer.isRecognitionAvailable(appContext) }.getOrDefault(false)
         val hasCamPerm = CameraPermissionManager.hasCameraPermission(appContext)
+        val thermalBanner = readThermalWarningBanner()
         _uiState.update {
             it.copy(
                 cameraPermissionGranted = hasCamPerm,
@@ -205,9 +210,23 @@ class CameraViewModel(
                 micAvailable = CameraPermissionManager.hasMicrophoneHardware(appContext),
                 availableStorageMb = storage.availableMb,
                 isLowStorage = storage.isLowStorage,
+                thermalWarningBanner = thermalBanner,
                 segmentationModelInstalled = it.selectedVisionModelId != null && runCatching { isSegmentationModelInstalled() }.getOrDefault(false),
                 voiceFollowingAvailableOffline = speechOffline
             )
+        }
+    }
+
+    private fun readThermalWarningBanner(): String? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
+        val pm = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return null
+        val status = runCatching { pm.currentThermalStatus }.getOrDefault(PowerManager.THERMAL_STATUS_NONE)
+        return when {
+            status >= PowerManager.THERMAL_STATUS_CRITICAL ->
+                "High device temperature — stop recording to cool down"
+            status >= PowerManager.THERMAL_STATUS_SEVERE ->
+                "Device warming up — consider lowering FPS/resolution"
+            else -> null
         }
     }
 
@@ -576,7 +595,23 @@ class CameraViewModel(
     fun selectOpener(openerId: String?) {
         _uiState.update {
             val toggled = if (it.activeOpenerId == openerId) null else openerId
-            it.copy(activeOpenerId = toggled)
+            val card = com.kimo.feature.camera.domain.model.BuiltInTitleCards.cards.firstOrNull { c -> c.id == toggled }
+            it.copy(
+                activeOpenerId = toggled,
+                customOpenerTitle = card?.title.orEmpty(),
+                customOpenerSubtitle = card?.subtitle.orEmpty(),
+                customOpenerDurationSec = card?.durationSec
+            )
+        }
+    }
+
+    fun updateOpenerCustomization(title: String, subtitle: String, durationSec: Int) {
+        _uiState.update {
+            it.copy(
+                customOpenerTitle = title,
+                customOpenerSubtitle = subtitle,
+                customOpenerDurationSec = durationSec.coerceIn(2, 6)
+            )
         }
     }
 
@@ -585,7 +620,15 @@ class CameraViewModel(
     }
 
     fun resetEffect() {
-        _uiState.update { it.copy(activeEffect = CameraEffectSpec(), activeOpenerId = null) }
+        _uiState.update {
+            it.copy(
+                activeEffect = CameraEffectSpec(),
+                activeOpenerId = null,
+                customOpenerTitle = "",
+                customOpenerSubtitle = "",
+                customOpenerDurationSec = null
+            )
+        }
     }
 
     // Green Screen
@@ -1097,7 +1140,22 @@ class CameraViewModel(
                 if (_uiState.value.quality.horizontalLockEnabled) {
                     activeHorizonRollTrack.recordSample(ms, latestRollDegrees)
                 }
-                _uiState.update { it.copy(recordingDurationMs = ms) }
+                val now = android.os.SystemClock.uptimeMillis()
+                if (now - lastThermalStorageSampleMs >= 2000L) {
+                    lastThermalStorageSampleMs = now
+                    val storage = CameraPermissionManager.queryStorageStatus(recordingProcessor.recordingsDirectory())
+                    val thermalBanner = readThermalWarningBanner()
+                    _uiState.update {
+                        it.copy(
+                            recordingDurationMs = ms,
+                            availableStorageMb = storage.availableMb,
+                            isLowStorage = storage.isLowStorage,
+                            thermalWarningBanner = thermalBanner
+                        )
+                    }
+                } else {
+                    _uiState.update { it.copy(recordingDurationMs = ms) }
+                }
             },
             onPaused = {
                 _uiState.update {
@@ -1228,6 +1286,23 @@ class CameraViewModel(
         }
     }
 
+    fun trimSessionTake(takeId: String, trimStartMs: Long, trimEndMs: Long) {
+        _uiState.update { cur ->
+            cur.copy(
+                sessionTakes = cur.sessionTakes.map { take ->
+                    if (take.id != takeId) {
+                        take
+                    } else {
+                        val maxDur = take.durationMs.coerceAtLeast(250L)
+                        val clampedStart = trimStartMs.coerceIn(0L, (maxDur - 250L).coerceAtLeast(0L))
+                        val clampedEnd = trimEndMs.coerceIn((clampedStart + 250L).coerceAtMost(maxDur), maxDur)
+                        take.copy(trimStartMs = clampedStart, trimEndMs = clampedEnd)
+                    }
+                }
+            )
+        }
+    }
+
     fun openTakesInFullEditor(onProjectReady: (EditorProject) -> Unit) {
         val takes = _uiState.value.sessionTakes
         if (takes.isEmpty()) return
@@ -1240,7 +1315,8 @@ class CameraViewModel(
                 aspectRatio = state.quality.aspectRatio,
                 resolution = state.quality.resolution,
                 fps = state.quality.fps,
-                notes = state.activeScript?.body.orEmpty()
+                notes = state.activeScript?.body.orEmpty(),
+                activeOpener = state.activeOpener
             )
             _uiState.update { it.copy(recordingPhase = RecordingPhase.IDLE) }
             withContext(Dispatchers.Main) {

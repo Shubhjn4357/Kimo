@@ -1,13 +1,17 @@
 package com.kimo.features.projects
 import com.kimo.core.ui.icons.AppIcons
 import com.kimo.core.ui.icons.AudioIcons
+import com.kimo.core.ui.icons.CameraIcons
 import com.kimo.core.ui.icons.EditorIcons
 import com.kimo.core.ui.icons.MediaIcons
+import com.kimo.core.ui.icons.NavigationIcons
 
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -19,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -30,6 +35,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -90,7 +103,11 @@ private enum class ProjectFilterMode(val label: String) {
 fun ProjectsScreen(
     projects: List<ProjectEntity>,
     hapticsEnabled: Boolean,
-    onNewProject: () -> Unit,
+    onNewProject: () -> Unit = {},
+    onOpenUploadDrawer: () -> Unit = onNewProject,
+    onOpenPromptDrawer: () -> Unit = onNewProject,
+    onOpenCamera: () -> Unit = {},
+    onOpenTemplates: () -> Unit = {},
     onOpenProject: (String) -> Unit,
     onOpenThumbnailStudio: (String) -> Unit = {},
     onToggleFavorite: (String) -> Unit = {},
@@ -104,6 +121,7 @@ fun ProjectsScreen(
     var sortMode by rememberSaveable { mutableStateOf(ProjectSortMode.RECENT) }
     var filterMode by rememberSaveable { mutableStateOf(ProjectFilterMode.ALL) }
     var showFilters by rememberSaveable { mutableStateOf(false) }
+    var fabMenuExpanded by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<ProjectEntity?>(null) }
     var renameText by rememberSaveable { mutableStateOf("") }
     var deleteTarget by remember { mutableStateOf<ProjectEntity?>(null) }
@@ -165,14 +183,10 @@ fun ProjectsScreen(
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onBackground
                 )
-                StudioSecondaryButton(
-                    text = stringResource(R.string.projects_new_project),
-                    leadingIcon = AppIcons.Add,
-                    onClick = {
-                        KimoHaptics.performPrimaryAction(view, hapticsEnabled)
-                        onNewProject()
-                    },
-                    testTag = "projects_new_button"
+                Text(
+                    text = "${filtered.size} saved",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
 
@@ -286,9 +300,9 @@ fun ProjectsScreen(
                         )
                         Spacer(modifier = Modifier.height(KimoSpacing.md))
                         StudioPrimaryPillButton(
-                            text = stringResource(R.string.projects_new_project),
+                            text = stringResource(R.string.projects_menu_upload),
                             leadingIcon = AppIcons.Add,
-                            onClick = onNewProject,
+                            onClick = { fabMenuExpanded = true },
                             testTag = "projects_empty_create_button"
                         )
                     }
@@ -325,6 +339,106 @@ fun ProjectsScreen(
                             onDelete = { deleteTarget = project }
                         )
                     }
+                }
+            }
+        }
+
+        if (fabMenuExpanded) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.28f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { fabMenuExpanded = false }
+                    )
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .navigationBarsPadding()
+                .padding(bottom = 92.dp, end = 4.dp),
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            AnimatedVisibility(
+                visible = fabMenuExpanded,
+                enter = fadeIn() + expandVertically(expandFrom = Alignment.Bottom),
+                exit = fadeOut() + shrinkVertically(shrinkTowards = Alignment.Bottom)
+            ) {
+                Column(
+                    modifier = Modifier.testTag("projects_fab_menu"),
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ProjectsFabMenuItem(
+                        label = stringResource(R.string.projects_menu_templates),
+                        icon = NavigationIcons.Inspiration,
+                        onClick = {
+                            fabMenuExpanded = false
+                            onOpenTemplates()
+                        },
+                        testTag = "projects_menu_templates"
+                    )
+                    ProjectsFabMenuItem(
+                        label = stringResource(R.string.projects_menu_camera),
+                        icon = CameraIcons.Camera,
+                        onClick = {
+                            fabMenuExpanded = false
+                            onOpenCamera()
+                        },
+                        testTag = "projects_menu_camera"
+                    )
+                    ProjectsFabMenuItem(
+                        label = stringResource(R.string.projects_menu_prompt),
+                        icon = AppIcons.Edit,
+                        onClick = {
+                            fabMenuExpanded = false
+                            onOpenPromptDrawer()
+                        },
+                        testTag = "projects_menu_prompt"
+                    )
+                    ProjectsFabMenuItem(
+                        label = stringResource(R.string.projects_menu_upload),
+                        icon = MediaIcons.Gallery,
+                        highlighted = true,
+                        onClick = {
+                            fabMenuExpanded = false
+                            onOpenUploadDrawer()
+                        },
+                        testTag = "projects_menu_upload"
+                    )
+                }
+            }
+
+            val fabRot by animateFloatAsState(
+                targetValue = if (fabMenuExpanded) 45f else 0f,
+                label = "projects_fab_rot"
+            )
+            Surface(
+                onClick = {
+                    KimoHaptics.performPrimaryAction(view, hapticsEnabled)
+                    fabMenuExpanded = !fabMenuExpanded
+                },
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                shadowElevation = 6.dp,
+                modifier = Modifier
+                    .size(56.dp)
+                    .testTag("projects_fab_add")
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = AppIcons.AddBold,
+                        contentDescription = stringResource(R.string.projects_fab_cd),
+                        modifier = Modifier
+                            .size(24.dp)
+                            .rotate(fabRot)
+                    )
                 }
             }
         }
@@ -612,3 +726,42 @@ private fun ProjectListCard(
         }
     }
 }
+
+@Composable
+private fun ProjectsFabMenuItem(
+    label: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    testTag: String,
+    highlighted: Boolean = false
+) {
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = if (highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
+        contentColor = if (highlighted) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+        border = if (highlighted) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
+        shadowElevation = 4.dp,
+        modifier = Modifier.testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+    }
+}
+

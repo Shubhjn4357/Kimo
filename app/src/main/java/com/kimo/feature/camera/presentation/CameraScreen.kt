@@ -53,10 +53,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityCompat
 import androidx.lifecycle.Lifecycle
@@ -71,8 +73,10 @@ import com.kimo.feature.camera.domain.model.CameraColorMode
 import com.kimo.feature.camera.domain.model.CameraResolution
 import com.kimo.feature.camera.domain.model.CameraTool
 import com.kimo.feature.camera.domain.model.RecordingPhase
+import com.kimo.feature.camera.domain.model.TimerCountdownMode
 import com.kimo.feature.camera.permissions.CameraPermissionManager
 import com.kimo.feature.camera.presentation.components.CameraActiveToolSheet
+import com.kimo.feature.camera.presentation.components.CameraModeCarousel
 import com.kimo.feature.camera.presentation.components.CameraMusicBottomDrawer
 import com.kimo.feature.camera.presentation.components.CameraPreview
 import com.kimo.feature.camera.presentation.components.CameraToolRail
@@ -111,6 +115,7 @@ fun CameraScreen(
     var railInteractionToken by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var liveTileBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
     var sensorUiRotationDeg by remember { mutableFloatStateOf(0f) }
+    var previewContainerSize by remember { mutableStateOf(IntSize.Zero) }
 
     // Immediately re-check permissions & hardware whenever screen resumes (e.g., returning from Android permission/Settings)
     DisposableEffect(lifecycleOwner) {
@@ -204,6 +209,7 @@ fun CameraScreen(
                 .fillMaxSize()
                 .clip(RoundedCornerShape(30.dp))
                 .background(Color.Black)
+                .onSizeChanged { previewContainerSize = it }
         ) {
             val shouldSampleLiveTiles = !isCapturing &&
                 (state.activeTool == CameraTool.FILTERS || state.activeTool == CameraTool.EFFECTS)
@@ -389,6 +395,7 @@ fun CameraScreen(
                     },
                     onSetVoiceListening = viewModel::setVoiceFollowingListening,
                     onClose = { viewModel.updateTeleprompter { it.copy(visible = false) } },
+                    containerSize = previewContainerSize,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .offset(x = xShiftDp)
@@ -450,16 +457,22 @@ fun CameraScreen(
                 }
             }
 
-            // Floating Status / Error Toast Banner
-            val banner = state.errorBanner ?: state.statusBanner
+            // Floating Status / Error / Thermal / Low Storage Safeguard Banners
+            val banner = state.errorBanner ?: state.thermalWarningBanner ?: if (state.isLowStorage) {
+                "Low storage (${state.availableStorageMb} MB free)"
+            } else {
+                state.statusBanner
+            }
             if (banner != null) {
+                val isAlert = state.errorBanner != null || state.thermalWarningBanner != null || state.isLowStorage
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = if (state.errorBanner != null) KimoPalette.HardwareRed.copy(alpha = 0.92f) else Color.Black.copy(alpha = 0.78f),
+                    color = if (isAlert) KimoPalette.HardwareRed.copy(alpha = 0.92f) else Color.Black.copy(alpha = 0.78f),
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .padding(top = 60.dp, start = 20.dp, end = 20.dp)
                         .clickable { viewModel.clearBanners() }
+                        .testTag("camera_hud_banner")
                 ) {
                     Text(
                         text = banner,
@@ -525,6 +538,7 @@ fun CameraScreen(
                             onResetRetouch = viewModel::resetRetouch,
                             onSelectEffect = viewModel::selectEffect,
                             onSelectOpener = viewModel::selectOpener,
+                            onUpdateOpenerCustomization = viewModel::updateOpenerCustomization,
                             onSetEffectIntensity = viewModel::setEffectIntensity,
                             onResetEffect = viewModel::resetEffect,
                             modifier = Modifier.padding(bottom = 6.dp)
@@ -543,43 +557,31 @@ fun CameraScreen(
                     }
                 }
 
-                // Compact iPhone-style Capture Mode Switcher (Video | Photo | Slow-Mo)
+                // Centered Scrollable/Draggable iPhone-style Capture Mode Carousel (hold for quick FPS/Res/H-Lock/Timer)
                 if (!isCapturing && activeSheetKey == null) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .padding(bottom = 2.dp)
-                            .testTag("camera_capture_mode_strip")
-                    ) {
-                        CameraCaptureMode.entries.forEach { mode ->
-                            val selected = state.captureMode == mode
-                            val label = if (mode == CameraCaptureMode.SLOW_MO && selected) {
-                                "${mode.label} • ${state.capabilities.maxSlowMoFps}fps"
-                            } else {
-                                mode.label
+                    CameraModeCarousel(
+                        currentMode = state.captureMode,
+                        maxSlowMoFps = state.capabilities.maxSlowMoFps,
+                        quality = state.quality,
+                        supportedResolutions = state.capabilities.supportedResolutions,
+                        supportedFps = state.capabilities.supportedFps,
+                        timerMode = state.timerMode,
+                        hapticsEnabled = hapticsEnabled,
+                        onSelectMode = viewModel::setCaptureMode,
+                        onCycleResolution = viewModel::cycleResolution,
+                        onCycleFps = viewModel::cycleFps,
+                        onToggleHorizontalLock = viewModel::toggleHorizontalLock,
+                        onCycleTimer = {
+                            val nextTimer = when (state.timerMode) {
+                                TimerCountdownMode.OFF -> TimerCountdownMode.SEC_3
+                                TimerCountdownMode.SEC_3 -> TimerCountdownMode.SEC_5
+                                TimerCountdownMode.SEC_5 -> TimerCountdownMode.SEC_10
+                                else -> TimerCountdownMode.OFF
                             }
-                            Surface(
-                                onClick = {
-                                    KimoHaptics.performSegmentSelect(view, hapticsEnabled)
-                                    viewModel.setCaptureMode(mode)
-                                },
-                                shape = CircleShape,
-                                color = if (selected) KimoPalette.FocusGold else Color.Black.copy(alpha = 0.42f),
-                                modifier = Modifier.testTag("camera_mode_${mode.name.lowercase()}")
-                            ) {
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
-                                    color = if (selected) KimoPalette.CameraTrayBackground else Color.White.copy(alpha = 0.86f),
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp)
-                                )
-                            }
-                        }
-                    }
+                            viewModel.setTimerMode(nextTimer)
+                        },
+                        modifier = Modifier.padding(bottom = 4.dp)
+                    )
                 }
 
                 // Bottom Camera Shutter Row
@@ -642,13 +644,14 @@ fun CameraScreen(
         )
     }
 
-    // Modal Bottom Drawer for Multi-Clip Review / Retake / Edit
+    // Modal Bottom Drawer for Multi-Clip Review / Retake / Trim / Edit
     if (state.showClipReviewSheet) {
         ClipReviewSheet(
             takes = state.sessionTakes,
             onRetakeLast = viewModel::retakeLastClip,
             onDeleteTake = viewModel::deleteSessionTake,
             onReorderTake = viewModel::reorderSessionTake,
+            onTrimTake = viewModel::trimSessionTake,
             onContinueRecording = { viewModel.setShowClipReviewSheet(false) },
             onEditInFullEditor = {
                 viewModel.openTakesInFullEditor { project ->

@@ -235,7 +235,17 @@ fun ModelsScreen(
                         status = status,
                         downloadProgress = modelDownloads[spec.id],
                         verifiedSha256 = entity?.verifiedSha256,
-                        onDownloadClick = { pendingDownloadSpec = spec },
+                        onDownloadClick = {
+                            val needMb = (spec.approxSizeMb * 1.15f).toLong().coerceAtLeast(16L)
+                            val freeMb = runCatching {
+                                android.os.StatFs(context.filesDir.absolutePath).availableBytes / (1024L * 1024L)
+                            }.getOrDefault(Long.MAX_VALUE)
+                            if (freeMb >= needMb) {
+                                onDownloadModel(spec)
+                            } else {
+                                pendingDownloadSpec = spec
+                            }
+                        },
                         onCancelClick = { onCancelDownload(spec.id) },
                         onVerifyClick = { onVerifyModel(spec) },
                         onDeleteClick = { pendingDeleteSpec = spec },

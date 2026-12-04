@@ -38,6 +38,8 @@ import com.kimo.core.model.ExportResolution
 import com.kimo.core.model.MediaAsset
 import com.kimo.core.model.MediaType
 import com.kimo.core.model.NoiseCleanPreset
+import com.kimo.core.model.TextOverlayMotion
+import com.kimo.core.model.TextOverlayStyleSpec
 import com.kimo.core.model.TrackType
 import com.kimo.core.storage.ProjectRepository
 import com.kimo.feature.camera.domain.model.CameraAudioMixMode
@@ -53,6 +55,7 @@ import com.kimo.feature.camera.domain.model.CameraSpeedMode
 import com.kimo.feature.camera.domain.model.GreenScreenConfig
 import com.kimo.feature.camera.domain.model.RecordedTake
 import com.kimo.feature.camera.domain.model.RetouchConfig
+import com.kimo.feature.camera.domain.model.TitleCardSpec
 import com.kimo.feature.camera.effects.CameraLookRetouchGlEffect
 import com.kimo.feature.camera.effects.CameraVisualPreviewHelper
 import com.kimo.feature.camera.effects.ChromaKeyGlEffect
@@ -353,7 +356,8 @@ class CameraRecordingProcessor(
         aspectRatio: AspectRatioPreset,
         resolution: CameraResolution,
         fps: Int,
-        notes: String = ""
+        notes: String = "",
+        activeOpener: TitleCardSpec? = null
     ): EditorProject = withContext(Dispatchers.IO) {
         val exportRes = when (resolution) {
             CameraResolution.HD_720P -> ExportResolution.HD_720P
@@ -377,7 +381,12 @@ class CameraRecordingProcessor(
 
         takes.forEachIndexed { idx, take ->
             val file = File(take.filePath)
-            val durUs = (take.durationMs.coerceAtLeast(500L)) * 1000L
+            val rawDurUs = (take.durationMs.coerceAtLeast(500L)) * 1000L
+            val srcStartUs = (take.trimStartMs.coerceAtLeast(0L) * 1000L)
+                .coerceAtMost((rawDurUs - 250_000L).coerceAtLeast(0L))
+            val srcEndUs = ((take.trimEndMs ?: take.durationMs).coerceAtLeast(0L) * 1000L)
+                .coerceIn(srcStartUs + 250_000L, rawDurUs.coerceAtLeast(srcStartUs + 250_000L))
+            val effectiveDurUs = (srcEndUs - srcStartUs).coerceAtLeast(250_000L)
             val assetId = "cam_ast_${take.id}"
             assets += MediaAsset(
                 id = assetId,
@@ -385,7 +394,7 @@ class CameraRecordingProcessor(
                 localPath = file.absolutePath,
                 displayName = "Take ${idx + 1}",
                 mediaType = MediaType.VIDEO,
-                durationUs = durUs,
+                durationUs = rawDurUs,
                 width = take.width,
                 height = take.height
             )
@@ -394,8 +403,8 @@ class CameraRecordingProcessor(
                 assetId = assetId,
                 label = "Take ${idx + 1}",
                 timelineStartUs = cursorUs,
-                sourceStartUs = 0L,
-                sourceEndUs = durUs,
+                sourceStartUs = srcStartUs,
+                sourceEndUs = srcEndUs,
                 speed = 1.0f
             )
 
@@ -410,7 +419,7 @@ class CameraRecordingProcessor(
                     localPath = musicFile.absolutePath,
                     displayName = take.musicTitle ?: musicFile.nameWithoutExtension,
                     mediaType = MediaType.AUDIO,
-                    durationUs = durUs
+                    durationUs = rawDurUs
                 )
                 audioClips += EditorClip(
                     id = "cam_aclip_${take.id}",
@@ -418,11 +427,47 @@ class CameraRecordingProcessor(
                     label = take.musicTitle ?: "Background Music",
                     timelineStartUs = cursorUs,
                     sourceStartUs = 0L,
-                    sourceEndUs = durUs,
+                    sourceEndUs = effectiveDurUs,
                     audioEnhancement = AudioEnhancementSpec(volume = take.musicVolume.coerceIn(0f, 2f))
                 )
             }
-            cursorUs += durUs
+            cursorUs += effectiveDurUs
+        }
+
+        val openerClips = if (activeOpener != null) {
+            val clipId = "clip_opener_${UUID.randomUUID().toString().take(8)}"
+            val motion = when (activeOpener.id) {
+                "tc_minimal" -> TextOverlayMotion.SLIDE_UP
+                "tc_hook" -> TextOverlayMotion.POP_IN
+                "tc_chapter" -> TextOverlayMotion.FADE_GLOW
+                else -> TextOverlayMotion.FADE_GLOW
+            }
+            val openerLabel = if (activeOpener.subtitle.isNotBlank()) {
+                "${activeOpener.title}\n${activeOpener.subtitle}"
+            } else {
+                activeOpener.title
+            }
+            val openerDurUs = (activeOpener.durationSec.coerceIn(2, 6) * 1_000_000L)
+                .coerceAtMost(cursorUs.coerceAtLeast(2_000_000L))
+            listOf(
+                EditorClip(
+                    id = clipId,
+                    assetId = "text_$clipId",
+                    label = openerLabel,
+                    timelineStartUs = 0L,
+                    sourceStartUs = 0L,
+                    sourceEndUs = openerDurUs,
+                    textStyle = TextOverlayStyleSpec(
+                        textColorHex = 0xFFFFFFFF,
+                        accentColorHex = activeOpener.accentHex,
+                        backgroundColorHex = activeOpener.backgroundHex,
+                        alignment = "center",
+                        motion = motion
+                    )
+                )
+            )
+        } else {
+            emptyList()
         }
 
         val tracks = buildList {
@@ -441,6 +486,16 @@ class CameraRecordingProcessor(
                         name = "Music",
                         type = TrackType.AUDIO,
                         clips = audioClips
+                    )
+                )
+            }
+            if (openerClips.isNotEmpty()) {
+                add(
+                    EditorTrack(
+                        id = "track_text_opener",
+                        name = "Text",
+                        type = TrackType.TEXT,
+                        clips = openerClips
                     )
                 )
             }

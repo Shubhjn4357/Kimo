@@ -28,7 +28,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -37,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import com.kimo.design.components.StudioBottomDrawer
 import com.kimo.design.components.StudioExpressiveSwitch
+import com.kimo.design.components.StudioIconButton
 import com.kimo.design.components.StudioSelectableChip
 import com.kimo.design.components.StudioSlider
 import com.kimo.design.tokens.KimoPalette
@@ -136,9 +136,14 @@ fun CameraMusicBottomDrawer(
                         onClick = onImportMusic,
                         testTag = "camera_music_import_btn"
                     )
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
-                        Icon(AppIcons.Close, contentDescription = "Close Music Drawer", tint = Color.White)
-                    }
+                    StudioIconButton(
+                        icon = AppIcons.Close,
+                        contentDescription = "Close Music Drawer",
+                        onClick = onDismiss,
+                        containerColor = Color.Transparent,
+                        tint = Color.White,
+                        testTag = "camera_music_close_btn"
+                    )
                 }
             }
 
@@ -244,12 +249,14 @@ fun CameraMusicBottomDrawer(
                                     )
                                 }
                             }
-                            IconButton(
+                            StudioIconButton(
+                                icon = AppIcons.Delete,
+                                contentDescription = "Remove music",
                                 onClick = { onUpdateMusic { it.copy(enabled = false, title = "", localPath = null) } },
-                                modifier = Modifier.size(28.dp)
-                            ) {
-                                Icon(AppIcons.Delete, contentDescription = "Remove music", tint = KimoPalette.ErrorCoral, modifier = Modifier.size(16.dp))
-                            }
+                                containerColor = Color.Transparent,
+                                tint = KimoPalette.ErrorCoral,
+                                testTag = "camera_music_remove_btn"
+                            )
                         }
 
                         Row(
@@ -458,6 +465,7 @@ fun CameraActiveToolSheet(
     onResetRetouch: () -> Unit,
     onSelectEffect: (CameraEffectKind) -> Unit,
     onSelectOpener: (String?) -> Unit = {},
+    onUpdateOpenerCustomization: (title: String, subtitle: String, durationSec: Int) -> Unit = { _, _, _ -> },
     onSetEffectIntensity: (Float) -> Unit,
     onResetEffect: () -> Unit,
     modifier: Modifier = Modifier
@@ -493,9 +501,14 @@ fun CameraActiveToolSheet(
                     fontWeight = FontWeight.SemiBold,
                     color = Color.White
                 )
-                IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
-                    Icon(AppIcons.Close, contentDescription = "Close ${activeTool.label}", tint = Color.White, modifier = Modifier.size(18.dp))
-                }
+                StudioIconButton(
+                    icon = AppIcons.Close,
+                    contentDescription = "Close ${activeTool.label}",
+                    onClick = onDismiss,
+                    containerColor = Color.Transparent,
+                    tint = Color.White,
+                    testTag = "camera_tool_sheet_close"
+                )
             }
 
             when (activeTool) {
@@ -540,6 +553,7 @@ fun CameraActiveToolSheet(
                     liveTileBitmap = liveTileBitmap,
                     onSelect = onSelectEffect,
                     onSelectOpener = onSelectOpener,
+                    onUpdateOpenerCustomization = onUpdateOpenerCustomization,
                     onIntensity = onSetEffectIntensity,
                     onReset = onResetEffect,
                     onOpenAiModels = onOpenAiModels
@@ -837,6 +851,7 @@ private fun EffectsToolContent(
     liveTileBitmap: ImageBitmap?,
     onSelect: (CameraEffectKind) -> Unit,
     onSelectOpener: (String?) -> Unit,
+    onUpdateOpenerCustomization: (title: String, subtitle: String, durationSec: Int) -> Unit,
     onIntensity: (Float) -> Unit,
     onReset: () -> Unit,
     onOpenAiModels: () -> Unit
@@ -896,7 +911,7 @@ private fun EffectsToolContent(
     }
 
     Text(
-        text = "Openers (Live Viewfinder Preview)",
+        text = "Openers (Live Viewfinder & Editor Text)",
         style = MaterialTheme.typography.labelSmall,
         color = Color.White.copy(alpha = 0.78f),
         maxLines = 1,
@@ -958,6 +973,47 @@ private fun EffectsToolContent(
                 }
             }
         }
+    }
+
+    val activeOpener = state.activeOpener
+    if (activeOpener != null) {
+        OutlinedTextField(
+            value = activeOpener.title,
+            onValueChange = { onUpdateOpenerCustomization(it, activeOpener.subtitle, activeOpener.durationSec) },
+            label = { Text("Opener Headline", fontSize = 11.sp, color = Color.White.copy(alpha = 0.72f)) },
+            singleLine = true,
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedTextColor = Color.White,
+                unfocusedTextColor = Color.White,
+                focusedBorderColor = Color(activeOpener.accentHex),
+                unfocusedBorderColor = Color.White.copy(alpha = 0.24f)
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("camera_opener_title_input")
+        )
+        OutlinedTextField(
+            value = activeOpener.subtitle,
+            onValueChange = { onUpdateOpenerCustomization(activeOpener.title, it, activeOpener.durationSec) },
+            label = { Text("Subtitle", fontSize = 11.sp, color = Color.White.copy(alpha = 0.72f)) },
+            singleLine = true,
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedTextColor = Color.White,
+                unfocusedTextColor = Color.White,
+                focusedBorderColor = Color(activeOpener.accentHex),
+                unfocusedBorderColor = Color.White.copy(alpha = 0.24f)
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("camera_opener_subtitle_input")
+        )
+        DarkSlider(
+            label = "Duration",
+            valueText = "${activeOpener.durationSec}s",
+            value = activeOpener.durationSec.toFloat(),
+            range = 2f..6f,
+            onChange = { sec -> onUpdateOpenerCustomization(activeOpener.title, activeOpener.subtitle, sec.roundToInt()) }
+        )
     }
 }
 

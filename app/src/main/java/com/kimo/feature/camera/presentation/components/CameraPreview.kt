@@ -700,7 +700,7 @@ fun CameraPreview(
                 }
             }
 
-            // Live Opener Title Card Preview inside Viewfinder
+            // Live Opener Title Card Preview inside Viewfinder (non-overlapping with Teleprompter)
             val activeOpener = state.activeOpener
             AnimatedVisibility(
                 visible = activeOpener != null,
@@ -708,8 +708,11 @@ fun CameraPreview(
                     slideInVertically(tween(220)) { -it / 4 },
                 exit = fadeOut(tween(150)),
                 modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 84.dp)
+                    .align(if (state.teleprompter.visible) Alignment.BottomCenter else Alignment.TopCenter)
+                    .padding(
+                        top = if (state.teleprompter.visible) 0.dp else 84.dp,
+                        bottom = if (state.teleprompter.visible) 184.dp else 0.dp
+                    )
             ) {
                 if (activeOpener != null) {
                     AnimatedContent(

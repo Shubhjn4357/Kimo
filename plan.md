@@ -114,15 +114,13 @@ Recommended product structure:
 
 ### Home / Projects
 
-- Recent projects.
-- Continue editing.
-- Create new project.
-- New camera recording.
-- Import media.
-- Project folders.
-- Draft recovery.
-- Saved templates.
-- Recent exports.
+- Recent projects, search, and quick project menu (rename, thumbnail studio, duplicate, delete).
+- Rounded bottom `+` FAB with expandable action menu:
+  - **Upload Media**: opens dedicated Bulk Media Upload Drawer directly.
+  - **Prompt Brief**: opens dedicated Prompt Creation Drawer (voice dictation, mode, aspect, resolution, noise clean) without leaving the Projects hub.
+  - **Record Camera**: launches Camera capture flow.
+  - **Templates**: opens Inspiration & Templates hub.
+- Project folders, draft recovery, saved templates, and recent exports.
 
 ### Ideas / Inspiration
 
@@ -545,7 +543,7 @@ Preview area:
 Bottom region:
 
 - Gallery/recent capture.
-- Camera modes.
+- iPhone-style scrollable & draggable centered Camera Mode Carousel (`Video` / `Photo` / `Slow-Mo`) with haptic snap detents and hold-to-expand quick options (`FPS`, `Resolution`, `H-Lock`, `Timer`).
 - Main shutter.
 - Camera switch.
 - Quick controls.
@@ -1478,12 +1476,12 @@ Never auto-select or force Whisper (or any single Speech or Vision model) as an 
 - Persist nullable `selectedAsrModelId: String? = null` and `selectedVisionModelId: String? = null` so new installs start with **None selected (Ask per task)**.
 - Provide full model choice across Camera Green Screen / Effects, Home Creation, Auto Subtitles Drawer, Settings, and On-Demand Download drawers:
   - **Speech Models**:
-    - `Oriserve Hinglish Swift (ONNX INT8)` (~250 MB — Hinglish, Hindi & English).
-    - `Oriserve Hinglish Apex (ONNX INT8)` (~750 MB — studio accuracy Hinglish, Hindi, English & 99 langs).
+    - `Oriserve Hinglish Swift (ONNX INT8)` (~250 MB — Hinglish, Hindi & English via verified `di12355/whisper-hinglish-swift-onnx` ONNX artifacts).
+    - `Oriserve Hinglish Apex (ONNX INT8)` (~750 MB — studio accuracy Hinglish, Hindi, English & 99 langs via verified `onnx-community/Whisper-Hindi2Hinglish-Apex-ONNX` ONNX artifacts).
     - `Whisper Tiny / Small (ONNX INT8)` & regional `Indic Shruti` packs (Marathi, Tamil, Bengali, Hindi+EN).
   - **Vision Models**:
     - `MediaPipe Person Segmentation`, `BlazeFace Neural Face Detector`, `EfficientDet Neural Detector`, and `Mirage Vision & Segmentation`.
-- On-Demand Download & Model Selector sheets must require explicit user choice or download rather than defaulting to Whisper, and Settings/Drawers must let the user clear their selection back to `None`.
+- On-Demand Download & Model Selector sheets keep a clean single-action card layout with zero defaults (`None selected`), requiring explicit user selection or download per task, and allowing clearing back to `None`.
 
 ---
 

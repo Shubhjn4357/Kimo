@@ -430,8 +430,17 @@ data class RecordedTake(
     val fileSizeBytes: Long = 0L,
     val lensFacing: CameraLensFacing = CameraLensFacing.FRONT,
     val isProcessing: Boolean = false,
-    val createdAtMs: Long = System.currentTimeMillis()
-)
+    val createdAtMs: Long = System.currentTimeMillis(),
+    val trimStartMs: Long = 0L,
+    val trimEndMs: Long? = null
+) {
+    val effectiveDurationMs: Long
+        get() {
+            val end = (trimEndMs ?: durationMs).coerceIn(0L, durationMs.coerceAtLeast(0L))
+            val start = trimStartMs.coerceIn(0L, end)
+            return (end - start).coerceAtLeast(if (durationMs > 0L) 250L else 0L)
+        }
+}
 
 data class StoryboardScene(
     val id: String,
@@ -529,6 +538,9 @@ data class CameraUiState(
     val retouch: RetouchConfig = RetouchConfig(),
     val activeEffect: CameraEffectSpec = CameraEffectSpec(),
     val activeOpenerId: String? = null,
+    val customOpenerTitle: String = "",
+    val customOpenerSubtitle: String = "",
+    val customOpenerDurationSec: Int? = null,
     val greenScreen: GreenScreenConfig = GreenScreenConfig(),
     val music: CameraMusicConfig = CameraMusicConfig(),
     val isMusicPreviewPlaying: Boolean = false,
@@ -541,6 +553,7 @@ data class CameraUiState(
     val sessionTakes: List<RecordedTake> = emptyList(),
     val availableStorageMb: Long = 2048L,
     val isLowStorage: Boolean = false,
+    val thermalWarningBanner: String? = null,
     val selectedVisionModelId: String? = null,
     val selectedVisionModelLabel: String? = null,
     val segmentationModelInstalled: Boolean = false,
@@ -559,7 +572,14 @@ data class CameraUiState(
     val shutterFlashNonce: Int = 0
 ) {
     val activeOpener: TitleCardSpec?
-        get() = BuiltInTitleCards.cards.firstOrNull { it.id == activeOpenerId }
+        get() {
+            val base = BuiltInTitleCards.cards.firstOrNull { it.id == activeOpenerId } ?: return null
+            return base.copy(
+                title = customOpenerTitle.ifBlank { base.title },
+                subtitle = customOpenerSubtitle.ifBlank { base.subtitle },
+                durationSec = (customOpenerDurationSec ?: base.durationSec).coerceIn(2, 6)
+            )
+        }
 
     val activeFilter: CameraFilterPreset
         get() = CameraFilterCatalog.byId(activeFilterId)

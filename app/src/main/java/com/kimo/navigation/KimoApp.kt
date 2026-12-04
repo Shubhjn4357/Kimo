@@ -180,6 +180,7 @@ fun KimoApp(viewModel: MainViewModel) {
     val onDemandModelPrompt by viewModel.onDemandModelPrompt.collectAsStateWithLifecycle()
 
     var showBulkUploadSheet by remember { mutableStateOf(false) }
+    var showPromptCreationDrawer by remember { mutableStateOf(false) }
     var uploadTargetContext by remember { mutableStateOf<UploadTargetContext>(UploadTargetContext.HomeNewProject) }
     var pendingHomeDraft by remember { mutableStateOf(PendingHomeDraft()) }
 
@@ -576,7 +577,18 @@ fun KimoApp(viewModel: MainViewModel) {
                         ProjectsScreen(
                             projects = projects,
                             hapticsEnabled = settings.hapticsEnabled,
-                            onNewProject = { navigateTopLevel(HomeRoute) },
+                            onNewProject = { showPromptCreationDrawer = true },
+                            onOpenUploadDrawer = {
+                                pendingHomeDraft = PendingHomeDraft(
+                                    aspect = settings.defaultAspectRatio,
+                                    resolution = settings.defaultResolution
+                                )
+                                uploadTargetContext = UploadTargetContext.HomeNewProject
+                                showBulkUploadSheet = true
+                            },
+                            onOpenPromptDrawer = { showPromptCreationDrawer = true },
+                            onOpenCamera = { navigateTopLevel(CameraCreateRoute) },
+                            onOpenTemplates = { navigateTopLevel(TemplatesRoute) },
                             onOpenProject = { projectId ->
                                 navController.navigate(StudioRoute(projectId))
                             },
@@ -987,6 +999,52 @@ fun KimoApp(viewModel: MainViewModel) {
                                 showBulkUploadSheet = false
                             }
                         }
+                    }
+                }
+            )
+        }
+
+        if (showPromptCreationDrawer) {
+            com.kimo.features.projects.DedicatedPromptCreationDrawer(
+                settings = settings,
+                stagedMediaCount = stagedMedia.size,
+                onDismiss = { showPromptCreationDrawer = false },
+                onOpenUploadDrawer = { title, notes, mode, aspect, resolution ->
+                    pendingHomeDraft = PendingHomeDraft(
+                        title = title,
+                        notes = notes,
+                        mode = mode,
+                        aspect = aspect,
+                        resolution = resolution
+                    )
+                    uploadTargetContext = UploadTargetContext.HomeNewProject
+                    showPromptCreationDrawer = false
+                    showBulkUploadSheet = true
+                },
+                onSubmitPromptProject = { title, notes, mode, aspect, resolution, noiseClean ->
+                    if (stagedMedia.isNotEmpty()) {
+                        viewModel.createProjectFromStagedMedia(
+                            name = title,
+                            notes = notes,
+                            creationMode = mode,
+                            aspectRatio = aspect,
+                            resolution = resolution,
+                            autoEditMode = noiseClean
+                        ) { createdId ->
+                            showPromptCreationDrawer = false
+                            navController.navigate(StudioRoute(createdId))
+                        }
+                    } else {
+                        pendingHomeDraft = PendingHomeDraft(
+                            title = title,
+                            notes = notes,
+                            mode = mode,
+                            aspect = aspect,
+                            resolution = resolution
+                        )
+                        uploadTargetContext = UploadTargetContext.HomeNewProject
+                        showPromptCreationDrawer = false
+                        showBulkUploadSheet = true
                     }
                 }
             )

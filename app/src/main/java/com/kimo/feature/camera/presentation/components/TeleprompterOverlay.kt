@@ -27,7 +27,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -37,6 +36,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -56,10 +56,12 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kimo.core.ui.icons.AppIconSize
@@ -69,9 +71,11 @@ import com.kimo.core.ui.icons.CameraIcons
 import com.kimo.core.ui.icons.EditorIcons
 import com.kimo.core.ui.icons.MediaIcons
 import com.kimo.design.components.StudioExpressiveSwitch
+import com.kimo.design.components.StudioIconButton
 import com.kimo.design.components.StudioSelectableChip
 import com.kimo.design.components.StudioSlider
 import com.kimo.design.tokens.KimoDesign
+import com.kimo.design.tokens.KimoHaptics
 import com.kimo.design.tokens.KimoPalette
 import com.kimo.feature.camera.domain.model.TeleprompterConfig
 import com.kimo.feature.camera.domain.model.TeleprompterScript
@@ -108,11 +112,13 @@ fun TeleprompterOverlay(
     onImportTextFile: () -> Unit,
     onSetVoiceListening: (Boolean) -> Unit,
     onClose: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    containerSize: IntSize = IntSize.Zero
 ) {
     if (!config.visible) return
 
     val context = LocalContext.current
+    val view = LocalView.current
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     val scrollState = rememberScrollState()
@@ -230,6 +236,8 @@ fun TeleprompterOverlay(
     }
     val density = LocalDensity.current
     val latestConfig by androidx.compose.runtime.rememberUpdatedState(config)
+    val latestContainerSize by androidx.compose.runtime.rememberUpdatedState(containerSize)
+    var lastResizeHapticStep by remember { mutableStateOf(-1) }
 
     Surface(
         shape = RoundedCornerShape(22.dp),
@@ -269,9 +277,10 @@ fun TeleprompterOverlay(
                     .pointerInput(Unit) {
                         detectDragGestures { change, dragAmount ->
                             change.consume()
-                            val cur = latestConfig
-                            val dxFrac = dragAmount.x / 460f
-                            val dyFrac = dragAmount.y / 520f
+                            val measuredW = latestContainerSize.width.takeIf { it > 0 }?.toFloat() ?: 460f
+                            val measuredH = latestContainerSize.height.takeIf { it > 0 }?.toFloat() ?: 520f
+                            val dxFrac = dragAmount.x / measuredW
+                            val dyFrac = dragAmount.y / measuredH
                             onUpdateConfig { c ->
                                 c.copy(
                                     horizontalOffsetFraction = (c.horizontalOffsetFraction + dxFrac).coerceIn(-0.25f, 0.25f),
@@ -302,19 +311,14 @@ fun TeleprompterOverlay(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    IconButton(
+                    StudioIconButton(
+                        icon = AppIcons.Close,
+                        contentDescription = "Close teleprompter",
                         onClick = onClose,
-                        modifier = Modifier
-                            .size(36.dp)
-                            .testTag("teleprompter_close_button")
-                    ) {
-                        Icon(
-                            imageVector = AppIcons.Close,
-                            contentDescription = "Close teleprompter",
-                            tint = Color.White,
-                            modifier = Modifier.size(AppIconSize.Sm)
-                        )
-                    }
+                        containerColor = Color.Transparent,
+                        tint = Color.White,
+                        testTag = "teleprompter_close_button"
+                    )
 
                     Surface(
                         shape = RoundedCornerShape(12.dp),
@@ -351,50 +355,35 @@ fun TeleprompterOverlay(
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(
+                    StudioIconButton(
+                        icon = AppIcons.Settings,
+                        contentDescription = "Teleprompter settings",
                         onClick = { showSettings = !showSettings },
-                        modifier = Modifier
-                            .size(36.dp)
-                            .testTag("teleprompter_settings_button")
-                    ) {
-                        Icon(
-                            imageVector = AppIcons.Settings,
-                            contentDescription = "Teleprompter settings",
-                            tint = if (showSettings) MaterialTheme.colorScheme.primary else Color.White,
-                            modifier = Modifier.size(AppIconSize.Sm)
-                        )
-                    }
-                    IconButton(
+                        containerColor = Color.Transparent,
+                        tint = if (showSettings) MaterialTheme.colorScheme.primary else Color.White,
+                        testTag = "teleprompter_settings_button"
+                    )
+                    StudioIconButton(
+                        icon = if (config.isEditing) AppIcons.Check else AppIcons.Edit,
+                        contentDescription = if (config.isEditing) "Save script edits" else "Edit script",
                         onClick = {
                             if (config.isEditing) {
                                 onSaveScript(draftTitle, draftBody, draftCategory, activeScript?.id)
                             }
                             onUpdateConfig { it.copy(isEditing = !it.isEditing) }
                         },
-                        modifier = Modifier
-                            .size(36.dp)
-                            .testTag("teleprompter_edit_button")
-                    ) {
-                        Icon(
-                            imageVector = if (config.isEditing) AppIcons.Check else AppIcons.Edit,
-                            contentDescription = if (config.isEditing) "Save script edits" else "Edit script",
-                            tint = if (config.isEditing) KimoPalette.ActiveEmerald else Color.White,
-                            modifier = Modifier.size(AppIconSize.Sm)
-                        )
-                    }
-                    IconButton(
+                        containerColor = Color.Transparent,
+                        tint = if (config.isEditing) KimoPalette.ActiveEmerald else Color.White,
+                        testTag = "teleprompter_edit_button"
+                    )
+                    StudioIconButton(
+                        icon = if (config.isExpanded) AppIcons.ExpandLess else AppIcons.ExpandMore,
+                        contentDescription = if (config.isExpanded) "Collapse teleprompter" else "Expand teleprompter",
                         onClick = { onUpdateConfig { it.copy(isExpanded = !it.isExpanded) } },
-                        modifier = Modifier
-                            .size(36.dp)
-                            .testTag("teleprompter_expand_button")
-                    ) {
-                        Icon(
-                            imageVector = if (config.isExpanded) AppIcons.ExpandLess else AppIcons.ExpandMore,
-                            contentDescription = if (config.isExpanded) "Collapse teleprompter" else "Expand teleprompter",
-                            tint = Color.White,
-                            modifier = Modifier.size(AppIconSize.Sm)
-                        )
-                    }
+                        containerColor = Color.Transparent,
+                        tint = Color.White,
+                        testTag = "teleprompter_expand_button"
+                    )
                 }
             }
 
@@ -473,17 +462,14 @@ fun TeleprompterOverlay(
                                         testTag = "teleprompter_script_${script.id}"
                                     )
                                     if (scripts.size > 1) {
-                                        IconButton(
+                                        StudioIconButton(
+                                            icon = AppIcons.Close,
+                                            contentDescription = "Delete script",
                                             onClick = { onDeleteScript(script.id) },
-                                            modifier = Modifier.size(28.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = AppIcons.Close,
-                                                contentDescription = "Delete script",
-                                                tint = Color.White.copy(alpha = 0.72f),
-                                                modifier = Modifier.size(14.dp)
-                                            )
-                                        }
+                                            containerColor = Color.Transparent,
+                                            tint = Color.White.copy(alpha = 0.72f),
+                                            testTag = "teleprompter_delete_script_${script.id}"
+                                        )
                                     }
                                 }
                             }
@@ -818,15 +804,14 @@ fun TeleprompterOverlay(
                                 Triple(TeleprompterTextAlign.CENTER, CameraIcons.AlignCenter, "Align center"),
                                 Triple(TeleprompterTextAlign.RIGHT, CameraIcons.AlignRight, "Align right")
                             ).forEach { (align, icon, cd) ->
-                                IconButton(
+                                StudioIconButton(
+                                    icon = icon,
+                                    contentDescription = cd,
                                     onClick = { onUpdateConfig { it.copy(alignment = align) } },
-                                    modifier = Modifier
-                                        .size(34.dp)
-                                        .clip(CircleShape)
-                                        .background(if (config.alignment == align) Color.White.copy(alpha = 0.22f) else Color.Transparent)
-                                ) {
-                                    Icon(icon, contentDescription = cd, tint = Color.White, modifier = Modifier.size(16.dp))
-                                }
+                                    containerColor = if (config.alignment == align) Color.White.copy(alpha = 0.22f) else Color.Transparent,
+                                    tint = Color.White,
+                                    testTag = "teleprompter_align_${align.name.lowercase()}"
+                                )
                             }
                         }
 
@@ -890,22 +875,27 @@ fun TeleprompterOverlay(
                 }
             }
         }
-            // Bottom-Right Corner Resize Handle (width + height)
+            // Bottom-Right Corner Resize Handle (width + height with measured bounds & haptics)
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .size(26.dp)
+                    .size(34.dp)
                     .padding(4.dp)
                     .pointerInput(Unit) {
                         detectDragGestures { change, dragAmount ->
                             change.consume()
+                            val measuredW = latestContainerSize.width.takeIf { it > 0 }?.toFloat() ?: 520f
                             val dHeightDp = with(density) { dragAmount.y.toDp().value }
                             onUpdateConfig { c ->
-                                c.copy(
-                                    widthFraction = (c.widthFraction + dragAmount.x / 520f).coerceIn(0.52f, 1.0f),
-                                    heightDp = (c.heightDp + dHeightDp).coerceIn(110f, 340f)
-                                )
+                                val nextWidth = (c.widthFraction + dragAmount.x / measuredW).coerceIn(0.52f, 1.0f)
+                                val nextHeight = (c.heightDp + dHeightDp).coerceIn(110f, 340f)
+                                val step = ((nextHeight - 110f) / 24f).roundToInt()
+                                if (step != lastResizeHapticStep) {
+                                    lastResizeHapticStep = step
+                                    KimoHaptics.performSnapTick(view, true)
+                                }
+                                c.copy(widthFraction = nextWidth, heightDp = nextHeight)
                             }
                         }
                     }
@@ -916,7 +906,7 @@ fun TeleprompterOverlay(
                         .size(12.dp)
                         .border(
                             width = 2.dp,
-                            color = Color.White.copy(alpha = 0.55f),
+                            color = Color.White.copy(alpha = 0.65f),
                             shape = RoundedCornerShape(bottomEnd = 6.dp)
                         )
                 )

@@ -571,42 +571,47 @@ private fun SettingsModelSlotRow(
 ) {
     Surface(
         shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)),
-        modifier = Modifier.fillMaxWidth()
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.18f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onChoose)
     ) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Text(
-                text = selectedLabel ?: placeholder,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = if (selectedLabel != null) FontWeight.SemiBold else FontWeight.Normal,
-                color = if (selectedLabel != null) {
-                    MaterialTheme.colorScheme.onSurface
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = selectedLabel ?: "None (ask per task)",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = if (selectedLabel != null) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (selectedLabel != null) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
             Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                StudioSelectableChip(
-                    label = if (selectedLabel != null) "Change" else "Choose",
-                    selected = true,
-                    onClick = onChoose,
-                    hapticsEnabled = hapticsEnabled,
-                    testTag = chooseTag
-                )
                 if (selectedLabel != null) {
                     StudioSelectableChip(
                         label = "Clear",
@@ -616,6 +621,13 @@ private fun SettingsModelSlotRow(
                         testTag = clearTag
                     )
                 }
+                StudioSelectableChip(
+                    label = if (selectedLabel != null) "Change" else "Choose",
+                    selected = true,
+                    onClick = onChoose,
+                    hapticsEnabled = hapticsEnabled,
+                    testTag = chooseTag
+                )
             }
         }
     }

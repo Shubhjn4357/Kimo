@@ -42,6 +42,7 @@ class CameraPreferencesDataStore(context: Context) {
         val FPS = intPreferencesKey("cam_fps")
         val COLOR_MODE = stringPreferencesKey("cam_color_mode")
         val STABILIZATION = booleanPreferencesKey("cam_stabilization")
+        val HORIZONTAL_LOCK = booleanPreferencesKey("cam_horizontal_lock")
         val GRID = booleanPreferencesKey("cam_grid")
         val LEVEL = booleanPreferencesKey("cam_level")
         val RECORD_AUDIO = booleanPreferencesKey("cam_record_audio")
@@ -56,8 +57,10 @@ class CameraPreferencesDataStore(context: Context) {
         val TP_COLOR = longPreferencesKey("tp_text_color")
         val TP_BG_OPACITY = floatPreferencesKey("tp_bg_opacity")
         val TP_POS_Y = floatPreferencesKey("tp_pos_y")
+        val TP_OFFSET_X = floatPreferencesKey("tp_offset_x")
         val TP_LINE_SPACE = floatPreferencesKey("tp_line_spacing")
         val TP_WIDTH = floatPreferencesKey("tp_width")
+        val TP_HEIGHT_DP = floatPreferencesKey("tp_height_dp")
         val TP_DIRECTION = stringPreferencesKey("tp_direction")
         val TP_MIRROR = booleanPreferencesKey("tp_mirror")
         val TP_COUNTDOWN = intPreferencesKey("tp_countdown")
@@ -96,12 +99,13 @@ class CameraPreferencesDataStore(context: Context) {
                 fps = p[Keys.FPS] ?: 30,
                 colorMode = colorMode,
                 videoStabilizationEnabled = p[Keys.STABILIZATION] ?: true,
+                horizontalLockEnabled = p[Keys.HORIZONTAL_LOCK] ?: false,
                 showGrid = p[Keys.GRID] ?: true,
                 showLevelIndicator = p[Keys.LEVEL] ?: false,
                 recordAudio = p[Keys.RECORD_AUDIO] ?: true,
                 micSource = micSource,
                 aspectRatio = aspect,
-                maxDurationSeconds = p[Keys.MAX_DURATION_SEC] ?: 180,
+                maxDurationSeconds = p[Keys.MAX_DURATION_SEC] ?: 0,
                 saveToGalleryCopy = p[Keys.SAVE_GALLERY_COPY] ?: false
             ),
             teleprompter = TeleprompterConfig(
@@ -111,8 +115,10 @@ class CameraPreferencesDataStore(context: Context) {
                 textColorHex = p[Keys.TP_COLOR] ?: 0xFFFFFFFF,
                 backgroundOpacity = p[Keys.TP_BG_OPACITY] ?: 0.72f,
                 verticalPositionFraction = p[Keys.TP_POS_Y] ?: 0.04f,
+                horizontalOffsetFraction = (p[Keys.TP_OFFSET_X] ?: 0f).coerceIn(-0.25f, 0.25f),
                 lineSpacingMultiplier = p[Keys.TP_LINE_SPACE] ?: 1.35f,
-                widthFraction = p[Keys.TP_WIDTH] ?: 0.92f,
+                widthFraction = (p[Keys.TP_WIDTH] ?: 0.92f).coerceIn(0.52f, 1.0f),
+                heightDp = (p[Keys.TP_HEIGHT_DP] ?: 176f).coerceIn(110f, 340f),
                 scrollDirection = direction,
                 mirrorMode = p[Keys.TP_MIRROR] ?: false,
                 countdownBeforeScrollSec = p[Keys.TP_COUNTDOWN] ?: 0,
@@ -132,6 +138,7 @@ class CameraPreferencesDataStore(context: Context) {
             p[Keys.FPS] = config.fps
             p[Keys.COLOR_MODE] = config.colorMode.name
             p[Keys.STABILIZATION] = config.videoStabilizationEnabled
+            p[Keys.HORIZONTAL_LOCK] = config.horizontalLockEnabled
             p[Keys.GRID] = config.showGrid
             p[Keys.LEVEL] = config.showLevelIndicator
             p[Keys.RECORD_AUDIO] = config.recordAudio
@@ -150,8 +157,10 @@ class CameraPreferencesDataStore(context: Context) {
             p[Keys.TP_COLOR] = config.textColorHex
             p[Keys.TP_BG_OPACITY] = config.backgroundOpacity
             p[Keys.TP_POS_Y] = config.verticalPositionFraction
+            p[Keys.TP_OFFSET_X] = config.horizontalOffsetFraction
             p[Keys.TP_LINE_SPACE] = config.lineSpacingMultiplier
             p[Keys.TP_WIDTH] = config.widthFraction
+            p[Keys.TP_HEIGHT_DP] = config.heightDp
             p[Keys.TP_DIRECTION] = config.scrollDirection.name
             p[Keys.TP_MIRROR] = config.mirrorMode
             p[Keys.TP_COUNTDOWN] = config.countdownBeforeScrollSec

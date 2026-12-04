@@ -187,7 +187,11 @@ class ModelDownloadManager(
 
                     httpClient.newCall(requestBuilder.build()).execute().use { response ->
                         if (!response.isSuccessful && response.code != 416) {
-                            throw IllegalStateException("Server returned HTTP ${response.code} for ${fileSpec.fileName}")
+                            if (response.code == 404 || response.code == 410) {
+                                partFile.delete()
+                                throw IllegalStateException("Pack file unavailable (HTTP ${response.code}: ${fileSpec.fileName}). Check your connection or try another pack.")
+                            }
+                            throw IllegalStateException("Download error HTTP ${response.code} for ${fileSpec.fileName}")
                         }
 
                         val body = response.body ?: throw IllegalStateException("Empty download stream")

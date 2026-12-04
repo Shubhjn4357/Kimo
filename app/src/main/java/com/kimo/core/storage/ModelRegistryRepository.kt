@@ -23,16 +23,16 @@ class ModelRegistryRepository(
             category = ModelCategory.SPEECH_TO_TEXT,
             version = "int8-swift",
             approxSizeMb = 250.0,
-            downloadUrl = "https://huggingface.co/Oriserve/Whisper-Hindi2Hinglish-Swift/resolve/main/onnx/encoder_model_quantized.onnx",
+            downloadUrl = "https://huggingface.co/di12355/whisper-hinglish-swift-onnx/resolve/main/onnx/encoder_model.onnx",
             expectedSha256 = null,
             languages = listOf("auto", "hi-Latn", "hi", "en"),
             licenseName = "Apache-2.0",
-            description = "Fast INT8 Hinglish + Hindi + English ONNX speech model (~250 MB) tuned for Indian creator speech and Romanized Hinglish captions.",
+            description = "Fast Hinglish, Hindi & English ONNX speech pack (~250 MB) tuned for Indian creator captions.",
             isRecommendedStarter = false,
             companionFiles = listOf(
                 ModelCompanionFile(
                     fileName = "decoder_model_merged_quantized.onnx",
-                    downloadUrl = "https://huggingface.co/Oriserve/Whisper-Hindi2Hinglish-Swift/resolve/main/onnx/decoder_model_merged_quantized.onnx",
+                    downloadUrl = "https://huggingface.co/di12355/whisper-hinglish-swift-onnx/resolve/main/onnx/decoder_model_merged_quantized.onnx",
                     approxSizeMb = 148.0
                 ),
                 ModelCompanionFile(
@@ -49,16 +49,16 @@ class ModelRegistryRepository(
             category = ModelCategory.SPEECH_TO_TEXT,
             version = "int8-apex",
             approxSizeMb = 750.0,
-            downloadUrl = "https://huggingface.co/Oriserve/Whisper-Hindi2Hinglish-Apex/resolve/main/onnx/encoder_model_quantized.onnx",
+            downloadUrl = "https://huggingface.co/onnx-community/Whisper-Hindi2Hinglish-Apex-ONNX/resolve/main/onnx/encoder_model_q4.onnx",
             expectedSha256 = null,
             languages = listOf("auto", "hi-Latn", "hi", "en", "mr", "ta", "bn"),
             licenseName = "Apache-2.0",
-            description = "High-accuracy INT8 Hinglish, Hindi & English ONNX model (~750 MB) for studio dialogue, noisy streets, and rapid code-switching.",
+            description = "Studio-accuracy Hinglish, Hindi & English ONNX pack (~750 MB) for dialogue & noisy clips.",
             isRecommendedStarter = false,
             companionFiles = listOf(
                 ModelCompanionFile(
-                    fileName = "decoder_model_merged_quantized.onnx",
-                    downloadUrl = "https://huggingface.co/Oriserve/Whisper-Hindi2Hinglish-Apex/resolve/main/onnx/decoder_model_merged_quantized.onnx",
+                    fileName = "decoder_with_past_model_quantized.onnx",
+                    downloadUrl = "https://huggingface.co/onnx-community/Whisper-Hindi2Hinglish-Apex-ONNX/resolve/main/onnx/decoder_with_past_model_quantized.onnx",
                     approxSizeMb = 440.0
                 ),
                 ModelCompanionFile(

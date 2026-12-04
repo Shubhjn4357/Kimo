@@ -55,6 +55,13 @@
     <string name="projects_action_delete">Delete</string>
     <string name="projects_delete_title">Delete project?</string>
     <string name="projects_delete_body">This permanently removes the saved project timeline from this device.</string>
+    <string name="projects_fab_cd">Create project menu</string>
+    <string name="projects_menu_upload">Upload Media</string>
+    <string name="projects_menu_prompt">Prompt Brief</string>
+    <string name="projects_menu_camera">Record Camera</string>
+    <string name="projects_menu_templates">Templates</string>
+    <string name="projects_prompt_drawer_title">Prompt Brief</string>
+    <string name="projects_prompt_drawer_subtitle">Write or dictate a brief, pick your format, then attach clips.</string>
     <string name="action_cancel">Cancel</string>
     <string name="action_save">Save</string>
     <string name="action_confirm_delete">Delete</string>

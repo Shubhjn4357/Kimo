@@ -161,12 +161,17 @@ fun OnDemandModelDownloadSheet(
                         } else {
                             BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.16f))
                         },
+                        onClick = {
+                            if (prompt.onSelectModel != null) {
+                                prompt.onSelectModel.invoke(if (isSelected) null else spec.id)
+                            }
+                        },
                         modifier = Modifier.testTag("ondemand_card_${spec.id}")
                     ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(14.dp),
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Row(
@@ -177,7 +182,8 @@ fun OnDemandModelDownloadSheet(
                                 Column(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .padding(end = 8.dp)
+                                        .padding(end = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
                                 ) {
                                     Text(
                                         text = spec.name,
@@ -187,7 +193,7 @@ fun OnDemandModelDownloadSheet(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = "${spec.provider} • ${spec.approxSizeMb} MB • ${spec.languages.joinToString(", ").uppercase()}",
+                                        text = "${spec.approxSizeMb.toInt()} MB • ${spec.languages.take(3).joinToString("/").uppercase()}",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
@@ -195,13 +201,28 @@ fun OnDemandModelDownloadSheet(
                                     )
                                 }
 
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    if (prompt.onSelectModel != null) {
+                                when {
+                                    isDownloading -> {
+                                        StudioBorderlessButton(
+                                            text = "Cancel",
+                                            onClick = { onCancelDownload(spec.id) },
+                                            testTag = "ondemand_cancel_${spec.id}"
+                                        )
+                                    }
+                                    isFailed -> {
+                                        StudioSecondaryButton(
+                                            text = "Retry",
+                                            leadingIcon = AppIcons.Refresh,
+                                            onClick = {
+                                                prompt.onSelectModel?.invoke(spec.id)
+                                                onDownloadModel(spec)
+                                            },
+                                            testTag = "ondemand_retry_${spec.id}"
+                                        )
+                                    }
+                                    installed && prompt.onSelectModel != null -> {
                                         StudioSelectableChip(
-                                            label = if (isSelected) "Selected" else "Use",
+                                            label = if (isSelected) "Active" else "Use",
                                             selected = isSelected,
                                             leadingIcon = if (isSelected) AppIcons.CheckCircleFilled else null,
                                             onClick = {
@@ -210,55 +231,35 @@ fun OnDemandModelDownloadSheet(
                                             testTag = "ondemand_select_${spec.id}"
                                         )
                                     }
-
-                                    when {
-                                        installed -> {
-                                            Row(
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Icon(
-                                                    imageVector = AppIcons.CheckCircleFilled,
-                                                    contentDescription = "Installed",
-                                                    tint = MaterialTheme.colorScheme.primary,
-                                                    modifier = Modifier.size(18.dp)
-                                                )
-                                                Text(
-                                                    text = "Ready",
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    color = MaterialTheme.colorScheme.primary
-                                                )
-                                            }
-                                        }
-                                        isDownloading -> {
-                                            StudioBorderlessButton(
-                                                text = "Cancel",
-                                                onClick = { onCancelDownload(spec.id) },
-                                                testTag = "ondemand_cancel_${spec.id}"
+                                    installed -> {
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                imageVector = AppIcons.CheckCircleFilled,
+                                                contentDescription = "Installed",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Text(
+                                                text = "Ready",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.primary
                                             )
                                         }
-                                        isFailed -> {
-                                            StudioSecondaryButton(
-                                                text = "Retry",
-                                                leadingIcon = AppIcons.Refresh,
-                                                onClick = {
-                                                    prompt.onSelectModel?.invoke(spec.id)
-                                                    onDownloadModel(spec)
-                                                },
-                                                testTag = "ondemand_retry_${spec.id}"
-                                            )
-                                        }
-                                        else -> {
-                                            StudioPrimaryPillButton(
-                                                text = "Get",
-                                                leadingIcon = MediaIcons.Download,
-                                                onClick = {
-                                                    prompt.onSelectModel?.invoke(spec.id)
-                                                    onDownloadModel(spec)
-                                                },
-                                                testTag = "ondemand_download_${spec.id}"
-                                            )
-                                        }
+                                    }
+                                    else -> {
+                                        StudioBorderlessButton(
+                                            text = "Get",
+                                            leadingIcon = MediaIcons.Download,
+                                            selected = true,
+                                            onClick = {
+                                                prompt.onSelectModel?.invoke(spec.id)
+                                                onDownloadModel(spec)
+                                            },
+                                            testTag = "ondemand_download_${spec.id}"
+                                        )
                                     }
                                 }
                             }
@@ -267,7 +268,7 @@ fun OnDemandModelDownloadSheet(
                                 text = spec.description,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2,
+                                maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
 
@@ -295,9 +296,11 @@ fun OnDemandModelDownloadSheet(
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Text(
-                                        text = progress?.errorMessage ?: "Download failed. Check network and retry.",
+                                        text = progress?.errorMessage ?: "Download failed. Tap Retry.",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.error
+                                        color = MaterialTheme.colorScheme.error,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }

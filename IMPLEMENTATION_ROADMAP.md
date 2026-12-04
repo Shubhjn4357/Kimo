@@ -63,6 +63,7 @@ app/src/main/java/com/kimo/
 - **Deliverables:**
   - Instagram Edits-inspired `Ideas` screen matching `/public/assets/aistudio/image_8da8341f.png`: top `Stickies`, `Saved`, `Collections` tiles + 2-column masonry grid of video covers and pastel sticky notes.
   - Clean 5-destination compact bottom navigation bar (mobile) & adaptive `NavigationRail` (tablet/foldable `>= 600.dp`) with safe-area and IME keyboard awareness.
+  - `Projects` hub upgraded with a rounded bottom `+` FAB opening a crisp floating action menu (`Upload Media`, `Prompt Brief`, `Record Camera`, `Templates`) that launches a dedicated Upload Drawer or dedicated Prompt Creation Drawer without jarring screen hops.
   - Media-required entry guard preserved; clean project creation, rename, duplicate, search, and delete flows.
 - **Exit Gate:** `compile_applet` + navigation & hub unit tests pass.
 
@@ -82,9 +83,10 @@ app/src/main/java/com/kimo/
 - **Key Modules:** `feature/camera/presentation/TeleprompterOverlay.kt`, `ClipReviewDock.kt`, `CameraToolSheets.kt`, `CameraViewModel.kt`, `core/database/CameraPreferencesDataStore.kt`
 - **Deliverables:**
   - Container-normalized teleprompter dragging/resizing with complete DataStore persistence (`CAM-07`).
-  - Opener title cards preserved as editable `TrackType.TEXT` clips on editor handoff or optional burn-in (`CAM-05`).
-  - Rebuilt `ClipReviewDock` using `KimoBottomDrawer` with true decoded `VideoSize` aspect-fit playback, quick trim, delete, re-record, and instant import to editor (`CAM-08`).
-  - Hardware-derived resolution/FPS/HDR settings, unlimited recording with low-storage/thermal safeguards, and smooth permission recovery.
+  - Opener title cards editable inline and preserved as editable `TrackType.TEXT` clips on editor handoff (`CAM-05`).
+  - Rebuilt `ClipReviewDock` using `StudioBottomDrawer` with true decoded `VideoSize` aspect-fit playback, quick trim, delete, re-record, and instant import to editor (`CAM-08`).
+  - iPhone-style scrollable & draggable centered Camera Mode Carousel (`Video | Photo | Slow-Mo`) with haptic snap detents and hold-to-expand quick capture controls (`FPS`, `Resolution`, `H-Lock`, `Timer`).
+  - Hardware-derived resolution/FPS/HDR settings, unlimited recording with low-storage/thermal safeguards, verified Oriserve Hinglish Swift/Apex ONNX links (`di12355/whisper-hinglish-swift-onnx`, `onnx-community/Whisper-Hindi2Hinglish-Apex-ONNX`) & simplified zero-default Model Selector UI.
 - **Exit Gate:** `compile_applet` + camera persistence & review unit tests pass.
 
 ### Phase 7 — Media Library, Dedicated Assets & Sticker Picker, Audio Extraction, Voiceover & Music System
