@@ -436,17 +436,49 @@ class CameraXController(
                 CaptureRequest.CONTROL_AF_MODE,
                 CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO
             )
-            // Fast low-latency ISP noise reduction & crisp edge sharpening without dropping preview FPS
             extender.setCaptureRequestOption(
-                CaptureRequest.NOISE_REDUCTION_MODE,
-                CaptureRequest.NOISE_REDUCTION_MODE_FAST
+                CaptureRequest.CONTROL_AE_ANTIBANDING_MODE,
+                CaptureRequest.CONTROL_AE_ANTIBANDING_MODE_AUTO
             )
+            val c2Info = cameraInfo?.let { runCatching { Camera2CameraInfo.from(it) }.getOrNull() }
+
+            // Clean ISP denoise + sharpening + accurate color pipeline (avoids muddy/grainy budget-sensor look)
+            val availNr = c2Info?.getCameraCharacteristic(CameraCharacteristics.NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES)
+            val nrMode = when {
+                availNr != null && CaptureRequest.NOISE_REDUCTION_MODE_HIGH_QUALITY in availNr ->
+                    CaptureRequest.NOISE_REDUCTION_MODE_HIGH_QUALITY
+                else -> CaptureRequest.NOISE_REDUCTION_MODE_FAST
+            }
+            extender.setCaptureRequestOption(CaptureRequest.NOISE_REDUCTION_MODE, nrMode)
+
+            val availEdge = c2Info?.getCameraCharacteristic(CameraCharacteristics.EDGE_AVAILABLE_EDGE_MODES)
+            val edgeMode = when {
+                availEdge != null && CaptureRequest.EDGE_MODE_HIGH_QUALITY in availEdge ->
+                    CaptureRequest.EDGE_MODE_HIGH_QUALITY
+                else -> CaptureRequest.EDGE_MODE_FAST
+            }
+            extender.setCaptureRequestOption(CaptureRequest.EDGE_MODE, edgeMode)
+
             extender.setCaptureRequestOption(
-                CaptureRequest.EDGE_MODE,
-                CaptureRequest.EDGE_MODE_FAST
+                CaptureRequest.COLOR_CORRECTION_MODE,
+                CaptureRequest.COLOR_CORRECTION_MODE_HIGH_QUALITY
             )
-            if (enableStabilization && cameraInfo != null) {
-                val c2Info = Camera2CameraInfo.from(cameraInfo)
+            val availAberration = c2Info?.getCameraCharacteristic(CameraCharacteristics.COLOR_CORRECTION_AVAILABLE_ABERRATION_MODES)
+            if (availAberration != null && CaptureRequest.COLOR_CORRECTION_ABERRATION_MODE_HIGH_QUALITY in availAberration) {
+                extender.setCaptureRequestOption(
+                    CaptureRequest.COLOR_CORRECTION_ABERRATION_MODE,
+                    CaptureRequest.COLOR_CORRECTION_ABERRATION_MODE_HIGH_QUALITY
+                )
+            }
+            val availTonemap = c2Info?.getCameraCharacteristic(CameraCharacteristics.TONEMAP_AVAILABLE_TONE_MAP_MODES)
+            if (availTonemap != null && CaptureRequest.TONEMAP_MODE_HIGH_QUALITY in availTonemap) {
+                extender.setCaptureRequestOption(
+                    CaptureRequest.TONEMAP_MODE,
+                    CaptureRequest.TONEMAP_MODE_HIGH_QUALITY
+                )
+            }
+
+            if (enableStabilization && c2Info != null) {
                 val oisModes = c2Info.getCameraCharacteristic(
                     CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION
                 )
@@ -456,18 +488,22 @@ class CameraXController(
                         CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON
                     )
                 }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    val stabModes = c2Info.getCameraCharacteristic(
-                        CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES
+                val stabModes = c2Info.getCameraCharacteristic(
+                    CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES
+                )
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    stabModes != null &&
+                    CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_PREVIEW_STABILIZATION in stabModes
+                ) {
+                    extender.setCaptureRequestOption(
+                        CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
+                        CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_PREVIEW_STABILIZATION
                     )
-                    if (stabModes != null &&
-                        CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_PREVIEW_STABILIZATION in stabModes
-                    ) {
-                        extender.setCaptureRequestOption(
-                            CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
-                            CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_PREVIEW_STABILIZATION
-                        )
-                    }
+                } else if (stabModes != null && CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON in stabModes) {
+                    extender.setCaptureRequestOption(
+                        CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
+                        CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON
+                    )
                 }
             }
         }

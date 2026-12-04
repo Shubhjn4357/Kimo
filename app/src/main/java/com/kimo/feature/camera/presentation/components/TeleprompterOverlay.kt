@@ -6,6 +6,7 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -45,8 +46,10 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -240,10 +243,13 @@ fun TeleprompterOverlay(
     var lastResizeHapticStep by remember { mutableStateOf(-1) }
 
     Surface(
-        shape = RoundedCornerShape(22.dp),
-        color = KimoPalette.CameraHudSurface.copy(alpha = config.backgroundOpacity.coerceIn(0.15f, 0.96f)),
+        shape = RoundedCornerShape(24.dp),
+        color = KimoPalette.CameraHudSurface.copy(alpha = config.backgroundOpacity.coerceIn(0.22f, 0.94f)),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
+        shadowElevation = 14.dp,
         modifier = modifier
-            .fillMaxWidth(config.widthFraction.coerceIn(0.52f, 1f))
+            .zIndex(1000f)
+            .fillMaxWidth(config.widthFraction.coerceIn(0.56f, 0.98f))
             .onPreviewKeyEvent { ev ->
                 // Bluetooth remote / keyboard media keys support
                 if (ev.type == KeyEventType.KeyDown) {
@@ -553,25 +559,27 @@ fun TeleprompterOverlay(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(config.heightDp.coerceIn(110f, 340f).dp)
-                            .padding(vertical = 4.dp)
+                            .height(config.heightDp.coerceIn(115f, 340f).dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .padding(vertical = 2.dp)
                     ) {
                         Column(
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .verticalScroll(scrollState)
                                 .graphicsLayer {
                                     scaleX = if (config.mirrorMode) -1f else 1f
                                 }
-                                .padding(horizontal = 6.dp, vertical = 10.dp)
+                                .padding(horizontal = 6.dp, vertical = 14.dp)
                                 .testTag("teleprompter_script_text")
                         ) {
                             scriptLines.forEachIndexed { idx, lineText ->
                                 val isActiveLine = config.highlightReadingLine && idx == activeLineIdx
                                 Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = if (isActiveLine) Color.White.copy(alpha = 0.14f) else Color.Transparent,
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (isActiveLine) KimoPalette.FocusGold.copy(alpha = 0.14f) else Color.Transparent,
+                                    border = if (isActiveLine) BorderStroke(1.dp, KimoPalette.FocusGold.copy(alpha = 0.45f)) else null,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clickable {
@@ -581,25 +589,70 @@ fun TeleprompterOverlay(
                                             }
                                         }
                                 ) {
-                                    Text(
-                                        text = lineText.ifEmpty { " " },
-                                        color = if (isActiveLine) {
-                                            KimoDesign.colors.focusReticle
-                                        } else {
-                                            Color(config.textColorHex).copy(alpha = if (idx < activeLineIdx) 0.45f else 0.72f)
-                                        },
-                                        fontSize = (if (isActiveLine) config.fontSizeSp + 1f else config.fontSizeSp).sp,
-                                        lineHeight = (config.fontSizeSp * config.lineSpacingMultiplier).sp,
-                                        textAlign = textAlignment,
-                                        fontWeight = if (isActiveLine) FontWeight.Bold else FontWeight.Medium,
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = 6.dp, vertical = 3.dp)
-                                    )
+                                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    ) {
+                                        if (isActiveLine) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .width(3.dp)
+                                                    .height(18.dp)
+                                                    .clip(CircleShape)
+                                                    .background(KimoPalette.FocusGold)
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                        }
+                                        Text(
+                                            text = lineText.ifEmpty { " " },
+                                            color = if (isActiveLine) {
+                                                Color.White
+                                            } else {
+                                                Color(config.textColorHex).copy(alpha = if (idx < activeLineIdx) 0.40f else 0.72f)
+                                            },
+                                            fontSize = (if (isActiveLine) config.fontSizeSp + 1.5f else config.fontSizeSp).sp,
+                                            lineHeight = (config.fontSizeSp * config.lineSpacingMultiplier).sp,
+                                            textAlign = textAlignment,
+                                            fontWeight = if (isActiveLine) FontWeight.Bold else FontWeight.Medium,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
                                 }
                             }
                             Spacer(modifier = Modifier.height(72.dp))
                         }
+
+                        // Subtle reading-zone top/bottom scrim so eyes naturally track near the camera lens
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .fillMaxWidth()
+                                .height(16.dp)
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(
+                                            KimoPalette.CameraHudSurface.copy(alpha = 0.65f),
+                                            Color.Transparent
+                                        )
+                                    )
+                                )
+                        )
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .height(18.dp)
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(
+                                            Color.Transparent,
+                                            KimoPalette.CameraHudSurface.copy(alpha = 0.70f)
+                                        )
+                                    )
+                                )
+                        )
 
                         if (scrollCountdown > 0) {
                             Surface(

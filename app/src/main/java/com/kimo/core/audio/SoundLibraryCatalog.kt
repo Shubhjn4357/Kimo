@@ -61,7 +61,9 @@ data class SoundLibraryItem(
     val localPath: String? = null,
     val uriString: String? = null,
     val isUserImported: Boolean = false,
-    val synthPresetKey: String = id
+    val synthPresetKey: String = id,
+    val defaultFadeInUs: Long = 0L,
+    val defaultFadeOutUs: Long = 0L
 )
 
 @Serializable
@@ -275,7 +277,9 @@ object SoundLibraryCatalog {
             sourceEndUs = durUs,
             waveformCacheKey = "snd_${item.id}",
             audioEnhancement = AudioEnhancementSpec(
-                volume = if (targetType == TrackType.MUSIC) 0.72f else 0.95f
+                volume = if (targetType == TrackType.MUSIC) 0.72f else 0.95f,
+                fadeInUs = item.defaultFadeInUs.coerceAtLeast(0L),
+                fadeOutUs = item.defaultFadeOutUs.coerceAtLeast(0L)
             )
         )
 

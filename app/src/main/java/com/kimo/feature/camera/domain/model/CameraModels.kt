@@ -317,15 +317,18 @@ data class GreenScreenConfig(
     val threshold: Float = 0.36f,       // 0.05..0.85
     val edgeSoftness: Float = 0.14f,    // 0.01..0.45
     val spillSuppression: Float = 0.45f,// 0..1
-    val useOfflinePersonSegmentation: Boolean = false,
-    val backdropPresetId: String = "studio_neon",
+    val useOfflinePersonSegmentation: Boolean = true,
+    val backdropPresetId: String = "chroma_green",
     val backgroundUri: String? = null,
     val backgroundLocalPath: String? = null,
     val backgroundIsVideo: Boolean = false,
-    val backgroundLabel: String = "Neon Studio",
+    val backgroundLabel: String = "Green Screen",
     val backgroundScale: Float = 1.0f,  // 0.5..2.5
     val backgroundOffsetX: Float = 0f,  // -0.5..0.5
-    val backgroundOffsetY: Float = 0f   // -0.5..0.5
+    val backgroundOffsetY: Float = 0f,  // -0.5..0.5
+    val subjectScale: Float = 1.0f,     // 0.5..2.2
+    val subjectOffsetX: Float = 0f,     // -0.45..0.45
+    val subjectOffsetY: Float = 0f      // -0.45..0.45
 )
 
 data class GreenScreenBackdropPreset(
@@ -337,6 +340,7 @@ data class GreenScreenBackdropPreset(
 
 object BuiltInGreenScreenBackdrops {
     val presets = listOf(
+        GreenScreenBackdropPreset("chroma_green", "Green Screen", 0xFF00B140, 0xFF009A36),
         GreenScreenBackdropPreset("studio_neon", "Neon Studio", 0xFF1D2448, 0xFF0E111E),
         GreenScreenBackdropPreset("sunset_glow", "Sunset Glow", 0xFF832A51, 0xFF28162D),
         GreenScreenBackdropPreset("mint_desk", "Mint Studio", 0xFF124E4B, 0xFF0A1D24),

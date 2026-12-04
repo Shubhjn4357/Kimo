@@ -1,5 +1,7 @@
 package com.kimo.feature.camera.presentation.components
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -9,7 +11,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -21,6 +22,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -30,19 +32,21 @@ import com.kimo.core.ui.icons.CameraIcons
 import com.kimo.core.ui.icons.MediaIcons
 import com.kimo.design.tokens.KimoPalette
 import com.kimo.feature.camera.domain.model.CameraColorMode
+import com.kimo.feature.camera.domain.model.CameraFlashMode
 import com.kimo.feature.camera.domain.model.CameraUiState
 import com.kimo.feature.camera.domain.model.RecordingPhase
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.ui.graphics.graphicsLayer
-
+/**
+ * Clean minimal iPhone-style Camera Top Bar:
+ * - Zero duplicate Resolution, FPS, or H-Lock text pills (those live inside CameraToolsOptionWindow).
+ * - Shows Import + Storyboard on left (or live Recording Timer while capturing).
+ * - Right side keeps subtle non-duplicate active status icons + Low Storage alert + Review Clips CTA.
+ */
 @Composable
 fun CameraTopBar(
     state: CameraUiState,
     sensorUiRotationDeg: Float = 0f,
-    onOpenSettings: () -> Unit,
-    onToggleHorizontalLock: () -> Unit = {},
+    onOpenToolsWindow: () -> Unit,
     onOpenStoryboard: () -> Unit,
     onImportToEditor: () -> Unit,
     onOpenClipReview: () -> Unit,
@@ -57,11 +61,12 @@ fun CameraTopBar(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .testTag("camera_top_bar"),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Left: Import media shortcut OR Recording status pill (no 3-min limit!)
+        // Left: Import media + Storyboard OR Recording timer badge
         if (isRecording) {
             Surface(
                 shape = CircleShape,
@@ -105,7 +110,7 @@ fun CameraTopBar(
             ) {
                 Surface(
                     shape = CircleShape,
-                    color = Color.Black.copy(alpha = 0.52f),
+                    color = Color.Black.copy(alpha = 0.44f),
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
                         .clip(CircleShape)
@@ -127,14 +132,16 @@ fun CameraTopBar(
                             text = "Import",
                             style = MaterialTheme.typography.labelMedium,
                             color = Color.White,
-                            fontWeight = FontWeight.Medium
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }
 
                 Surface(
                     shape = CircleShape,
-                    color = Color.Black.copy(alpha = 0.52f),
+                    color = Color.Black.copy(alpha = 0.44f),
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
                         .clip(CircleShape)
@@ -164,11 +171,51 @@ fun CameraTopBar(
             }
         }
 
-        // Center/Right: Quality pill + Low storage warning + Recorded clips pill
+        // Right: Minimal active micro-indicators (Flash/HDR when active) + Low storage + Review Clips CTA
         Row(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            if (!isRecording && state.flashMode != CameraFlashMode.OFF) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.44f),
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable(onClick = onOpenToolsWindow)
+                        .testTag("camera_header_flash_status")
+                ) {
+                    Icon(
+                        imageVector = if (state.flashMode == CameraFlashMode.AUTO) CameraIcons.FlashAuto else CameraIcons.FlashOn,
+                        contentDescription = "Flash ${state.flashMode.label}",
+                        tint = KimoPalette.FocusGold,
+                        modifier = Modifier
+                            .padding(7.dp)
+                            .size(16.dp)
+                            .graphicsLayer { rotationZ = uiRot }
+                    )
+                }
+            }
+
+            if (!isRecording && state.quality.colorMode == CameraColorMode.HDR) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.44f),
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable(onClick = onOpenToolsWindow)
+                        .testTag("camera_header_hdr_status")
+                ) {
+                    Text(
+                        text = "HDR",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = KimoPalette.FocusGold,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                    )
+                }
+            }
+
             if (state.isLowStorage) {
                 Surface(
                     shape = CircleShape,
@@ -196,66 +243,6 @@ fun CameraTopBar(
                 }
             }
 
-            // Samsung-style Horizontal Lock (Super Steady) toggle pill
-            Surface(
-                shape = CircleShape,
-                color = if (state.quality.horizontalLockEnabled) KimoPalette.FocusAmber else Color.Black.copy(alpha = 0.56f),
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .clickable(enabled = !isRecording, onClick = onToggleHorizontalLock)
-                    .testTag("camera_horizon_lock_toggle")
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier
-                        .padding(horizontal = 9.dp, vertical = 6.dp)
-                        .graphicsLayer { rotationZ = uiRot }
-                ) {
-                    Icon(
-                        imageVector = CameraIcons.HorizonLock,
-                        contentDescription = "Toggle Horizontal Lock stabilization",
-                        tint = if (state.quality.horizontalLockEnabled) Color.Black else Color.White,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Text(
-                        text = "Lock",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = if (state.quality.horizontalLockEnabled) Color.Black else Color.White,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-            }
-
-            // Quality / Settings drawer button
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = Color.Black.copy(alpha = 0.56f),
-                modifier = Modifier
-                    .clip(RoundedCornerShape(14.dp))
-                    .clickable(enabled = !isRecording, onClick = onOpenSettings)
-                    .testTag("camera_quality_indicator")
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
-                ) {
-                    val hdrTag = if (state.quality.colorMode == CameraColorMode.HDR) " • HDR" else ""
-                    Text(
-                        text = "${state.quality.resolution.label} ${state.quality.fps}$hdrTag",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color.White,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-            }
-
-            // Multi-clip review & Edit entry button (never auto-opens editor until user taps!)
             if (state.sessionTakes.isNotEmpty() && !isRecording) {
                 Surface(
                     shape = CircleShape,

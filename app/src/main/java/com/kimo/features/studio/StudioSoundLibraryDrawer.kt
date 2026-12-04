@@ -52,6 +52,7 @@ import com.kimo.core.audio.SoundLibraryCatalog
 import com.kimo.core.audio.SoundLibraryItem
 import com.kimo.core.audio.SoundLibraryPrefsSnapshot
 import com.kimo.core.audio.SoundSortMode
+import com.kimo.core.model.TrackType
 import com.kimo.design.components.StudioBorderlessButton
 import com.kimo.design.components.StudioBottomDrawer
 import com.kimo.design.components.StudioExpressiveButtonGroup
@@ -70,6 +71,18 @@ private enum class SoundQuickFilter(val label: String) {
     RECENT("Recent")
 }
 
+private enum class SoundKindFilter(val label: String) {
+    ALL("All Audio"),
+    MUSIC("Music Beds"),
+    SFX("Sound FX")
+}
+
+private enum class SoundFadePreset(val label: String, val durationUs: Long) {
+    NONE("No Fade", 0L),
+    SMOOTH("0.5s Fade", 500_000L),
+    CINEMATIC("1.5s Fade", 1_500_000L)
+}
+
 @Composable
 fun StudioSoundLibraryDrawer(
     playheadUs: Long,
@@ -84,6 +97,8 @@ fun StudioSoundLibraryDrawer(
     var prefs by remember { mutableStateOf(SoundLibraryCatalog.loadPrefs(context)) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var quickFilter by rememberSaveable { mutableStateOf(SoundQuickFilter.ALL) }
+    var kindFilter by rememberSaveable { mutableStateOf(SoundKindFilter.ALL) }
+    var fadePreset by rememberSaveable { mutableStateOf(SoundFadePreset.SMOOTH) }
     var selectedCategory by rememberSaveable { mutableStateOf<SoundCategory?>(null) }
     var sortMode by rememberSaveable { mutableStateOf(SoundSortMode.FEATURED) }
     var previewingSoundId by remember { mutableStateOf<String?>(null) }
@@ -168,18 +183,23 @@ fun StudioSoundLibraryDrawer(
         prefs.userImportedItems + SoundLibraryCatalog.builtInSounds
     }
 
-    val filteredItems = remember(allItems, searchQuery, quickFilter, selectedCategory, sortMode, prefs.favoriteIds, prefs.recentIds) {
+    val filteredItems = remember(allItems, searchQuery, quickFilter, kindFilter, selectedCategory, sortMode, prefs.favoriteIds, prefs.recentIds) {
         val base = allItems.filter { item ->
             val matchesQuery = searchQuery.isBlank() ||
                 item.name.contains(searchQuery, ignoreCase = true) ||
                 item.category.label.contains(searchQuery, ignoreCase = true)
             val matchesCategory = selectedCategory == null || item.category == selectedCategory
+            val matchesKind = when (kindFilter) {
+                SoundKindFilter.ALL -> true
+                SoundKindFilter.MUSIC -> item.targetTrackType == TrackType.MUSIC
+                SoundKindFilter.SFX -> item.targetTrackType == TrackType.SFX
+            }
             val matchesQuick = when (quickFilter) {
                 SoundQuickFilter.ALL -> true
                 SoundQuickFilter.FAVORITES -> item.id in prefs.favoriteIds
                 SoundQuickFilter.RECENT -> item.id in prefs.recentIds
             }
-            matchesQuery && matchesCategory && matchesQuick
+            matchesQuery && matchesCategory && matchesKind && matchesQuick
         }
         when (sortMode) {
             SoundSortMode.FEATURED -> base
@@ -250,6 +270,35 @@ fun StudioSoundLibraryDrawer(
                     .fillMaxWidth()
                     .testTag("sound_library_search_input")
             )
+
+            // Track-kind tabs (All / Music Beds / Sound FX) + Fade-In/Out presets
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                SoundKindFilter.entries.forEach { kind ->
+                    StudioSelectableChip(
+                        label = kind.label,
+                        selected = kindFilter == kind,
+                        onClick = { kindFilter = kind },
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "sound_kind_${kind.name.lowercase()}"
+                    )
+                }
+                Spacer(modifier = Modifier.width(4.dp))
+                SoundFadePreset.entries.forEach { fade ->
+                    StudioSelectableChip(
+                        label = fade.label,
+                        selected = fadePreset == fade,
+                        onClick = { fadePreset = fade },
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "sound_fade_${fade.name.lowercase()}"
+                    )
+                }
+            }
 
             // Quick filters + Sort
             Row(
@@ -332,7 +381,10 @@ fun StudioSoundLibraryDrawer(
                         onAddToTimeline = {
                             stopPreview()
                             scope.launch {
-                                val ready = SoundLibraryCatalog.ensureSoundFileReady(context, item)
+                                val ready = SoundLibraryCatalog.ensureSoundFileReady(context, item).copy(
+                                    defaultFadeInUs = fadePreset.durationUs,
+                                    defaultFadeOutUs = fadePreset.durationUs
+                                )
                                 val nextRecent = (listOf(ready.id) + prefs.recentIds).distinct().take(20)
                                 prefs = prefs.copy(recentIds = nextRecent)
                                 SoundLibraryCatalog.savePrefs(context, prefs)

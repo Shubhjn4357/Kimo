@@ -107,6 +107,12 @@ interface CameraRecordingDao {
 
     @Query("DELETE FROM camera_recordings WHERE id = :id")
     suspend fun deleteById(id: String)
+
+    @Query("DELETE FROM camera_recordings WHERE projectId = :projectId")
+    suspend fun deleteByProjectId(projectId: String)
+
+    @Query("DELETE FROM camera_recordings WHERE filePath IN (:filePaths)")
+    suspend fun deleteByFilePaths(filePaths: List<String>)
 }
 
 @Dao
@@ -122,6 +128,9 @@ interface StoryboardSceneDao {
 
     @Query("DELETE FROM storyboard_scenes WHERE id = :id")
     suspend fun deleteById(id: String)
+
+    @Query("DELETE FROM storyboard_scenes WHERE projectId = :projectId")
+    suspend fun deleteByProjectId(projectId: String)
 }
 
 @Dao
@@ -134,4 +143,10 @@ interface CreatorIdeaDao {
 
     @Query("DELETE FROM creator_ideas WHERE id = :id")
     suspend fun deleteById(id: String)
+
+    @Query("DELETE FROM creator_ideas WHERE linkedAssetPath IN (:assetPaths)")
+    suspend fun deleteByLinkedAssetPaths(assetPaths: List<String>)
+
+    @Query("DELETE FROM creator_ideas WHERE title = :title")
+    suspend fun deleteByTitle(title: String)
 }

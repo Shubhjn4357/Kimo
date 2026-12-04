@@ -62,6 +62,7 @@ enum class StudioToolOption(
     val isDestructive: Boolean = false
 ) {
     ADD_MEDIA("Media", MediaIcons.Gallery, "dock_tool_media"),
+    STICKERS("Assets", MediaIcons.Sticker, "dock_tool_stickers"),
     CUT("Edit", EditorIcons.Split, "dock_tool_cut"),
     TRANSFORM("Transform", EditorIcons.Transform, "dock_tool_transform"),
     MOTION("Motion", AppIcons.Sparkle, "dock_tool_motion"),
@@ -84,6 +85,7 @@ object StudioContextualTools {
         if (selectedTrackType == null || forceGlobalTools) {
             return listOf(
                 StudioToolOption.ADD_MEDIA,
+                StudioToolOption.STICKERS,
                 StudioToolOption.AUDIO,
                 StudioToolOption.EDIT_TEXT,
                 StudioToolOption.SUBTITLES,
@@ -105,6 +107,7 @@ object StudioContextualTools {
             )
             TrackType.IMAGE, TrackType.OVERLAY, TrackType.STICKER, TrackType.GRAPHIC, TrackType.EFFECT, TrackType.ADJUSTMENT -> listOf(
                 StudioToolOption.TRANSFORM,
+                StudioToolOption.STICKERS,
                 StudioToolOption.MOTION,
                 StudioToolOption.COLOR,
                 StudioToolOption.LOOKS,

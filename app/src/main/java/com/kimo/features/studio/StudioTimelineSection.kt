@@ -11,9 +11,11 @@ import androidx.compose.runtime.key
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -129,6 +131,12 @@ private data class ActiveClipDragState(
     val previewStartUs: Long
 )
 
+private enum class TimelineGestureOwner {
+    NONE,
+    POSITION_BAR,
+    RULER_DRAG
+}
+
 @Composable
 fun StudioTimelineSection(
     project: EditorProject,
@@ -180,11 +188,18 @@ fun StudioTimelineSection(
     val verticalRowsScroll = rememberScrollState()
     val latestZoom by rememberUpdatedState(timelineZoom)
     val latestOnZoomChange by rememberUpdatedState(onZoomChange)
+    val latestPlayheadUs by rememberUpdatedState(playheadUs)
+    val latestTotalDurationUs by rememberUpdatedState(totalDurationUs)
+    val latestPxPerSecPx by rememberUpdatedState(pxPerSecPx)
+    val latestOnSeekToUs by rememberUpdatedState(onSeekToUs)
 
     var showStackMenu by remember { mutableStateOf(false) }
     var activeDrag by remember { mutableStateOf<ActiveClipDragState?>(null) }
     var pinnedTrackIds by remember(project.id) { mutableStateOf<Set<String>>(emptySet()) }
     var isRulerZooming by remember { mutableStateOf(false) }
+    var gestureOwner by remember { mutableStateOf(TimelineGestureOwner.NONE) }
+    var isPlayheadScrubbing by remember { mutableStateOf(false) }
+    var scrubbingPlayheadUs by remember { mutableLongStateOf(playheadUs) }
 
     val assetMap = remember(project.assets) { project.assets.associateBy { it.id } }
 
@@ -480,14 +495,27 @@ fun StudioTimelineSection(
                     Spacer(modifier = Modifier.width(4.dp))
 
                     // Horizontally Scrollable Multi-Track Canvas with Ruler + Dynamic Rows + Playhead
+                    val latestDynamicTracks by rememberUpdatedState(dynamicTracks)
+                    val latestGestureOwner by rememberUpdatedState(gestureOwner)
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .horizontalScroll(timelineScrollState)
+                            .horizontalScroll(
+                                state = timelineScrollState,
+                                enabled = gestureOwner == TimelineGestureOwner.NONE
+                            )
+                            .pointerInput(Unit) {
+                                detectTransformGestures { _, _, zoomChange, _ ->
+                                    if (latestGestureOwner == TimelineGestureOwner.NONE && abs(zoomChange - 1f) > 0.008f) {
+                                        val nextZoom = (latestZoom * zoomChange).coerceIn(0.35f, 4.0f)
+                                        latestOnZoomChange(nextZoom)
+                                    }
+                                }
+                            }
                     ) {
                         Box(modifier = Modifier.width(trackCanvasWidthDp)) {
                             Column(verticalArrangement = Arrangement.spacedBy(TRACK_ROW_SPACING)) {
-                                // Draggable Seconds Ruler: tap to seek, drag horizontally to shrink/grow frames smoothly
+                                // Draggable Seconds Ruler: mutually exclusive with Playhead Position Bar
                                 val stepCount = (totalSec + 2).toInt().coerceAtLeast(12)
                                 val majorStepSec = when {
                                     timelineZoom >= 2.0f -> 1
@@ -497,7 +525,7 @@ fun StudioTimelineSection(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(22.dp),
+                                        .height(26.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     // Cover column label aligned above the leading Cover preview tile
@@ -518,17 +546,23 @@ fun StudioTimelineSection(
                                     Row(
                                         modifier = Modifier
                                             .weight(1f)
-                                            .height(22.dp)
+                                            .height(26.dp)
                                             .clip(RoundedCornerShape(6.dp))
                                             .background(
-                                                if (isRulerZooming) {
-                                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
-                                                } else {
-                                                    Color.Transparent
+                                                when (gestureOwner) {
+                                                    TimelineGestureOwner.RULER_DRAG ->
+                                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                                                    TimelineGestureOwner.POSITION_BAR ->
+                                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f)
+                                                    TimelineGestureOwner.NONE -> Color.Transparent
                                                 }
                                             )
+                                            .graphicsLayer {
+                                                alpha = if (gestureOwner == TimelineGestureOwner.POSITION_BAR) 0.45f else 1f
+                                            }
                                             .pointerInput(pxPerSecPx, totalDurationUs) {
                                                 detectTapGestures { offset ->
+                                                    if (latestGestureOwner != TimelineGestureOwner.NONE) return@detectTapGestures
                                                     val targetUs = ((offset.x / pxPerSecPx) * 1_000_000f)
                                                         .toLong()
                                                         .coerceIn(0L, totalDurationUs.coerceAtLeast(0L))
@@ -540,12 +574,25 @@ fun StudioTimelineSection(
                                                 var lastTickQuarter = (latestZoom * 4f).roundToInt()
                                                 detectHorizontalDragGestures(
                                                     onDragStart = {
+                                                        if (latestGestureOwner == TimelineGestureOwner.POSITION_BAR) return@detectHorizontalDragGestures
+                                                        gestureOwner = TimelineGestureOwner.RULER_DRAG
                                                         isRulerZooming = true
                                                         lastTickQuarter = (latestZoom * 4f).roundToInt()
                                                     },
-                                                    onDragEnd = { isRulerZooming = false },
-                                                    onDragCancel = { isRulerZooming = false },
+                                                    onDragEnd = {
+                                                        isRulerZooming = false
+                                                        if (latestGestureOwner == TimelineGestureOwner.RULER_DRAG) {
+                                                            gestureOwner = TimelineGestureOwner.NONE
+                                                        }
+                                                    },
+                                                    onDragCancel = {
+                                                        isRulerZooming = false
+                                                        if (latestGestureOwner == TimelineGestureOwner.RULER_DRAG) {
+                                                            gestureOwner = TimelineGestureOwner.NONE
+                                                        }
+                                                    },
                                                     onHorizontalDrag = { change, dragAmount ->
+                                                        if (latestGestureOwner != TimelineGestureOwner.RULER_DRAG) return@detectHorizontalDragGestures
                                                         change.consume()
                                                         val factor = (1f + dragAmount / 200f).coerceIn(0.85f, 1.15f)
                                                         val nextZoom = (latestZoom * factor).coerceIn(0.35f, 4.0f)
@@ -698,30 +745,148 @@ fun StudioTimelineSection(
                             }
                         }
 
-                        // Crisp Vertical Playhead Hairline matching exact cumulative animated track heights
+                            // Draggable Playhead Position Bar with magnetic clip-edge snap & mutual exclusion vs Ruler
+                            val displayedPlayheadUs = if (isPlayheadScrubbing) scrubbingPlayheadUs else playheadUs
                             val playheadX = with(density) {
-                                (leadOffsetPx + (playheadUs / 1_000_000f) * pxPerSecPx).roundToInt()
+                                (leadOffsetPx + (displayedPlayheadUs / 1_000_000f) * pxPerSecPx).roundToInt()
                             }
                             val rowsSumDp = animatedTrackHeights.fold(0.dp) { acc, h -> acc + h } +
-                                (TRACK_ROW_SPACING * (dynamicTracks.size - 1).coerceAtLeast(0)) + 14.dp
+                                (TRACK_ROW_SPACING * (dynamicTracks.size - 1).coerceAtLeast(0)) + 16.dp
+                            val handleHalfWidthPx = with(density) { 18.dp.toPx().roundToInt() }
+                            val handleScale by animateFloatAsState(
+                                targetValue = if (isPlayheadScrubbing) 1.22f else 1f,
+                                animationSpec = spring(
+                                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                                    stiffness = Spring.StiffnessMedium
+                                ),
+                                label = "playhead_handle_scale"
+                            )
+                            val playheadAccent = if (isPlayheadScrubbing) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            }
+
                             Column(
                                 modifier = Modifier
-                                    .offset { IntOffset((playheadX - 4).coerceAtLeast(0), 0) }
-                                    .zIndex(25f),
+                                    .offset { IntOffset((playheadX - handleHalfWidthPx).coerceAtLeast(0), 0) }
+                                    .width(36.dp)
+                                    .zIndex(35f)
+                                    .graphicsLayer {
+                                        alpha = if (gestureOwner == TimelineGestureOwner.RULER_DRAG) 0.42f else 1f
+                                    },
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
+                                // Generous 36dp x 24dp grab target for Position Bar (disables Ruler drag while active)
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(width = 36.dp, height = 24.dp)
+                                        .pointerInput(Unit) {
+                                            var lastSnappedBoundaryUs = Long.MIN_VALUE
+                                            detectHorizontalDragGestures(
+                                                onDragStart = {
+                                                    if (latestGestureOwner == TimelineGestureOwner.RULER_DRAG) return@detectHorizontalDragGestures
+                                                    gestureOwner = TimelineGestureOwner.POSITION_BAR
+                                                    isPlayheadScrubbing = true
+                                                    scrubbingPlayheadUs = latestPlayheadUs
+                                                    lastSnappedBoundaryUs = Long.MIN_VALUE
+                                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                                },
+                                                onDragEnd = {
+                                                    isPlayheadScrubbing = false
+                                                    if (latestGestureOwner == TimelineGestureOwner.POSITION_BAR) {
+                                                        gestureOwner = TimelineGestureOwner.NONE
+                                                    }
+                                                },
+                                                onDragCancel = {
+                                                    isPlayheadScrubbing = false
+                                                    if (latestGestureOwner == TimelineGestureOwner.POSITION_BAR) {
+                                                        gestureOwner = TimelineGestureOwner.NONE
+                                                    }
+                                                },
+                                                onHorizontalDrag = { change, dragAmount ->
+                                                    if (latestGestureOwner != TimelineGestureOwner.POSITION_BAR) return@detectHorizontalDragGestures
+                                                    change.consume()
+                                                    val maxUs = latestTotalDurationUs.coerceAtLeast(0L)
+                                                    val deltaUs = ((dragAmount / latestPxPerSecPx.coerceAtLeast(1f)) * 1_000_000f).toLong()
+                                                    val rawUs = (scrubbingPlayheadUs + deltaUs).coerceIn(0L, maxUs)
+
+                                                    // Magnetic snap to clip start/end edges within 110ms (CapCut / VN style)
+                                                    val snapThresholdUs = 110_000L
+                                                    var bestSnapUs: Long? = null
+                                                    var bestDist = snapThresholdUs + 1L
+                                                    latestDynamicTracks.forEach { t ->
+                                                        t.clips.forEach { c ->
+                                                            val sDist = abs(rawUs - c.timelineStartUs)
+                                                            if (sDist < bestDist) {
+                                                                bestDist = sDist
+                                                                bestSnapUs = c.timelineStartUs
+                                                            }
+                                                            val clipEndUs = c.timelineStartUs +
+                                                                ((c.sourceEndUs - c.sourceStartUs).coerceAtLeast(0L) / c.speed.coerceAtLeast(0.1f)).toLong()
+                                                            val eDist = abs(rawUs - clipEndUs)
+                                                            if (eDist < bestDist) {
+                                                                bestDist = eDist
+                                                                bestSnapUs = clipEndUs
+                                                            }
+                                                        }
+                                                    }
+                                                    val resolvedUs = bestSnapUs ?: rawUs
+                                                    if (bestSnapUs != null && bestSnapUs != lastSnappedBoundaryUs) {
+                                                        lastSnappedBoundaryUs = bestSnapUs!!
+                                                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                                    } else if (bestSnapUs == null) {
+                                                        lastSnappedBoundaryUs = Long.MIN_VALUE
+                                                    }
+                                                    scrubbingPlayheadUs = rawUs
+                                                    latestOnSeekToUs(resolvedUs.coerceIn(0L, maxUs))
+                                                }
+                                            )
+                                        }
+                                        .testTag("timeline_playhead_handle")
+                                ) {
+                                    // Tactile horizontal-pill playhead head that scales up on touch
+                                    Box(
+                                        modifier = Modifier
+                                            .graphicsLayer {
+                                                scaleX = handleScale
+                                                scaleY = handleScale
+                                            }
+                                            .size(width = 18.dp, height = 10.dp)
+                                            .clip(CircleShape)
+                                            .background(playheadAccent)
+                                    )
+                                }
                                 Box(
                                     modifier = Modifier
-                                        .size(width = 9.dp, height = 9.dp)
-                                        .clip(CircleShape)
-                                        .background(MaterialTheme.colorScheme.onSurface)
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .width(2.dp)
+                                        .width(if (isPlayheadScrubbing) 2.5.dp else 2.dp)
                                         .height(rowsSumDp)
-                                        .background(MaterialTheme.colorScheme.onSurface)
+                                        .background(playheadAccent)
                                 )
+                            }
+
+                            // Floating live timecode pill while scrubbing playhead position bar
+                            if (isPlayheadScrubbing) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    shadowElevation = 4.dp,
+                                    modifier = Modifier
+                                        .offset { IntOffset((playheadX - 34).coerceAtLeast(4), 26) }
+                                        .zIndex(40f)
+                                        .testTag("timeline_playhead_scrub_badge")
+                                ) {
+                                    Text(
+                                        text = formatTimelineClock(displayedPlayheadUs),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
                             }
                         }
                     }

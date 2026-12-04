@@ -818,6 +818,7 @@ fun KimoApp(viewModel: MainViewModel) {
                             onUpdateSelectedImageStyle = viewModel::updateSelectedClipImageStyle,
                             onApplyKenBurnsPreset = viewModel::applyKenBurnsPresetToSelectedClip,
                             onAddStickerGraphic = viewModel::addStickerGraphicToTimeline,
+                            onAddStudioAsset = viewModel::addStudioAssetToTimeline,
                             onResetClipEffects = viewModel::resetSelectedClipEffects,
                             onUpdateColorGrade = viewModel::updateSelectedClipColorGrade,
                             onResetColorGrade = viewModel::resetSelectedClipColorGrade,
@@ -1007,44 +1008,20 @@ fun KimoApp(viewModel: MainViewModel) {
         if (showPromptCreationDrawer) {
             com.kimo.features.projects.DedicatedPromptCreationDrawer(
                 settings = settings,
-                stagedMediaCount = stagedMedia.size,
                 onDismiss = { showPromptCreationDrawer = false },
-                onOpenUploadDrawer = { title, notes, mode, aspect, resolution ->
-                    pendingHomeDraft = PendingHomeDraft(
-                        title = title,
-                        notes = notes,
-                        mode = mode,
-                        aspect = aspect,
-                        resolution = resolution
-                    )
-                    uploadTargetContext = UploadTargetContext.HomeNewProject
-                    showPromptCreationDrawer = false
-                    showBulkUploadSheet = true
-                },
-                onSubmitPromptProject = { title, notes, mode, aspect, resolution, noiseClean ->
-                    if (stagedMedia.isNotEmpty()) {
-                        viewModel.createProjectFromStagedMedia(
-                            name = title,
-                            notes = notes,
-                            creationMode = mode,
-                            aspectRatio = aspect,
-                            resolution = resolution,
-                            autoEditMode = noiseClean
-                        ) { createdId ->
-                            showPromptCreationDrawer = false
-                            navController.navigate(StudioRoute(createdId))
-                        }
-                    } else {
-                        pendingHomeDraft = PendingHomeDraft(
-                            title = title,
-                            notes = notes,
-                            mode = mode,
-                            aspect = aspect,
-                            resolution = resolution
-                        )
-                        uploadTargetContext = UploadTargetContext.HomeNewProject
+                onSubmitAiPromptProject = { title, prompt, refUri, refName, mode, aspect, resolution, noiseClean ->
+                    viewModel.createAiPromptProject(
+                        name = title,
+                        prompt = prompt,
+                        referenceUri = refUri,
+                        referenceName = refName,
+                        creationMode = mode,
+                        aspectRatio = aspect,
+                        resolution = resolution,
+                        noiseCleanEnabled = noiseClean
+                    ) { createdId ->
                         showPromptCreationDrawer = false
-                        showBulkUploadSheet = true
+                        navController.navigate(StudioRoute(createdId))
                     }
                 }
             )

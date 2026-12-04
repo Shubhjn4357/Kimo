@@ -73,7 +73,8 @@ fun StudioImageAssetPanel(
         blendTintHex: Long?
     ) -> Unit,
     onApplyKenBurns: (KenBurnsPreset) -> Unit,
-    onAddStickerGraphic: (String) -> Unit
+    onAddStickerGraphic: (String) -> Unit,
+    onOpenAssetsPicker: () -> Unit = {}
 ) {
     val view = LocalView.current
     val currentSec = (TimelineEngine.clipDurationUs(clip) / 1_000_000f).coerceIn(1f, 20f)
@@ -249,18 +250,32 @@ fun StudioImageAssetPanel(
 
     StudioSurfaceCard(modifier = Modifier.fillMaxWidth()) {
         Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(
-                imageVector = MediaIcons.Gallery,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.tertiary
-            )
-            Text(
-                text = "Transparent PNG Stickers & Graphics",
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = MediaIcons.Gallery,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.tertiary
+                )
+                Text(
+                    text = "Stickers, Frames & Shapes",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+            com.kimo.design.components.StudioBorderlessButton(
+                text = "Browse All",
+                leadingIcon = MediaIcons.Sticker,
+                selected = true,
+                onClick = onOpenAssetsPicker,
+                hapticsEnabled = hapticsEnabled,
+                testTag = "image_open_assets_picker_button"
             )
         }
         Spacer(modifier = Modifier.height(6.dp))

@@ -85,7 +85,7 @@ app/src/main/java/com/kimo/
   - Container-normalized teleprompter dragging/resizing with complete DataStore persistence (`CAM-07`).
   - Opener title cards editable inline and preserved as editable `TrackType.TEXT` clips on editor handoff (`CAM-05`).
   - Rebuilt `ClipReviewDock` using `StudioBottomDrawer` with true decoded `VideoSize` aspect-fit playback, quick trim, delete, re-record, and instant import to editor (`CAM-08`).
-  - iPhone-style scrollable & draggable centered Camera Mode Carousel (`Video | Photo | Slow-Mo`) with haptic snap detents and hold-to-expand quick capture controls (`FPS`, `Resolution`, `H-Lock`, `Timer`).
+  - iPhone-style scrollable & draggable centered Camera Mode Carousel (`Video | Photo | Slow-Mo`), clean minimal header (no duplicate controls), smooth Big "D" semicircular radial zoom dial with focal-length callouts (`13mm`/`26mm`/`52mm`), and unified frosted-glass Tools Option Window (`Flash`, `H-Lock`, `Timer`, `Res`, `FPS`, `Grid`, `Level`, `HDR`, `Settings`) opened by tapping Tools or long-pressing active mode.
   - Hardware-derived resolution/FPS/HDR settings, unlimited recording with low-storage/thermal safeguards, verified Oriserve Hinglish Swift/Apex ONNX links (`di12355/whisper-hinglish-swift-onnx`, `onnx-community/Whisper-Hindi2Hinglish-Apex-ONNX`) & simplified zero-default Model Selector UI.
 - **Exit Gate:** `compile_applet` + camera persistence & review unit tests pass.
 
@@ -101,13 +101,22 @@ app/src/main/java/com/kimo/
   - Categorized **Music & Sound Effects** drawer with beat markers, trim/fade-in/fade-out, volume keyframing, and clear licensing attribution.
 - **Exit Gate:** `compile_applet` + asset catalog search/pagination, built-in pack, audio extraction & timeline sync tests pass.
 
-### Phase 8 — True Multi-Point Tone Curve & Interactive Cubic Bezier Easing Editor
+### Phase 8 — True Multi-Point Tone Curve & Interactive Cubic Bezier Easing Editor ✅ COMPLETED
 - **Depends On:** Phases 2–3
-- **Key Modules:** `features/studio/color/KimoToneCurveEditor.kt`, `core/color/SplineLutGenerator.kt`, `features/studio/motion/KimoBezierCurveEditor.kt`
+- **Key Modules:** `features/studio/color/KimoToneCurveEditor.kt`, `core/color/SplineLutGenerator.kt`, `core/color/ColorGradingEngine.kt`, `features/studio/motion/KimoBezierCurveEditor.kt`, `design/components/StudioComponents.kt`, `features/studio/StudioTimelineSection.kt`, `feature/camera/sensors/CameraOrientationSensor.kt`, `feature/camera/presentation/components/CameraZoomSelector.kt`
 - **Deliverables:**
-  - Monotonic cubic Hermite spline Tone Curve editor (`ED-01`): Master/R/G/B channels, tap-to-add points, smooth X/Y drag, double-tap/drag-off remove, real luminance histogram, 256-entry 1D LUT shared by GPU preview and export.
-  - Interactive Cubic Bezier easing editor (`ED-05`) with draggable P1/P2 handles, overshoot support, named presets, and live animated motion dot persisted on keyframes.
-- **Exit Gate:** `compile_applet` + unit tests verifying spline interpolation passes exactly through every control point (`f(x_i) == y_i`) and monotonic bounds hold.
+  - Monotonic cubic Hermite spline Tone Curve editor (`ED-01`): Master/R/G/B channels, luminance histogram backdrop, ghost channel curves, tap-to-add (up to 9 points), smooth X/Y drag, double-tap/button remove, presets, and 256-entry 1D LUT (`ToneCurveLutGlEffect`) shared by GPU preview and export.
+  - Interactive Cubic Bezier easing editor (`ED-05`) with draggable P1/P2 handles, tangent arms, overshoot headroom (`-0.45..1.45`), named presets, `cubic-bezier(...)` readout, and live animated velocity dot persisted on keyframes.
+  - Cross-app UX & Camera upgrades integrated and verified:
+    - Horizontal-thumb scaling `StudioSlider` (thumb + track scale smoothly on tap/drag) and universal `Modifier.kimoPressScale` tactile interaction across buttons, chips, cards, and icon controls.
+    - Tightened Projects `+` FAB bottom spacing; AI-first `DedicatedPromptDrawer` with optional Reference Image/File analysis (never blindly appended to timeline).
+    - Cascading `deleteProject` across Room entities (`camera_recordings`, `storyboard_scenes`, `creator_ideas`) and active state; `PullToRefreshBox` and long-press Contextual Top Header Action Bars on all 4 main tabs (`Projects`, `Ideas`, `Templates`, `Saved`).
+    - Mutually exclusive `TimelineGestureOwner` (`POSITION_BAR` vs `RULER_DRAG`) with magnetic clip-edge snapping, floating timecode scrub badge, and pinch-to-zoom timeline scale.
+    - Samsung S26-style full `-180..180°` Horizon Lock (`TYPE_GAME_ROTATION_VECTOR` → `TYPE_ROTATION_VECTOR` → software gyro+accel complementary filter → accel fallback) with adaptive zero-black-corner crop scaling.
+    - Camera2 `HIGH_QUALITY` ISP tuning (`NOISE_REDUCTION`, `EDGE`, `COLOR_CORRECTION`, `ABERRATION`, `TONEMAP`, `AE_ANTIBANDING`) + fixed non-blown-out `CAMERA_GRADE_SHADER` highlight shoulder.
+    - Meta Edits-style Subject Cutout Green Screen defaulting to Chroma Green (`#00B140`) with AGSL/OpenGL preview-to-export parity and subject size controls.
+    - Mathematically aligned Big "D" semicircular zoom dial ticks (`zoomRatioToNormalized` / `buildAlignedZoomDialTicks`), max-Z (`zIndex(1000f)`) Teleprompter overlay, and 3:4 vertical (`72dp × 96dp`) single-ref onboarding cards across Filters, Effects, Motion, and Templates.
+- **Exit Gate:** `compile_applet` + `SplineAndBezierPhase8Test` unit tests verifying spline interpolation (`f(x_i) == y_i`), monotonicity, Bezier overshoot, 360° horizon crop math, and aligned zoom dial ticks.
 
 ### Phase 9 — Reengineered Multi-Track Timeline & Edits Studio Workspace
 - **Depends On:** Phases 3–4, 7–8

@@ -7,35 +7,31 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -60,17 +56,17 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.core.app.ActivityCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.kimo.core.ui.icons.AppIcons
+import com.kimo.core.ui.icons.CameraIcons
 import com.kimo.design.tokens.KimoHaptics
 import com.kimo.design.tokens.KimoPalette
 import com.kimo.feature.camera.domain.model.CameraCaptureMode
 import com.kimo.feature.camera.domain.model.CameraColorMode
-import com.kimo.feature.camera.domain.model.CameraResolution
 import com.kimo.feature.camera.domain.model.CameraTool
 import com.kimo.feature.camera.domain.model.RecordingPhase
 import com.kimo.feature.camera.domain.model.TimerCountdownMode
@@ -80,21 +76,22 @@ import com.kimo.feature.camera.presentation.components.CameraModeCarousel
 import com.kimo.feature.camera.presentation.components.CameraMusicBottomDrawer
 import com.kimo.feature.camera.presentation.components.CameraPreview
 import com.kimo.feature.camera.presentation.components.CameraToolRail
+import com.kimo.feature.camera.presentation.components.CameraToolsOptionWindow
 import com.kimo.feature.camera.presentation.components.CameraTopBar
 import com.kimo.feature.camera.presentation.components.CameraZoomSelector
 import com.kimo.feature.camera.presentation.components.ClipReviewSheet
+import com.kimo.feature.camera.presentation.components.FrostedCameraCircleIcon
 import com.kimo.feature.camera.presentation.components.RecordButtonBar
 import com.kimo.feature.camera.presentation.components.StoryboardSheet
 import com.kimo.feature.camera.presentation.components.TeleprompterOverlay
 import kotlinx.coroutines.delay
 
 /**
- * Full-bleed rounded Camera Studio:
- * - Instant permission refresh on activity/resume & permission prompt result.
- * - Curved arc zoom selector + iPhone-style semicircular zoom wheel.
- * - Left borderless icon+label rail with sensor UI rotation and swipe-hide.
- * - Music Library presented as a bottom sheet drawer with track thumbnails + preview play buttons.
- * - Quick resolution/FPS toggle buttons + Samsung-style Horizontal Lock stabilization.
+ * Full-bleed rounded Camera Studio (iPhone Reference Architecture — Zero Duplicate Controls):
+ * - Minimal top bar (Import, Storyboard, live Recording timer, active Flash/HDR badges, Review badge).
+ * - Smooth Big "D" semicircular radial zoom dial with focal-length equivalents.
+ * - Clean shutter row (Effects | Shutter | Camera Tools) above bottom capsule mode bar (Video | Photo | Slow-Mo) + Flip.
+ * - Unified frosted-glass Tools Option Window triggered by either Camera Tools tap or mode long-press.
  */
 @Composable
 fun CameraScreen(
@@ -117,7 +114,6 @@ fun CameraScreen(
     var sensorUiRotationDeg by remember { mutableFloatStateOf(0f) }
     var previewContainerSize by remember { mutableStateOf(IntSize.Zero) }
 
-    // Immediately re-check permissions & hardware whenever screen resumes (e.g., returning from Android permission/Settings)
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -195,6 +191,17 @@ fun CameraScreen(
     }
 
     val isCapturing = state.recordingPhase == RecordingPhase.RECORDING || state.recordingPhase == RecordingPhase.PAUSED
+    var flipSpinDeg by remember { mutableFloatStateOf(0f) }
+    val uiRot by animateFloatAsState(
+        targetValue = sensorUiRotationDeg,
+        animationSpec = spring(dampingRatio = 0.8f, stiffness = 360f),
+        label = "camera_bottom_rot"
+    )
+    val flipRotation by animateFloatAsState(
+        targetValue = flipSpinDeg + uiRot,
+        animationSpec = spring(dampingRatio = 0.74f, stiffness = 340f),
+        label = "camera_flip_spin"
+    )
 
     Box(
         modifier = modifier
@@ -211,8 +218,8 @@ fun CameraScreen(
                 .background(Color.Black)
                 .onSizeChanged { previewContainerSize = it }
         ) {
-            val shouldSampleLiveTiles = !isCapturing &&
-                (state.activeTool == CameraTool.FILTERS || state.activeTool == CameraTool.EFFECTS)
+            // All filter/effect tiles render 3:4 single-ref onboarding cards (zero live camera bitmap polling overhead)
+            val shouldSampleLiveTiles = false
 
             CameraPreview(
                 state = state,
@@ -238,170 +245,20 @@ fun CameraScreen(
                 modifier = Modifier.fillMaxSize()
             )
 
-            // Top Bar + Quick Quality Toggle Drawer
-            Column(
+            // Clean Minimal Top Header
+            CameraTopBar(
+                state = state,
+                sensorUiRotationDeg = sensorUiRotationDeg,
+                onOpenToolsWindow = {
+                    if (!isCapturing) viewModel.setShowSettingsSheet(!state.showSettingsSheet)
+                },
+                onOpenStoryboard = { viewModel.setShowStoryboardSheet(true) },
+                onImportToEditor = onImportMediaToEditor,
+                onOpenClipReview = { viewModel.setShowClipReviewSheet(true) },
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
-            ) {
-                CameraTopBar(
-                    state = state,
-                    sensorUiRotationDeg = sensorUiRotationDeg,
-                    onOpenSettings = { viewModel.setShowSettingsSheet(!state.showSettingsSheet) },
-                    onToggleHorizontalLock = viewModel::toggleHorizontalLock,
-                    onOpenStoryboard = { viewModel.setShowStoryboardSheet(true) },
-                    onImportToEditor = onImportMediaToEditor,
-                    onOpenClipReview = { viewModel.setShowClipReviewSheet(true) }
-                )
-
-                AnimatedVisibility(
-                    visible = state.showSettingsSheet && !isCapturing,
-                    enter = fadeIn() + expandVertically(),
-                    exit = fadeOut() + shrinkVertically()
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = KimoPalette.CameraHudSurface.copy(alpha = 0.92f),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 2.dp)
-                            .testTag("camera_quick_settings_drawer")
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                CameraResolution.entries.filter { it in state.capabilities.supportedResolutions }.forEach { res ->
-                                    QuickCameraPill(
-                                        label = res.label,
-                                        selected = state.quality.resolution == res,
-                                        onClick = { viewModel.updateQuality { it.copy(resolution = res) } }
-                                    )
-                                }
-                                listOf(24, 30, 60, 120).filter { it in state.capabilities.supportedFps }.forEach { fps ->
-                                    QuickCameraPill(
-                                        label = "${fps}fps",
-                                        selected = state.quality.fps == fps,
-                                        onClick = { viewModel.updateQuality { it.copy(fps = fps) } }
-                                    )
-                                }
-                                CameraCaptureMode.entries.forEach { mode ->
-                                    QuickCameraPill(
-                                        label = mode.label,
-                                        selected = state.captureMode == mode,
-                                        onClick = { viewModel.setCaptureMode(mode) }
-                                    )
-                                }
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    QuickCameraPill(
-                                        label = "Grid",
-                                        selected = state.quality.showGrid,
-                                        onClick = { viewModel.updateQuality { it.copy(showGrid = !it.showGrid) } }
-                                    )
-                                    QuickCameraPill(
-                                        label = "Level",
-                                        selected = state.quality.showLevelIndicator,
-                                        onClick = { viewModel.updateQuality { it.copy(showLevelIndicator = !it.showLevelIndicator) } }
-                                    )
-                                    QuickCameraPill(
-                                        label = "H-Lock",
-                                        selected = state.quality.horizontalLockEnabled,
-                                        onClick = viewModel::toggleHorizontalLock
-                                    )
-                                    if (state.capabilities.supportsHdr) {
-                                        QuickCameraPill(
-                                            label = "HDR",
-                                            selected = state.quality.colorMode == CameraColorMode.HDR,
-                                            onClick = {
-                                                viewModel.updateQuality {
-                                                    it.copy(
-                                                        colorMode = if (it.colorMode == CameraColorMode.HDR) CameraColorMode.SDR else CameraColorMode.HDR
-                                                    )
-                                                }
-                                            }
-                                        )
-                                    }
-                                }
-                                Surface(
-                                    onClick = {
-                                        viewModel.setShowSettingsSheet(false)
-                                        onOpenCameraSettings()
-                                    },
-                                    shape = CircleShape,
-                                    color = Color.White,
-                                    modifier = Modifier.testTag("camera_open_full_settings_btn")
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(3.dp),
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                    ) {
-                                        Text(
-                                            text = "Full Settings",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Color.Black,
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
-                                        Icon(
-                                            imageVector = AppIcons.ChevronRight,
-                                            contentDescription = null,
-                                            tint = Color.Black,
-                                            modifier = Modifier.size(13.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Draggable & Resizable Teleprompter Overlay
-            if (state.teleprompter.visible) {
-                val topOffsetDp = (58 + (state.teleprompter.verticalPositionFraction * 220f).toInt()).dp
-                val xShiftDp = ((state.teleprompter.horizontalOffsetFraction * 200f).toInt()).dp
-                TeleprompterOverlay(
-                    config = state.teleprompter,
-                    scripts = state.scripts,
-                    activeScript = state.activeScript,
-                    isScrolling = state.teleprompterScrolling,
-                    resetNonce = state.teleprompterScrollResetNonce,
-                    voiceFollowingAvailableOffline = state.voiceFollowingAvailableOffline,
-                    voiceFollowingListening = state.voiceFollowingListening,
-                    onUpdateConfig = viewModel::updateTeleprompter,
-                    onSetScrolling = viewModel::setTeleprompterScrolling,
-                    onResetScroll = viewModel::resetTeleprompterScroll,
-                    onSelectScript = viewModel::selectScript,
-                    onSaveScript = viewModel::saveScript,
-                    onDeleteScript = viewModel::deleteScript,
-                    onImportTextFile = {
-                        runCatching { scriptTxtPicker.launch(arrayOf("text/plain", "text/*")) }
-                    },
-                    onSetVoiceListening = viewModel::setVoiceFollowingListening,
-                    onClose = { viewModel.updateTeleprompter { it.copy(visible = false) } },
-                    containerSize = previewContainerSize,
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .offset(x = xShiftDp)
-                        .padding(top = topOffsetDp, start = 12.dp, end = 12.dp)
-                )
-            }
+            )
 
             // Left Floating Borderless Creator Tool Rail
             if (!isCapturing) {
@@ -416,11 +273,12 @@ fun CameraScreen(
                     },
                     onSelectTool = { tool ->
                         railInteractionToken = System.currentTimeMillis()
+                        if (state.showSettingsSheet) viewModel.setShowSettingsSheet(false)
                         viewModel.selectTool(tool)
                     },
                     modifier = Modifier
                         .align(Alignment.CenterStart)
-                        .padding(top = 56.dp, bottom = 156.dp)
+                        .padding(top = 56.dp, bottom = 166.dp)
                 )
             }
 
@@ -489,7 +347,7 @@ fun CameraScreen(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .padding(bottom = 6.dp),
+                    .padding(bottom = 10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 val activeSheetKey = if (!isCapturing && state.activeTool != CameraTool.MUSIC && state.activeTool != CameraTool.TELEPROMPTER) {
@@ -497,6 +355,47 @@ fun CameraScreen(
                 } else {
                     null
                 }
+
+                // Single-source-of-truth Frosted Tools Option Window (opens on Tools tap OR long-pressing mode pill)
+                CameraToolsOptionWindow(
+                    visible = state.showSettingsSheet && !isCapturing && activeSheetKey == null,
+                    captureMode = state.captureMode,
+                    flashMode = state.flashMode,
+                    quality = state.quality,
+                    timerMode = state.timerMode,
+                    supportedResolutions = state.capabilities.supportedResolutions,
+                    supportedFps = state.capabilities.supportedFps,
+                    supportsHdr = state.capabilities.supportsHdr,
+                    hapticsEnabled = hapticsEnabled,
+                    onCycleFlash = viewModel::cycleFlashMode,
+                    onToggleHorizontalLock = viewModel::toggleHorizontalLock,
+                    onCycleTimer = {
+                        val nextTimer = when (state.timerMode) {
+                            TimerCountdownMode.OFF -> TimerCountdownMode.SEC_3
+                            TimerCountdownMode.SEC_3 -> TimerCountdownMode.SEC_5
+                            TimerCountdownMode.SEC_5 -> TimerCountdownMode.SEC_10
+                            else -> TimerCountdownMode.OFF
+                        }
+                        viewModel.setTimerMode(nextTimer)
+                    },
+                    onCycleResolution = viewModel::cycleResolution,
+                    onCycleFps = viewModel::cycleFps,
+                    onToggleGrid = { viewModel.updateQuality { it.copy(showGrid = !it.showGrid) } },
+                    onToggleLevel = { viewModel.updateQuality { it.copy(showLevelIndicator = !it.showLevelIndicator) } },
+                    onToggleHdr = {
+                        viewModel.updateQuality {
+                            it.copy(colorMode = if (it.colorMode == CameraColorMode.HDR) CameraColorMode.SDR else CameraColorMode.HDR)
+                        }
+                    },
+                    onToggleAudio = { viewModel.updateQuality { it.copy(recordAudio = !it.recordAudio) } },
+                    onOpenFullSettings = {
+                        viewModel.setShowSettingsSheet(false)
+                        onOpenCameraSettings()
+                    },
+                    onDismiss = { viewModel.setShowSettingsSheet(false) },
+                    modifier = Modifier.padding(bottom = 8.dp)
+                )
+
                 AnimatedContent(
                     targetState = activeSheetKey,
                     transitionSpec = {
@@ -543,7 +442,7 @@ fun CameraScreen(
                             onResetEffect = viewModel::resetEffect,
                             modifier = Modifier.padding(bottom = 6.dp)
                         )
-                    } else if (state.cameraPermissionGranted && state.cameraAvailable) {
+                    } else if (state.cameraPermissionGranted && state.cameraAvailable && !state.showSettingsSheet) {
                         CameraZoomSelector(
                             stops = state.capabilities.zoomStops,
                             currentZoom = state.zoomRatio,
@@ -552,46 +451,23 @@ fun CameraScreen(
                             hapticsEnabled = hapticsEnabled,
                             onSelectZoom = viewModel::setZoomRatio,
                             onAnimateZoomTo = viewModel::animateZoomTo,
-                            modifier = Modifier.padding(bottom = 2.dp)
+                            modifier = Modifier.padding(bottom = 4.dp)
                         )
                     }
                 }
 
-                // Centered Scrollable/Draggable iPhone-style Capture Mode Carousel (hold for quick FPS/Res/H-Lock/Timer)
-                if (!isCapturing && activeSheetKey == null) {
-                    CameraModeCarousel(
-                        currentMode = state.captureMode,
-                        maxSlowMoFps = state.capabilities.maxSlowMoFps,
-                        quality = state.quality,
-                        supportedResolutions = state.capabilities.supportedResolutions,
-                        supportedFps = state.capabilities.supportedFps,
-                        timerMode = state.timerMode,
-                        hapticsEnabled = hapticsEnabled,
-                        onSelectMode = viewModel::setCaptureMode,
-                        onCycleResolution = viewModel::cycleResolution,
-                        onCycleFps = viewModel::cycleFps,
-                        onToggleHorizontalLock = viewModel::toggleHorizontalLock,
-                        onCycleTimer = {
-                            val nextTimer = when (state.timerMode) {
-                                TimerCountdownMode.OFF -> TimerCountdownMode.SEC_3
-                                TimerCountdownMode.SEC_3 -> TimerCountdownMode.SEC_5
-                                TimerCountdownMode.SEC_5 -> TimerCountdownMode.SEC_10
-                                else -> TimerCountdownMode.OFF
-                            }
-                            viewModel.setTimerMode(nextTimer)
-                        },
-                        modifier = Modifier.padding(bottom = 4.dp)
-                    )
-                }
-
-                // Bottom Camera Shutter Row
+                // Shutter Row (Effects | Shutter | Camera Tools)
                 RecordButtonBar(
                     state = state,
+                    toolsWindowVisible = state.showSettingsSheet,
                     hapticsEnabled = hapticsEnabled,
                     sensorUiRotationDeg = sensorUiRotationDeg,
-                    onCycleFlash = viewModel::cycleFlashMode,
-                    onOpenEffects = { viewModel.selectTool(CameraTool.EFFECTS) },
+                    onOpenEffects = {
+                        viewModel.setShowSettingsSheet(false)
+                        viewModel.selectTool(CameraTool.EFFECTS)
+                    },
                     onRecordTap = {
+                        viewModel.setShowSettingsSheet(false)
                         if (state.captureMode != CameraCaptureMode.PHOTO &&
                             state.recordingPhase == RecordingPhase.IDLE &&
                             state.quality.recordAudio &&
@@ -604,12 +480,108 @@ fun CameraScreen(
                         }
                     },
                     onTogglePauseResume = viewModel::togglePauseResumeRecording,
-                    onFlipCamera = viewModel::toggleLensFacing,
-                    onCycleResolution = viewModel::cycleResolution,
-                    onCycleFps = viewModel::cycleFps,
-                    onOpenQualitySettings = { viewModel.setShowSettingsSheet(!state.showSettingsSheet) }
+                    onToggleToolsWindow = {
+                        viewModel.selectTool(null)
+                        viewModel.setShowSettingsSheet(!state.showSettingsSheet)
+                    }
                 )
+
+                // iPhone-style Bottom Mode Row: [Spacer/Clip Review]  [VIDEO | PHOTO | SLOW-MO]  [Flip Camera]
+                if (!isCapturing && activeSheetKey == null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 22.dp, vertical = 2.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        // Left balance slot: Clip Review shortcut badge if takes exist, otherwise spacer
+                        if (state.sessionTakes.isNotEmpty()) {
+                            Surface(
+                                shape = CircleShape,
+                                color = Color.Black.copy(alpha = 0.44f),
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .clickable { viewModel.setShowClipReviewSheet(true) }
+                                    .testTag("camera_recent_takes_thumb")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = "${state.sessionTakes.size}",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White
+                                    )
+                                }
+                            }
+                        } else {
+                            Spacer(modifier = Modifier.size(44.dp))
+                        }
+
+                        CameraModeCarousel(
+                            currentMode = state.captureMode,
+                            maxSlowMoFps = state.capabilities.maxSlowMoFps,
+                            quality = state.quality,
+                            supportedResolutions = state.capabilities.supportedResolutions,
+                            supportedFps = state.capabilities.supportedFps,
+                            timerMode = state.timerMode,
+                            hapticsEnabled = hapticsEnabled,
+                            onSelectMode = viewModel::setCaptureMode,
+                            showInlineToolsWindow = false,
+                            onLongPressOpenToolsWindow = {
+                                viewModel.setShowSettingsSheet(!state.showSettingsSheet)
+                            }
+                        )
+
+                        // Right slot: Flip Camera button with smooth 360-degree spin
+                        FrostedCameraCircleIcon(
+                            icon = CameraIcons.FlipCamera,
+                            contentDescription = "Switch front and rear camera",
+                            enabled = state.capabilities.hasFrontCamera && state.capabilities.hasBackCamera,
+                            iconRotation = flipRotation,
+                            testTag = "camera_flip_button",
+                            onClick = {
+                                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                flipSpinDeg += 360f
+                                viewModel.toggleLensFacing()
+                            }
+                        )
+                    }
+                }
             }
+        }
+
+        // Topmost Z-Index Floating Teleprompter Overlay — guaranteed above EVERY camera control, sheet, and HUD
+        if (state.teleprompter.visible) {
+            val topOffsetDp = (56 + (state.teleprompter.verticalPositionFraction * 240f).toInt()).dp
+            val xShiftDp = ((state.teleprompter.horizontalOffsetFraction * 200f).toInt()).dp
+            TeleprompterOverlay(
+                config = state.teleprompter,
+                scripts = state.scripts,
+                activeScript = state.activeScript,
+                isScrolling = state.teleprompterScrolling,
+                resetNonce = state.teleprompterScrollResetNonce,
+                voiceFollowingAvailableOffline = state.voiceFollowingAvailableOffline,
+                voiceFollowingListening = state.voiceFollowingListening,
+                onUpdateConfig = viewModel::updateTeleprompter,
+                onSetScrolling = viewModel::setTeleprompterScrolling,
+                onResetScroll = viewModel::resetTeleprompterScroll,
+                onSelectScript = viewModel::selectScript,
+                onSaveScript = viewModel::saveScript,
+                onDeleteScript = viewModel::deleteScript,
+                onImportTextFile = {
+                    runCatching { scriptTxtPicker.launch(arrayOf("text/plain", "text/*")) }
+                },
+                onSetVoiceListening = viewModel::setVoiceFollowingListening,
+                onClose = { viewModel.updateTeleprompter { it.copy(visible = false) } },
+                containerSize = previewContainerSize,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .zIndex(1000f)
+                    .offset(x = xShiftDp)
+                    .padding(top = topOffsetDp, start = 12.dp, end = 12.dp)
+            )
         }
     }
 
@@ -659,29 +631,6 @@ fun CameraScreen(
                 }
             },
             onDismiss = { viewModel.setShowClipReviewSheet(false) }
-        )
-    }
-}
-
-@Composable
-private fun QuickCameraPill(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit
-) {
-    Surface(
-        onClick = onClick,
-        shape = CircleShape,
-        color = if (selected) Color.White else Color.White.copy(alpha = 0.12f)
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            color = if (selected) Color.Black else Color.White.copy(alpha = 0.88f),
-            maxLines = 1,
-            softWrap = false,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
         )
     }
 }

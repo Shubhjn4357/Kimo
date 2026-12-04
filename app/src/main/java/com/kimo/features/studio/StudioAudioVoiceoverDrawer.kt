@@ -22,24 +22,25 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
+import kotlin.math.log10
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -74,6 +75,7 @@ import com.kimo.design.components.StudioIconButton
 import com.kimo.design.components.StudioNotificationBanner
 import com.kimo.design.components.StudioNotificationType
 import com.kimo.design.components.StudioPrimaryPillButton
+import com.kimo.design.components.StudioSecondaryButton
 import com.kimo.design.components.StudioSegmentedCapsule
 import com.kimo.design.components.StudioSettingSwitchRow
 import com.kimo.design.components.StudioSlider
@@ -707,6 +709,21 @@ private fun RecordVoiceoverTab(
     onSaveToTimeline: () -> Unit
 ) {
     val view = LocalView.current
+    var preRollCountdownEnabled by rememberSaveable { mutableStateOf(false) }
+    var countdownRemainingSec by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(countdownRemainingSec) {
+        if (countdownRemainingSec > 0) {
+            delay(1000L)
+            val next = countdownRemainingSec - 1
+            countdownRemainingSec = next
+            if (next == 0) {
+                KimoHaptics.performPrimaryAction(view, hapticsEnabled)
+                onStartOrRetryRecord()
+            }
+        }
+    }
+
     if (micPermissionDenied) {
         StudioNotificationBanner(
             visible = true,
@@ -730,6 +747,8 @@ private fun RecordVoiceoverTab(
     val secs = (totalTenths / 10L) % 60L
     val tenths = totalTenths % 10L
     val timerLabel = String.format(Locale.US, "%02d:%02d.%d", mins, secs, tenths)
+    val latestAmp = recordingState.waveformPeaks.lastOrNull()?.coerceIn(0.001f, 1f) ?: 0.001f
+    val dbValue = (20.0 * log10(latestAmp.toDouble())).toInt().coerceIn(-60, 0)
 
     StudioSurfaceCard(modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -737,33 +756,44 @@ private fun RecordVoiceoverTab(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = when (recordingState.status) {
-                        VoiceoverRecordStatus.IDLE -> "Ready to Record"
-                        VoiceoverRecordStatus.RECORDING -> "Recording Live Audio…"
-                        VoiceoverRecordStatus.PAUSED -> "Recording Paused"
-                        VoiceoverRecordStatus.STOPPED_READY -> "Take Ready to Preview & Save"
+                    text = when {
+                        countdownRemainingSec > 0 -> "Starting in $countdownRemainingSec…"
+                        recordingState.status == VoiceoverRecordStatus.IDLE -> "Ready to Record"
+                        recordingState.status == VoiceoverRecordStatus.RECORDING -> "Recording Live Audio…"
+                        recordingState.status == VoiceoverRecordStatus.PAUSED -> "Recording Paused"
+                        else -> "Take Ready to Preview & Save"
                     },
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = "44.1 kHz 16-bit Mono WAV • Non-destructive Voiceover track",
+                    text = "48 kHz Mono WAV • Non-destructive Voiceover track",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            Text(
-                text = timerLabel,
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                color = if (recordingState.status == VoiceoverRecordStatus.RECORDING) {
-                    MaterialTheme.colorScheme.error
-                } else {
-                    MaterialTheme.colorScheme.primary
-                },
-                modifier = Modifier.testTag("voiceover_record_timer")
-            )
+            Column(horizontalAlignment = Alignment.End) {
+                Text(
+                    text = if (countdownRemainingSec > 0) "00:0$countdownRemainingSec" else timerLabel,
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    color = if (recordingState.status == VoiceoverRecordStatus.RECORDING || countdownRemainingSec > 0) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    },
+                    modifier = Modifier.testTag(
+                        if (countdownRemainingSec > 0) "voiceover_countdown_badge" else "voiceover_record_timer"
+                    )
+                )
+                Text(
+                    text = if (recordingState.status == VoiceoverRecordStatus.RECORDING) "$dbValue dBFS" else "Mic Level",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("voiceover_db_meter")
+                )
+            }
         }
 
         Spacer(modifier = Modifier.height(10.dp))
@@ -810,110 +840,122 @@ private fun RecordVoiceoverTab(
         ) {
             when (recordingState.status) {
                 VoiceoverRecordStatus.IDLE -> {
-                    Button(
-                        onClick = onStartOrRetryRecord,
-                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("voiceover_start_record_button")
-                    ) {
-                        Icon(AudioIcons.Microphone, contentDescription = null)
-                        Spacer(modifier = Modifier.size(8.dp))
-                        Text("Record Voiceover")
+                    if (countdownRemainingSec > 0) {
+                        StudioSecondaryButton(
+                            text = "Cancel Countdown ($countdownRemainingSec)",
+                            leadingIcon = AppIcons.Close,
+                            onClick = { countdownRemainingSec = 0 },
+                            hapticsEnabled = hapticsEnabled,
+                            modifier = Modifier.fillMaxWidth(),
+                            testTag = "voiceover_cancel_countdown_button"
+                        )
+                    } else {
+                        StudioPrimaryPillButton(
+                            text = if (preRollCountdownEnabled) "Record (3s Countdown)" else "Record Voiceover",
+                            leadingIcon = AudioIcons.Microphone,
+                            onClick = {
+                                if (preRollCountdownEnabled) {
+                                    countdownRemainingSec = 3
+                                } else {
+                                    onStartOrRetryRecord()
+                                }
+                            },
+                            hapticsEnabled = hapticsEnabled,
+                            modifier = Modifier.fillMaxWidth(),
+                            testTag = "voiceover_start_record_button"
+                        )
                     }
                 }
 
                 VoiceoverRecordStatus.RECORDING -> {
-                    OutlinedButton(
+                    StudioSecondaryButton(
+                        text = "Pause",
+                        leadingIcon = EditorIcons.Pause,
                         onClick = onPauseRecording,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("voiceover_pause_record_button")
-                    ) {
-                        Icon(EditorIcons.Pause, contentDescription = null)
-                        Spacer(modifier = Modifier.size(6.dp))
-                        Text("Pause")
-                    }
-                    Button(
+                        hapticsEnabled = hapticsEnabled,
+                        modifier = Modifier.weight(1f),
+                        testTag = "voiceover_pause_record_button"
+                    )
+                    StudioPrimaryPillButton(
+                        text = "Stop",
+                        leadingIcon = EditorIcons.Stop,
                         onClick = {
                             KimoHaptics.performConfirm(view, hapticsEnabled)
                             onStopRecording()
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("voiceover_stop_record_button")
-                    ) {
-                        Icon(EditorIcons.Stop, contentDescription = null)
-                        Spacer(modifier = Modifier.size(6.dp))
-                        Text("Stop")
-                    }
+                        hapticsEnabled = hapticsEnabled,
+                        modifier = Modifier.weight(1f),
+                        testTag = "voiceover_stop_record_button"
+                    )
                 }
 
                 VoiceoverRecordStatus.PAUSED -> {
-                    Button(
+                    StudioPrimaryPillButton(
+                        text = "Resume",
+                        leadingIcon = AudioIcons.Microphone,
                         onClick = onResumeRecording,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("voiceover_resume_record_button")
-                    ) {
-                        Icon(AudioIcons.Microphone, contentDescription = null)
-                        Spacer(modifier = Modifier.size(6.dp))
-                        Text("Resume")
-                    }
-                    OutlinedButton(
+                        hapticsEnabled = hapticsEnabled,
+                        modifier = Modifier.weight(1f),
+                        testTag = "voiceover_resume_record_button"
+                    )
+                    StudioSecondaryButton(
+                        text = "Stop",
+                        leadingIcon = EditorIcons.Stop,
                         onClick = {
                             KimoHaptics.performConfirm(view, hapticsEnabled)
                             onStopRecording()
                         },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("voiceover_stop_record_button")
-                    ) {
-                        Icon(EditorIcons.Stop, contentDescription = null)
-                        Spacer(modifier = Modifier.size(6.dp))
-                        Text("Stop")
-                    }
+                        hapticsEnabled = hapticsEnabled,
+                        modifier = Modifier.weight(1f),
+                        testTag = "voiceover_stop_record_button"
+                    )
                 }
 
                 VoiceoverRecordStatus.STOPPED_READY -> {
-                    FilledTonalIconButton(
+                    StudioIconButton(
+                        icon = if (recordingState.isPreviewPlaying) EditorIcons.Pause else EditorIcons.Play,
+                        contentDescription = "Preview Take",
                         onClick = onTogglePreview,
-                        modifier = Modifier.testTag("voiceover_preview_take_button")
-                    ) {
-                        Icon(
-                            imageVector = if (recordingState.isPreviewPlaying) EditorIcons.Pause else EditorIcons.Play,
-                            contentDescription = "Preview Take"
-                        )
-                    }
-                    OutlinedButton(
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "voiceover_preview_take_button"
+                    )
+                    StudioSecondaryButton(
+                        text = "Retake",
+                        leadingIcon = AppIcons.Refresh,
                         onClick = onStartOrRetryRecord,
-                        modifier = Modifier.testTag("voiceover_retake_button")
-                    ) {
-                        Icon(AppIcons.Refresh, contentDescription = null)
-                        Spacer(modifier = Modifier.size(4.dp))
-                        Text("Retake")
-                    }
-                    FilledTonalIconButton(
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "voiceover_retake_button"
+                    )
+                    StudioIconButton(
+                        icon = AppIcons.Delete,
+                        contentDescription = "Delete Take",
+                        tint = MaterialTheme.colorScheme.error,
                         onClick = onDiscardRecording,
-                        modifier = Modifier.testTag("voiceover_delete_take_button")
-                    ) {
-                        Icon(AppIcons.Delete, contentDescription = "Delete Take", tint = MaterialTheme.colorScheme.error)
-                    }
-                    Button(
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "voiceover_delete_take_button"
+                    )
+                    StudioPrimaryPillButton(
+                        text = "Add Track",
+                        leadingIcon = AppIcons.CheckCircleFilled,
                         onClick = onSaveToTimeline,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("voiceover_save_take_button")
-                    ) {
-                        Icon(AppIcons.CheckCircleFilled, contentDescription = null)
-                        Spacer(modifier = Modifier.size(6.dp))
-                        Text("Add Track")
-                    }
+                        hapticsEnabled = hapticsEnabled,
+                        modifier = Modifier.weight(1f),
+                        testTag = "voiceover_save_take_button"
+                    )
                 }
             }
         }
     }
+
+    StudioSettingSwitchRow(
+        title = "3-Second Pre-Roll Countdown",
+        leadingIcon = com.kimo.core.ui.icons.CameraIcons.Timer,
+        leadingIconTint = MaterialTheme.colorScheme.primary,
+        checked = preRollCountdownEnabled,
+        onCheckedChange = { preRollCountdownEnabled = it },
+        hapticsEnabled = hapticsEnabled,
+        testTag = "voiceover_countdown_switch"
+    )
 
     StudioSettingSwitchRow(
         title = "Monitor Timeline Video While Recording",

@@ -116,6 +116,7 @@ fun StudioMediaLibraryDrawer(
     onReplaceSelectedClip: (assetId: String) -> Unit,
     onRemoveAssets: (assetIds: Set<String>, alsoRemoveClips: Boolean) -> Unit,
     onAddStickerGraphic: (String) -> Unit = {},
+    onOpenAssetsPicker: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val view = LocalView.current
@@ -325,7 +326,7 @@ fun StudioMediaLibraryDrawer(
                 }
             }
 
-            // Quick Offline Graphics / Stickers Strip
+            // Quick Offline Graphics / Stickers Strip + Full Assets & Sticker Picker launcher
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -333,6 +334,17 @@ fun StudioMediaLibraryDrawer(
                     .padding(vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                StudioBorderlessButton(
+                    text = "Assets & Stickers",
+                    leadingIcon = MediaIcons.Sticker,
+                    selected = true,
+                    onClick = {
+                        onDismiss()
+                        onOpenAssetsPicker()
+                    },
+                    hapticsEnabled = hapticsEnabled,
+                    testTag = "media_library_open_assets_picker"
+                )
                 LocalStickerGraphicPack.builtInGraphics.forEach { gfx ->
                     StudioBorderlessButton(
                         text = "+ ${gfx.title}",

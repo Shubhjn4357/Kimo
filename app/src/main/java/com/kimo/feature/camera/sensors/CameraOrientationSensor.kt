@@ -51,12 +51,12 @@ class HorizonRollTrack(
 
     fun recordSample(timestampMs: Long, rollDegrees: Float) {
         val clampedMs = timestampMs.coerceAtLeast(0L)
-        val clampedRoll = rollDegrees.coerceIn(-45f, 45f)
+        val normalizedRoll = normalizeAngleDegrees(rollDegrees)
         val last = samples.lastOrNull()
         if (last != null && clampedMs <= last.timestampMs) {
-            samples[samples.lastIndex] = HorizonRollSample(clampedMs, clampedRoll)
+            samples[samples.lastIndex] = HorizonRollSample(clampedMs, normalizedRoll)
         } else {
-            samples.add(HorizonRollSample(clampedMs, clampedRoll))
+            samples.add(HorizonRollSample(clampedMs, normalizedRoll))
         }
     }
 
@@ -69,7 +69,7 @@ class HorizonRollTrack(
     fun hasMeaningfulTilt(): Boolean = samples.isNotEmpty() && maxAbsRollDegrees() >= 0.35f
 
     /**
-     * Linearly interpolates smoothed roll angle (degrees) at [presentationTimeUs].
+     * Shortest-arc linearly interpolates smoothed roll angle (degrees) at [presentationTimeUs].
      */
     fun rollAtTimeUs(presentationTimeUs: Long): Float {
         val list = samples
@@ -80,7 +80,6 @@ class HorizonRollTrack(
         if (timeMs <= list.first().timestampMs) return list.first().rollDegrees
         if (timeMs >= list.last().timestampMs) return list.last().rollDegrees
 
-        // Binary search for bracketing samples
         var low = 0
         var high = list.lastIndex
         while (low + 1 < high) {
@@ -95,42 +94,60 @@ class HorizonRollTrack(
         val b = list[high]
         val span = (b.timestampMs - a.timestampMs).coerceAtLeast(1L)
         val t = ((timeMs - a.timestampMs).toFloat() / span.toFloat()).coerceIn(0f, 1f)
-        return a.rollDegrees + (b.rollDegrees - a.rollDegrees) * t
+        val delta = shortestAngleDeltaDegrees(a.rollDegrees, b.rollDegrees)
+        return normalizeAngleDegrees(a.rollDegrees + delta * t)
     }
 
     companion object {
+        fun normalizeAngleDegrees(angle: Float): Float {
+            var a = angle % 360f
+            if (a > 180f) a -= 360f
+            if (a < -180f) a += 360f
+            return a
+        }
+
+        fun shortestAngleDeltaDegrees(fromDeg: Float, toDeg: Float): Float {
+            return normalizeAngleDegrees(toDeg - fromDeg)
+        }
+
         /**
          * Computes the minimum zoom scale needed to keep a rotated rectangle of [aspectRatio] (width / height)
-         * completely inscribed inside the original frame so zero black corners appear.
+         * completely inscribed inside the original frame across full -180..180° roll so zero black corners appear.
          */
         fun computeAdaptiveCropScale(rollDegrees: Float, aspectRatio: Float = 9f / 16f): Float {
-            val absRad = abs(rollDegrees.coerceIn(-45f, 45f)) * (PI / 180.0)
-            val c = cos(absRad).toFloat()
-            val s = sin(absRad).toFloat()
+            val rad = rollDegrees * (PI / 180.0)
+            val c = abs(cos(rad)).toFloat()
+            val s = abs(sin(rad)).toFloat()
             val safeAspect = aspectRatio.coerceIn(0.35f, 3.0f)
             val scaleX = c + s / safeAspect
             val scaleY = c + s * safeAspect
-            return max(scaleX, scaleY).coerceIn(1.0f, 1.85f)
+            return max(scaleX, scaleY).coerceIn(1.0f, 2.45f)
         }
     }
 }
 
 /**
- * Single consolidated hardware orientation sensor for the entire Camera Studio (fixes CAM-06).
- * Prefers [Sensor.TYPE_ROTATION_VECTOR] (gyro + accel sensor fusion) for jitter-free horizon tracking,
- * falling back seamlessly to [Sensor.TYPE_ACCELEROMETER] on devices without a gyroscope.
+ * Consolidated hardware + software Horizon Lock orientation engine (Samsung S26-style full 360° horizon lock).
+ * Priority order:
+ * 1. [Sensor.TYPE_GAME_ROTATION_VECTOR] (drift-free high-rate hardware gyro + accel fusion)
+ * 2. [Sensor.TYPE_ROTATION_VECTOR] (hardware 9-DOF fusion)
+ * 3. Software complementary filter fusing [Sensor.TYPE_GYROSCOPE] + [Sensor.TYPE_ACCELEROMETER]
+ * 4. [Sensor.TYPE_ACCELEROMETER] low-pass fallback on budget devices without a gyroscope
  */
 class CameraOrientationSensor(
     context: Context
 ) {
     private val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+    private val gameRotationVectorSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
     private val rotationVectorSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+    private val gyroscopeSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
     private val accelerometerSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
 
     private var activeListener: SensorEventListener? = null
     private var filteredRoll = 0f
     private var filteredPitch = 0f
     private var lastCardinal = 0f
+    private var initializedRoll = false
 
     @Volatile
     var latestState: CameraOrientationState = CameraOrientationState()
@@ -139,47 +156,115 @@ class CameraOrientationSensor(
     fun start(onChanged: (CameraOrientationState) -> Unit) {
         stop()
         val manager = sensorManager ?: return
-        val sensor = rotationVectorSensor ?: accelerometerSensor ?: return
-        val usingRotationVector = sensor.type == Sensor.TYPE_ROTATION_VECTOR
+        val primaryFusion = gameRotationVectorSensor ?: rotationVectorSensor
+        val useSoftwareComplementary = primaryFusion == null && gyroscopeSensor != null && accelerometerSensor != null
+        val fallbackAccelOnly = primaryFusion == null && !useSoftwareComplementary
+
+        if (primaryFusion == null && accelerometerSensor == null) return
+
         val rotMatrix = FloatArray(9)
-        val orientationAngles = FloatArray(3)
+        var lastGyroTimestampNs = 0L
+        var softwareRoll = 0f
+        var softwarePitch = 0f
+        var softwareSeeded = false
 
         val listener = object : SensorEventListener {
             override fun onSensorChanged(event: SensorEvent) {
-                val rawRoll: Float
-                val rawPitch: Float
-                val cardinalCandidate: Float
+                var rawRoll: Float? = null
+                var rawPitch: Float? = null
+                var cardinalCandidate = lastCardinal
 
-                if (usingRotationVector && event.sensor.type == Sensor.TYPE_ROTATION_VECTOR) {
-                    SensorManager.getRotationMatrixFromVector(rotMatrix, event.values)
-                    SensorManager.getOrientation(rotMatrix, orientationAngles)
-                    // Gravity projection on device X/Y axes from rotation matrix row 2
-                    val gx = rotMatrix[6]
-                    val gy = rotMatrix[7]
-                    val gz = rotMatrix[8]
-                    rawRoll = Math.toDegrees(atan2(gx.toDouble(), gy.toDouble())).toFloat()
-                    rawPitch = Math.toDegrees(atan2(gz.toDouble(), kotlin.math.hypot(gx.toDouble(), gy.toDouble()))).toFloat()
-                    cardinalCandidate = quantizeCardinal(gx * 9.81f, gy * 9.81f, lastCardinal)
-                } else {
-                    val ax = event.values.getOrElse(0) { 0f }
-                    val ay = event.values.getOrElse(1) { 9.81f }
-                    val az = event.values.getOrElse(2) { 0f }
-                    rawRoll = Math.toDegrees(atan2(ax.toDouble(), ay.toDouble())).toFloat()
-                    rawPitch = Math.toDegrees(atan2(az.toDouble(), kotlin.math.hypot(ax.toDouble(), ay.toDouble()))).toFloat()
-                    cardinalCandidate = quantizeCardinal(ax, ay, lastCardinal)
+                when (event.sensor.type) {
+                    Sensor.TYPE_GAME_ROTATION_VECTOR,
+                    Sensor.TYPE_ROTATION_VECTOR -> {
+                        SensorManager.getRotationMatrixFromVector(rotMatrix, event.values)
+                        // Gravity vector in device coordinates from rotation matrix row 2
+                        val gx = rotMatrix[6]
+                        val gy = rotMatrix[7]
+                        val gz = rotMatrix[8]
+                        val xyMag = kotlin.math.hypot(gx.toDouble(), gy.toDouble()).toFloat()
+                        // Preserve roll smoothly when phone is tilted nearly flat (gimbal lock guard)
+                        rawRoll = if (xyMag > 0.14f) {
+                            Math.toDegrees(atan2(gx.toDouble(), gy.toDouble())).toFloat()
+                        } else {
+                            filteredRoll
+                        }
+                        rawPitch = Math.toDegrees(atan2(gz.toDouble(), xyMag.toDouble())).toFloat()
+                        cardinalCandidate = quantizeCardinal(gx * 9.81f, gy * 9.81f, lastCardinal)
+                    }
+
+                    Sensor.TYPE_GYROSCOPE -> if (useSoftwareComplementary) {
+                        if (lastGyroTimestampNs != 0L && softwareSeeded) {
+                            val dtSec = ((event.timestamp - lastGyroTimestampNs) * 1e-9f).coerceIn(0f, 0.08f)
+                            // Z-axis angular velocity integrates roll in portrait camera frame
+                            val omegaZDeg = Math.toDegrees(event.values.getOrElse(2) { 0f }.toDouble()).toFloat()
+                            softwareRoll = HorizonRollTrack.normalizeAngleDegrees(softwareRoll - omegaZDeg * dtSec)
+                            rawRoll = softwareRoll
+                            rawPitch = softwarePitch
+                        }
+                        lastGyroTimestampNs = event.timestamp
+                    }
+
+                    Sensor.TYPE_ACCELEROMETER -> {
+                        val ax = event.values.getOrElse(0) { 0f }
+                        val ay = event.values.getOrElse(1) { 9.81f }
+                        val az = event.values.getOrElse(2) { 0f }
+                        val xyMag = kotlin.math.hypot(ax.toDouble(), ay.toDouble()).toFloat()
+                        val accelRoll = if (xyMag > 1.4f) {
+                            Math.toDegrees(atan2(ax.toDouble(), ay.toDouble())).toFloat()
+                        } else {
+                            filteredRoll
+                        }
+                        val accelPitch = Math.toDegrees(atan2(az.toDouble(), xyMag.toDouble())).toFloat()
+                        cardinalCandidate = quantizeCardinal(ax, ay, lastCardinal)
+
+                        if (useSoftwareComplementary) {
+                            if (!softwareSeeded) {
+                                softwareRoll = accelRoll
+                                softwarePitch = accelPitch
+                                softwareSeeded = true
+                            } else {
+                                // Complementary fusion: 94% gyro integration + 6% gravity reference removes drift
+                                val driftDelta = HorizonRollTrack.shortestAngleDeltaDegrees(softwareRoll, accelRoll)
+                                softwareRoll = HorizonRollTrack.normalizeAngleDegrees(softwareRoll + driftDelta * 0.06f)
+                                softwarePitch += (accelPitch - softwarePitch) * 0.12f
+                            }
+                            rawRoll = softwareRoll
+                            rawPitch = softwarePitch
+                        } else if (fallbackAccelOnly) {
+                            rawRoll = accelRoll
+                            rawPitch = accelPitch
+                        }
+                    }
                 }
 
-                val clampedRoll = rawRoll.coerceIn(-45f, 45f)
-                val alpha = if (usingRotationVector) 0.28f else 0.18f
-                filteredRoll += (clampedRoll - filteredRoll) * alpha
-                filteredPitch += (rawPitch.coerceIn(-90f, 90f) - filteredPitch) * alpha
-                lastCardinal = cardinalCandidate
+                val targetRoll = rawRoll ?: return
+                val targetPitch = (rawPitch ?: filteredPitch).coerceIn(-90f, 90f)
 
+                if (!initializedRoll) {
+                    filteredRoll = HorizonRollTrack.normalizeAngleDegrees(targetRoll)
+                    filteredPitch = targetPitch
+                    initializedRoll = true
+                } else {
+                    val delta = HorizonRollTrack.shortestAngleDeltaDegrees(filteredRoll, targetRoll)
+                    // Adaptive responsiveness: fast tracking during quick tilt, buttery micro-jitter suppression when steady
+                    val alpha = when {
+                        primaryFusion != null && abs(delta) > 6f -> 0.42f
+                        primaryFusion != null -> 0.24f
+                        useSoftwareComplementary -> 0.30f
+                        else -> 0.18f
+                    }
+                    filteredRoll = HorizonRollTrack.normalizeAngleDegrees(filteredRoll + delta * alpha)
+                    filteredPitch += (targetPitch - filteredPitch) * 0.20f
+                }
+
+                lastCardinal = cardinalCandidate
+                val levelDelta = abs(HorizonRollTrack.shortestAngleDeltaDegrees(0f, filteredRoll))
                 val next = CameraOrientationState(
                     rollDegrees = filteredRoll,
                     pitchDegrees = filteredPitch,
                     cardinalRotationDegrees = lastCardinal,
-                    isLevel = abs(filteredRoll) <= 1.6f
+                    isLevel = levelDelta <= 1.6f
                 )
                 latestState = next
                 onChanged(next)
@@ -189,13 +274,25 @@ class CameraOrientationSensor(
         }
 
         activeListener = listener
-        manager.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_GAME)
+        when {
+            primaryFusion != null -> {
+                manager.registerListener(listener, primaryFusion, SensorManager.SENSOR_DELAY_GAME)
+            }
+            useSoftwareComplementary -> {
+                gyroscopeSensor?.let { manager.registerListener(listener, it, SensorManager.SENSOR_DELAY_GAME) }
+                accelerometerSensor?.let { manager.registerListener(listener, it, SensorManager.SENSOR_DELAY_GAME) }
+            }
+            else -> {
+                accelerometerSensor?.let { manager.registerListener(listener, it, SensorManager.SENSOR_DELAY_GAME) }
+            }
+        }
     }
 
     fun stop() {
         val listener = activeListener ?: return
         sensorManager?.unregisterListener(listener)
         activeListener = null
+        initializedRoll = false
     }
 
     companion object {

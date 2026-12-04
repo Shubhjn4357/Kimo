@@ -7,10 +7,13 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -37,12 +40,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -87,6 +92,7 @@ import com.kimo.design.components.StudioPrimaryPillButton
 import com.kimo.design.components.StudioSecondaryButton
 import com.kimo.design.components.StudioSelectableChip
 import com.kimo.design.components.StudioSurfaceCard
+import com.kimo.design.components.kimoPressScale
 import com.kimo.design.tokens.KimoDesign
 import com.kimo.design.tokens.KimoHaptics
 import com.kimo.design.tokens.KimoSpacing
@@ -107,6 +113,7 @@ enum class IdeasHubCategory {
     COLLECTIONS
 }
 
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun IdeasHubScreen(
     projects: List<ProjectEntity>,
@@ -123,6 +130,7 @@ fun IdeasHubScreen(
     onOpenSavedVault: () -> Unit,
     onOpenClipStudio: () -> Unit,
     onOpenSettings: () -> Unit,
+    onRefresh: suspend () -> Unit = { kotlinx.coroutines.delay(280L) },
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
@@ -139,6 +147,9 @@ fun IdeasHubScreen(
     var selectedCollection by rememberSaveable { mutableStateOf("All") }
     var editingIdea by remember { mutableStateOf<CreatorIdea?>(null) }
     var isEditorDrawerOpen by remember { mutableStateOf(false) }
+    var isRefreshing by remember { mutableStateOf(false) }
+    var selectedIdeaForActions by remember { mutableStateOf<CreatorIdea?>(null) }
+    var selectedTakeForActions by remember { mutableStateOf<RecordedTake?>(null) }
 
     BackHandler(enabled = activeCategory != IdeasHubCategory.STICKIES || searchExpanded) {
         if (searchExpanded) {
@@ -221,57 +232,233 @@ fun IdeasHubScreen(
         ) {
             Spacer(modifier = Modifier.height(KimoSpacing.sm))
 
-            // Top Header ("Ideas" + quick create/search/settings avatar)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = stringResource(R.string.ideas_title),
-                    style = MaterialTheme.typography.headlineLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-
+            // Top Header (switches to Contextual Action Bar on card long-press)
+            val ctxIdea = selectedIdeaForActions?.let { sel -> ideas.firstOrNull { it.id == sel.id } }
+            val ctxTake = selectedTakeForActions?.let { sel -> recordings.firstOrNull { it.id == sel.id } }
+            if (ctxIdea != null) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("ideas_contextual_header")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            StudioIconButton(
+                                icon = AppIcons.Close,
+                                contentDescription = "Clear selection",
+                                onClick = { selectedIdeaForActions = null },
+                                containerColor = Color.Transparent,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "ideas_ctx_close"
+                            )
+                            Text(
+                                text = ctxIdea.title.ifBlank { "Selected Idea" },
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                            StudioIconButton(
+                                icon = if (ctxIdea.isPinned) AppIcons.PinFilled else AppIcons.Pin,
+                                contentDescription = "Pin idea",
+                                onClick = {
+                                    scope.launch {
+                                        cameraRepository.upsertIdea(ctxIdea.copy(isPinned = !ctxIdea.isPinned))
+                                    }
+                                    selectedIdeaForActions = null
+                                },
+                                containerColor = Color.Transparent,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "ideas_ctx_pin"
+                            )
+                            StudioIconButton(
+                                icon = if (ctxIdea.isFavorite) AppIcons.StarFilled else AppIcons.Star,
+                                contentDescription = "Favorite idea",
+                                onClick = {
+                                    scope.launch {
+                                        cameraRepository.upsertIdea(ctxIdea.copy(isFavorite = !ctxIdea.isFavorite))
+                                    }
+                                    selectedIdeaForActions = null
+                                },
+                                containerColor = Color.Transparent,
+                                tint = if (ctxIdea.isFavorite) KimoDesign.colors.warning else MaterialTheme.colorScheme.onPrimaryContainer,
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "ideas_ctx_fav"
+                            )
+                            StudioIconButton(
+                                icon = AppIcons.Edit,
+                                contentDescription = "Edit idea",
+                                onClick = {
+                                    editingIdea = ctxIdea
+                                    isEditorDrawerOpen = true
+                                    selectedIdeaForActions = null
+                                },
+                                containerColor = Color.Transparent,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "ideas_ctx_edit"
+                            )
+                            StudioIconButton(
+                                icon = AppIcons.Delete,
+                                contentDescription = "Delete idea",
+                                onClick = {
+                                    scope.launch { cameraRepository.deleteIdea(ctxIdea.id) }
+                                    selectedIdeaForActions = null
+                                },
+                                containerColor = Color.Transparent,
+                                tint = MaterialTheme.colorScheme.error,
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "ideas_ctx_delete"
+                            )
+                        }
+                    }
+                }
+            } else if (ctxTake != null) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("ideas_take_contextual_header")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            StudioIconButton(
+                                icon = AppIcons.Close,
+                                contentDescription = "Clear take selection",
+                                onClick = { selectedTakeForActions = null },
+                                containerColor = Color.Transparent,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                hapticsEnabled = hapticsEnabled
+                            )
+                            Text(
+                                text = "Take (${String.format(Locale.US, "%.1fs", ctxTake.durationMs / 1000.0)})",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                maxLines = 1
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                            StudioIconButton(
+                                icon = EditorIcons.Play,
+                                contentDescription = "Edit take in studio",
+                                onClick = {
+                                    onOpenTakeInEditor(ctxTake)
+                                    selectedTakeForActions = null
+                                },
+                                containerColor = Color.Transparent,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                hapticsEnabled = hapticsEnabled
+                            )
+                            StudioIconButton(
+                                icon = AppIcons.Add,
+                                contentDescription = "Pin as idea",
+                                onClick = {
+                                    openNewIdeaDrawer(attachUri = ctxTake.filePath)
+                                    selectedTakeForActions = null
+                                },
+                                containerColor = Color.Transparent,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                hapticsEnabled = hapticsEnabled
+                            )
+                            StudioIconButton(
+                                icon = AppIcons.Delete,
+                                contentDescription = "Delete take",
+                                onClick = {
+                                    scope.launch {
+                                        runCatching { File(ctxTake.filePath).delete() }
+                                        ctxTake.thumbnailPath?.let { runCatching { File(it).delete() } }
+                                        cameraRepository.deleteRecording(ctxTake.id)
+                                    }
+                                    selectedTakeForActions = null
+                                },
+                                containerColor = Color.Transparent,
+                                tint = MaterialTheme.colorScheme.error,
+                                hapticsEnabled = hapticsEnabled
+                            )
+                        }
+                    }
+                }
+            } else {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    StudioIconButton(
-                        icon = AppIcons.Search,
-                        contentDescription = "Search ideas",
-                        onClick = {
-                            searchExpanded = !searchExpanded
-                            if (!searchExpanded) searchQuery = ""
-                        },
-                        tint = if (searchExpanded) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        containerColor = if (searchExpanded) {
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerHigh
-                        },
-                        hapticsEnabled = hapticsEnabled,
-                        testTag = "ideas_search_btn"
+                    Text(
+                        text = stringResource(R.string.ideas_title),
+                        style = MaterialTheme.typography.headlineLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onBackground
                     )
-                    StudioIconButton(
-                        icon = AppIcons.Add,
-                        contentDescription = stringResource(R.string.ideas_new_sticky),
-                        onClick = { openNewIdeaDrawer() },
-                        tint = MaterialTheme.colorScheme.onPrimary,
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        hapticsEnabled = hapticsEnabled,
-                        testTag = "ideas_new_btn"
-                    )
-                    StudioIconButton(
-                        icon = NavigationIcons.Settings,
-                        contentDescription = stringResource(R.string.nav_settings),
-                        onClick = onOpenSettings,
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        hapticsEnabled = hapticsEnabled,
-                        testTag = "ideas_settings_btn"
-                    )
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        StudioIconButton(
+                            icon = AppIcons.Search,
+                            contentDescription = "Search ideas",
+                            onClick = {
+                                searchExpanded = !searchExpanded
+                                if (!searchExpanded) searchQuery = ""
+                            },
+                            tint = if (searchExpanded) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            containerColor = if (searchExpanded) {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            },
+                            hapticsEnabled = hapticsEnabled,
+                            testTag = "ideas_search_btn"
+                        )
+                        StudioIconButton(
+                            icon = AppIcons.Add,
+                            contentDescription = stringResource(R.string.ideas_new_sticky),
+                            onClick = { openNewIdeaDrawer() },
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            hapticsEnabled = hapticsEnabled,
+                            testTag = "ideas_new_btn"
+                        )
+                        StudioIconButton(
+                            icon = NavigationIcons.Settings,
+                            contentDescription = stringResource(R.string.nav_settings),
+                            onClick = onOpenSettings,
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            hapticsEnabled = hapticsEnabled,
+                            testTag = "ideas_settings_btn"
+                        )
+                    }
                 }
             }
 
@@ -355,104 +542,161 @@ fun IdeasHubScreen(
 
             Spacer(modifier = Modifier.height(KimoSpacing.md))
 
-            when (activeCategory) {
-                IdeasHubCategory.STICKIES, IdeasHubCategory.COLLECTIONS -> {
-                    if (activeCategory == IdeasHubCategory.COLLECTIONS) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = KimoSpacing.sm)
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            collections.forEach { col ->
-                                StudioSelectableChip(
-                                    label = col,
-                                    selected = selectedCollection.equals(col, ignoreCase = true),
-                                    onClick = { selectedCollection = col },
+            PullToRefreshBox(
+                isRefreshing = isRefreshing,
+                onRefresh = {
+                    if (!isRefreshing) {
+                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                        scope.launch {
+                            isRefreshing = true
+                            runCatching { onRefresh() }
+                            isRefreshing = false
+                        }
+                    }
+                },
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .testTag("ideas_pull_refresh")
+            ) {
+                when (activeCategory) {
+                    IdeasHubCategory.STICKIES, IdeasHubCategory.COLLECTIONS -> {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            if (activeCategory == IdeasHubCategory.COLLECTIONS) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(bottom = KimoSpacing.sm)
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    collections.forEach { col ->
+                                        StudioSelectableChip(
+                                            label = col,
+                                            selected = selectedCollection.equals(col, ignoreCase = true),
+                                            onClick = { selectedCollection = col },
+                                            hapticsEnabled = hapticsEnabled,
+                                            testTag = "ideas_collection_${col.lowercase().replace(" ", "_")}"
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (filteredIdeas.isEmpty() && recordings.isEmpty()) {
+                                IdeasEmptyHubSection(
                                     hapticsEnabled = hapticsEnabled,
-                                    testTag = "ideas_collection_${col.lowercase().replace(" ", "_")}"
+                                    onNewSticky = { openNewIdeaDrawer() },
+                                    onAttachVisual = {
+                                        attachVisualPicker.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                                        )
+                                    },
+                                    onOpenCamera = onOpenCamera
                                 )
+                            } else {
+                                LazyVerticalStaggeredGrid(
+                                    columns = StaggeredGridCells.Fixed(masonryColumns),
+                                    verticalItemSpacing = 12.dp,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    contentPadding = PaddingValues(bottom = 112.dp),
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .testTag("ideas_masonry_grid")
+                                ) {
+                                    items(filteredIdeas, key = { it.id }) { idea ->
+                                        val isSelectedIdea = ctxIdea?.id == idea.id
+                                        if (!idea.linkedAssetPath.isNullOrBlank()) {
+                                            MediaIdeaMasonryCard(
+                                                idea = idea,
+                                                selected = isSelectedIdea,
+                                                onClick = {
+                                                    if (ctxIdea != null || ctxTake != null) {
+                                                        selectedTakeForActions = null
+                                                        selectedIdeaForActions = if (isSelectedIdea) null else idea
+                                                    } else {
+                                                        editingIdea = idea
+                                                        isEditorDrawerOpen = true
+                                                    }
+                                                },
+                                                onLongPress = {
+                                                    KimoHaptics.performPrimaryAction(view, hapticsEnabled)
+                                                    selectedTakeForActions = null
+                                                    selectedIdeaForActions = if (isSelectedIdea) null else idea
+                                                }
+                                            )
+                                        } else {
+                                            StickyNoteMasonryCard(
+                                                idea = idea,
+                                                selected = isSelectedIdea,
+                                                onClick = {
+                                                    if (ctxIdea != null || ctxTake != null) {
+                                                        selectedTakeForActions = null
+                                                        selectedIdeaForActions = if (isSelectedIdea) null else idea
+                                                    } else {
+                                                        editingIdea = idea
+                                                        isEditorDrawerOpen = true
+                                                    }
+                                                },
+                                                onLongPress = {
+                                                    KimoHaptics.performPrimaryAction(view, hapticsEnabled)
+                                                    selectedTakeForActions = null
+                                                    selectedIdeaForActions = if (isSelectedIdea) null else idea
+                                                }
+                                            )
+                                        }
+                                    }
+
+                                    if (activeCategory == IdeasHubCategory.STICKIES && searchQuery.isBlank()) {
+                                        items(recordings.take(6), key = { "take_${it.id}" }) { take ->
+                                            val isSelectedTake = ctxTake?.id == take.id
+                                            TakeReferenceMasonryCard(
+                                                take = take,
+                                                selected = isSelectedTake,
+                                                onEditInStudio = {
+                                                    if (ctxIdea != null || ctxTake != null) {
+                                                        selectedIdeaForActions = null
+                                                        selectedTakeForActions = if (isSelectedTake) null else take
+                                                    } else {
+                                                        onOpenTakeInEditor(take)
+                                                    }
+                                                },
+                                                onLongPress = {
+                                                    KimoHaptics.performPrimaryAction(view, hapticsEnabled)
+                                                    selectedIdeaForActions = null
+                                                    selectedTakeForActions = if (isSelectedTake) null else take
+                                                },
+                                                onPinAsIdea = {
+                                                    openNewIdeaDrawer(attachUri = take.filePath)
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
 
-                    if (filteredIdeas.isEmpty() && recordings.isEmpty()) {
-                        IdeasEmptyHubSection(
+                    IdeasHubCategory.SAVED -> {
+                        SavedVaultHubSection(
+                            projects = projects,
+                            recordings = recordings,
+                            scripts = scripts,
+                            favoriteFiltersCount = favoriteFilters.size,
+                            favoriteTemplates = favoriteTemplates,
                             hapticsEnabled = hapticsEnabled,
-                            onNewSticky = { openNewIdeaDrawer() },
-                            onAttachVisual = {
-                                attachVisualPicker.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
-                                )
+                            onOpenProject = onOpenProject,
+                            onOpenTakeInEditor = onOpenTakeInEditor,
+                            onLaunchCameraWithScript = onLaunchCameraWithScript,
+                            onLaunchCameraWithFilter = {
+                                val first = favoriteFilters.firstOrNull()
+                                if (first != null) onLaunchCameraWithFilter(first.id) else onOpenCamera()
                             },
-                            onOpenCamera = onOpenCamera
+                            onUseTemplate = onUseTemplate,
+                            onOpenFullSavedLibrary = onOpenSavedVault,
+                            onOpenClipStudio = onOpenClipStudio,
+                            onOpenImportMedia = onOpenImportMedia
                         )
-                    } else {
-                        LazyVerticalStaggeredGrid(
-                            columns = StaggeredGridCells.Fixed(masonryColumns),
-                            verticalItemSpacing = 12.dp,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            contentPadding = PaddingValues(bottom = 112.dp),
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .testTag("ideas_masonry_grid")
-                        ) {
-                            items(filteredIdeas, key = { it.id }) { idea ->
-                                if (!idea.linkedAssetPath.isNullOrBlank()) {
-                                    MediaIdeaMasonryCard(
-                                        idea = idea,
-                                        onClick = {
-                                            editingIdea = idea
-                                            isEditorDrawerOpen = true
-                                        }
-                                    )
-                                } else {
-                                    StickyNoteMasonryCard(
-                                        idea = idea,
-                                        onClick = {
-                                            editingIdea = idea
-                                            isEditorDrawerOpen = true
-                                        }
-                                    )
-                                }
-                            }
-
-                            if (activeCategory == IdeasHubCategory.STICKIES && searchQuery.isBlank()) {
-                                items(recordings.take(6), key = { "take_${it.id}" }) { take ->
-                                    TakeReferenceMasonryCard(
-                                        take = take,
-                                        onEditInStudio = { onOpenTakeInEditor(take) },
-                                        onPinAsIdea = {
-                                            openNewIdeaDrawer(attachUri = take.filePath)
-                                        }
-                                    )
-                                }
-                            }
-                        }
                     }
-                }
-
-                IdeasHubCategory.SAVED -> {
-                    SavedVaultHubSection(
-                        projects = projects,
-                        recordings = recordings,
-                        scripts = scripts,
-                        favoriteFiltersCount = favoriteFilters.size,
-                        favoriteTemplates = favoriteTemplates,
-                        hapticsEnabled = hapticsEnabled,
-                        onOpenProject = onOpenProject,
-                        onOpenTakeInEditor = onOpenTakeInEditor,
-                        onLaunchCameraWithScript = onLaunchCameraWithScript,
-                        onLaunchCameraWithFilter = {
-                            val first = favoriteFilters.firstOrNull()
-                            if (first != null) onLaunchCameraWithFilter(first.id) else onOpenCamera()
-                        },
-                        onUseTemplate = onUseTemplate,
-                        onOpenFullSavedLibrary = onOpenSavedVault,
-                        onOpenClipStudio = onOpenClipStudio,
-                        onOpenImportMedia = onOpenImportMedia
-                    )
                 }
             }
         }
@@ -583,21 +827,30 @@ private fun IdeasCategoryTile(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun StickyNoteMasonryCard(
     idea: CreatorIdea,
-    onClick: () -> Unit
+    selected: Boolean,
+    onClick: () -> Unit,
+    onLongPress: () -> Unit
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
     val paperColor = KimoStickySwatches.paperColorFor(idea.stickyColorHex)
     val inkColor = KimoStickySwatches.DarkInk
     val foldCornerPx = 18.dp
+    val cardShape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 18.dp, bottomEnd = 4.dp)
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = 148.dp)
-            .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 18.dp, bottomEnd = 4.dp))
+            .kimoPressScale(interactionSource, pressedScale = 0.965f)
+            .clip(cardShape)
             .background(paperColor)
+            .then(
+                if (selected) Modifier.border(2.5.dp, MaterialTheme.colorScheme.primary, cardShape) else Modifier
+            )
             .drawWithContent {
                 drawContent()
                 val fold = foldCornerPx.toPx()
@@ -618,7 +871,12 @@ private fun StickyNoteMasonryCard(
                 }
                 drawPath(maskPath, color = Color.Black.copy(alpha = 0.35f))
             }
-            .clickable(onClick = onClick)
+            .combinedClickable(
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(),
+                onClick = onClick,
+                onLongClick = onLongPress
+            )
             .padding(16.dp)
             .testTag("idea_sticky_card_${idea.id}")
     ) {
@@ -680,25 +938,37 @@ private fun StickyNoteMasonryCard(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MediaIdeaMasonryCard(
     idea: CreatorIdea,
-    onClick: () -> Unit
+    selected: Boolean,
+    onClick: () -> Unit,
+    onLongPress: () -> Unit
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
     val rawPath = idea.linkedAssetPath.orEmpty()
     val model: Any = remember(rawPath) {
         if (rawPath.startsWith("/")) File(rawPath) else Uri.parse(rawPath)
     }
     val overlayText = idea.stickyOverlayNote.ifBlank { idea.body.take(56) }
     val paperColor = KimoStickySwatches.paperColorFor(idea.stickyColorHex)
+    val cardShape = RoundedCornerShape(18.dp)
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .aspectRatio(0.72f)
-            .clip(RoundedCornerShape(18.dp))
+            .kimoPressScale(interactionSource, pressedScale = 0.965f)
+            .clip(cardShape)
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .clickable(onClick = onClick)
+            .then(if (selected) Modifier.border(2.5.dp, MaterialTheme.colorScheme.primary, cardShape) else Modifier)
+            .combinedClickable(
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(),
+                onClick = onClick,
+                onLongClick = onLongPress
+            )
             .testTag("idea_media_card_${idea.id}")
     ) {
         AsyncImage(
@@ -762,24 +1032,36 @@ private fun MediaIdeaMasonryCard(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TakeReferenceMasonryCard(
     take: RecordedTake,
+    selected: Boolean,
     onEditInStudio: () -> Unit,
+    onLongPress: () -> Unit,
     onPinAsIdea: () -> Unit
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
     val thumbFile = remember(take.thumbnailPath) {
         take.thumbnailPath?.let { File(it) }?.takeIf { it.exists() }
     }
     val secs = take.durationMs / 1000.0
+    val cardShape = RoundedCornerShape(18.dp)
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .aspectRatio(0.76f)
-            .clip(RoundedCornerShape(18.dp))
+            .kimoPressScale(interactionSource, pressedScale = 0.965f)
+            .clip(cardShape)
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .clickable(onClick = onEditInStudio)
+            .then(if (selected) Modifier.border(2.5.dp, MaterialTheme.colorScheme.primary, cardShape) else Modifier)
+            .combinedClickable(
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(),
+                onClick = onEditInStudio,
+                onLongClick = onLongPress
+            )
             .testTag("idea_take_card_${take.id}")
     ) {
         if (thumbFile != null) {

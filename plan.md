@@ -521,15 +521,13 @@ Treat the camera as an independent professional capture environment.
 
 Show secondary tools only when requested.
 
-### Camera layout
+### Camera layout (iPhone Reference Architecture — Zero Duplicate Controls)
 
-Top region:
+Top region (clean minimal header):
 
-- Close.
-- Recording settings.
-- Resolution.
-- Frame rate.
-- Additional capture settings.
+- Left: `Import` + `Storyboard` (or live `Recording Timer` while capturing).
+- Right: subtle active status indicators (`Flash` / `HDR` micro-badge only when enabled), `Low Storage` alert when low, and `Review (N)` button when session takes exist.
+- Never duplicate Resolution, FPS, or H-Lock text pills in both the top header and the tools window.
 
 Preview area:
 
@@ -542,11 +540,10 @@ Preview area:
 
 Bottom region:
 
-- Gallery/recent capture.
-- iPhone-style scrollable & draggable centered Camera Mode Carousel (`Video` / `Photo` / `Slow-Mo`) with haptic snap detents and hold-to-expand quick options (`FPS`, `Resolution`, `H-Lock`, `Timer`).
-- Main shutter.
-- Camera switch.
-- Quick controls.
+- Smooth Big "D" semicircular radial zoom dial (`13mm / 0.5x`, `26mm / 1x`, `52mm / 2x`, etc.) expanding from compact arc pill on drag/long-press.
+- Shutter row: `Effects` shortcut, main Shutter ring, `Camera Tools` circular frosted button (`camera_tools_window_toggle`), and `Flip` camera button.
+- Bottom translucent capsule `CameraModeCarousel` (`Video` | `Photo` | `Slow-Mo`) with centered active pill, smooth drag/scroll switching, and haptic detents.
+- Unified frosted-glass floating **Tools Option Window** (3-column circular button grid: `FLASH`, `H-LOCK`, `TIMER`, `RES`, `FPS`, `GRID`, `LEVEL`, `HDR`, `SETTINGS`) triggered by tapping `Camera Tools` OR long-pressing the active capture mode pill—serving as the single source of truth for capture settings.
 
 Adapt the layout to portrait, landscape-left and landscape-right.
 
@@ -576,14 +573,9 @@ Requirements:
 
 Quick zoom stops:
 
-- 1×.
-- 2×.
-- 3×.
-- 5×.
+- 0.5× (13mm), 1× (26mm), 2× (52mm), 3× (77mm), 5× (120mm) — showing only hardware-supported optical stops.
 
-Display only supported and meaningful quick stops.
-
-When the user holds the center zoom controller, show supported quick zoom stops.
+When the user holds or drags the center zoom controller, expand into the large smooth translucent semicircular radial zoom ring ("Big D" dial) with radial ticks, focal-length equivalents, and a gold indicator needle + triangle pointer.
 
 During continuous zoom dragging, display one live numeric zoom value, not a row of competing values.
 
@@ -2176,3 +2168,13 @@ Build real functionality, preserve the application's identity, and verify every 
 
 
 Do not load 200 fonts or run 200 effects simultaneously. Load assets on demand, reuse rendering primitives, cache results and use device-adaptive quality.
+
+---
+
+## 11. Completed Implementation Checkpoint (Through Phase 8)
+
+- **Design System & Tactile Micro-Interactions**: Horizontal pill-thumb `StudioSlider` that smoothly scales both thumb and track on tap/drag, paired with universal `Modifier.kimoPressScale` tactile press feedback across buttons, chips, cards, and icon controls.
+- **Dashboard, Navigation & Data Integrity**: Compact `+` FAB spacing above the bottom bar, AI-first `DedicatedPromptDrawer` with optional Reference Image/File analysis (analyzed by AI rather than blindly appended), cascading project deletion across Projects/Ideas/Storyboards/Recordings, swipe-down `PullToRefreshBox` on all main tabs, and long-press Contextual Top Header Action Bars on Projects, Ideas, Templates, and Saved screens.
+- **Timeline Ergonomics**: Mutually exclusive `TimelineGestureOwner` separating the draggable 36dp Playhead Position Bar handle (with magnetic clip-edge snap + floating scrub timecode badge) from the Drag Ruler, plus two-finger pinch-to-zoom timeline scaling.
+- **Camera Engine & 3:4 Ref Cards**: Camera2 `HIGH_QUALITY` ISP pipeline + clean highlight-shoulder `CAMERA_GRADE_SHADER`, Samsung S26-style full `-180..180°` hardware/software-fused Horizon Lock with adaptive zero-corner-gap crop, Meta Edits-style Subject Cutout Green Screen defaulting to Chroma Green (`#00B140`) with preview-to-export shader parity, mathematically aligned Big "D" zoom dial ticks matching optical stops, max-Z (`zIndex(1000f)`) Teleprompter overlay, and unified 3:4 vertical (`72dp × 96dp`) onboarding reference cards across Camera Filters, Visual Effects, Motion Presets, and Templates.
+- **Phase 8 — Multi-Point Tone Curve & Interactive Cubic Bezier Editor**: Fritsch-Carlson monotonic cubic Hermite spline Master/R/G/B `KimoToneCurveEditor` compiled to a 256-entry 1D GPU LUT (`ToneCurveLutGlEffect`), and interactive `KimoBezierCurveEditor` with draggable P1/P2 handles, overshoot headroom, presets, and live velocity preview.

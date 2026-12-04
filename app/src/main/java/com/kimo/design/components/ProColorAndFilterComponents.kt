@@ -57,15 +57,18 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.kimo.R
 import com.kimo.core.color.ColorGradingEngine
 import com.kimo.core.model.ColorGradeSpec
 import com.kimo.core.model.ColorWheelOffset
@@ -176,8 +179,25 @@ fun colorMatrixForGradeSpec(spec: ColorGradeSpec): ColorMatrix {
 }
 
 /**
- * Reusable live-preview filter & effect tile used identically in Camera Filters/Effects sheets
- * and Studio Video Editor Color/Looks panels.
+ * 4 bundled onboarding portrait/creator reference images used for lightweight 3:4 vertical
+ * single-ref effect, filter, motion, and template preview cards (zero live camera polling overhead).
+ */
+val KIMO_ONBOARDING_REF_DRAWABLES: List<Int> = listOf(
+    R.drawable.img_onboarding_hero,
+    R.drawable.img_onboarding_pose_camera,
+    R.drawable.img_onboarding_pose_effects,
+    R.drawable.ic_launcher_art
+)
+
+fun kimoOnboardingRefForKey(key: String): Int {
+    val idx = (key.hashCode() and 0x7fffffff) % KIMO_ONBOARDING_REF_DRAWABLES.size
+    return KIMO_ONBOARDING_REF_DRAWABLES[idx]
+}
+
+/**
+ * Reusable 3:4 vertical single-ref preview card used identically in Camera Filters/Effects sheets
+ * and Studio Video Editor Color/Looks panels. Renders a crisp bundled onboarding reference image
+ * through the exact GPU ColorGradingEngine ColorFilter matrix, blur, vignette, and film grain.
  */
 @Composable
 fun KimoLiveFilterTile(
@@ -188,6 +208,7 @@ fun KimoLiveFilterTile(
     modifier: Modifier = Modifier,
     previewModel: Any? = null,
     liveBitmap: ImageBitmap? = null,
+    refDrawableRes: Int? = null,
     blurRadius: Dp = 0.dp,
     grainAmount: Float = 0f,
     showFavoriteButton: Boolean = false,
@@ -195,18 +216,20 @@ fun KimoLiveFilterTile(
     onToggleFavorite: (() -> Unit)? = null,
     accentHintColor: Color? = null,
     darkChrome: Boolean = false,
-    tileWidth: Dp = 78.dp,
-    previewHeight: Dp = 56.dp,
+    tileWidth: Dp = 72.dp,
+    previewHeight: Dp = 96.dp,
     hapticsEnabled: Boolean = true,
     testTag: String = "live_filter_tile"
 ) {
     val view = LocalView.current
     val scheme = MaterialTheme.colorScheme
+    val interactionSource = remember { MutableInteractionSource() }
     val colorFilter = remember(gradeSpec) {
         com.kimo.core.rendering.HardwarePreviewBuffer.getOrBuildColorFilter(gradeSpec)
     }
-    val resolvedBitmap = liveBitmap ?: (previewModel as? ImageBitmap)
-    val resolvedAsyncModel = previewModel.takeUnless { it is ImageBitmap }
+    val resolvedRefRes = remember(label, refDrawableRes) {
+        refDrawableRes ?: kimoOnboardingRefForKey(label)
+    }
     val vignetteAlpha = (gradeSpec.vignette * 0.65f).coerceIn(0f, 0.7f)
 
     val selectionScale by animateFloatAsState(
@@ -242,11 +265,13 @@ fun KimoLiveFilterTile(
             KimoHaptics.performSnapTick(view, hapticsEnabled)
             onClick()
         },
+        interactionSource = interactionSource,
         shape = RoundedCornerShape(14.dp),
         color = cardBg,
         border = BorderStroke(if (selected) 2.dp else 1.dp, borderColor),
         modifier = modifier
             .width(tileWidth)
+            .kimoPressScale(interactionSource = interactionSource, pressedScale = 0.95f)
             .graphicsLayer {
                 scaleX = selectionScale
                 scaleY = selectionScale
@@ -262,40 +287,15 @@ fun KimoLiveFilterTile(
                     .background(KimoPalette.CameraHudChip)
             ) {
                 val blurMod = if (blurRadius > 0.dp) Modifier.blur(blurRadius) else Modifier
-                when {
-                    resolvedBitmap != null -> {
-                        Image(
-                            bitmap = resolvedBitmap,
-                            contentDescription = label,
-                            contentScale = ContentScale.Crop,
-                            colorFilter = colorFilter,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .then(blurMod)
-                        )
-                    }
-                    resolvedAsyncModel != null -> {
-                        AsyncImage(
-                            model = resolvedAsyncModel,
-                            contentDescription = label,
-                            contentScale = ContentScale.Crop,
-                            colorFilter = colorFilter,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .then(blurMod)
-                        )
-                    }
-                    else -> {
-                        // Clean procedural studio reference landscape/portrait tones evaluated through the SAME grade matrix
-                        StudioSampleFrameCanvas(
-                            gradeSpec = gradeSpec,
-                            accentHintColor = accentHintColor,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .then(blurMod)
-                        )
-                    }
-                }
+                Image(
+                    painter = painterResource(id = resolvedRefRes),
+                    contentDescription = label,
+                    contentScale = ContentScale.Crop,
+                    colorFilter = colorFilter,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(blurMod)
+                )
 
                 // Optical matte vignette & fast cached film grain when active
                 if (vignetteAlpha > 0.04f || grainAmount > 0.02f) {

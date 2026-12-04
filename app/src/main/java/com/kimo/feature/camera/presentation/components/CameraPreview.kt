@@ -128,19 +128,27 @@ private const val CAMERA_GRADE_SHADER = """
 
     half4 main(float2 fragCoord) {
         half4 color = inputShader.eval(fragCoord);
-        float3 rgb = color.rgb;
+        float3 rgb = max(color.rgb, float3(0.0));
 
-        // 1. Filmic S-Curve (highlight roll-off + shadow lift)
-        rgb = rgb / (rgb + 0.18) * 1.15;
-        rgb = mix(rgb, smoothstep(0.0, 1.0, rgb), uContrast - 1.0);
+        // 1. Clean highlight shoulder roll-off (>0.82) without lifting dark noise floor
+        float3 over = max(rgb - float3(0.82), float3(0.0));
+        float3 shoulder = float3(0.82) + (over / (float3(1.0) + over * 2.2)) * 0.24;
+        rgb = mix(rgb, shoulder, step(float3(0.82), rgb));
 
-        // 2. Subtle warmth / skin-tone protection
+        // 2. Gentle neutral-pivoted micro-contrast (preserves clean blacks on budget sensors)
+        float3 contrasted = (rgb - float3(0.5)) * uContrast + float3(0.5);
+        rgb = clamp(contrasted, 0.0, 1.0);
+
+        // 3. Subtle natural warmth
         rgb.r += uWarmth;
-        rgb.b -= uWarmth * 0.8;
+        rgb.b -= uWarmth * 0.75;
 
-        // 3. Luminance-preserving saturation
+        // 4. Luminance-preserving natural vibrance
         float luma = dot(rgb, float3(0.2126, 0.7152, 0.0722));
-        rgb = mix(float3(luma), rgb, uSaturation);
+        float maxC = max(rgb.r, max(rgb.g, rgb.b));
+        float minC = min(rgb.r, min(rgb.g, rgb.b));
+        float satBoost = mix(uSaturation, 1.0, clamp(maxC - minC, 0.0, 1.0) * 0.45);
+        rgb = mix(float3(luma), rgb, satBoost);
 
         return half4(clamp(rgb, 0.0, 1.0), color.a);
     }
@@ -173,7 +181,45 @@ private const val CHROMA_KEY_AGSL_SHADER = """
         float luma = dot(rgb, float3(0.299, 0.587, 0.114));
         rgb = mix(rgb, float3(luma), keyDom * uSpill * (1.0 - mask * 0.6));
 
-        // Premultiplied alpha output lets the photo/video/gradient backdrop show cleanly underneath
+        return half4(clamp(rgb, 0.0, 1.0) * mask, mask);
+    }
+"""
+
+private const val SUBJECT_CUTOUT_AGSL_SHADER = """
+    uniform shader inputShader;
+    uniform float2 uResolution;
+    uniform float uThreshold;
+    uniform float uSoftness;
+
+    half4 main(float2 fragCoord) {
+        half4 fg = inputShader.eval(fragCoord);
+        float3 rgb = fg.rgb;
+        float2 uv = fragCoord / max(uResolution, float2(1.0));
+
+        // Sample border corners as live background reference for real-time subject separation
+        float3 bgTL = inputShader.eval(uResolution * float2(0.06, 0.08)).rgb;
+        float3 bgTR = inputShader.eval(uResolution * float2(0.94, 0.08)).rgb;
+        float3 bgML = inputShader.eval(uResolution * float2(0.05, 0.42)).rgb;
+        float3 bgMR = inputShader.eval(uResolution * float2(0.95, 0.42)).rgb;
+        float dBg = min(
+            min(distance(rgb, bgTL), distance(rgb, bgTR)),
+            min(distance(rgb, bgML), distance(rgb, bgMR))
+        );
+
+        // Portrait silhouette prior (head + torso centered in lower/middle 72% of frame)
+        float2 p = float2((uv.x - 0.5) / 0.34, (uv.y - 0.62) / 0.48);
+        float radial = length(p);
+        float portraitPrior = 1.0 - smoothstep(0.58, 1.18, radial);
+
+        // Skin-tone & foreground contrast cues boost subject retention
+        float skinCue = smoothstep(0.03, 0.18, rgb.r - rgb.b) * smoothstep(0.15, 0.55, rgb.r);
+        float score = dBg * 1.45 + portraitPrior * 0.52 + skinCue * 0.22;
+
+        float cut = clamp(0.42 + (uThreshold - 0.36) * 0.8, 0.18, 0.82);
+        float feather = clamp(uSoftness * 1.1, 0.06, 0.30);
+        float mask = smoothstep(cut, cut + feather, score);
+
+        // Edge anti-fringe keeps cutout clean against Chroma Green (#00B140) or custom photo/video BG
         return half4(clamp(rgb, 0.0, 1.0) * mask, mask);
     }
 """
@@ -516,11 +562,16 @@ fun CameraPreview(
                     RuntimeShader(CHROMA_KEY_AGSL_SHADER)
                 } else null
             }
+            val subjectCutoutShader = remember {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    RuntimeShader(SUBJECT_CUTOUT_AGSL_SHADER)
+                } else null
+            }
             val applyPhotographicGrade = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                 photographicShader != null &&
                 activeFilter.saturation > 0.25f
 
-            // Layer 0 (API 33+ GPU Green Screen Backdrop): Built-in gradient, full-res Photo, OR live looping ExoPlayer Video!
+            // Layer 0 (API 33+ GPU Green Screen Backdrop): Chroma Green (#00B140), studio presets, Photo, OR looping Video
             if (useGpuAgslChromaKey && state.greenScreen.enabled) {
                 GreenScreenBackdropLayer(
                     config = state.greenScreen,
@@ -532,7 +583,7 @@ fun CameraPreview(
             AndroidView(
                 factory = { ctx ->
                     PreviewView(ctx).apply {
-                        // COMPATIBLE (TextureView) enables real-time GPU RenderEffect filters, AGSL Green Screen & live tile snapshots
+                        // COMPATIBLE (TextureView) enables real-time GPU RenderEffect filters & AGSL Green Screen
                         implementationMode = PreviewView.ImplementationMode.COMPATIBLE
                         scaleType = PreviewView.ScaleType.FILL_CENTER
                         previewViewRef = this
@@ -558,25 +609,34 @@ fun CameraPreview(
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                             val gs = state.greenScreen
                             val baseEffect = if (applyPhotographicGrade && photographicShader != null) {
-                                photographicShader.setFloatUniform("uContrast", 1.08f)
-                                photographicShader.setFloatUniform("uSaturation", 1.10f)
-                                photographicShader.setFloatUniform("uWarmth", 0.018f)
+                                // Clean neutral-preserving photographic finishing without noise lift or highlight clipping
+                                photographicShader.setFloatUniform("uContrast", 1.03f)
+                                photographicShader.setFloatUniform("uSaturation", 1.05f)
+                                photographicShader.setFloatUniform("uWarmth", 0.006f)
                                 AndroidRenderEffect.createRuntimeShaderEffect(photographicShader, "inputShader")
                             } else null
 
-                            val finalRenderEffect = if (gs.enabled && chromaKeyShader != null) {
-                                chromaKeyShader.setFloatUniform("uKeyColor", gs.keyColor.r, gs.keyColor.g, gs.keyColor.b)
-                                chromaKeyShader.setFloatUniform("uThreshold", gs.threshold.coerceIn(0.05f, 0.85f))
-                                chromaKeyShader.setFloatUniform("uSoftness", gs.edgeSoftness.coerceIn(0.01f, 0.45f))
-                                chromaKeyShader.setFloatUniform("uSpill", gs.spillSuppression.coerceIn(0f, 1f))
-                                val chromaEff = AndroidRenderEffect.createRuntimeShaderEffect(chromaKeyShader, "inputShader")
-                                if (baseEffect != null) {
-                                    AndroidRenderEffect.createChainEffect(chromaEff, baseEffect)
-                                } else {
-                                    chromaEff
+                            val finalRenderEffect = when {
+                                gs.enabled && gs.useOfflinePersonSegmentation && subjectCutoutShader != null -> {
+                                    subjectCutoutShader.setFloatUniform(
+                                        "uResolution",
+                                        size.width.coerceAtLeast(1f),
+                                        size.height.coerceAtLeast(1f)
+                                    )
+                                    subjectCutoutShader.setFloatUniform("uThreshold", gs.threshold.coerceIn(0.05f, 0.85f))
+                                    subjectCutoutShader.setFloatUniform("uSoftness", gs.edgeSoftness.coerceIn(0.02f, 0.45f))
+                                    val cutoutEff = AndroidRenderEffect.createRuntimeShaderEffect(subjectCutoutShader, "inputShader")
+                                    if (baseEffect != null) AndroidRenderEffect.createChainEffect(cutoutEff, baseEffect) else cutoutEff
                                 }
-                            } else {
-                                baseEffect
+                                gs.enabled && chromaKeyShader != null -> {
+                                    chromaKeyShader.setFloatUniform("uKeyColor", gs.keyColor.r, gs.keyColor.g, gs.keyColor.b)
+                                    chromaKeyShader.setFloatUniform("uThreshold", gs.threshold.coerceIn(0.05f, 0.85f))
+                                    chromaKeyShader.setFloatUniform("uSoftness", gs.edgeSoftness.coerceIn(0.01f, 0.45f))
+                                    chromaKeyShader.setFloatUniform("uSpill", gs.spillSuppression.coerceIn(0f, 1f))
+                                    val chromaEff = AndroidRenderEffect.createRuntimeShaderEffect(chromaKeyShader, "inputShader")
+                                    if (baseEffect != null) AndroidRenderEffect.createChainEffect(chromaEff, baseEffect) else chromaEff
+                                }
+                                else -> baseEffect
                             }
                             renderEffect = finalRenderEffect?.asComposeRenderEffect()
                         } else {
@@ -587,17 +647,25 @@ fun CameraPreview(
                             rotationY = flip
                             cameraDistance = 14f * density
                         }
+                        val gsSubjectScale = if (state.greenScreen.enabled) state.greenScreen.subjectScale.coerceIn(0.5f, 2.2f) else 1f
+                        if (state.greenScreen.enabled) {
+                            translationX = state.greenScreen.subjectOffsetX * size.width
+                            translationY = state.greenScreen.subjectOffsetY * size.height
+                        }
                         if (latestHorizonLock) {
                             val roll = continuousRollDeg.floatValue
                             val aspect = if (size.height > 1f) size.width / size.height else (9f / 16f)
-                            val adaptiveScale = HorizonRollTrack.computeAdaptiveCropScale(roll, aspect)
+                            val adaptiveScale = HorizonRollTrack.computeAdaptiveCropScale(roll, aspect) * gsSubjectScale
                             rotationZ = -roll
                             scaleX = adaptiveScale
                             scaleY = adaptiveScale
                         } else if (abs(flip) > 0.05f) {
-                            val s = 1f - (abs(flip) / 14f) * 0.04f
+                            val s = (1f - (abs(flip) / 14f) * 0.04f) * gsSubjectScale
                             scaleX = s
                             scaleY = s
+                        } else if (state.greenScreen.enabled && abs(gsSubjectScale - 1f) > 0.01f) {
+                            scaleX = gsSubjectScale
+                            scaleY = gsSubjectScale
                         }
                     }
                     // Stable keys: NEVER key on zoomRatio so pinch gestures stay uninterrupted at 120Hz!
@@ -798,10 +866,17 @@ fun CameraPreview(
                             modifier = Modifier
                                 .size(9.dp)
                                 .clip(CircleShape)
-                                .background(Color(state.greenScreen.keyColor.swatchHex))
+                                .background(
+                                    if (state.greenScreen.useOfflinePersonSegmentation) Color(0xFF00B140)
+                                    else Color(state.greenScreen.keyColor.swatchHex)
+                                )
                         )
                         Text(
-                            text = "Chroma Key • ${state.greenScreen.backgroundLabel}",
+                            text = if (state.greenScreen.useOfflinePersonSegmentation) {
+                                "Subject Cutout • ${state.greenScreen.backgroundLabel}"
+                            } else {
+                                "Chroma Key • ${state.greenScreen.backgroundLabel}"
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = Color.White,
                             fontWeight = FontWeight.Medium

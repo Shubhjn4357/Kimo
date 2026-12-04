@@ -25,6 +25,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -69,6 +71,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -94,6 +97,30 @@ import com.kimo.design.tokens.LocalKimoMotion
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+/**
+ * Tactile spring scale micro-interaction shared across buttons, chips, icon pills, and cards.
+ */
+@Composable
+fun Modifier.kimoPressScale(
+    interactionSource: MutableInteractionSource,
+    pressedScale: Float = 0.955f,
+    enabled: Boolean = true
+): Modifier {
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && enabled) pressedScale else 1f,
+        animationSpec = spring(
+            dampingRatio = 0.62f,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "kimo_press_scale"
+    )
+    return this.graphicsLayer {
+        scaleX = scale
+        scaleY = scale
+    }
+}
+
 @Composable
 fun StudioPrimaryPillButton(
     text: String,
@@ -105,6 +132,7 @@ fun StudioPrimaryPillButton(
     testTag: String = "studio_primary_button"
 ) {
     val view = LocalView.current
+    val interactionSource = remember { MutableInteractionSource() }
     val containerColor = MaterialTheme.colorScheme.primary.copy(alpha = if (enabled) 1f else 0.38f)
     Surface(
         onClick = {
@@ -112,9 +140,11 @@ fun StudioPrimaryPillButton(
             onClick()
         },
         enabled = enabled,
+        interactionSource = interactionSource,
         shape = CircleShape,
         color = containerColor,
         modifier = modifier
+            .kimoPressScale(interactionSource, pressedScale = 0.96f, enabled = enabled)
             .defaultMinSize(minHeight = 52.dp)
             .clip(CircleShape)
             .testTag(testTag)
@@ -158,6 +188,7 @@ fun StudioSecondaryButton(
     testTag: String = "studio_secondary_button"
 ) {
     val view = LocalView.current
+    val interactionSource = remember { MutableInteractionSource() }
     val bgColor = if (enabled) {
         MaterialTheme.colorScheme.surfaceVariant
     } else {
@@ -174,9 +205,11 @@ fun StudioSecondaryButton(
             onClick()
         },
         enabled = enabled,
+        interactionSource = interactionSource,
         shape = CircleShape,
         color = bgColor,
         modifier = modifier
+            .kimoPressScale(interactionSource, pressedScale = 0.955f, enabled = enabled)
             .defaultMinSize(minHeight = KimoSpacing.minTouchTarget)
             .clip(CircleShape)
             .testTag(testTag)
@@ -223,6 +256,7 @@ fun StudioBorderlessButton(
     testTag: String = "studio_borderless_button"
 ) {
     val view = LocalView.current
+    val interactionSource = remember { MutableInteractionSource() }
     val bgColor by animateColorAsState(
         targetValue = when {
             !enabled -> Color.Transparent
@@ -243,9 +277,11 @@ fun StudioBorderlessButton(
             onClick()
         },
         enabled = enabled,
+        interactionSource = interactionSource,
         shape = CircleShape,
         color = bgColor,
         modifier = modifier
+            .kimoPressScale(interactionSource, pressedScale = 0.95f, enabled = enabled)
             .defaultMinSize(minHeight = KimoSpacing.minTouchTarget)
             .testTag(testTag)
     ) {
@@ -322,14 +358,17 @@ fun <T> StudioExpressiveButtonGroup(
             } else {
                 MaterialTheme.colorScheme.onSurfaceVariant
             }
+            val itemInteraction = remember { MutableInteractionSource() }
             Surface(
                 onClick = {
                     KimoHaptics.performSegmentSelect(view, hapticsEnabled)
                     onSelect(item)
                 },
+                interactionSource = itemInteraction,
                 shape = RoundedCornerShape(cornerRadius),
                 color = containerColor,
                 modifier = Modifier
+                    .kimoPressScale(itemInteraction, pressedScale = 0.94f)
                     .defaultMinSize(minHeight = KimoSpacing.minTouchTarget)
                     .testTag("${testTagPrefix}_$index")
             ) {
@@ -375,16 +414,19 @@ fun StudioIconButton(
     testTag: String = "studio_icon_button"
 ) {
     val view = LocalView.current
+    val interactionSource = remember { MutableInteractionSource() }
     Surface(
         shape = CircleShape,
         color = if (enabled) containerColor else containerColor.copy(alpha = 0.35f),
         modifier = modifier
+            .kimoPressScale(interactionSource, pressedScale = 0.90f, enabled = enabled)
             .minimumInteractiveComponentSize()
             .size(44.dp)
             .testTag(testTag)
     ) {
         IconButton(
             enabled = enabled,
+            interactionSource = interactionSource,
             onClick = {
                 KimoHaptics.performSnapTick(view, hapticsEnabled)
                 onClick()
@@ -413,6 +455,7 @@ fun StudioSelectableChip(
     testTag: String = "studio_chip"
 ) {
     val view = LocalView.current
+    val interactionSource = remember { MutableInteractionSource() }
     val bgColor by animateColorAsState(
         targetValue = when {
             darkChrome && selected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
@@ -434,6 +477,7 @@ fun StudioSelectableChip(
             onClick()
         },
         enabled = enabled,
+        interactionSource = interactionSource,
         shape = CircleShape,
         color = bgColor,
         border = if (darkChrome && selected) {
@@ -442,6 +486,7 @@ fun StudioSelectableChip(
             BorderStroke(1.dp, Color.White.copy(alpha = 0.16f))
         } else null,
         modifier = modifier
+            .kimoPressScale(interactionSource, pressedScale = 0.94f, enabled = enabled)
             .defaultMinSize(minHeight = KimoSpacing.minTouchTarget)
             .testTag(testTag)
     ) {
@@ -477,10 +522,16 @@ fun StudioSurfaceCard(
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
     val cardModifier = if (onClick != null) {
         modifier
+            .kimoPressScale(interactionSource, pressedScale = 0.975f)
             .clip(MaterialTheme.shapes.large)
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(),
+                onClick = onClick
+            )
     } else {
         modifier
     }
@@ -1077,10 +1128,15 @@ fun StudioSlider(
                 }
                 .testTag(testTag)
         ) {
-            val horizontalPad = 14.dp.toPx()
+            val t = expandFraction.coerceIn(0f, 1f)
+            val horizontalPad = 16.dp.toPx()
             val usableWidth = (size.width - horizontalPad * 2f).coerceAtLeast(1f)
             val centerY = size.height / 2f
-            val trackH = if (compact) 4.dp.toPx() else 5.dp.toPx()
+
+            // Interactive track scales smoothly thicker on tap/drag for tactile feedback
+            val baseTrackH = if (compact) 4.dp.toPx() else 5.dp.toPx()
+            val expandedTrackH = if (compact) 7.5.dp.toPx() else 9.dp.toPx()
+            val trackH = baseTrackH + (expandedTrackH - baseTrackH) * t
             val thumbX = horizontalPad + usableWidth * fraction
 
             // Inactive track capsule
@@ -1101,55 +1157,56 @@ fun StudioSlider(
                 )
             }
 
-            // Thumb: smoothly morphs from compact capsule (idle) to 2x4 curved vertical pill grid (active)
-            val t = expandFraction.coerceIn(0f, 1f)
-            if (t < 0.08f) {
-                val capW = if (compact) 8.dp.toPx() else 10.dp.toPx()
-                val capH = if (compact) 16.dp.toPx() else 20.dp.toPx()
-                drawRoundRect(
-                    color = surfaceColor,
-                    topLeft = Offset(thumbX - capW / 2f - 1.5.dp.toPx(), centerY - capH / 2f - 1.5.dp.toPx()),
-                    size = Size(capW + 3.dp.toPx(), capH + 3.dp.toPx()),
-                    cornerRadius = CornerRadius(capW, capW)
-                )
-                drawRoundRect(
-                    color = effectiveThumbColor,
-                    topLeft = Offset(thumbX - capW / 2f, centerY - capH / 2f),
-                    size = Size(capW, capH),
-                    cornerRadius = CornerRadius(capW / 2f, capW / 2f)
-                )
-            } else {
-                // Backing halo behind 2x4 curved vertical pills for contrast over the track
-                val cols = 4
-                val rows = 2
-                val pillW = (2.4f + 0.8f * t).dp.toPx()
-                val pillH = (5.0f + 2.8f * t).dp.toPx()
-                val colGap = (1.6f + 1.8f * t).dp.toPx()
-                val rowGap = (1.8f + 1.6f * t).dp.toPx()
-                val totalGridW = cols * pillW + (cols - 1) * colGap
-                val totalGridH = rows * pillH + (rows - 1) * rowGap
-                val bgPadX = 5.dp.toPx()
-                val bgPadY = 4.dp.toPx()
+            // Horizontal pill thumb that smoothly scales up with the track on tap/drag
+            val baseThumbW = if (compact) 20.dp.toPx() else 24.dp.toPx()
+            val baseThumbH = if (compact) 9.5.dp.toPx() else 11.dp.toPx()
+            val thumbScale = 1f + 0.30f * t
+            val thumbW = baseThumbW * thumbScale
+            val thumbH = baseThumbH * thumbScale
 
+            // Soft interactive glow halo when pressed/dragged
+            if (t > 0.02f) {
+                val glowPad = 4.5.dp.toPx() * t
                 drawRoundRect(
-                    color = surfaceColor.copy(alpha = 0.94f),
-                    topLeft = Offset(thumbX - totalGridW / 2f - bgPadX, centerY - totalGridH / 2f - bgPadY),
-                    size = Size(totalGridW + bgPadX * 2f, totalGridH + bgPadY * 2f),
-                    cornerRadius = CornerRadius(8.dp.toPx(), 8.dp.toPx())
+                    color = effectiveActiveColor.copy(alpha = 0.22f * t),
+                    topLeft = Offset(
+                        thumbX - thumbW / 2f - glowPad,
+                        centerY - thumbH / 2f - glowPad
+                    ),
+                    size = Size(thumbW + glowPad * 2f, thumbH + glowPad * 2f),
+                    cornerRadius = CornerRadius((thumbH + glowPad * 2f) / 2f, (thumbH + glowPad * 2f) / 2f)
                 )
-                for (r in 0 until rows) {
-                    for (c in 0 until cols) {
-                        val px = thumbX - totalGridW / 2f + c * (pillW + colGap)
-                        val py = centerY - totalGridH / 2f + r * (pillH + rowGap)
-                        drawRoundRect(
-                            color = if ((c + r) % 2 == 0) effectiveThumbColor else effectiveActiveColor.copy(alpha = 0.88f),
-                            topLeft = Offset(px, py),
-                            size = Size(pillW, pillH),
-                            cornerRadius = CornerRadius(pillW / 2f, pillW / 2f)
-                        )
-                    }
-                }
             }
+
+            // High-contrast surface ring around the horizontal pill thumb
+            val ringPad = 2.dp.toPx()
+            drawRoundRect(
+                color = surfaceColor,
+                topLeft = Offset(
+                    thumbX - thumbW / 2f - ringPad,
+                    centerY - thumbH / 2f - ringPad
+                ),
+                size = Size(thumbW + ringPad * 2f, thumbH + ringPad * 2f),
+                cornerRadius = CornerRadius((thumbH + ringPad * 2f) / 2f, (thumbH + ringPad * 2f) / 2f)
+            )
+
+            // Main horizontal pill thumb
+            drawRoundRect(
+                color = effectiveThumbColor,
+                topLeft = Offset(thumbX - thumbW / 2f, centerY - thumbH / 2f),
+                size = Size(thumbW, thumbH),
+                cornerRadius = CornerRadius(thumbH / 2f, thumbH / 2f)
+            )
+
+            // Subtle inner horizontal tactile sheen line
+            val sheenW = thumbW * 0.44f
+            val sheenH = (1.5f + 0.5f * t).dp.toPx()
+            drawRoundRect(
+                color = surfaceColor.copy(alpha = 0.72f),
+                topLeft = Offset(thumbX - sheenW / 2f, centerY - sheenH / 2f),
+                size = Size(sheenW, sheenH),
+                cornerRadius = CornerRadius(sheenH / 2f, sheenH / 2f)
+            )
         }
     }
 }

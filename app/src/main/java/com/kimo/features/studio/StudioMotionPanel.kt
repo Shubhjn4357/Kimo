@@ -71,15 +71,21 @@ import com.kimo.core.motion.VisualEffectPresetId
 import com.kimo.design.components.StudioBorderlessButton
 import com.kimo.design.components.StudioExpressiveButtonGroup
 import com.kimo.design.components.StudioSlider
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.res.painterResource
 import com.kimo.core.model.ColorGradeSpec
 import com.kimo.core.model.KeyframeButtonState
 import com.kimo.core.timeline.TimelineEngine
 import com.kimo.design.components.KimoLiveFilterTile
 import com.kimo.design.components.StudioIconButton
+import com.kimo.design.components.kimoOnboardingRefForKey
+import com.kimo.design.components.kimoPressScale
 import com.kimo.design.tokens.KimoDesign
 import com.kimo.design.tokens.KimoHaptics
 import com.kimo.design.tokens.KimoSpacing
+import com.kimo.features.studio.motion.KimoBezierCurveEditor
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sin
@@ -147,6 +153,12 @@ fun StudioMotionPanel(
             ?: MotionCurveEvaluator.namedCurves[1] // Ease Out default
     }
     var selectedCurve by remember(selectedClip.id, initialCurve.id) { mutableStateOf(initialCurve) }
+    var activeEasingSpec by remember(selectedClip.id, initialCurve.id) {
+        mutableStateOf(selectedClip.keyframes.firstOrNull()?.easing ?: initialCurve.easing)
+    }
+    var activeEasingLabel by remember(selectedClip.id, initialCurve.id) {
+        mutableStateOf(initialCurve.label)
+    }
 
     val localTimeUs = (playheadUs - selectedClip.timelineStartUs).coerceAtLeast(0L)
     val evaluatedTransform = remember(selectedClip, localTimeUs) {
@@ -599,6 +611,8 @@ fun StudioMotionPanel(
                 labelFor = { it.label },
                 onSelect = { curve ->
                     selectedCurve = curve
+                    activeEasingSpec = curve.easing
+                    activeEasingLabel = curve.label
                     onSelectEasingCurve(curve.easing, curve.label)
                 },
                 hapticsEnabled = hapticsEnabled,
@@ -606,8 +620,15 @@ fun StudioMotionPanel(
             )
 
             if (showAdvancedCurve) {
-                MotionCurveGraphCard(
-                    curve = selectedCurve,
+                KimoBezierCurveEditor(
+                    easing = activeEasingSpec,
+                    curveLabel = activeEasingLabel,
+                    hapticsEnabled = hapticsEnabled,
+                    onEasingChange = { nextSpec, nextLabel ->
+                        activeEasingSpec = nextSpec
+                        activeEasingLabel = nextLabel
+                        onSelectEasingCurve(nextSpec, nextLabel)
+                    },
                     modifier = Modifier.fillMaxWidth()
                 )
             }
@@ -856,73 +877,47 @@ private fun LiveMotionPresetPreviewTile(
         (phase / 0.25f).coerceIn(0.2f, 1f)
     } else 1f
 
+    val interactionSource = remember { MutableInteractionSource() }
+    val refRes = remember(preset.name) { kimoOnboardingRefForKey(preset.name) }
+
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        onClick = onClick,
+        interactionSource = interactionSource,
+        shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
         border = BorderStroke(
             width = if (selected) 2.dp else 1.dp,
             color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.32f)
         ),
         modifier = Modifier
-            .width(92.dp)
-            .clickable(onClick = onClick)
+            .width(72.dp)
+            .kimoPressScale(interactionSource = interactionSource, pressedScale = 0.95f)
             .testTag("motion_preset_${preset.label}")
     ) {
         Column {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(62.dp)
+                    .height(96.dp)
                     .clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp))
                     .background(KimoDesign.colors.mediaStageBackground),
                 contentAlignment = Alignment.Center
             ) {
-                val previewBmp = previewModel as? androidx.compose.ui.graphics.ImageBitmap
-                val previewAsync = previewModel.takeUnless { it is androidx.compose.ui.graphics.ImageBitmap }
-                val motionMod = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        scaleX = animScale
-                        scaleY = animScale
-                        translationX = animTxPx
-                        translationY = animTyPx
-                        rotationZ = animRot
-                        alpha = animAlpha
-                    }
-                when {
-                    previewBmp != null -> {
-                        androidx.compose.foundation.Image(
-                            bitmap = previewBmp,
-                            contentDescription = preset.label,
-                            contentScale = ContentScale.Crop,
-                            modifier = motionMod
-                        )
-                    }
-                    previewAsync != null -> {
-                        AsyncImage(
-                            model = previewAsync,
-                            contentDescription = preset.label,
-                            contentScale = ContentScale.Crop,
-                            modifier = motionMod
-                        )
-                    }
-                    else -> {
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .graphicsLayer {
-                                    scaleX = animScale
-                                    scaleY = animScale
-                                    translationX = animTxPx
-                                    translationY = animTyPx
-                                    rotationZ = animRot
-                                    alpha = animAlpha
-                                }
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.65f))
-                        )
-                    }
-                }
+                Image(
+                    painter = painterResource(id = refRes),
+                    contentDescription = preset.label,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = animScale
+                            scaleY = animScale
+                            translationX = animTxPx
+                            translationY = animTyPx
+                            rotationZ = animRot
+                            alpha = animAlpha
+                        }
+                )
 
                 if (selected) {
                     Surface(
@@ -948,7 +943,7 @@ private fun LiveMotionPresetPreviewTile(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 6.dp, vertical = 5.dp)
+                    .padding(horizontal = 5.dp, vertical = 5.dp)
             ) {
                 Text(
                     text = preset.label,
@@ -991,10 +986,10 @@ private fun LiveVisualEffectPreviewTile(
         label = preset.label,
         gradeSpec = gradeSpec,
         selected = selected,
-        previewModel = previewModel,
-        blurRadius = if (preset == VisualEffectPresetId.SOFT_BLUR) 2.5.dp else 0.dp,
-        tileWidth = 90.dp,
-        previewHeight = 60.dp,
+        previewModel = null,
+        tileWidth = 72.dp,
+        previewHeight = 96.dp,
+        blurRadius = if (preset == VisualEffectPresetId.SOFT_BLUR) 3.dp else 0.dp,
         onClick = onClick,
         testTag = "effect_chip_${preset.effectType}"
     )

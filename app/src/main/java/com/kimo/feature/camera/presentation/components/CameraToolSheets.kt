@@ -581,11 +581,14 @@ private fun GreenScreenToolContent(
         onClick = onOpenAiModels,
         testTag = "camera_gs_vision_model_pill"
     )
-    DarkToggle("Enable Live Green Screen", config.enabled) { v ->
+    DarkToggle("Enable Green Screen", config.enabled) { v ->
         onUpdate { it.copy(enabled = v) }
     }
+    DarkToggle("Subject Cutout (AI / Meta Edits)", config.useOfflinePersonSegmentation) { v ->
+        onUpdate { it.copy(useOfflinePersonSegmentation = v, enabled = true) }
+    }
 
-    // Studio Preset Backdrops row
+    // Studio Preset Backdrops row (defaults to Chroma Green #00B140)
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -602,7 +605,7 @@ private fun GreenScreenToolContent(
                     color = if (selected) Color.White else Color.White.copy(alpha = 0.2f)
                 ),
                 modifier = Modifier
-                    .size(width = 74.dp, height = 42.dp)
+                    .size(width = 76.dp, height = 42.dp)
                     .testTag("camera_gs_backdrop_${preset.id}")
             ) {
                 Box(
@@ -623,23 +626,25 @@ private fun GreenScreenToolContent(
         }
     }
 
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        GreenScreenKeyColor.entries.forEach { color ->
-            val selected = config.keyColor == color
-            Box(
-                modifier = Modifier
-                    .size(28.dp)
-                    .clip(CircleShape)
-                    .background(Color(color.swatchHex))
-                    .border(if (selected) 2.5.dp else 1.dp, Color.White, CircleShape)
-                    .clickable { onSetColor(color) }
-                    .testTag("camera_gs_color_${color.name.lowercase()}")
-            )
+    if (!config.useOfflinePersonSegmentation) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            GreenScreenKeyColor.entries.forEach { color ->
+                val selected = config.keyColor == color
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(Color(color.swatchHex))
+                        .border(if (selected) 2.5.dp else 1.dp, Color.White, CircleShape)
+                        .clickable { onSetColor(color) }
+                        .testTag("camera_gs_color_${color.name.lowercase()}")
+                )
+            }
+            Text(config.keyColor.label, style = MaterialTheme.typography.labelSmall, color = Color.White)
         }
-        Text(config.keyColor.label, style = MaterialTheme.typography.labelSmall, color = Color.White)
     }
 
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -657,14 +662,24 @@ private fun GreenScreenToolContent(
         )
     }
 
-    DarkSlider("Chroma Threshold", "${(config.threshold * 100).roundToInt()}%", config.threshold, 0.05f..0.85f) { v ->
+    DarkSlider("Subject Size", "${(config.subjectScale * 100).roundToInt()}%", config.subjectScale, 0.55f..1.85f) { v ->
+        onUpdate { it.copy(subjectScale = v, enabled = true) }
+    }
+    DarkSlider(
+        if (config.useOfflinePersonSegmentation) "Cutout Sensitivity" else "Chroma Threshold",
+        "${(config.threshold * 100).roundToInt()}%",
+        config.threshold,
+        0.05f..0.85f
+    ) { v ->
         onUpdate { it.copy(threshold = v, enabled = true) }
     }
     DarkSlider("Edge Softness", "${(config.edgeSoftness * 100).roundToInt()}%", config.edgeSoftness, 0.01f..0.45f) { v ->
         onUpdate { it.copy(edgeSoftness = v) }
     }
-    DarkSlider("Spill Suppression", "${(config.spillSuppression * 100).roundToInt()}%", config.spillSuppression, 0f..1f) { v ->
-        onUpdate { it.copy(spillSuppression = v) }
+    if (!config.useOfflinePersonSegmentation) {
+        DarkSlider("Spill Suppression", "${(config.spillSuppression * 100).roundToInt()}%", config.spillSuppression, 0f..1f) { v ->
+            onUpdate { it.copy(spillSuppression = v) }
+        }
     }
 }
 
@@ -789,15 +804,15 @@ private fun FiltersToolContent(
             KimoLiveFilterTile(
                 label = preset.name,
                 gradeSpec = tileGrade,
-                liveBitmap = liveTileBitmap,
+                liveBitmap = null,
                 selected = selected,
                 showFavoriteButton = preset.id != CameraFilterCatalog.NONE.id,
                 isFavorite = isFav,
                 onToggleFavorite = { onToggleFavorite(preset.id) },
                 accentHintColor = Color(preset.previewSwatchHex),
                 darkChrome = true,
-                tileWidth = 60.dp,
-                previewHeight = 104.dp,
+                tileWidth = 72.dp,
+                previewHeight = 96.dp,
                 onClick = { onSelect(preset.id) },
                 testTag = "camera_filter_${preset.id}"
             )
@@ -880,13 +895,13 @@ private fun EffectsToolContent(
             KimoLiveFilterTile(
                 label = if (unavailableAi) "Get Blur" else kind.label,
                 gradeSpec = gradeSpec,
-                liveBitmap = liveTileBitmap,
+                liveBitmap = null,
                 selected = selected,
                 blurRadius = if (kind == CameraEffectKind.BG_BLUR) 2.5.dp else 0.dp,
                 grainAmount = if (kind == CameraEffectKind.SUBTLE_GRAIN) 0.55f else 0f,
                 darkChrome = true,
-                tileWidth = 60.dp,
-                previewHeight = 104.dp,
+                tileWidth = 72.dp,
+                previewHeight = 96.dp,
                 onClick = {
                     if (unavailableAi) onOpenAiModels() else onSelect(kind)
                 },

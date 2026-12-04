@@ -529,16 +529,21 @@ object ColorGradingEngine {
         val effLutG = 1f + (spec.lutGreenGain - 1f) * lutK
         val effLutB = 1f + (spec.lutBlueGain - 1f) * lutK
 
-        val rGain = (spec.redGain * effLutR * (1f + spec.temperature * 0.22f + spec.tint * 0.08f + mr * 0.25f + hr * 0.18f))
-            .coerceIn(0.35f, 2.2f)
-        val gGain = (spec.greenGain * effLutG * (1f - spec.tint * 0.18f + mg * 0.25f + hg * 0.18f))
-            .coerceIn(0.35f, 2.2f)
-        val bGain = (spec.blueGain * effLutB * (1f - spec.temperature * 0.22f + spec.tint * 0.08f + mb * 0.25f + hb * 0.18f))
-            .coerceIn(0.35f, 2.2f)
+        val (masterSlope, masterBias) = SplineLutGenerator.approximateLinearTransform(spec.masterCurvePoints)
+        val (rCurveSlope, rCurveBias) = SplineLutGenerator.approximateLinearTransform(spec.redCurvePoints)
+        val (gCurveSlope, gCurveBias) = SplineLutGenerator.approximateLinearTransform(spec.greenCurvePoints)
+        val (bCurveSlope, bCurveBias) = SplineLutGenerator.approximateLinearTransform(spec.blueCurvePoints)
 
-        val rOff = baseOffset + sr * 38f
-        val gOff = baseOffset + sg * 38f
-        val bOff = baseOffset + sb * 38f
+        val rGain = (spec.redGain * effLutR * masterSlope * rCurveSlope * (1f + spec.temperature * 0.22f + spec.tint * 0.08f + mr * 0.25f + hr * 0.18f))
+            .coerceIn(0.35f, 2.4f)
+        val gGain = (spec.greenGain * effLutG * masterSlope * gCurveSlope * (1f - spec.tint * 0.18f + mg * 0.25f + hg * 0.18f))
+            .coerceIn(0.35f, 2.4f)
+        val bGain = (spec.blueGain * effLutB * masterSlope * bCurveSlope * (1f - spec.temperature * 0.22f + spec.tint * 0.08f + mb * 0.25f + hb * 0.18f))
+            .coerceIn(0.35f, 2.4f)
+
+        val rOff = baseOffset + sr * 38f + (masterBias + rCurveBias) * 255f
+        val gOff = baseOffset + sg * 38f + (masterBias + gCurveBias) * 255f
+        val bOff = baseOffset + sb * 38f + (masterBias + bCurveBias) * 255f
 
         // Saturation + Vibrance + HSL saturation combined into luminance-preserving saturation matrix
         val totalSat = (1f + spec.saturation + spec.vibrance * 0.55f + spec.hslSaturation).coerceIn(0f, 2.5f)
@@ -593,6 +598,12 @@ object ColorGradingEngine {
             out += HslAdjustment.Builder()
                 .adjustHue(spec.hslHueShift.coerceIn(-180f, 180f))
                 .build()
+        }
+
+        // Phase 8: Exact 256-entry GPU 1D LUT Tone Curve pass (Master + R/G/B) when customized
+        val toneLuts = SplineLutGenerator.computeChannelLuts(spec)
+        if (!toneLuts.isIdentity) {
+            out += ToneCurveLutGlEffect(toneLuts)
         }
         return out
     }

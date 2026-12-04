@@ -34,11 +34,14 @@ import com.kimo.core.media.MediaImportEngine
 import com.kimo.core.media.StagedMediaItem
 import com.kimo.core.media.UploadActionMode
 import com.kimo.core.media.UploadProcessingState
+import com.kimo.core.color.ColorGradingEngine
 import com.kimo.core.model.AspectRatioPreset
 import com.kimo.core.model.AudioEnhancementSpec
 import com.kimo.core.model.BrandKitSpec
 import com.kimo.core.model.ClipTransitionSpec
+import com.kimo.core.model.ColorGradeSpec
 import com.kimo.core.model.CreationMode
+import com.kimo.core.model.CustomColorPreset
 import com.kimo.core.model.EasingSpec
 import com.kimo.core.model.EditorClip
 import com.kimo.core.model.EditorProject
@@ -783,6 +786,203 @@ class MainViewModel(
         }
 
         return enriched
+    }
+
+    /**
+     * Creates an AI-directed project from a text prompt and an optional reference image/file.
+     * Analyzes the optional reference (palette, luminance, warmth, contrast) and prompt keywords
+     * to configure the project's AI direction, color look, and storyboard notes without blindly
+     * dropping the reference file onto the video track.
+     */
+    fun createAiPromptProject(
+        name: String,
+        prompt: String,
+        referenceUri: Uri?,
+        referenceName: String?,
+        creationMode: CreationMode,
+        aspectRatio: AspectRatioPreset,
+        resolution: ExportResolution,
+        noiseCleanEnabled: Boolean,
+        onCreated: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            val currentSettings = settings.value
+            val refAnalysis = withContext(Dispatchers.IO) {
+                analyzeOptionalReference(referenceUri, referenceName)
+            }
+            val combinedNotes = buildString {
+                if (prompt.isNotBlank()) append(prompt.trim())
+                if (refAnalysis.summaryLine.isNotBlank()) {
+                    if (isNotEmpty()) append("\n\n")
+                    append(refAnalysis.summaryLine)
+                }
+            }
+            val created = container.projectRepository.createProject(
+                name = name.ifBlank { "AI Studio Edit" },
+                notes = combinedNotes,
+                creationMode = creationMode,
+                aspectRatio = aspectRatio,
+                resolution = resolution,
+                noiseCleanEnabled = noiseCleanEnabled,
+                noiseCleanPreset = currentSettings.defaultNoiseCleanPreset,
+                presetId = refAnalysis.recommendedPresetId
+            )
+
+            // Store AI-analyzed look (from optional reference or prompt keywords) as a project preset
+            val aiGrade = deriveAiColorGradeFromPromptAndRef(prompt, refAnalysis)
+            val updated = if (aiGrade.enabled) {
+                val aiPresetId = "ai_ref_${System.currentTimeMillis()}"
+                val aiPreset = CustomColorPreset(
+                    id = aiPresetId,
+                    name = if (referenceName != null) "AI Ref: ${referenceName.take(18)}" else "AI Prompt Look",
+                    category = "AI Direction",
+                    description = refAnalysis.summaryLine.ifBlank { "AI look derived from prompt" },
+                    grade = aiGrade
+                )
+                created.copy(
+                    customColorPresets = created.customColorPresets + aiPreset,
+                    appliedPresetId = aiPresetId,
+                    updatedAt = System.currentTimeMillis()
+                )
+            } else {
+                created.copy(updatedAt = System.currentTimeMillis())
+            }
+            container.projectRepository.saveProject(updated)
+            loadProject(updated.id)
+            showStudioNotification(
+                message = if (referenceUri != null) {
+                    "AI analyzed reference '${referenceName ?: "file"}' and set up your edit."
+                } else {
+                    "AI project ready — add clips anytime or edit directly in Studio."
+                },
+                type = StudioNotificationType.SUCCESS
+            )
+            onCreated(updated.id)
+        }
+    }
+
+    private data class ReferenceAnalysisResult(
+        val summaryLine: String = "",
+        val recommendedPresetId: String? = null,
+        val warmthBias: Float = 0f,
+        val contrastBias: Float = 0f,
+        val saturationBias: Float = 0f,
+        val exposureBias: Float = 0f
+    )
+
+    private fun analyzeOptionalReference(uri: Uri?, displayName: String?): ReferenceAnalysisResult {
+        if (uri == null) return ReferenceAnalysisResult()
+        val label = displayName ?: uri.lastPathSegment?.substringAfterLast('/') ?: "Reference"
+        return runCatching {
+            val resolver = container.appContext.contentResolver
+            val mime = resolver.getType(uri).orEmpty()
+            if (mime.startsWith("image/")) {
+                val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = 8 }
+                val bmp: android.graphics.Bitmap? = resolver.openInputStream(uri)?.use { stream ->
+                    android.graphics.BitmapFactory.decodeStream(stream, null, opts)
+                }
+                if (bmp != null) {
+                    var sumR = 0L
+                    var sumG = 0L
+                    var sumB = 0L
+                    var sumLumaSq = 0.0
+                    var sumLuma = 0.0
+                    var count = 0
+                    val stepX = (bmp.width / 24).coerceAtLeast(1)
+                    val stepY = (bmp.height / 24).coerceAtLeast(1)
+                    for (y in 0 until bmp.height step stepY) {
+                        for (x in 0 until bmp.width step stepX) {
+                            val px = bmp.getPixel(x, y)
+                            val r = (px shr 16) and 0xFF
+                            val g = (px shr 8) and 0xFF
+                            val b = px and 0xFF
+                            sumR += r
+                            sumG += g
+                            sumB += b
+                            val l = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0
+                            sumLuma += l
+                            sumLumaSq += l * l
+                            count++
+                        }
+                    }
+                    bmp.recycle()
+                    if (count > 0) {
+                        val avgR = (sumR / count) / 255f
+                        val avgG = (sumG / count) / 255f
+                        val avgB = (sumB / count) / 255f
+                        val meanL = (sumLuma / count).toFloat()
+                        val stdL = kotlin.math.sqrt(((sumLumaSq / count) - meanL * meanL).coerceAtLeast(0.0)).toFloat()
+                        val warmth = ((avgR - avgB) * 0.9f).coerceIn(-0.45f, 0.45f)
+                        val maxC = maxOf(avgR, avgG, avgB)
+                        val minC = minOf(avgR, avgG, avgB)
+                        val sat = ((maxC - minC) * 1.1f - 0.15f).coerceIn(-0.4f, 0.35f)
+                        val contrast = ((stdL - 0.20f) * 1.2f).coerceIn(-0.15f, 0.28f)
+                        val exposure = ((meanL - 0.48f) * 0.45f).coerceIn(-0.35f, 0.35f)
+                        val toneLabel = when {
+                            warmth > 0.12f -> "warm golden palette"
+                            warmth < -0.10f -> "cool cinematic palette"
+                            else -> "balanced neutral palette"
+                        }
+                        val presetId = when {
+                            warmth > 0.14f -> "warm_golden_hour"
+                            warmth < -0.12f -> "cool_nordic"
+                            contrast > 0.14f -> "cinematic_teal_amber"
+                            else -> "doc_true_neutral"
+                        }
+                        return@runCatching ReferenceAnalysisResult(
+                            summaryLine = "[AI Reference: $label — $toneLabel, contrast ${String.format(java.util.Locale.US, "%+.0f%%", contrast * 100)}]",
+                            recommendedPresetId = presetId,
+                            warmthBias = warmth,
+                            contrastBias = contrast,
+                            saturationBias = sat,
+                            exposureBias = exposure
+                        )
+                    }
+                }
+            }
+            ReferenceAnalysisResult(
+                summaryLine = "[AI Reference File: $label (${mime.ifBlank { "attachment" }}) — used for creative direction]"
+            )
+        }.getOrElse {
+            ReferenceAnalysisResult(summaryLine = "[AI Reference: $label]")
+        }
+    }
+
+    private fun deriveAiColorGradeFromPromptAndRef(
+        prompt: String,
+        ref: ReferenceAnalysisResult
+    ): ColorGradeSpec {
+        val lower = prompt.lowercase()
+        val basePreset = when {
+            lower.contains("noir") || lower.contains("black and white") || lower.contains("b&w") ->
+                ColorGradingEngine.builtInPresets.firstOrNull { it.id == "bw_silver_gelatin" }?.grade
+            lower.contains("vintage") || lower.contains("retro") || lower.contains("film") ->
+                ColorGradingEngine.builtInPresets.firstOrNull { it.id == "film_kodak_gold" }?.grade
+            lower.contains("warm") || lower.contains("golden") || lower.contains("sunset") ->
+                ColorGradingEngine.builtInPresets.firstOrNull { it.id == "warm_golden_hour" }?.grade
+            lower.contains("moody") || lower.contains("dark") || lower.contains("dramatic") ->
+                ColorGradingEngine.builtInPresets.firstOrNull { it.id == "moody_obsidian" }?.grade
+            lower.contains("neon") || lower.contains("cyber") || lower.contains("night") ->
+                ColorGradingEngine.builtInPresets.firstOrNull { it.id == "night_neon_tokyo" }?.grade
+            ref.recommendedPresetId != null ->
+                ColorGradingEngine.builtInPresets.firstOrNull { it.id == ref.recommendedPresetId }?.grade
+            else -> null
+        }
+        val base = basePreset ?: ColorGradeSpec()
+        val hasRefAdjust = kotlin.math.abs(ref.warmthBias) > 0.01f ||
+            kotlin.math.abs(ref.contrastBias) > 0.01f ||
+            kotlin.math.abs(ref.saturationBias) > 0.01f
+        return if (basePreset != null || hasRefAdjust) {
+            base.copy(
+                enabled = true,
+                temperature = (base.temperature + ref.warmthBias * 0.5f).coerceIn(-1f, 1f),
+                contrast = (base.contrast + ref.contrastBias * 0.45f).coerceIn(-0.5f, 0.8f),
+                saturation = (base.saturation + ref.saturationBias * 0.45f).coerceIn(-1f, 1f),
+                exposure = (base.exposure + ref.exposureBias * 0.35f).coerceIn(-1.5f, 1.5f)
+            )
+        } else {
+            ColorGradeSpec()
+        }
     }
 
     fun createProjectFromStagedMedia(
@@ -2871,8 +3071,26 @@ class MainViewModel(
 
     fun deleteProject(projectId: String) {
         viewModelScope.launch {
+            val existing = container.projectRepository.loadProject(projectId)
+            val assetPaths = existing?.assets?.mapNotNull { it.localPath }.orEmpty()
+            val projectName = existing?.name.orEmpty()
             container.projectRepository.deleteProject(projectId)
+            container.cameraStudioRepository.purgeForDeletedProject(
+                projectId = projectId,
+                assetPaths = assetPaths,
+                projectName = projectName
+            )
+            val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project
+            if (current != null && current.id == projectId) {
+                _activeProjectState.value = ProjectLoadState.Idle
+            }
+            showStudioNotification("Project deleted and synced.", StudioNotificationType.INFO)
         }
+    }
+
+    suspend fun refreshWorkspaceData() {
+        refreshModelStorageStats()
+        kotlinx.coroutines.delay(260L)
     }
 
     // --- M5 Offline Model Downloader & SHA-256 Verification ---
@@ -4105,6 +4323,33 @@ class MainViewModel(
             _selectedClipId.value = sel.second
             persistProjectImmediately(updated)
             showStudioNotification("Added transparent graphic overlay to timeline.", StudioNotificationType.SUCCESS)
+        }
+    }
+
+    fun addStudioAssetToTimeline(
+        item: com.kimo.core.assets.StudioAssetItem,
+        customization: com.kimo.core.assets.AssetStyleCustomization,
+        insertAtUs: Long
+    ) {
+        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
+        viewModelScope.launch {
+            val latest = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: current
+            val (updated, sel) = withContext(kotlinx.coroutines.Dispatchers.IO) {
+                com.kimo.core.assets.AssetLibraryRepository.attachAssetToProject(
+                    context = container.appContext,
+                    project = latest,
+                    item = item,
+                    customization = customization,
+                    insertAtUs = insertAtUs
+                )
+            }
+            commandStack.pushBeforeEdit(latest, "Add ${item.title}")
+            syncUndoRedoFlags()
+            _activeProjectState.value = ProjectLoadState.Ready(updated)
+            _selectedTrackId.value = sel.first
+            _selectedClipId.value = sel.second
+            persistProjectImmediately(updated)
+            showStudioNotification("Added ${item.title} to ${item.trackType.displayLabel}.", StudioNotificationType.SUCCESS)
         }
     }
 

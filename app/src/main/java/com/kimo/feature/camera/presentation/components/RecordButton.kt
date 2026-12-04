@@ -4,11 +4,9 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -22,56 +20,46 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.kimo.core.ui.icons.CameraIcons
 import com.kimo.design.tokens.KimoHaptics
 import com.kimo.design.tokens.KimoPalette
 import com.kimo.feature.camera.domain.model.CameraCaptureMode
 import com.kimo.feature.camera.domain.model.CameraEffectKind
-import com.kimo.feature.camera.domain.model.CameraResolution
+import com.kimo.feature.camera.domain.model.CameraTool
 import com.kimo.feature.camera.domain.model.CameraUiState
 import com.kimo.feature.camera.domain.model.RecordingPhase
 
 /**
- * Bottom camera shutter row overlaid cleanly inside the rounded camera frame:
- * LEFT: Flash icon + White rounded-square Effects wand button
- * CENTER: Large vibrant magenta-pink Video shutter (or crisp White Photo shutter) inside white ring
- * RIGHT: Clean non-inverted Flip icon + direct Resolution & FPS toggle pills
+ * Clean iPhone-style Bottom Shutter Row (zero duplicate resolution/FPS pills!):
+ * - LEFT: Effects wand button (or Pause/Resume while actively capturing)
+ * - CENTER: Crisp Shutter / Video Record Ring
+ * - RIGHT: Camera Tools Option Window toggle (`camera_tools_window_toggle`)
  */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun RecordButtonBar(
     state: CameraUiState,
+    toolsWindowVisible: Boolean,
     hapticsEnabled: Boolean,
     sensorUiRotationDeg: Float = 0f,
-    onCycleFlash: () -> Unit,
     onOpenEffects: () -> Unit,
     onRecordTap: () -> Unit,
     onTogglePauseResume: () -> Unit,
-    onFlipCamera: () -> Unit,
-    onCycleResolution: () -> Unit = {},
-    onCycleFps: () -> Unit = {},
-    onOpenQualitySettings: () -> Unit,
+    onToggleToolsWindow: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
@@ -89,13 +77,13 @@ fun RecordButtonBar(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 18.dp, vertical = 12.dp),
+            .padding(horizontal = 30.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // 1. Flash (or Pause/Resume while recording)
+        // 1. Left: Pause/Resume during capture OR frosted Effects button when idle
         if (isActiveCapture) {
-            MinimalCameraControlIcon(
+            FrostedCameraCircleIcon(
                 icon = if (isPaused) CameraIcons.ResumeRecording else CameraIcons.PauseRecording,
                 contentDescription = if (isPaused) "Resume recording" else "Pause recording",
                 active = isPaused,
@@ -107,51 +95,23 @@ fun RecordButtonBar(
                 }
             )
         } else {
-            MinimalCameraControlIcon(
-                icon = when (state.flashMode) {
-                    com.kimo.feature.camera.domain.model.CameraFlashMode.OFF -> CameraIcons.FlashOff
-                    com.kimo.feature.camera.domain.model.CameraFlashMode.ON,
-                    com.kimo.feature.camera.domain.model.CameraFlashMode.TORCH -> CameraIcons.FlashOn
-                    com.kimo.feature.camera.domain.model.CameraFlashMode.AUTO -> CameraIcons.FlashAuto
-                },
-                contentDescription = "Flash ${state.flashMode.label}",
-                active = state.flashMode != com.kimo.feature.camera.domain.model.CameraFlashMode.OFF,
+            val hasActiveLook = (state.activeEffect.enabled && state.activeEffect.kind != CameraEffectKind.NONE) ||
+                state.activeTool == CameraTool.EFFECTS ||
+                state.activeTool == CameraTool.FILTERS
+            FrostedCameraCircleIcon(
+                icon = if (hasActiveLook) CameraIcons.EffectsActive else CameraIcons.Effects,
+                contentDescription = "Camera effects",
+                active = hasActiveLook,
                 iconRotation = uiRot,
-                testTag = "camera_flash_button",
+                testTag = "camera_effects_shortcut_button",
                 onClick = {
-                    KimoHaptics.performSnapTick(view, hapticsEnabled)
-                    onCycleFlash()
-                }
-            )
-        }
-
-        // 2. White rounded-square Effects / Wand button
-        val hasActiveLook = (state.activeEffect.enabled && state.activeEffect.kind != CameraEffectKind.NONE) ||
-            state.activeTool == com.kimo.feature.camera.domain.model.CameraTool.EFFECTS ||
-            state.activeTool == com.kimo.feature.camera.domain.model.CameraTool.FILTERS
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .minimumInteractiveComponentSize()
-                .size(38.dp)
-                .graphicsLayer { rotationZ = uiRot }
-                .clip(RoundedCornerShape(10.dp))
-                .background(if (isActiveCapture) Color.White.copy(alpha = 0.2f) else Color.White)
-                .clickable(enabled = !isActiveCapture) {
                     KimoHaptics.performSnapTick(view, hapticsEnabled)
                     onOpenEffects()
                 }
-                .testTag("camera_effects_shortcut_button")
-        ) {
-            Icon(
-                imageVector = if (hasActiveLook) CameraIcons.EffectsActive else CameraIcons.Effects,
-                contentDescription = "Camera effects",
-                tint = if (isActiveCapture) Color.White.copy(alpha = 0.5f) else KimoPalette.CameraHudChip,
-                modifier = Modifier.size(21.dp)
             )
         }
 
-        // 3. Center Record / Photo Shutter Button
+        // 2. Center: Large Video/Photo Shutter Button
         val innerSize by animateDpAsState(
             targetValue = if (isActiveCapture) 30.dp else 62.dp,
             animationSpec = spring(dampingRatio = 0.74f, stiffness = 420f),
@@ -237,124 +197,51 @@ fun RecordButtonBar(
             }
         }
 
-        // 4. Flip Camera with full 360-degree spin so icon NEVER stops upside-down!
-        var flipSpinDeg by remember { mutableFloatStateOf(0f) }
-        val flipRotation by animateFloatAsState(
-            targetValue = flipSpinDeg + uiRot,
-            animationSpec = spring(dampingRatio = 0.74f, stiffness = 340f),
-            label = "camera_flip_spin"
-        )
-        MinimalCameraControlIcon(
-            icon = CameraIcons.FlipCamera,
-            contentDescription = "Switch front and rear camera",
-            enabled = !isActiveCapture && state.capabilities.hasFrontCamera && state.capabilities.hasBackCamera,
-            iconRotation = flipRotation,
-            testTag = "camera_flip_button",
+        // 3. Right: Single Frosted Camera Tools Window button (single entry for Flash/H-Lock/Timer/Res/FPS/Grid/Level/HDR)
+        FrostedCameraCircleIcon(
+            icon = CameraIcons.Sliders,
+            contentDescription = "Open camera tools",
+            active = toolsWindowVisible,
+            enabled = !isActiveCapture,
+            iconRotation = uiRot,
+            testTag = "camera_tools_window_toggle",
             onClick = {
                 KimoHaptics.performSnapTick(view, hapticsEnabled)
-                flipSpinDeg += 360f
-                onFlipCamera()
+                onToggleToolsWindow()
             }
         )
-
-        // 5. Direct Resolution + FPS Toggle Buttons (long-press still opens quick quality drawer)
-        val resShort = when (state.quality.resolution) {
-            CameraResolution.UHD_8K -> "8K"
-            CameraResolution.UHD_4K -> "4K"
-            CameraResolution.QHD_1440P -> "2K"
-            CameraResolution.FHD_1080P -> "1080"
-            CameraResolution.HD_720P -> "720"
-        }
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .graphicsLayer { rotationZ = uiRot }
-                .testTag("camera_quality_settings_button")
-        ) {
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = Color.White.copy(alpha = 0.14f),
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .combinedClickable(
-                        enabled = !isActiveCapture,
-                        onClick = {
-                            KimoHaptics.performSnapTick(view, hapticsEnabled)
-                            onCycleResolution()
-                        },
-                        onLongClick = {
-                            KimoHaptics.performSnapTick(view, hapticsEnabled)
-                            onOpenQualitySettings()
-                        }
-                    )
-                    .padding(horizontal = 6.dp, vertical = 5.dp)
-                    .testTag("camera_resolution_toggle")
-            ) {
-                Text(
-                    text = resShort,
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        shadow = Shadow(Color.Black.copy(alpha = 0.65f), Offset(0f, 1f), 4f)
-                    ),
-                    color = if (isActiveCapture) Color.White.copy(alpha = 0.4f) else Color.White,
-                    maxLines = 1,
-                    softWrap = false
-                )
-            }
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = Color.White.copy(alpha = 0.14f),
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .combinedClickable(
-                        enabled = !isActiveCapture,
-                        onClick = {
-                            KimoHaptics.performSnapTick(view, hapticsEnabled)
-                            onCycleFps()
-                        },
-                        onLongClick = {
-                            KimoHaptics.performSnapTick(view, hapticsEnabled)
-                            onOpenQualitySettings()
-                        }
-                    )
-                    .padding(horizontal = 6.dp, vertical = 5.dp)
-                    .testTag("camera_fps_toggle")
-            ) {
-                Text(
-                    text = "${state.quality.fps}",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        shadow = Shadow(Color.Black.copy(alpha = 0.65f), Offset(0f, 1f), 4f)
-                    ),
-                    color = if (isActiveCapture) Color.White.copy(alpha = 0.4f) else Color.White,
-                    maxLines = 1,
-                    softWrap = false
-                )
-            }
-        }
     }
 }
 
 @Composable
-private fun MinimalCameraControlIcon(
+fun FrostedCameraCircleIcon(
     icon: ImageVector,
     contentDescription: String,
     active: Boolean = false,
     enabled: Boolean = true,
     iconRotation: Float = 0f,
     testTag: String,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Box(
         contentAlignment = Alignment.Center,
-        modifier = Modifier
+        modifier = modifier
             .minimumInteractiveComponentSize()
-            .size(44.dp)
+            .size(46.dp)
             .clip(CircleShape)
-            .background(if (active) Color.White.copy(alpha = 0.22f) else Color.Transparent)
+            .background(
+                when {
+                    !enabled -> Color.Black.copy(alpha = 0.25f)
+                    active -> KimoPalette.FocusGold
+                    else -> Color.Black.copy(alpha = 0.44f)
+                }
+            )
+            .border(
+                width = 0.75.dp,
+                color = if (active) KimoPalette.FocusGold else Color.White.copy(alpha = 0.16f),
+                shape = CircleShape
+            )
             .clickable(enabled = enabled, onClick = onClick)
             .testTag(testTag)
     ) {
@@ -362,12 +249,12 @@ private fun MinimalCameraControlIcon(
             imageVector = icon,
             contentDescription = contentDescription,
             tint = when {
-                !enabled -> Color.White.copy(alpha = 0.32f)
-                active -> KimoPalette.FocusGold
+                !enabled -> Color.White.copy(alpha = 0.34f)
+                active -> KimoPalette.CameraTrayBackground
                 else -> Color.White
             },
             modifier = Modifier
-                .size(25.dp)
+                .size(22.dp)
                 .graphicsLayer { rotationZ = iconRotation }
         )
     }

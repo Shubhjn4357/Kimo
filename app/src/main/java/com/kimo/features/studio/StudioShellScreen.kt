@@ -246,6 +246,7 @@ fun StudioShellScreen(
     ) -> Unit = { _, _, _, _, _ -> },
     onApplyKenBurnsPreset: (com.kimo.core.model.KenBurnsPreset) -> Unit = {},
     onAddStickerGraphic: (String, Long) -> Unit = { _, _ -> },
+    onAddStudioAsset: (com.kimo.core.assets.StudioAssetItem, com.kimo.core.assets.AssetStyleCustomization, Long) -> Unit = { _, _, _ -> },
     onResetClipEffects: () -> Unit = {},
     onUpdateColorGrade: (com.kimo.core.model.ColorGradeSpec) -> Unit = {},
     onResetColorGrade: () -> Unit = {},
@@ -371,6 +372,7 @@ fun StudioShellScreen(
     var audioDrawerInitialTab by rememberSaveable { mutableStateOf(AudioStudioTab.DENOISE) }
     var monitorVideoWhileRecording by rememberSaveable { mutableStateOf(true) }
     var showMediaLibraryDrawer by remember { mutableStateOf(false) }
+    var showAssetsPickerDrawer by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
     var showEditHistoryDialog by remember { mutableStateOf(false) }
     var showCoverOptionsSheet by remember { mutableStateOf(false) }
@@ -2309,7 +2311,12 @@ fun StudioShellScreen(
                                                 onUpdateDurationUs = onUpdateSelectedImageDurationUs,
                                                 onUpdateImageStyle = onUpdateSelectedImageStyle,
                                                 onApplyKenBurns = onApplyKenBurnsPreset,
-                                                onAddStickerGraphic = { specId -> onAddStickerGraphic(specId, playheadUs) }
+                                                onAddStickerGraphic = { specId -> onAddStickerGraphic(specId, playheadUs) },
+                                                onOpenAssetsPicker = {
+                                                    player?.pause()
+                                                    activeTool = null
+                                                    showAssetsPickerDrawer = true
+                                                }
                                             )
                                         }
                                     }
@@ -3126,6 +3133,11 @@ fun StudioShellScreen(
                                     activeTool = null
                                     showMediaLibraryDrawer = true
                                 }
+                                StudioToolOption.STICKERS -> {
+                                    player?.pause()
+                                    activeTool = null
+                                    showAssetsPickerDrawer = true
+                                }
                                 StudioToolOption.VOICEOVER -> {
                                     player?.pause()
                                     activeTool = null
@@ -3578,10 +3590,21 @@ fun StudioShellScreen(
                         onReplaceSelectedClip = onReplaceSelectedClipWithLibraryAsset,
                         onRemoveAssets = onRemoveLibraryAssets,
                         onAddStickerGraphic = { specId -> onAddStickerGraphic(specId, playheadUs) },
+                        onOpenAssetsPicker = { showAssetsPickerDrawer = true },
                         onDismiss = {
                             onPreviewLibraryAsset(null)
                             showMediaLibraryDrawer = false
                         }
+                    )
+                }
+
+                if (showAssetsPickerDrawer) {
+                    com.kimo.features.studio.assets.AssetsStickerPickerDrawer(
+                        hapticsEnabled = hapticsEnabled,
+                        onInsertAsset = { assetItem, customization ->
+                            onAddStudioAsset(assetItem, customization, playheadUs)
+                        },
+                        onDismiss = { showAssetsPickerDrawer = false }
                     )
                 }
             }

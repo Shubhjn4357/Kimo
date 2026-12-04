@@ -4,23 +4,32 @@ import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
+import android.provider.OpenableColumns
 import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -29,13 +38,17 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import coil.compose.AsyncImage
 import com.kimo.R
 import com.kimo.core.database.AppSettings
 import com.kimo.core.model.AspectRatioPreset
@@ -60,18 +73,12 @@ import com.kimo.design.tokens.KimoSpacing
 @Composable
 fun DedicatedPromptCreationDrawer(
     settings: AppSettings,
-    stagedMediaCount: Int,
     onDismiss: () -> Unit,
-    onOpenUploadDrawer: (
+    onSubmitAiPromptProject: (
         title: String,
-        notes: String,
-        mode: CreationMode,
-        aspect: AspectRatioPreset,
-        resolution: ExportResolution
-    ) -> Unit,
-    onSubmitPromptProject: (
-        title: String,
-        notes: String,
+        prompt: String,
+        referenceUri: Uri?,
+        referenceName: String?,
         mode: CreationMode,
         aspect: AspectRatioPreset,
         resolution: ExportResolution,
@@ -93,6 +100,45 @@ fun DedicatedPromptCreationDrawer(
     var showFormatOptions by rememberSaveable { mutableStateOf(false) }
     var showVoiceFallbackDialog by rememberSaveable { mutableStateOf(false) }
     var voiceDraftInput by rememberSaveable { mutableStateOf("") }
+    var referenceUriString by rememberSaveable { mutableStateOf<String?>(null) }
+    var referenceDisplayName by rememberSaveable { mutableStateOf<String?>(null) }
+    var referenceIsImage by rememberSaveable { mutableStateOf(true) }
+
+    fun resolveDisplayName(uri: Uri): String {
+        val queried = runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getString(0) else null
+            }
+        }.getOrNull()
+        return queried?.take(42) ?: uri.lastPathSegment?.substringAfterLast('/')?.take(42) ?: "Reference file"
+    }
+
+    val refImagePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            referenceUriString = uri.toString()
+            referenceDisplayName = resolveDisplayName(uri)
+            referenceIsImage = true
+        }
+    }
+
+    val refFilePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            val mime = context.contentResolver.getType(uri).orEmpty()
+            referenceUriString = uri.toString()
+            referenceDisplayName = resolveDisplayName(uri)
+            referenceIsImage = mime.startsWith("image/")
+        }
+    }
 
     val speechLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
@@ -111,7 +157,7 @@ fun DedicatedPromptCreationDrawer(
     fun launchSpeechRecognition() {
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak your video brief or script")
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak your AI video direction or script")
         }
         if (intent.resolveActivity(context.packageManager) != null) {
             runCatching { speechLauncher.launch(intent) }
@@ -170,7 +216,7 @@ fun DedicatedPromptCreationDrawer(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = stringResource(R.string.projects_prompt_drawer_subtitle),
+                        text = "Describe your edit direction for AI. Optionally add a visual reference for style & pacing analysis.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -203,7 +249,7 @@ fun DedicatedPromptCreationDrawer(
                     onValueChange = { promptNotes = it },
                     placeholder = {
                         Text(
-                            text = stringResource(R.string.home_script_hint),
+                            text = "Tell AI how to direct, grade, pace, and subtitle your video…",
                             style = MaterialTheme.typography.bodyLarge,
                             color = KimoDesign.colors.dottedCanvasPlaceholder
                         )
@@ -224,6 +270,131 @@ fun DedicatedPromptCreationDrawer(
                         .fillMaxWidth()
                         .testTag("projects_prompt_input")
                 )
+            }
+
+            // Optional Reference Card (analyzed by AI for mood/color/composition — never blindly dropped on timeline)
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.24f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("projects_prompt_reference_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Reference Style (Optional)",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "AI analyzes palette, mood & framing from your reference without placing it directly as a clip.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    if (referenceUriString != null) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                                .padding(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            if (referenceIsImage) {
+                                AsyncImage(
+                                    model = Uri.parse(referenceUriString),
+                                    contentDescription = "Selected reference preview",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = AppIcons.Sparkle,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = referenceDisplayName ?: "Reference attached",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "Ready for AI look & style analysis",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            StudioIconButton(
+                                icon = AppIcons.Close,
+                                contentDescription = "Remove reference",
+                                onClick = {
+                                    referenceUriString = null
+                                    referenceDisplayName = null
+                                },
+                                hapticsEnabled = settings.hapticsEnabled,
+                                testTag = "projects_prompt_clear_ref"
+                            )
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            StudioSecondaryButton(
+                                text = "Ref Image",
+                                leadingIcon = MediaIcons.Image,
+                                onClick = {
+                                    refImagePicker.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                hapticsEnabled = settings.hapticsEnabled,
+                                modifier = Modifier.weight(1f),
+                                testTag = "projects_prompt_ref_image_button"
+                            )
+                            StudioSecondaryButton(
+                                text = "Ref File",
+                                leadingIcon = AppIcons.Sparkle,
+                                onClick = {
+                                    refFilePicker.launch(arrayOf("image/*", "video/*", "text/*", "application/pdf"))
+                                },
+                                hapticsEnabled = settings.hapticsEnabled,
+                                modifier = Modifier.weight(1f),
+                                testTag = "projects_prompt_ref_file_button"
+                            )
+                        }
+                    }
+                }
             }
 
             Row(
@@ -286,57 +457,40 @@ fun DedicatedPromptCreationDrawer(
                 }
             }
 
-            Row(
+            val derivedTitle = promptNotes.lineSequence()
+                .firstOrNull { it.isNotBlank() }
+                ?.trim()
+                ?.take(36)
+                ?.ifBlank { "AI Studio Edit" }
+                ?: "AI Studio Edit"
+
+            StudioPrimaryPillButton(
+                text = if (referenceUriString != null) "Create with AI + Ref" else "Create with AI",
+                leadingIcon = AppIcons.Sparkle,
+                enabled = promptNotes.isNotBlank() || referenceUriString != null,
+                onClick = {
+                    onSubmitAiPromptProject(
+                        derivedTitle,
+                        promptNotes.trim(),
+                        referenceUriString?.let { Uri.parse(it) },
+                        referenceDisplayName,
+                        selectedMode,
+                        selectedAspect,
+                        selectedResolution,
+                        noiseCleanEnabled
+                    )
+                },
+                hapticsEnabled = settings.hapticsEnabled,
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                val derivedTitle = promptNotes.lineSequence()
-                    .firstOrNull { it.isNotBlank() }
-                    ?.trim()
-                    ?.take(36)
-                    .orEmpty()
-                StudioSecondaryButton(
-                    text = if (stagedMediaCount > 0) "Media ($stagedMediaCount)" else "Add Media",
-                    leadingIcon = MediaIcons.Gallery,
-                    onClick = {
-                        onOpenUploadDrawer(
-                            derivedTitle,
-                            promptNotes,
-                            selectedMode,
-                            selectedAspect,
-                            selectedResolution
-                        )
-                    },
-                    hapticsEnabled = settings.hapticsEnabled,
-                    modifier = Modifier.weight(1f),
-                    testTag = "projects_prompt_upload_button"
-                )
-                StudioPrimaryPillButton(
-                    text = if (stagedMediaCount > 0) "Create ($stagedMediaCount)" else "Next: Add Media",
-                    leadingIcon = AppIcons.Forward,
-                    onClick = {
-                        onSubmitPromptProject(
-                            derivedTitle,
-                            promptNotes,
-                            selectedMode,
-                            selectedAspect,
-                            selectedResolution,
-                            noiseCleanEnabled
-                        )
-                    },
-                    hapticsEnabled = settings.hapticsEnabled,
-                    modifier = Modifier.weight(1.2f),
-                    testTag = "projects_prompt_submit_button"
-                )
-            }
+                testTag = "projects_prompt_submit_button"
+            )
         }
     }
 
     if (showVoiceFallbackDialog) {
         StudioAlertDialog(
             title = "Dictate Brief",
-            body = "Enter or paste spoken script notes for your new project.",
+            body = "Enter or paste spoken script notes for your AI project.",
             confirmLabel = stringResource(R.string.action_save),
             dismissLabel = stringResource(R.string.action_cancel),
             onConfirm = {

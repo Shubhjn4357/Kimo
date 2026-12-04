@@ -194,6 +194,24 @@ class CameraStudioRepository(
 
     suspend fun deleteIdea(id: String) = ideaDao.deleteById(id)
 
+    suspend fun purgeForDeletedProject(
+        projectId: String,
+        assetPaths: List<String>,
+        projectName: String
+    ) {
+        recordingDao.deleteByProjectId(projectId)
+        storyboardDao.deleteByProjectId(projectId)
+        val nonBlankPaths = assetPaths.filter { it.isNotBlank() }.distinct()
+        if (nonBlankPaths.isNotEmpty()) {
+            recordingDao.deleteByFilePaths(nonBlankPaths)
+            ideaDao.deleteByLinkedAssetPaths(nonBlankPaths)
+        }
+        val trimmedName = projectName.trim()
+        if (trimmedName.isNotEmpty()) {
+            ideaDao.deleteByTitle(trimmedName)
+        }
+    }
+
     private fun TeleprompterScriptEntity.toDomain() = TeleprompterScript(
         id = id,
         title = title,

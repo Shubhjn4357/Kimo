@@ -49,7 +49,7 @@ import com.kimo.core.model.ColorGradeSpec
 import com.kimo.core.model.CustomColorPreset
 import com.kimo.design.components.KimoColorWheelsBoard
 import com.kimo.design.components.KimoLiveFilterTile
-import com.kimo.design.components.KimoToneCurveEditor
+import com.kimo.features.studio.color.KimoToneCurveEditor
 import com.kimo.design.components.StudioBorderlessButton
 import com.kimo.design.components.StudioSegmentedCapsule
 import com.kimo.design.components.StudioSelectableChip
@@ -222,9 +222,9 @@ fun StudioColorGradingPanel(
                                 label = custom.name,
                                 gradeSpec = tileGrade,
                                 selected = selected,
-                                previewModel = previewModel,
-                                tileWidth = 86.dp,
-                                previewHeight = 62.dp,
+                                previewModel = null,
+                                tileWidth = 72.dp,
+                                previewHeight = 96.dp,
                                 hapticsEnabled = hapticsEnabled,
                                 onClick = {
                                     onBeginEdit()
@@ -245,10 +245,10 @@ fun StudioColorGradingPanel(
                             label = preset.name,
                             gradeSpec = tileGrade,
                             selected = selected,
-                            previewModel = previewModel,
+                            previewModel = null,
                             accentHintColor = swatchColor,
-                            tileWidth = 86.dp,
-                            previewHeight = 62.dp,
+                            tileWidth = 72.dp,
+                            previewHeight = 96.dp,
                             hapticsEnabled = hapticsEnabled,
                             onClick = {
                                 onBeginEdit()

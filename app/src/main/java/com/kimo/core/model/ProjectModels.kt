@@ -248,6 +248,12 @@ data class ColorWheelOffset(
 )
 
 @Serializable
+data class CurveControlPoint(
+    val x: Float,
+    val y: Float
+)
+
+@Serializable
 data class ColorGradeSpec(
     val enabled: Boolean = false,
     val presetId: String? = null,
@@ -274,6 +280,11 @@ data class ColorGradeSpec(
     val rgbCurveGamma: Float = 1f,  // 0.6f..1.6f
     val lumaLift: Float = 0f,       // -0.25f..0.25f
     val lumaGain: Float = 1f,       // 0.6f..1.5f
+    // Phase 8 Multi-Point Spline Tone Curves (empty = identity linear curve)
+    val masterCurvePoints: List<CurveControlPoint> = emptyList(),
+    val redCurvePoints: List<CurveControlPoint> = emptyList(),
+    val greenCurvePoints: List<CurveControlPoint> = emptyList(),
+    val blueCurvePoints: List<CurveControlPoint> = emptyList(),
     // Advanced HSL
     val hslHueShift: Float = 0f,    // -180f..180f
     val hslSaturation: Float = 0f,  // -1f..1f

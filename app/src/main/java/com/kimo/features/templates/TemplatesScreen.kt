@@ -13,9 +13,13 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -40,17 +44,22 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -65,9 +74,13 @@ import com.kimo.core.subtitles.SubtitleStyleEngine
 import com.kimo.core.subtitles.SubtitleTemplatePreset
 import com.kimo.core.translation.SubtitleDisplayMode
 import com.kimo.features.studio.KimoAnimatedSubtitleOverlay
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -82,8 +95,12 @@ import com.kimo.design.tokens.KimoDesign
 import com.kimo.design.components.StudioBottomDrawer
 import com.kimo.design.components.StudioBorderlessButton
 import com.kimo.design.components.StudioExpressiveButtonGroup
+import com.kimo.design.components.StudioIconButton
 import com.kimo.design.components.StudioPrimaryPillButton
 import com.kimo.design.components.StudioSurfaceCard
+import com.kimo.design.components.cameraFilterToColorGradeSpec
+import com.kimo.design.components.kimoPressScale
+import com.kimo.core.color.ColorGradingEngine
 import com.kimo.design.tokens.KimoHaptics
 import com.kimo.design.tokens.KimoSpacing
 import com.kimo.design.tokens.NotoDevanagariFontFamily
@@ -194,6 +211,7 @@ private enum class TemplateHubSection(val label: String) {
     COLORS("Color Looks")
 }
 
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun TemplatesScreen(
     presets: List<MotionTemplatePreset>,
@@ -202,15 +220,20 @@ fun TemplatesScreen(
     onUseRecordingPreset: (RecordingPresetTemplate) -> Unit = {},
     onUseStoryboardPack: (StoryboardTemplatePack) -> Unit = {},
     onUseColorPreset: (String) -> Unit = {},
+    onRefresh: suspend () -> Unit = { delay(280L) },
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
+    val scope = rememberCoroutineScope()
     var activeSection by rememberSaveable { mutableStateOf(TemplateHubSection.VIDEO) }
     val categories = remember(presets) {
         listOf("All") + presets.map { it.category }.distinct()
     }
     var selectedCategory by rememberSaveable { mutableStateOf("All") }
     var inspectedPreset by remember { mutableStateOf<MotionTemplatePreset?>(null) }
+    var isRefreshing by remember { mutableStateOf(false) }
+    var ctxPreset by remember { mutableStateOf<MotionTemplatePreset?>(null) }
+    var ctxColorId by remember { mutableStateOf<String?>(null) }
 
     val visiblePresets = remember(presets, selectedCategory) {
         if (selectedCategory == "All") presets else presets.filter { it.category == selectedCategory }
@@ -231,17 +254,97 @@ fun TemplatesScreen(
                 .fillMaxSize()
         ) {
             Spacer(modifier = Modifier.height(KimoSpacing.md))
-            Text(
-                text = stringResource(R.string.templates_title),
-                style = MaterialTheme.typography.headlineLarge,
-                color = MaterialTheme.colorScheme.onBackground
-            )
-            Spacer(modifier = Modifier.height(KimoSpacing.xxs))
-            Text(
-                text = stringResource(R.string.templates_subtitle),
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            val activeCtxPreset = ctxPreset
+            val activeCtxColor = ctxColorId?.let { id -> CameraFilterCatalog.presets.firstOrNull { it.id == id } }
+            if (activeCtxPreset != null || activeCtxColor != null) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("templates_contextual_header")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            StudioIconButton(
+                                icon = AppIcons.Close,
+                                contentDescription = "Clear selection",
+                                onClick = {
+                                    ctxPreset = null
+                                    ctxColorId = null
+                                },
+                                containerColor = Color.Transparent,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                hapticsEnabled = hapticsEnabled
+                            )
+                            Text(
+                                text = activeCtxPreset?.name ?: activeCtxColor?.name.orEmpty(),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            if (activeCtxPreset != null) {
+                                StudioBorderlessButton(
+                                    text = "Preview",
+                                    leadingIcon = EditorIcons.PlayCircle,
+                                    onClick = {
+                                        inspectedPreset = activeCtxPreset
+                                        ctxPreset = null
+                                    },
+                                    hapticsEnabled = hapticsEnabled
+                                )
+                                StudioBorderlessButton(
+                                    text = "Use",
+                                    leadingIcon = MediaIcons.FilmSlate,
+                                    selected = true,
+                                    onClick = {
+                                        onUsePreset(activeCtxPreset)
+                                        ctxPreset = null
+                                    },
+                                    hapticsEnabled = hapticsEnabled
+                                )
+                            } else if (activeCtxColor != null) {
+                                StudioBorderlessButton(
+                                    text = "Try in Camera",
+                                    leadingIcon = CameraIcons.Camera,
+                                    selected = true,
+                                    onClick = {
+                                        onUseColorPreset(activeCtxColor.id)
+                                        ctxColorId = null
+                                    },
+                                    hapticsEnabled = hapticsEnabled
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                Text(
+                    text = stringResource(R.string.templates_title),
+                    style = MaterialTheme.typography.headlineLarge,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Spacer(modifier = Modifier.height(KimoSpacing.xxs))
+                Text(
+                    text = stringResource(R.string.templates_subtitle),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
 
             Spacer(modifier = Modifier.height(KimoSpacing.sm))
 
@@ -250,7 +353,11 @@ fun TemplatesScreen(
                 items = TemplateHubSection.entries,
                 selectedItem = activeSection,
                 labelFor = { it.label },
-                onSelect = { activeSection = it },
+                onSelect = {
+                    activeSection = it
+                    ctxPreset = null
+                    ctxColorId = null
+                },
                 scrollable = true,
                 hapticsEnabled = hapticsEnabled,
                 testTagPrefix = "template_section"
@@ -258,6 +365,23 @@ fun TemplatesScreen(
 
             Spacer(modifier = Modifier.height(KimoSpacing.sm))
 
+            PullToRefreshBox(
+                isRefreshing = isRefreshing,
+                onRefresh = {
+                    if (!isRefreshing) {
+                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                        scope.launch {
+                            isRefreshing = true
+                            runCatching { onRefresh() }
+                            isRefreshing = false
+                        }
+                    }
+                },
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .testTag("templates_pull_refresh")
+            ) {
             when (activeSection) {
                 TemplateHubSection.CAMERA -> {
                     LazyVerticalGrid(
@@ -338,6 +462,14 @@ fun TemplatesScreen(
                 }
                 TemplateHubSection.COLORS -> {
                     val colorPresets = remember { CameraFilterCatalog.presets.filter { it.id != "none" } }
+                    val onboardingRefs = remember {
+                        listOf(
+                            R.drawable.img_onboarding_hero,
+                            R.drawable.img_onboarding_pose_camera,
+                            R.drawable.img_onboarding_pose_effects,
+                            R.drawable.ic_launcher_art
+                        )
+                    }
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(if (columns == 2) 3 else 2),
                         verticalArrangement = Arrangement.spacedBy(KimoSpacing.sm),
@@ -346,21 +478,85 @@ fun TemplatesScreen(
                         modifier = Modifier.fillMaxSize()
                     ) {
                         items(colorPresets, key = { it.id }) { look ->
-                            StudioSurfaceCard(modifier = Modifier.fillMaxWidth().testTag("color_preset_${look.id}")) {
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            val isSelectedLook = ctxColorId == look.id
+                            val lookInteraction = remember { MutableInteractionSource() }
+                            val gradeSpec = remember(look.id) { cameraFilterToColorGradeSpec(look, 1f) }
+                            val colorMatrix = remember(gradeSpec) {
+                                ColorMatrix(ColorGradingEngine.computeColorMatrixArray(gradeSpec))
+                            }
+                            val refRes = remember(look.id) {
+                                onboardingRefs[kotlin.math.abs(look.id.hashCode()) % onboardingRefs.size]
+                            }
+                            Surface(
+                                shape = MaterialTheme.shapes.large,
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(
+                                    width = if (isSelectedLook) 2.dp else 1.dp,
+                                    color = if (isSelectedLook) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.24f)
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .kimoPressScale(lookInteraction, pressedScale = 0.965f)
+                                    .clip(MaterialTheme.shapes.large)
+                                    .combinedClickable(
+                                        interactionSource = lookInteraction,
+                                        indication = androidx.compose.material3.ripple(),
+                                        onClick = { onUseColorPreset(look.id) },
+                                        onLongClick = {
+                                            KimoHaptics.performPrimaryAction(view, hapticsEnabled)
+                                            ctxPreset = null
+                                            ctxColorId = if (isSelectedLook) null else look.id
+                                        }
+                                    )
+                                    .testTag("color_preset_${look.id}")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    // 4:3 vertical (3:4) single-ref onboarding card with applied look
                                     Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .height(54.dp)
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(Color(look.previewSwatchHex))
+                                            .aspectRatio(0.75f)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(KimoDesign.colors.mediaStageBackground)
+                                    ) {
+                                        Image(
+                                            painter = painterResource(id = refRes),
+                                            contentDescription = look.name,
+                                            contentScale = ContentScale.Crop,
+                                            colorFilter = ColorFilter.colorMatrix(colorMatrix),
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = Color.Black.copy(alpha = 0.56f),
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(6.dp)
+                                        ) {
+                                            Text(
+                                                text = look.category.label,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = Color.White,
+                                                maxLines = 1,
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = look.name,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
-                                    Text(look.name, style = MaterialTheme.typography.titleSmall, maxLines = 1)
-                                    Text(look.category.label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     StudioBorderlessButton(
                                         text = "Try in Camera",
                                         onClick = { onUseColorPreset(look.id) },
                                         hapticsEnabled = hapticsEnabled,
+                                        modifier = Modifier.fillMaxWidth(),
                                         testTag = "try_color_${look.id}"
                                     )
                                 }
@@ -369,6 +565,7 @@ fun TemplatesScreen(
                     }
                 }
                 TemplateHubSection.VIDEO -> {
+                    Column(modifier = Modifier.fillMaxSize()) {
                     // Material 3 Expressive connected scrollable button group (zero text wrap)
                     StudioExpressiveButtonGroup(
                         items = categories,
@@ -383,29 +580,49 @@ fun TemplatesScreen(
                     Spacer(modifier = Modifier.height(KimoSpacing.md))
 
                     LazyVerticalGrid(
-                        columns = GridCells.Fixed(columns),
+                        columns = GridCells.Fixed(if (columns == 2) 3 else 2),
                         verticalArrangement = Arrangement.spacedBy(KimoSpacing.sm),
                         horizontalArrangement = Arrangement.spacedBy(KimoSpacing.sm),
                         contentPadding = PaddingValues(bottom = 104.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
                         items(visiblePresets, key = { it.id }) { preset ->
-                            StudioSurfaceCard(
-                        onClick = {
-                            KimoHaptics.performSnapTick(view, hapticsEnabled)
-                            inspectedPreset = preset
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("template_card_${preset.id}")
-                    ) {
-                        // Animated Live Motion Preview Stage (replaces plain text-only cards)
+                            val isSelectedTpl = ctxPreset?.id == preset.id
+                            val tplInteraction = remember { MutableInteractionSource() }
+                            Surface(
+                                shape = MaterialTheme.shapes.large,
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(
+                                    width = if (isSelectedTpl) 2.dp else 1.dp,
+                                    color = if (isSelectedTpl) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.24f)
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .kimoPressScale(tplInteraction, pressedScale = 0.965f)
+                                    .clip(MaterialTheme.shapes.large)
+                                    .combinedClickable(
+                                        interactionSource = tplInteraction,
+                                        indication = androidx.compose.material3.ripple(),
+                                        onClick = {
+                                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                            inspectedPreset = preset
+                                        },
+                                        onLongClick = {
+                                            KimoHaptics.performPrimaryAction(view, hapticsEnabled)
+                                            ctxColorId = null
+                                            ctxPreset = if (isSelectedTpl) null else preset
+                                        }
+                                    )
+                                    .testTag("template_card_${preset.id}")
+                            ) {
+                                Column(modifier = Modifier.padding(10.dp)) {
+                        // 3:4 Vertical Single-Ref Onboarding Card showing applied template effect
                         AnimatedTemplatePreview(
                             preset = preset,
                             isLarge = false,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(148.dp)
+                                .aspectRatio(0.75f)
                         )
 
                         Spacer(modifier = Modifier.height(KimoSpacing.sm))
@@ -497,10 +714,13 @@ fun TemplatesScreen(
                                 testTag = "use_preset_${preset.id}"
                             )
                         }
+                                }
+                            }
+                        }
+                    }
                     }
                 }
             }
-                }
             }
         }
     }
@@ -757,190 +977,70 @@ private fun AnimatedTemplatePreview(
     modifier: Modifier = Modifier
 ) {
     val style = templateVisualStyleFor(preset)
-    val reducedMotion = com.kimo.design.tokens.LocalKimoMotion.current.reducedMotion
-    val phase: Float
-    val breath: Float
-    if (reducedMotion) {
-        phase = 0.25f
-        breath = 1.0f
-    } else {
-        val transition = rememberInfiniteTransition(label = "tpl_anim_${preset.id}")
-        val animatedPhase by transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 3600, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart
-            ),
-            label = "tpl_phase_${preset.id}"
-        )
-        val animatedBreath by transition.animateFloat(
-            initialValue = 0.98f,
-            targetValue = 1.04f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 2400, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "tpl_breath_${preset.id}"
-        )
-        phase = animatedPhase
-        breath = animatedBreath
-    }
-
-    val aspectRatio = (preset.defaultAspect.width.toFloat() / preset.defaultAspect.height.toFloat().coerceAtLeast(1f))
-        .coerceIn(0.56f, 1.78f)
-    val matchedSubtitlePreset = remember(preset.id) {
+    val refDrawableId = remember(preset.id) {
         when (preset.id) {
-            "preset_brand_reveal" -> SubtitleTemplatePreset.BRAND_KIT
-            "preset_ken_burns_story" -> SubtitleTemplatePreset.MINIMAL
-            "preset_product_hero" -> SubtitleTemplatePreset.HORMOZI
-            "preset_bilingual_reel" -> SubtitleTemplatePreset.DEVANAGARI_CLEAN
-            "preset_doc_interview" -> SubtitleTemplatePreset.PODCAST
-            else -> SubtitleTemplatePreset.TIKTOK
+            "preset_brand_reveal" -> R.drawable.img_onboarding_hero
+            "preset_ken_burns_story" -> R.drawable.img_onboarding_pose_camera
+            "preset_product_hero" -> R.drawable.img_onboarding_pose_effects
+            "preset_bilingual_reel" -> R.drawable.img_onboarding_hero
+            "preset_doc_interview" -> R.drawable.img_onboarding_pose_camera
+            else -> R.drawable.ic_launcher_art
         }
     }
-    val demoSubSpec = remember(matchedSubtitlePreset, style) {
-        SubtitleStyleEngine.presetSpec(
-            preset = matchedSubtitlePreset,
-            brandKit = BrandKitSpec(primaryColorHex = 0xFF00BF49),
-            preserveBurnIn = true
-        )
+    val lookMatrix = remember(preset.id) {
+        val grade = when (preset.id) {
+            "preset_brand_reveal" -> ColorGradingEngine.builtInPresets.firstOrNull { it.id == "cinematic_teal_amber" }?.grade
+            "preset_ken_burns_story" -> ColorGradingEngine.builtInPresets.firstOrNull { it.id == "film_kodak_gold" }?.grade
+            "preset_product_hero" -> ColorGradingEngine.builtInPresets.firstOrNull { it.id == "product_crisp_commercial" }?.grade
+            "preset_bilingual_reel" -> ColorGradingEngine.builtInPresets.firstOrNull { it.id == "social_viral_punch" }?.grade
+            "preset_doc_interview" -> ColorGradingEngine.builtInPresets.firstOrNull { it.id == "doc_true_neutral" }?.grade
+            else -> ColorGradingEngine.builtInPresets.firstOrNull { it.id == "warm_golden_hour" }?.grade
+        } ?: com.kimo.core.model.ColorGradeSpec(enabled = true, contrast = 0.14f)
+        ColorMatrix(ColorGradingEngine.computeColorMatrixArray(grade))
     }
-    val demoCue = remember(preset.id, style) {
-        SubtitleCue(
-            id = "tpl_cue_${preset.id}",
-            startUs = 0L,
-            endUs = 3_600_000L,
-            originalText = style.captionWords.joinToString(" "),
-            translatedText = style.secondaryCaption,
-            sourceLanguage = "en",
-            targetLanguage = if (style.secondaryCaption != null) "hi" else null
-        )
-    }
-    val subFrame = SubtitleStyleEngine.evaluateRenderFrame(
-        cue = demoCue,
-        playheadUs = (phase * 3_600_000f).toLong().coerceIn(0L, 3_599_999L),
-        style = demoSubSpec,
-        displayMode = if (style.secondaryCaption != null) SubtitleDisplayMode.BILINGUAL else SubtitleDisplayMode.ORIGINAL
-    )
 
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(KimoDesign.colors.mediaStageBackground)
-            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(18.dp))
-            .padding(horizontal = 10.dp, vertical = 8.dp)
+            .border(1.dp, style.primary.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
     ) {
-        // Centered Proportional Format Preview Viewport (shows actual 9:16, 16:9, 1:1, 3:4 frame cleanly)
+        // Single reference onboarding image with applied template look (zero live canvas polling overhead)
+        Image(
+            painter = painterResource(id = refDrawableId),
+            contentDescription = preset.name,
+            contentScale = ContentScale.Crop,
+            colorFilter = ColorFilter.colorMatrix(lookMatrix),
+            modifier = Modifier.fillMaxSize()
+        )
+
+        // Subtle studio bottom scrim for legible headline & style tag
         Box(
             modifier = Modifier
-                .align(Alignment.Center)
-                .fillMaxHeight()
-                .aspectRatio(aspectRatio, matchHeightConstraintsFirst = true)
-                .clip(RoundedCornerShape(14.dp))
-                .background(style.bgTint)
-                .border(1.dp, style.primary.copy(alpha = 0.42f), RoundedCornerShape(14.dp))
-        ) {
-            // Crisp matte studio framing, subtle optical rings & deterministic grain
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val w = size.width
-                val h = size.height
-                val driftX = (sin(phase * 2.0 * PI) * w * 0.10).toFloat()
-                val driftY = (kotlin.math.cos(phase * 2.0 * PI) * h * 0.08).toFloat()
-                drawCircle(
-                    color = style.primary.copy(alpha = 0.14f),
-                    center = Offset(w * 0.46f + driftX, h * 0.38f + driftY),
-                    radius = maxOf(w, h) * 0.42f
-                )
-                drawCircle(
-                    color = style.accent.copy(alpha = 0.10f),
-                    center = Offset(w * 0.62f - driftX * 0.7f, h * 0.60f - driftY * 0.6f),
-                    radius = maxOf(w, h) * 0.30f
-                )
-                // Subtle matte film grain specks
-                for (i in 0 until 24) {
-                    val gx = ((i * 37 % 100) / 100f) * w
-                    val gy = ((i * 53 % 100) / 100f) * h
-                    drawCircle(
-                        color = Color.White.copy(alpha = 0.04f),
-                        radius = 1.2f,
-                        center = Offset(gx, gy)
-                    )
-                }
-
-                if (preset.id == "preset_bilingual_reel" || preset.id == "preset_doc_interview") {
-                    val bars = 14
-                    val step = w / (bars + 3)
-                    for (i in 0 until bars) {
-                        val env = 0.35f + 0.65f * abs(sin(phase * 2.0 * PI + i * 0.42)).toFloat()
-                        val barH = h * 0.16f * env
-                        val x = step * (i + 1.5f)
-                        drawLine(
-                            color = style.primary.copy(alpha = 0.55f),
-                            start = Offset(x, h * 0.64f - barH / 2f),
-                            end = Offset(x, h * 0.64f + barH / 2f),
-                            strokeWidth = 2.6f,
-                            cap = androidx.compose.ui.graphics.StrokeCap.Round
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color.Black.copy(alpha = 0.18f),
+                            Color.Transparent,
+                            Color.Black.copy(alpha = 0.72f)
                         )
-                    }
-                }
-            }
-
-            // Smooth Kinetic Headline
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .padding(bottom = 24.dp, start = 6.dp, end = 6.dp)
-                    .graphicsLayer {
-                        scaleX = breath
-                        scaleY = breath
-                        translationY = (sin(phase * 2.0 * PI) * 4.0).toFloat()
-                    }
-            ) {
-                Text(
-                    text = style.headline,
-                    fontFamily = if (preset.id == "preset_bilingual_reel") NotoDevanagariFontFamily else null,
-                    fontSize = if (isLarge) 14.sp else 10.5.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = Color.White,
-                    letterSpacing = 0.6.sp,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis
+                    )
                 )
-            }
+        )
 
-            // Real animated subtitle overlay matching the template's style
-            KimoAnimatedSubtitleOverlay(
-                frame = subFrame,
-                style = demoSubSpec,
-                fontScaleFactor = if (isLarge) 0.62f else 0.44f,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(horizontal = 4.dp, vertical = 8.dp)
-            )
-
-            // Sleek 2dp playhead progress hairline
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .fillMaxWidth(phase.coerceIn(0.05f, 1f))
-                    .height(2.dp)
-                    .background(style.primary.copy(alpha = 0.88f))
-            )
-        }
-
-        // Single minimal format badge in top-start
+        // Minimal format badge in top-start
         Surface(
             shape = CircleShape,
-            color = Color.Black.copy(alpha = 0.58f),
-            modifier = Modifier.align(Alignment.TopStart)
+            color = Color.Black.copy(alpha = 0.62f),
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(8.dp)
         ) {
             Text(
                 text = "${preset.defaultAspect.label} • ${preset.defaultDurationSec}s",
                 style = MaterialTheme.typography.labelSmall,
-                color = Color.White.copy(alpha = 0.90f),
+                color = Color.White,
                 maxLines = 1,
                 softWrap = false,
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
@@ -953,10 +1053,37 @@ private fun AnimatedTemplatePreview(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .padding(top = 4.dp, end = 2.dp)
+                .padding(8.dp)
         ) {
             Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(style.primary))
             Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(style.accent))
+        }
+
+        // Applied Template Title / Caption Preview at Bottom
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = style.headline,
+                fontFamily = if (preset.id == "preset_bilingual_reel") NotoDevanagariFontFamily else null,
+                fontSize = if (isLarge) 16.sp else 11.5.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = Color.White,
+                letterSpacing = 0.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = style.captionWords.joinToString(" "),
+                style = MaterialTheme.typography.labelSmall,
+                color = style.accent,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

@@ -16,6 +16,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.BaseGlShaderProgram
 import androidx.media3.effect.GlEffect
 import androidx.media3.effect.GlShaderProgram
+import com.kimo.feature.camera.domain.model.BuiltInGreenScreenBackdrops
 import com.kimo.feature.camera.domain.model.CameraEffectKind
 import com.kimo.feature.camera.domain.model.CameraEffectSpec
 import com.kimo.feature.camera.domain.model.CameraFilterCatalog
@@ -147,10 +148,21 @@ private class ChromaKeyShaderProgram(
             if (videoBackdropRetriever != null) {
                 uploadVideoBackdropFrameAt(presentationTimeUs)
             }
+            val preset = BuiltInGreenScreenBackdrops.byId(config.backdropPresetId)
+            val topR = ((preset.topHex shr 16) and 0xFF) / 255f
+            val topG = ((preset.topHex shr 8) and 0xFF) / 255f
+            val topB = (preset.topHex and 0xFF) / 255f
+            val botR = ((preset.bottomHex shr 16) and 0xFF) / 255f
+            val botG = ((preset.bottomHex shr 8) and 0xFF) / 255f
+            val botB = (preset.bottomHex and 0xFF) / 255f
+
             program.use()
             program.setSamplerTexIdUniform("uTexSampler", inputTexId, 0)
             program.setSamplerTexIdUniform("uBgSampler", if (bgTexId != 0) bgTexId else inputTexId, 1)
             program.setFloatUniform("uHasBg", hasBgTex)
+            program.setFloatUniform("uCutoutMode", if (config.useOfflinePersonSegmentation) 1f else 0f)
+            program.setFloatsUniform("uBgTopColor", floatArrayOf(topR, topG, topB))
+            program.setFloatsUniform("uBgBotColor", floatArrayOf(botR, botG, botB))
             program.setFloatsUniform(
                 "uKeyColor",
                 floatArrayOf(config.keyColor.r, config.keyColor.g, config.keyColor.b)
@@ -163,6 +175,7 @@ private class ChromaKeyShaderProgram(
                 "uBgOffset",
                 floatArrayOf(config.backgroundOffsetX, config.backgroundOffsetY)
             )
+            program.setFloatUniform("uSubjectScale", config.subjectScale.coerceIn(0.5f, 2.2f))
             program.bindAttributesAndUniforms()
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
         } catch (e: Exception) {
@@ -198,12 +211,16 @@ private class ChromaKeyShaderProgram(
             uniform sampler2D uTexSampler;
             uniform sampler2D uBgSampler;
             uniform float uHasBg;
+            uniform float uCutoutMode;
+            uniform vec3 uBgTopColor;
+            uniform vec3 uBgBotColor;
             uniform vec3 uKeyColor;
             uniform float uThreshold;
             uniform float uSoftness;
             uniform float uSpill;
             uniform float uBgScale;
             uniform vec2 uBgOffset;
+            uniform float uSubjectScale;
             varying vec2 vTexSamplingCoord;
 
             vec2 rgbToCbCr(vec3 rgb) {
@@ -213,22 +230,40 @@ private class ChromaKeyShaderProgram(
             }
 
             void main() {
-                vec4 fg = texture2D(uTexSampler, vTexSamplingCoord);
-                vec2 fgChroma = rgbToCbCr(fg.rgb);
-                vec2 keyChroma = rgbToCbCr(uKeyColor);
-                float dist = distance(fgChroma, keyChroma);
-                float mask = smoothstep(uThreshold, uThreshold + uSoftness, dist);
+                vec2 fgUv = (vTexSamplingCoord - vec2(0.5)) / max(uSubjectScale, 0.5) + vec2(0.5);
+                float inBounds = step(0.0, fgUv.x) * step(fgUv.x, 1.0) * step(0.0, fgUv.y) * step(fgUv.y, 1.0);
+                vec4 fg = texture2D(uTexSampler, clamp(fgUv, vec2(0.0), vec2(1.0)));
 
-                // Spill suppression reduces green/blue edge reflection on subject
+                float mask = 1.0;
                 vec3 fgClean = fg.rgb;
-                float keyDominance = max(0.0, dot(fg.rgb, normalize(uKeyColor)) - max(fg.r, min(fg.g, fg.b)));
-                fgClean = mix(fgClean, vec3(dot(fgClean, vec3(0.299, 0.587, 0.114))), keyDominance * uSpill * (1.0 - mask * 0.6));
+                if (uCutoutMode > 0.5) {
+                    vec3 bgTL = texture2D(uTexSampler, vec2(0.06, 0.92)).rgb;
+                    vec3 bgTR = texture2D(uTexSampler, vec2(0.94, 0.92)).rgb;
+                    vec3 bgML = texture2D(uTexSampler, vec2(0.05, 0.58)).rgb;
+                    vec3 bgMR = texture2D(uTexSampler, vec2(0.95, 0.58)).rgb;
+                    float dBg = min(min(distance(fg.rgb, bgTL), distance(fg.rgb, bgTR)),
+                                    min(distance(fg.rgb, bgML), distance(fg.rgb, bgMR)));
+                    vec2 p = vec2((fgUv.x - 0.5) / 0.34, (fgUv.y - 0.38) / 0.48);
+                    float portraitPrior = 1.0 - smoothstep(0.58, 1.18, length(p));
+                    float skinCue = smoothstep(0.03, 0.18, fg.r - fg.b) * smoothstep(0.15, 0.55, fg.r);
+                    float score = dBg * 1.45 + portraitPrior * 0.52 + skinCue * 0.22;
+                    float cut = clamp(0.42 + (uThreshold - 0.36) * 0.8, 0.18, 0.82);
+                    float feather = clamp(uSoftness * 1.1, 0.06, 0.30);
+                    mask = smoothstep(cut, cut + feather, score) * inBounds;
+                } else {
+                    vec2 fgChroma = rgbToCbCr(fg.rgb);
+                    vec2 keyChroma = rgbToCbCr(uKeyColor);
+                    float dist = distance(fgChroma, keyChroma);
+                    mask = smoothstep(uThreshold, uThreshold + uSoftness, dist) * inBounds;
+                    float keyDominance = max(0.0, dot(fg.rgb, normalize(max(uKeyColor, vec3(0.001)))) - max(fg.r, min(fg.g, fg.b)));
+                    fgClean = mix(fgClean, vec3(dot(fgClean, vec3(0.299, 0.587, 0.114))), keyDominance * uSpill * (1.0 - mask * 0.6));
+                }
 
                 vec2 bgUv = (vTexSamplingCoord - vec2(0.5)) / uBgScale + vec2(0.5) - uBgOffset;
-                vec3 studioGradient = mix(vec3(0.06, 0.09, 0.16), vec3(0.14, 0.19, 0.30), clamp(vTexSamplingCoord.y, 0.0, 1.0));
+                vec3 presetBg = mix(uBgBotColor, uBgTopColor, clamp(vTexSamplingCoord.y, 0.0, 1.0));
                 vec3 bgColor = uHasBg > 0.5
                     ? texture2D(uBgSampler, clamp(bgUv, vec2(0.0), vec2(1.0))).rgb
-                    : studioGradient;
+                    : presetBg;
 
                 vec3 finalRgb = mix(bgColor, fgClean, mask);
                 gl_FragColor = vec4(finalRgb, 1.0);

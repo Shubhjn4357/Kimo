@@ -8,8 +8,10 @@ import com.kimo.core.ui.icons.NavigationIcons
 
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -23,7 +25,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -43,18 +44,23 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -77,6 +83,7 @@ import com.kimo.design.components.StudioPrimaryPillButton
 import com.kimo.design.components.StudioSecondaryButton
 import com.kimo.design.components.StudioSelectableChip
 import com.kimo.design.components.StudioSurfaceCard
+import com.kimo.design.components.kimoPressScale
 import com.kimo.design.tokens.KimoDesign
 import com.kimo.design.tokens.KimoHaptics
 import com.kimo.design.tokens.KimoSpacing
@@ -99,6 +106,7 @@ private enum class ProjectFilterMode(val label: String) {
     EXPORTED("Exported")
 }
 
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun ProjectsScreen(
     projects: List<ProjectEntity>,
@@ -114,14 +122,18 @@ fun ProjectsScreen(
     onRenameProject: (String, String) -> Unit,
     onDuplicateProject: (String) -> Unit,
     onDeleteProject: (String) -> Unit,
+    onRefresh: suspend () -> Unit = { delay(280L) },
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
+    val scope = rememberCoroutineScope()
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var sortMode by rememberSaveable { mutableStateOf(ProjectSortMode.RECENT) }
     var filterMode by rememberSaveable { mutableStateOf(ProjectFilterMode.ALL) }
     var showFilters by rememberSaveable { mutableStateOf(false) }
     var fabMenuExpanded by remember { mutableStateOf(false) }
+    var isRefreshing by remember { mutableStateOf(false) }
+    var selectedProjectForActions by remember { mutableStateOf<ProjectEntity?>(null) }
     var renameTarget by remember { mutableStateOf<ProjectEntity?>(null) }
     var renameText by rememberSaveable { mutableStateOf("") }
     var deleteTarget by remember { mutableStateOf<ProjectEntity?>(null) }
@@ -172,22 +184,118 @@ fun ProjectsScreen(
                 .fillMaxSize()
         ) {
             Spacer(modifier = Modifier.height(KimoSpacing.sm))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = stringResource(R.string.projects_title),
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-                Text(
-                    text = "${filtered.size} saved",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            val contextProject = selectedProjectForActions?.let { sel ->
+                projects.firstOrNull { it.id == sel.id }
+            }
+            if (contextProject != null) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("projects_contextual_header")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            StudioIconButton(
+                                icon = AppIcons.Close,
+                                contentDescription = "Clear selection",
+                                onClick = { selectedProjectForActions = null },
+                                containerColor = Color.Transparent,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "projects_ctx_close"
+                            )
+                            Text(
+                                text = contextProject.name,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                            StudioIconButton(
+                                icon = if (contextProject.isFavorite) AppIcons.StarFilled else AppIcons.Star,
+                                contentDescription = "Toggle favorite",
+                                onClick = {
+                                    onToggleFavorite(contextProject.id)
+                                    selectedProjectForActions = null
+                                },
+                                containerColor = Color.Transparent,
+                                tint = if (contextProject.isFavorite) KimoDesign.colors.warning else MaterialTheme.colorScheme.onPrimaryContainer,
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "projects_ctx_fav"
+                            )
+                            StudioIconButton(
+                                icon = AppIcons.Edit,
+                                contentDescription = "Rename project",
+                                onClick = {
+                                    renameTarget = contextProject
+                                    renameText = contextProject.name
+                                    selectedProjectForActions = null
+                                },
+                                containerColor = Color.Transparent,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "projects_ctx_rename"
+                            )
+                            StudioIconButton(
+                                icon = AppIcons.Copy,
+                                contentDescription = "Duplicate project",
+                                onClick = {
+                                    onDuplicateProject(contextProject.id)
+                                    selectedProjectForActions = null
+                                },
+                                containerColor = Color.Transparent,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "projects_ctx_duplicate"
+                            )
+                            StudioIconButton(
+                                icon = AppIcons.Delete,
+                                contentDescription = "Delete project",
+                                onClick = {
+                                    deleteTarget = contextProject
+                                    selectedProjectForActions = null
+                                },
+                                containerColor = Color.Transparent,
+                                tint = MaterialTheme.colorScheme.error,
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "projects_ctx_delete"
+                            )
+                        }
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = stringResource(R.string.projects_title),
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Text(
+                        text = "${filtered.size} saved",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(8.dp))
@@ -272,72 +380,100 @@ fun ProjectsScreen(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            if (filtered.isEmpty()) {
-                StudioSurfaceCard(modifier = Modifier.fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = KimoSpacing.lg),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Icon(
-                            imageVector = MediaIcons.FolderOpen,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(44.dp)
-                        )
-                        Spacer(modifier = Modifier.height(KimoSpacing.sm))
-                        Text(
-                            text = stringResource(R.string.projects_empty_title),
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Spacer(modifier = Modifier.height(KimoSpacing.xs))
-                        Text(
-                            text = stringResource(R.string.projects_empty_body),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(modifier = Modifier.height(KimoSpacing.md))
-                        StudioPrimaryPillButton(
-                            text = stringResource(R.string.projects_menu_upload),
-                            leadingIcon = AppIcons.Add,
-                            onClick = { fabMenuExpanded = true },
-                            testTag = "projects_empty_create_button"
-                        )
+            PullToRefreshBox(
+                isRefreshing = isRefreshing,
+                onRefresh = {
+                    if (!isRefreshing) {
+                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                        scope.launch {
+                            isRefreshing = true
+                            runCatching { onRefresh() }
+                            isRefreshing = false
+                        }
                     }
-                }
-            } else {
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(columns),
-                    verticalArrangement = Arrangement.spacedBy(KimoSpacing.sm),
-                    horizontalArrangement = Arrangement.spacedBy(KimoSpacing.sm),
-                    contentPadding = PaddingValues(bottom = 104.dp),
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    items(filtered, key = { it.id }) { project ->
-                        ProjectListCard(
-                            project = project,
-                            hapticsEnabled = hapticsEnabled,
-                            onOpen = {
-                                KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                onOpenProject(project.id)
-                            },
-                            onOpenThumbnailStudio = { onOpenThumbnailStudio(project.id) },
-                            onToggleFavorite = {
-                                KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                onToggleFavorite(project.id)
-                            },
-                            onRename = {
-                                renameTarget = project
-                                renameText = project.name
-                            },
-                            onDuplicate = {
-                                KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                onDuplicateProject(project.id)
-                            },
-                            onDelete = { deleteTarget = project }
-                        )
+                },
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .testTag("projects_pull_refresh")
+            ) {
+                if (filtered.isEmpty()) {
+                    StudioSurfaceCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = KimoSpacing.lg),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Icon(
+                                imageVector = MediaIcons.FolderOpen,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(44.dp)
+                            )
+                            Spacer(modifier = Modifier.height(KimoSpacing.sm))
+                            Text(
+                                text = stringResource(R.string.projects_empty_title),
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(modifier = Modifier.height(KimoSpacing.xs))
+                            Text(
+                                text = stringResource(R.string.projects_empty_body),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.height(KimoSpacing.md))
+                            StudioPrimaryPillButton(
+                                text = stringResource(R.string.projects_menu_upload),
+                                leadingIcon = AppIcons.Add,
+                                onClick = { fabMenuExpanded = true },
+                                testTag = "projects_empty_create_button"
+                            )
+                        }
+                    }
+                } else {
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(columns),
+                        verticalArrangement = Arrangement.spacedBy(KimoSpacing.sm),
+                        horizontalArrangement = Arrangement.spacedBy(KimoSpacing.sm),
+                        contentPadding = PaddingValues(bottom = 84.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        items(filtered, key = { it.id }) { project ->
+                            val isCtxSelected = contextProject?.id == project.id
+                            ProjectListCard(
+                                project = project,
+                                selected = isCtxSelected,
+                                hapticsEnabled = hapticsEnabled,
+                                onOpen = {
+                                    if (contextProject != null) {
+                                        selectedProjectForActions = if (isCtxSelected) null else project
+                                    } else {
+                                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                        onOpenProject(project.id)
+                                    }
+                                },
+                                onLongPress = {
+                                    KimoHaptics.performPrimaryAction(view, hapticsEnabled)
+                                    selectedProjectForActions = if (isCtxSelected) null else project
+                                },
+                                onOpenThumbnailStudio = { onOpenThumbnailStudio(project.id) },
+                                onToggleFavorite = {
+                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                    onToggleFavorite(project.id)
+                                },
+                                onRename = {
+                                    renameTarget = project
+                                    renameText = project.name
+                                },
+                                onDuplicate = {
+                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                    onDuplicateProject(project.id)
+                                },
+                                onDelete = { deleteTarget = project }
+                            )
+                        }
                     }
                 }
             }
@@ -359,8 +495,7 @@ fun ProjectsScreen(
         Column(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .navigationBarsPadding()
-                .padding(bottom = 92.dp, end = 4.dp),
+                .padding(bottom = 14.dp, end = 4.dp),
             horizontalAlignment = Alignment.End,
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -418,16 +553,19 @@ fun ProjectsScreen(
                 targetValue = if (fabMenuExpanded) 45f else 0f,
                 label = "projects_fab_rot"
             )
+            val fabInteraction = remember { MutableInteractionSource() }
             Surface(
                 onClick = {
                     KimoHaptics.performPrimaryAction(view, hapticsEnabled)
                     fabMenuExpanded = !fabMenuExpanded
                 },
+                interactionSource = fabInteraction,
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary,
                 shadowElevation = 6.dp,
                 modifier = Modifier
+                    .kimoPressScale(fabInteraction, pressedScale = 0.90f)
                     .size(56.dp)
                     .testTag("projects_fab_add")
             ) {
@@ -487,17 +625,21 @@ fun ProjectsScreen(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ProjectListCard(
     project: ProjectEntity,
+    selected: Boolean,
     hapticsEnabled: Boolean,
     onOpen: () -> Unit,
+    onLongPress: () -> Unit,
     onOpenThumbnailStudio: () -> Unit,
     onToggleFavorite: () -> Unit,
     onRename: () -> Unit,
     onDuplicate: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
     val dateLabel = remember(project.updatedAt) {
         DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(project.updatedAt))
     }
@@ -514,12 +656,26 @@ private fun ProjectListCard(
         else Uri.parse(raw)
     }
 
-    StudioSurfaceCard(
-        onClick = onOpen,
+    Surface(
+        shape = MaterialTheme.shapes.large,
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f) else MaterialTheme.colorScheme.surface,
+        border = BorderStroke(
+            width = if (selected) 2.dp else 1.dp,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.24f)
+        ),
         modifier = Modifier
             .fillMaxWidth()
+            .kimoPressScale(interactionSource, pressedScale = 0.975f)
+            .clip(MaterialTheme.shapes.large)
+            .combinedClickable(
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(),
+                onClick = onOpen,
+                onLongClick = onLongPress
+            )
             .testTag("project_card_${project.id}")
     ) {
+        Column(modifier = Modifier.padding(KimoSpacing.md)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -723,6 +879,7 @@ private fun ProjectListCard(
                     testTag = "project_delete_${project.id}"
                 )
             }
+        }
         }
     }
 }
