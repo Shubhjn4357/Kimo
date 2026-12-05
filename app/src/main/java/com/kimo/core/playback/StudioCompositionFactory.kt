@@ -146,9 +146,9 @@ object StudioCompositionFactory {
         val hasActiveVoiceover = voiceoverClips.isNotEmpty()
 
         val baseVideoTracks = project.tracks.filter { it.type == TrackType.VIDEO && it.visible }
-        val stackedOverlayTracks = project.tracks.filter {
-            it.type.isOverlayVisualTrack && it.visible
-        }
+        val stackedOverlayTracks = com.kimo.core.timeline.TimelineEngine.sortTracksForTimelineHierarchy(
+            project.tracks.filter { it.type.isOverlayVisualTrack && it.visible }
+        ).reversed()
         val audioTracks = project.tracks.filter {
             (it.type == TrackType.AUDIO || it.type == TrackType.MUSIC || it.type == TrackType.SFX) && !it.muted
         }

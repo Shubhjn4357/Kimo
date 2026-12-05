@@ -41,6 +41,7 @@ class KimoSpeechAudioProcessor(
     @Volatile
     private var appliedConfig = liveConfig
 
+    private val processorLock = Any()
     private var dsp: SpeechNoiseCleanDsp? = null
     private var activeEncoding: Int = C.ENCODING_INVALID
     private var scratchBuffer = FloatArray(0)
@@ -53,7 +54,7 @@ class KimoSpeechAudioProcessor(
         liveConfig = LiveProcessorConfig(spec, duckingGain, bypassNoiseClean)
     }
 
-    override fun onConfigure(inputAudioFormat: AudioFormat): AudioFormat {
+    override fun onConfigure(inputAudioFormat: AudioFormat): AudioFormat = synchronized(processorLock) {
         val encoding = inputAudioFormat.encoding
         if ((encoding != C.ENCODING_PCM_16BIT && encoding != C.ENCODING_PCM_FLOAT) ||
             inputAudioFormat.sampleRate <= 0 ||
@@ -86,6 +87,7 @@ class KimoSpeechAudioProcessor(
     }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
+        synchronized(processorLock) {
         val remaining = inputBuffer.remaining()
         if (remaining <= 0) return
 
@@ -157,17 +159,22 @@ class KimoSpeechAudioProcessor(
             }
         }
         outputBuffer.flip()
+        }
     }
 
     override fun onFlush(streamMetadata: AudioProcessor.StreamMetadata) {
-        dsp?.reset()
+        synchronized(processorLock) {
+            dsp?.reset()
+        }
     }
 
     override fun onReset() {
-        dsp?.reset()
-        dsp = null
-        activeEncoding = C.ENCODING_INVALID
-        scratchBuffer = FloatArray(0)
+        synchronized(processorLock) {
+            dsp?.reset()
+            dsp = null
+            activeEncoding = C.ENCODING_INVALID
+            scratchBuffer = FloatArray(0)
+        }
     }
 
     private fun shouldProcess(cfg: LiveProcessorConfig): Boolean {

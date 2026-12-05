@@ -179,10 +179,10 @@ fun StudioContextualBottomBar(
 ) {
     val view = LocalView.current
     Surface(
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
-        shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.24f)),
-        shadowElevation = 10.dp,
+        color = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
+        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)),
+        shadowElevation = 0.dp,
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
@@ -335,32 +335,32 @@ fun StudioFloatingToolOverlay(
         modifier = modifier
     ) {
         Surface(
-            shape = RoundedCornerShape(22.dp),
-            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f),
-            tonalElevation = 8.dp,
-            shadowElevation = 18.dp,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.34f)),
+            shape = RoundedCornerShape(18.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            tonalElevation = 0.dp,
+            shadowElevation = 0.dp,
+            border = BorderStroke(0.9.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)),
             modifier = Modifier
                 .widthIn(max = 780.dp)
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp)
+                .padding(horizontal = 8.dp)
                 .testTag(testTag)
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = KimoSpacing.md, vertical = 10.dp)
+                    .padding(horizontal = 12.dp, vertical = 7.dp)
             ) {
                 // Top floating handle pill
                 Box(
                     modifier = Modifier
                         .align(Alignment.CenterHorizontally)
-                        .width(34.dp)
-                        .height(3.5.dp)
+                        .width(30.dp)
+                        .height(3.dp)
                         .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+                        .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.42f))
                 )
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(4.dp))
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -369,19 +369,23 @@ fun StudioFloatingToolOverlay(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier.weight(1f)
                     ) {
                         Icon(
                             imageVector = icon,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(16.dp)
                         )
-                        Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
                             Text(
                                 text = title,
-                                style = MaterialTheme.typography.titleSmall,
+                                style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
@@ -389,7 +393,7 @@ fun StudioFloatingToolOverlay(
                             )
                             if (!subtitle.isNullOrBlank()) {
                                 Text(
-                                    text = subtitle,
+                                    text = "• $subtitle",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
@@ -408,12 +412,12 @@ fun StudioFloatingToolOverlay(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(5.dp))
 
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 265.dp)
+                        .heightIn(max = 200.dp)
                         .verticalScroll(rememberScrollState()),
                     content = content
                 )

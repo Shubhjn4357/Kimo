@@ -222,30 +222,42 @@ object AssetLibraryRepository {
             height = item.heightPx
         )
 
-        val targetTrack = project.tracks.firstOrNull { it.type == item.trackType }
-            ?: EditorTrack(
-                id = "track_${item.trackType.name.lowercase()}_${UUID.randomUUID().toString().take(4)}",
-                name = item.trackType.displayLabel,
-                type = item.trackType
-            )
-        val hasTrack = project.tracks.any { it.id == targetTrack.id }
+        val safeStartUs = insertAtUs.coerceAtLeast(0L)
+        val clipDurationUs = 4_000_000L
+        val existingFreeTrack = project.tracks.firstOrNull { track ->
+            track.type == item.trackType &&
+                !track.locked &&
+                !TimelineEngine.hasTimeOverlap(track, safeStartUs, clipDurationUs)
+        }
+        val existingCount = project.tracks.count { it.type == item.trackType }
+        val targetTrack = existingFreeTrack ?: EditorTrack(
+            id = "track_${item.trackType.name.lowercase()}_${UUID.randomUUID().toString().take(4)}",
+            name = if (existingCount == 0) item.trackType.displayLabel else "${item.trackType.displayLabel} ${existingCount + 1}",
+            type = item.trackType
+        )
+        val isNewTrack = existingFreeTrack == null
         val isFullFrame = item.category == AssetCategory.FRAMES
         val scale = if (isFullFrame) 0.98f else 0.56f
         val newClip = EditorClip(
             id = "clip_${UUID.randomUUID().toString().take(8)}",
             assetId = asset.id,
             label = item.title,
-            timelineStartUs = insertAtUs.coerceAtLeast(0L),
+            timelineStartUs = safeStartUs,
             sourceStartUs = 0L,
-            sourceEndUs = 4_000_000L,
+            sourceEndUs = clipDurationUs,
             transform = TransformSpec(
                 translateY = if (item.id == "stk_creator_badge") 0.28f else 0f,
                 scaleX = scale,
                 scaleY = scale
             )
         )
-        val updatedTracks = (if (hasTrack) project.tracks else project.tracks + targetTrack).map { t ->
-            if (t.id == targetTrack.id) t.copy(clips = (t.clips + newClip).sortedBy { it.timelineStartUs }) else t
+        val updatedTracks = if (isNewTrack) {
+            // Prepend new overlay/sticker layer so newly added asset always renders ON TOP
+            listOf(targetTrack.copy(clips = listOf(newClip))) + project.tracks
+        } else {
+            project.tracks.map { t ->
+                if (t.id == targetTrack.id) t.copy(clips = (t.clips + newClip).sortedBy { it.timelineStartUs }) else t
+            }
         }
         val updatedAssets = if (existingAsset == null) project.assets + asset else project.assets
         val baseNext = project.copy(

@@ -593,14 +593,14 @@ class MainViewModel(
         viewModelScope.launch {
             _isImportingMedia.value = true
             try {
-                val inspected = coroutineScope {
-                    uris.map { uri ->
-                        async {
-                            runCatching {
-                                container.mediaImportEngine.inspectUriForStaging(uri)
-                            }.getOrNull()
-                        }
-                    }.awaitAll().filterNotNull()
+                // Process picked URIs sequentially on Dispatchers.IO to avoid multi-bitmap OOM or codec starvation
+                val inspected = withContext(container.dispatchers.io) {
+                    uris.mapNotNull { uri ->
+                        ensureActive()
+                        runCatching {
+                            container.mediaImportEngine.inspectUriForStaging(uri)
+                        }.getOrNull()
+                    }
                 }
                 if (inspected.isEmpty()) {
                     _uploadProcessingState.value = UploadProcessingState.Error(
@@ -612,6 +612,11 @@ class MainViewModel(
                     }
                     appendStagedItems(inspected)
                 }
+            } catch (err: Throwable) {
+                if (err is CancellationException) throw err
+                _uploadProcessingState.value = UploadProcessingState.Error(
+                    err.localizedMessage ?: "Failed to inspect selected media."
+                )
             } finally {
                 _isImportingMedia.value = false
             }
@@ -1382,7 +1387,8 @@ class MainViewModel(
                 }
                 _isImportingMedia.value = false
                 _uploadProcessingState.value = UploadProcessingState.Cancelled()
-            } catch (err: Exception) {
+            } catch (err: Throwable) {
+                if (err is CancellationException) throw err
                 ticker.cancel()
                 createdProjectId?.let { id ->
                     runCatching { container.projectRepository.deleteProject(id) }
@@ -1533,7 +1539,8 @@ class MainViewModel(
                 ticker.cancel()
                 _isImportingMedia.value = false
                 _uploadProcessingState.value = UploadProcessingState.Cancelled()
-            } catch (err: Exception) {
+            } catch (err: Throwable) {
+                if (err is CancellationException) throw err
                 ticker.cancel()
                 _isImportingMedia.value = false
                 _uploadProcessingState.value = UploadProcessingState.Error(
@@ -1563,13 +1570,19 @@ class MainViewModel(
     private fun refreshAssetsAndThumbnails(project: EditorProject) {
         thumbnailRefreshJob?.cancel()
         thumbnailRefreshJob = viewModelScope.launch(container.dispatchers.io) {
-            _missingAssetIds.value = container.mediaImportEngine.checkMissingAssets(project.assets)
-            for (asset in project.assets) {
-                ensureActive()
-                if (_thumbnailsByAssetId.value[asset.id].isNullOrEmpty()) {
-                    val paths = container.mediaImportEngine.generateThumbnailStrip(asset)
-                    if (paths.isNotEmpty()) {
-                        _thumbnailsByAssetId.update { current -> current + (asset.id to paths) }
+            runCatching {
+                _missingAssetIds.value = container.mediaImportEngine.checkMissingAssets(project.assets)
+                // Brief yield so ExoPlayer acquires primary hardware video decoder first without contention
+                delay(220L)
+                for (asset in project.assets) {
+                    ensureActive()
+                    if (_thumbnailsByAssetId.value[asset.id].isNullOrEmpty()) {
+                        val paths = runCatching {
+                            container.mediaImportEngine.generateThumbnailStrip(asset)
+                        }.getOrDefault(emptyList())
+                        if (paths.isNotEmpty()) {
+                            _thumbnailsByAssetId.update { current -> current + (asset.id to paths) }
+                        }
                     }
                 }
             }
@@ -1801,16 +1814,16 @@ class MainViewModel(
         viewModelScope.launch {
             _isImportingMedia.value = true
             try {
-                val imported = coroutineScope {
-                    uris.map { uri ->
-                        async {
-                            runCatching {
-                                val staged = container.mediaImportEngine.inspectUriForStaging(uri)
-                                    ?: return@runCatching null
-                                container.mediaImportEngine.materializeAsset(staged)
-                            }.getOrNull()
-                        }
-                    }.awaitAll().filterNotNull()
+                // Bounded sequential materialization on Dispatchers.IO avoids OOM spikes on bulk imports
+                val imported = withContext(container.dispatchers.io) {
+                    uris.mapNotNull { uri ->
+                        ensureActive()
+                        runCatching {
+                            val staged = container.mediaImportEngine.inspectUriForStaging(uri)
+                                ?: return@runCatching null
+                            container.mediaImportEngine.materializeAsset(staged)
+                        }.getOrNull()
+                    }
                 }
                 if (imported.isEmpty()) {
                     showStudioNotification(
@@ -1831,6 +1844,12 @@ class MainViewModel(
                 showStudioNotification(
                     "Added ${imported.size} file(s) to Project Media. Select items to preview or add to timeline.",
                     StudioNotificationType.SUCCESS
+                )
+            } catch (err: Throwable) {
+                if (err is CancellationException) throw err
+                showStudioNotification(
+                    err.localizedMessage ?: "Failed to import selected media.",
+                    StudioNotificationType.WARNING
                 )
             } finally {
                 _isImportingMedia.value = false
@@ -2044,10 +2063,34 @@ class MainViewModel(
                 showStudioNotification("Stacked clip onto a new layer.", StudioNotificationType.SUCCESS)
             } else if (resolvedTrackId != sourceTrackId) {
                 val targetName = updated.tracks.firstOrNull { it.id == resolvedTrackId }?.name ?: "layer"
-                showStudioNotification("Moved clip to $targetName.", StudioNotificationType.INFO)
+                showStudioNotification("Placed clip on $targetName.", StudioNotificationType.INFO)
             }
         }
         return didSnap
+    }
+
+    fun shiftSelectedClipLayerOrder(bringForward: Boolean) {
+        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
+        val trackId = _selectedTrackId.value ?: return
+        val clipId = _selectedClipId.value ?: return
+        val (updated, resolvedTrackId) = TimelineEngine.shiftClipLayerOrder(
+            project = current,
+            trackId = trackId,
+            clipId = clipId,
+            bringForward = bringForward
+        )
+        if (updated != current) {
+            commandStack.pushBeforeEdit(current, if (bringForward) "Bring Layer Forward" else "Send Layer Back")
+            syncUndoRedoFlags()
+            _activeProjectState.value = ProjectLoadState.Ready(updated)
+            _selectedTrackId.value = resolvedTrackId
+            _selectedClipId.value = clipId
+            persistProjectImmediately(updated)
+            showStudioNotification(
+                if (bringForward) "Layer moved up (on top)." else "Layer moved down (behind).",
+                StudioNotificationType.INFO
+            )
+        }
     }
 
     fun addDynamicStackLayer(type: TrackType, customName: String? = null): String? {

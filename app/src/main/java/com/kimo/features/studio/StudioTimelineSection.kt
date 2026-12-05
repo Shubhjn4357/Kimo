@@ -206,23 +206,10 @@ fun StudioTimelineSection(
 
     val assetMap = remember(project.assets) { project.assets.associateBy { it.id } }
 
-    // Dynamic layer-by-layer rows: ONLY populated tracks across all 13 track types
+    // Dynamic layer-by-layer rows: ONLY populated tracks ordered top-to-bottom via unified TimelineEngine hierarchy
     val dynamicTracks = remember(project.tracks) {
         val populated = project.tracks.filter { it.clips.isNotEmpty() }
-        val sorted = populated.sortedBy { track ->
-            when (track.type) {
-                TrackType.ADJUSTMENT, TrackType.EFFECT -> 0
-                TrackType.TEXT -> 1
-                TrackType.STICKER, TrackType.GRAPHIC -> 2
-                TrackType.OVERLAY, TrackType.IMAGE -> 3
-                TrackType.VIDEO -> 4
-                TrackType.SUBTITLE -> 5
-                TrackType.VOICEOVER -> 6
-                TrackType.AUDIO -> 7
-                TrackType.MUSIC -> 8
-                TrackType.SFX -> 9
-            }
-        }
+        val sorted = TimelineEngine.sortTracksForTimelineHierarchy(populated)
         if (sorted.isNotEmpty()) {
             sorted
         } else {
@@ -242,6 +229,8 @@ fun StudioTimelineSection(
     var showKeyframeStrip by remember(project.id) { mutableStateOf(false) }
 
     StudioSurfaceCard(modifier = modifier.fillMaxWidth()) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.fillMaxWidth()) {
         // Compact header: Timecode | Layer count | + Stack Layer | Zoom cycle
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -334,75 +323,6 @@ fun StudioTimelineSection(
                     hapticsEnabled = hapticsEnabled,
                     testTag = "timeline_zoom_cycle"
                 )
-            }
-        }
-
-        // Floating Context Bar anchored specifically above selected clips (replaces static top-bar clutter)
-        androidx.compose.animation.AnimatedVisibility(
-            visible = selectedClip != null && selectionActionBar != null,
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("timeline_selected_clip_floating_bar")
-        ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Spacer(modifier = Modifier.height(4.dp))
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    tonalElevation = 4.dp,
-                    shadowElevation = 4.dp,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Box(modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)) {
-                        selectionActionBar?.invoke()
-                    }
-                }
-            }
-        }
-
-        // Live floating drag feedback banner when user touches & holds a clip
-        activeDrag?.let { drag ->
-            val targetLabel = when {
-                drag.targetRowIndex < 0 -> "Release to Stack on New Layer ↑"
-                drag.targetRowIndex in dynamicTracks.indices -> "Drop on ${dynamicTracks[drag.targetRowIndex].name} • ${formatTimelineClock(drag.previewStartUs)}"
-                else -> "Moving ${drag.clipLabel} • ${formatTimelineClock(drag.previewStartUs)}"
-            }
-            Spacer(modifier = Modifier.height(4.dp))
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = if (drag.targetRowIndex < 0) {
-                    KimoDesign.colors.info.copy(alpha = 0.22f)
-                } else {
-                    MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-                },
-                border = BorderStroke(1.dp, KimoDesign.colors.info.copy(alpha = 0.65f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                ) {
-                    if (drag.previewModel != null) {
-                        AsyncImage(
-                            model = drag.previewModel,
-                            contentDescription = drag.clipLabel,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .size(24.dp)
-                                .clip(RoundedCornerShape(5.dp))
-                        )
-                    }
-                    Text(
-                        text = targetLabel,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = KimoDesign.colors.info,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
             }
         }
 
@@ -1024,6 +944,68 @@ fun StudioTimelineSection(
                     )
                 }
             }
+        }
+        }
+
+        // Absolute-floating compact option toolbar anchored directly over the timeline top (zero layout shift!)
+        androidx.compose.animation.AnimatedVisibility(
+            visible = selectedClip != null && selectionActionBar != null && activeDrag == null,
+            enter = androidx.compose.animation.fadeIn() + androidx.compose.animation.slideInVertically(initialOffsetY = { -it / 3 }),
+            exit = androidx.compose.animation.fadeOut() + androidx.compose.animation.slideOutVertically(targetOffsetY = { -it / 3 }),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .zIndex(95f)
+                .fillMaxWidth()
+                .testTag("timeline_selected_clip_floating_bar")
+        ) {
+            selectionActionBar?.invoke()
+        }
+
+        // Absolute-floating drag feedback pill while arranging clips across layers
+        activeDrag?.let { drag ->
+            val targetTrack = dynamicTracks.getOrNull(drag.targetRowIndex)
+            val targetLabel = when {
+                drag.targetRowIndex < 0 -> "Release to Stack Above ↑"
+                targetTrack != null -> "Drop on ${targetTrack.name} • ${formatTimelineClock(drag.previewStartUs)}"
+                else -> "Moving ${drag.clipLabel} • ${formatTimelineClock(drag.previewStartUs)}"
+            }
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                shadowElevation = 0.dp,
+                border = BorderStroke(1.dp, KimoDesign.colors.info.copy(alpha = 0.72f)),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .zIndex(98f)
+                    .fillMaxWidth()
+                    .testTag("timeline_drag_feedback_pill")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    if (drag.previewModel != null) {
+                        AsyncImage(
+                            model = drag.previewModel,
+                            contentDescription = drag.clipLabel,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                        )
+                    }
+                    Text(
+                        text = targetLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = KimoDesign.colors.info,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
         }
     }
 }

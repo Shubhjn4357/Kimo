@@ -50,6 +50,8 @@ class MediaImportEngine(private val context: Context) {
     }
 
     private val thumbnailStripMemoryCache = LruCache<String, List<String>>(48)
+    // Serialize MediaMetadataRetriever access so concurrent video imports never starve hardware video codecs
+    private val retrieverLock = Any()
 
     fun takePersistableReadPermission(uri: Uri) {
         runCatching {
@@ -243,27 +245,29 @@ class MediaImportEngine(private val context: Context) {
         return when (mediaType) {
             MediaType.IMAGE -> if (saveScaledImageThumbnail(uri, outFile)) outFile.absolutePath else null
             MediaType.VIDEO -> {
-                val retriever = MediaMetadataRetriever()
-                try {
-                    retriever.setDataSource(context, uri)
-                    val bmp = extractScaledVideoFrame(retriever, 250_000L)
-                        ?: extractScaledVideoFrame(retriever, 0L)
-                    if (bmp != null) {
-                        val saved = runCatching {
-                            FileOutputStream(outFile).use { fos ->
-                                bmp.compress(Bitmap.CompressFormat.JPEG, 78, fos)
-                            }
-                            outFile.exists() && outFile.length() > 0L
-                        }.getOrDefault(false)
-                        bmp.recycle()
-                        if (saved) outFile.absolutePath else null
-                    } else {
+                synchronized(retrieverLock) {
+                    val retriever = MediaMetadataRetriever()
+                    try {
+                        retriever.setDataSource(context, uri)
+                        val bmp = extractScaledVideoFrame(retriever, 250_000L)
+                            ?: extractScaledVideoFrame(retriever, 0L)
+                        if (bmp != null) {
+                            val saved = runCatching {
+                                FileOutputStream(outFile).use { fos ->
+                                    bmp.compress(Bitmap.CompressFormat.JPEG, 78, fos)
+                                }
+                                outFile.exists() && outFile.length() > 0L
+                            }.getOrDefault(false)
+                            bmp.recycle()
+                            if (saved) outFile.absolutePath else null
+                        } else {
+                            null
+                        }
+                    } catch (_: Throwable) {
                         null
+                    } finally {
+                        runCatching { retriever.release() }
                     }
-                } catch (_: Throwable) {
-                    null
-                } finally {
-                    runCatching { retriever.release() }
                 }
             }
             MediaType.AUDIO -> null
@@ -430,15 +434,17 @@ class MediaImportEngine(private val context: Context) {
             val srcH = bounds.outHeight
             if (srcW <= 0 || srcH <= 0) return@runCatching null
 
-            val maxEdge = 2048
+            val maxEdge = 1920
             var sampleSize = 1
-            while ((srcW / sampleSize) > maxEdge * 2 || (srcH / sampleSize) > maxEdge * 2) {
+            while ((srcW / sampleSize) > maxEdge || (srcH / sampleSize) > maxEdge) {
                 sampleSize *= 2
             }
 
+            val wantsAlpha = mimeType.contains("png", ignoreCase = true) ||
+                mimeType.contains("webp", ignoreCase = true)
             val decodeOpts = BitmapFactory.Options().apply {
                 inSampleSize = sampleSize
-                inPreferredConfig = Bitmap.Config.ARGB_8888
+                inPreferredConfig = if (wantsAlpha) Bitmap.Config.ARGB_8888 else Bitmap.Config.RGB_565
             }
             var bmp = context.contentResolver.openInputStream(uri)?.use { stream ->
                 BitmapFactory.decodeStream(stream, null, decodeOpts)
@@ -534,39 +540,44 @@ class MediaImportEngine(private val context: Context) {
         }
 
         val paths = mutableListOf<String>()
-        val retriever = MediaMetadataRetriever()
-        try {
-            retriever.setDataSource(context, uri)
-            val durationUs = asset.durationUs
-                ?: retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
-                    ?.toLongOrNull()?.times(1000L)
-                ?: 1_000_000L
-            val safeDuration = durationUs.coerceAtLeast(100_000L)
+        synchronized(retrieverLock) {
+            val retriever = MediaMetadataRetriever()
+            try {
+                if (localFile != null) {
+                    retriever.setDataSource(localFile.absolutePath)
+                } else {
+                    retriever.setDataSource(context, uri)
+                }
+                val durationUs = asset.durationUs
+                    ?: retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                        ?.toLongOrNull()?.times(1000L)
+                    ?: 1_000_000L
+                val safeDuration = durationUs.coerceAtLeast(100_000L)
 
-            for (i in 0 until count) {
-                ensureActive()
-                val outFile = cached[i]
-                if (outFile.exists() && outFile.length() > 0L) {
-                    paths.add(outFile.absolutePath)
-                    continue
-                }
-                val sampleUs = ((i + 0.5) / count.toDouble() * safeDuration).toLong()
-                val bmp = extractScaledVideoFrame(retriever, sampleUs)
-                if (bmp != null) {
-                    runCatching {
-                        FileOutputStream(outFile).use { fos ->
-                            bmp.compress(Bitmap.CompressFormat.JPEG, 78, fos)
-                        }
+                for (i in 0 until count) {
+                    val outFile = cached[i]
+                    if (outFile.exists() && outFile.length() > 0L) {
                         paths.add(outFile.absolutePath)
+                        continue
                     }
-                    bmp.recycle()
+                    val sampleUs = ((i + 0.5) / count.toDouble() * safeDuration).toLong()
+                    val bmp = extractScaledVideoFrame(retriever, sampleUs)
+                    if (bmp != null) {
+                        runCatching {
+                            FileOutputStream(outFile).use { fos ->
+                                bmp.compress(Bitmap.CompressFormat.JPEG, 78, fos)
+                            }
+                            paths.add(outFile.absolutePath)
+                        }
+                        bmp.recycle()
+                    }
                 }
+            } catch (e: Throwable) {
+                if (e is CancellationException) throw e
+                // Gracefully return any thumbnails generated so far
+            } finally {
+                runCatching { retriever.release() }
             }
-        } catch (e: Throwable) {
-            if (e is CancellationException) throw e
-            // Gracefully return any thumbnails generated so far
-        } finally {
-            runCatching { retriever.release() }
         }
         if (paths.isNotEmpty()) {
             thumbnailStripMemoryCache.put(cacheKey, paths)
@@ -652,41 +663,58 @@ class MediaImportEngine(private val context: Context) {
     )
 
     private fun readMediaMetadata(uri: Uri): RetrieverMeta {
-        val retriever = MediaMetadataRetriever()
-        return try {
-            retriever.setDataSource(context, uri)
-            val durMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
-            val w = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull()
-            val h = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull()
-            val rot = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
-            RetrieverMeta(
-                durationUs = durMs?.times(1000L),
-                width = w,
-                height = h,
-                rotation = rot
-            )
-        } catch (_: Throwable) {
-            RetrieverMeta(null, null, null, 0)
-        } finally {
-            runCatching { retriever.release() }
+        return synchronized(retrieverLock) {
+            val retriever = MediaMetadataRetriever()
+            try {
+                if (uri.scheme == "file" && !uri.path.isNullOrBlank()) {
+                    retriever.setDataSource(uri.path)
+                } else {
+                    retriever.setDataSource(context, uri)
+                }
+                val durMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
+                val w = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull()
+                val h = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull()
+                val rot = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+                RetrieverMeta(
+                    durationUs = durMs?.times(1000L),
+                    width = w,
+                    height = h,
+                    rotation = rot
+                )
+            } catch (_: Throwable) {
+                RetrieverMeta(null, null, null, 0)
+            } finally {
+                runCatching { retriever.release() }
+            }
         }
+    }
+
+    private fun computePowerOfTwoSampleSize(width: Int, height: Int, targetMaxPx: Int): Int {
+        var sample = 1
+        while ((width / sample) > targetMaxPx * 2 || (height / sample) > targetMaxPx * 2) {
+            sample *= 2
+        }
+        return sample.coerceAtLeast(1)
     }
 
     private fun saveScaledImageThumbnail(uri: Uri, outFile: File): Boolean {
         return runCatching {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-            val maxDim = maxOf(bounds.outWidth, bounds.outHeight).coerceAtLeast(1)
-            val sampleSize = (maxDim / 256).coerceAtLeast(1)
-            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching false
+            val sampleSize = computePowerOfTwoSampleSize(bounds.outWidth, bounds.outHeight, 256)
+            val decodeOpts = BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+                inPreferredConfig = Bitmap.Config.RGB_565
+            }
             val bmp = context.contentResolver.openInputStream(uri)?.use {
                 BitmapFactory.decodeStream(it, null, decodeOpts)
             } ?: return@runCatching false
             FileOutputStream(outFile).use { fos ->
-                bmp.compress(Bitmap.CompressFormat.JPEG, 82, fos)
+                bmp.compress(Bitmap.CompressFormat.JPEG, 80, fos)
             }
             bmp.recycle()
-            true
+            outFile.exists() && outFile.length() > 0L
         }.getOrDefault(false)
     }
 
@@ -694,15 +722,18 @@ class MediaImportEngine(private val context: Context) {
         return runCatching {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(sourceFile.absolutePath, bounds)
-            val maxDim = maxOf(bounds.outWidth, bounds.outHeight).coerceAtLeast(1)
-            val sampleSize = (maxDim / 256).coerceAtLeast(1)
-            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching false
+            val sampleSize = computePowerOfTwoSampleSize(bounds.outWidth, bounds.outHeight, 256)
+            val decodeOpts = BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+                inPreferredConfig = Bitmap.Config.RGB_565
+            }
             val bmp = BitmapFactory.decodeFile(sourceFile.absolutePath, decodeOpts) ?: return@runCatching false
             FileOutputStream(outFile).use { fos ->
-                bmp.compress(Bitmap.CompressFormat.JPEG, 82, fos)
+                bmp.compress(Bitmap.CompressFormat.JPEG, 80, fos)
             }
             bmp.recycle()
-            true
+            outFile.exists() && outFile.length() > 0L
         }.getOrDefault(false)
     }
 
@@ -871,9 +902,8 @@ class MediaImportEngine(private val context: Context) {
                         it.id == "track_overlay" && it.clips.isEmpty() && !it.locked
                     }
                     updatedTracks = if (emptyBuiltInOverlay != null) {
-                        updatedTracks.map { t ->
-                            if (t.id == emptyBuiltInOverlay.id) t.copy(name = "Overlay 1", clips = stackClips) else t
-                        }
+                        val filled = emptyBuiltInOverlay.copy(name = "Overlay 1", clips = stackClips)
+                        listOf(filled) + updatedTracks.filterNot { it.id == emptyBuiltInOverlay.id }
                     } else {
                         val newTrack = EditorTrack(
                             id = "track_overlay_${UUID.randomUUID().toString().take(6)}",

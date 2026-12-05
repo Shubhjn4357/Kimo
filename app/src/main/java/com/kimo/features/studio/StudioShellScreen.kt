@@ -77,6 +77,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -219,6 +220,7 @@ fun StudioShellScreen(
     onRedo: () -> Unit,
     onMoveClip: (String, String, Long, Long) -> Boolean,
     onMoveClipAcrossTracks: (String, String, String, Long, Boolean, Long) -> Boolean,
+    onShiftClipLayerOrder: (Boolean) -> Unit = {},
     onReorderClipInTrack: (String, Int, Int) -> Unit,
     onTrimClipStart: (String, String, Long, Long) -> Unit,
     onTrimClipEnd: (String, String, Long, Long) -> Unit,
@@ -567,21 +569,17 @@ fun StudioShellScreen(
                 val deviceAudioTier = remember(context) {
                     DeviceAudioTierDetector.detectTier(context)
                 }
-                val speechAudioProcessor = remember(project.id) {
-                    KimoSpeechAudioProcessor(
-                        spec = activeAudioSpec,
-                        duckingGain = 1.0f,
-                        bypassNoiseClean = false,
-                        alwaysActivateFormat = true
-                    )
-                }
-                val deepFilterAudioProcessor = remember(project.id) {
-                    DeepFilterAudioProcessor(
+                // Live preview defaults to pure-Kotlin DSP (zero native JNI risk on import/reopen);
+                // DeepFilterNet native JNI is only enabled in live preview when explicitly requested via forceLiveNeuralPreview.
+                val liveNeuralPreviewRequested = activeAudioSpec.noiseCleanEnabled &&
+                    activeAudioSpec.deepFilterEnabled &&
+                    activeAudioSpec.forceLiveNeuralPreview
+                val deepFilterAudioProcessor = remember(project.id, liveNeuralPreviewRequested) {
+                    if (!liveNeuralPreviewRequested) null
+                    else DeepFilterAudioProcessor(
                         context = context,
                         initialAttenuationLimitDb = DeepFilterAudioProcessor.attenuationDbFromSpec(activeAudioSpec),
-                        initialEnabled = activeAudioSpec.noiseCleanEnabled &&
-                            activeAudioSpec.deepFilterEnabled &&
-                            (deviceAudioTier == AudioDeviceTier.STANDARD_OR_FLAGSHIP || activeAudioSpec.forceLiveNeuralPreview)
+                        initialEnabled = true
                     )
                 }
 
@@ -781,16 +779,41 @@ fun StudioShellScreen(
                 var playerErrorOccurred by remember(project.id, previewPlaylistSignature) { mutableStateOf(false) }
                 var useStockPlayerFallback by remember(project.id, previewPlaylistSignature) { mutableStateOf(false) }
 
-                val player = remember(project.id, previewSlices.isNotEmpty(), deviceAudioTier, useStockPlayerFallback) {
+                // Dedicated speech processor per primary ExoPlayer instance — NEVER shared with secondaryAudioPlayer or across rebuilds!
+                val primarySpeechProcessor = remember(
+                    project.id,
+                    previewSlices.isNotEmpty(),
+                    deviceAudioTier,
+                    useStockPlayerFallback,
+                    liveNeuralPreviewRequested
+                ) {
+                    KimoSpeechAudioProcessor(
+                        spec = activeAudioSpec,
+                        duckingGain = 1.0f,
+                        bypassNoiseClean = false,
+                        alwaysActivateFormat = true
+                    )
+                }
+                val player = remember(
+                    project.id,
+                    previewSlices.isNotEmpty(),
+                    deviceAudioTier,
+                    useStockPlayerFallback,
+                    liveNeuralPreviewRequested
+                ) {
                     if (previewSlices.isEmpty()) return@remember null
                     runCatching {
                         val renderersFactory = if (useStockPlayerFallback) {
                             DefaultRenderersFactory(context).setEnableDecoderFallback(true)
                         } else {
-                            val liveAudioChain = StudioAudioCleanupChainFactory.buildAudioCleanupChain(
-                                deepFilterProcessor = deepFilterAudioProcessor,
-                                downstreamProcessors = listOf(speechAudioProcessor)
-                            ).toTypedArray()
+                            val liveAudioChain = if (deepFilterAudioProcessor != null) {
+                                StudioAudioCleanupChainFactory.buildAudioCleanupChain(
+                                    deepFilterProcessor = deepFilterAudioProcessor,
+                                    downstreamProcessors = listOf(primarySpeechProcessor)
+                                ).toTypedArray()
+                            } else {
+                                arrayOf<androidx.media3.common.audio.AudioProcessor>(primarySpeechProcessor)
+                            }
                             object : DefaultRenderersFactory(context) {
                                 override fun buildAudioSink(
                                     context: Context,
@@ -996,6 +1019,20 @@ fun StudioShellScreen(
                         }
                 }
                 var secondaryAudioUseStockFallback by remember(project.id, secondaryAudioSignature) { mutableStateOf(false) }
+                // Dedicated speech processor strictly owned by secondaryAudioPlayer to prevent multi-thread ExoPlayer DSP corruption
+                val secondarySpeechProcessor = remember(
+                    project.id,
+                    secondaryAudioSlices.isNotEmpty(),
+                    deviceAudioTier,
+                    secondaryAudioUseStockFallback
+                ) {
+                    KimoSpeechAudioProcessor(
+                        spec = activeAudioSpec,
+                        duckingGain = 1.0f,
+                        bypassNoiseClean = false,
+                        alwaysActivateFormat = true
+                    )
+                }
                 val secondaryAudioPlayer = remember(
                     project.id,
                     secondaryAudioSlices.isNotEmpty(),
@@ -1013,7 +1050,7 @@ fun StudioShellScreen(
                                     enableFloatOutput: Boolean,
                                     enableAudioTrackPlaybackParams: Boolean
                                 ): AudioSink = DefaultAudioSink.Builder(context)
-                                    .setAudioProcessors(arrayOf(speechAudioProcessor))
+                                    .setAudioProcessors(arrayOf(secondarySpeechProcessor))
                                     .build()
                             }.setEnableDecoderFallback(true)
                         }
@@ -1189,20 +1226,33 @@ fun StudioShellScreen(
                     .coerceIn(0.25f, 4.0f)
                 val liveVoicePitch = activeAudioSpec.pitchFactor.coerceIn(0.65f, 1.45f)
 
-                LaunchedEffect(speechAudioProcessor, deepFilterAudioProcessor, activeAudioSpec, timelineUiState.audioCompareBypass, deviceAudioTier) {
-                    speechAudioProcessor.updateConfig(
+                LaunchedEffect(
+                    primarySpeechProcessor,
+                    secondarySpeechProcessor,
+                    deepFilterAudioProcessor,
+                    activeAudioSpec,
+                    timelineUiState.audioCompareBypass
+                ) {
+                    primarySpeechProcessor.updateConfig(
                         spec = activeAudioSpec,
                         duckingGain = 1.0f,
                         bypassNoiseClean = timelineUiState.audioCompareBypass
                     )
-                    val enableNeuralLive = activeAudioSpec.noiseCleanEnabled &&
-                        activeAudioSpec.deepFilterEnabled &&
-                        !timelineUiState.audioCompareBypass &&
-                        (deviceAudioTier == AudioDeviceTier.STANDARD_OR_FLAGSHIP || activeAudioSpec.forceLiveNeuralPreview)
-                    deepFilterAudioProcessor.isEnabled = enableNeuralLive
-                    deepFilterAudioProcessor.setStrength(
-                        DeepFilterAudioProcessor.attenuationDbFromSpec(activeAudioSpec)
+                    secondarySpeechProcessor.updateConfig(
+                        spec = activeAudioSpec,
+                        duckingGain = 1.0f,
+                        bypassNoiseClean = timelineUiState.audioCompareBypass
                     )
+                    deepFilterAudioProcessor?.let { df ->
+                        val enableNeuralLive = activeAudioSpec.noiseCleanEnabled &&
+                            activeAudioSpec.deepFilterEnabled &&
+                            activeAudioSpec.forceLiveNeuralPreview &&
+                            !timelineUiState.audioCompareBypass
+                        df.isEnabled = enableNeuralLive
+                        df.setStrength(
+                            DeepFilterAudioProcessor.attenuationDbFromSpec(activeAudioSpec)
+                        )
+                    }
                 }
 
                 LaunchedEffect(player, secondaryAudioPlayer, voiceoverAudioPlayer, liveClipSpeed, liveVoicePitch) {
@@ -1287,8 +1337,10 @@ fun StudioShellScreen(
                             runCatching { player.play() }
                         }
                         while (isPlaying && !playerErrorOccurred) {
-                            val idx = player.currentMediaItemIndex.coerceIn(0, previewSlices.lastIndex)
-                            val slice = previewSlices[idx]
+                            val slicesNow = previewSlices
+                            if (slicesNow.isEmpty()) break
+                            val idx = player.currentMediaItemIndex.coerceIn(0, slicesNow.lastIndex)
+                            val slice = slicesNow[idx]
                             val posUs = (player.currentPosition.coerceAtLeast(0L)) * 1000L
                             val currentPlayhead = (slice.timelineStartUs + posUs.coerceIn(0L, slice.durationUs))
                                 .coerceIn(0L, totalUs)
@@ -1404,14 +1456,8 @@ fun StudioShellScreen(
                     }
                 }
 
-                val workspaceBottomClearance by animateDpAsState(
-                    targetValue = if (activeTool != null) 186.dp else 70.dp,
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioNoBouncy,
-                        stiffness = Spring.StiffnessMediumLow
-                    ),
-                    label = "workspace_bottom_clearance"
-                )
+                // Fixed bottom clearance strictly for the bottom dock — floating tool overlays hover absolutely on top without squishing preview/timeline
+                val workspaceBottomClearance = 66.dp
 
                 // Resolve safe non-video File/Uri fallback (NEVER pass .mp4 to Coil AsyncImage -> black card!)
                 val leadVisualAsset = remember(project.assets) {
@@ -2055,6 +2101,8 @@ fun StudioShellScreen(
                                             showAudioVoiceoverDrawer = true
                                         },
                                         onActionAudioSpeed = { activeTool = StudioToolOption.AUDIO },
+                                        onActionBringForward = { onShiftClipLayerOrder(true) },
+                                        onActionSendBack = { onShiftClipLayerOrder(false) },
                                         modifier = Modifier.fillMaxWidth()
                                     )
                                 }
@@ -2287,8 +2335,9 @@ fun StudioShellScreen(
                         testTag = "studio_floating_panel_${activeFloatingTool?.name?.lowercase() ?: "none"}",
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
+                            .zIndex(60f)
                             .navigationBarsPadding()
-                            .padding(bottom = 74.dp)
+                            .padding(bottom = 66.dp)
                     ) {
                         when (activeFloatingTool) {
                             StudioToolOption.TRANSFORM -> {

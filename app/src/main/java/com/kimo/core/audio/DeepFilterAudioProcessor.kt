@@ -104,41 +104,46 @@ class DeepFilterAudioProcessor(
     var isNativeReady: Boolean = false
         private set
 
+    private val nativeLock = Any()
+
     private var denoiser: NativeDeepFilterNet? = null
     private var frameSizeBytes: Int = FALLBACK_FRAME_SIZE_BYTES
     private var frameBuffer: ByteBuffer = ByteBuffer.allocateDirect(FALLBACK_FRAME_SIZE_BYTES)
         .order(ByteOrder.LITTLE_ENDIAN)
     private var residualBytes: Int = 0
 
-    init {
-        ensureDenoiserInitialized()
-    }
-
+    // Intentionally lazy: NEVER invoke NativeDeepFilterNet on the main thread during Compose remember().
+    // Native denoiser initializes strictly inside ExoPlayer/Transformer audio worker thread when enabled.
     private fun ensureDenoiserInitialized() {
         val ctx = appContext ?: return
-        if (denoiser != null) return
-        runCatching {
-            val instance = NativeDeepFilterNet(ctx)
-            instance.setAttenuationLimit(attenuationLimitDb)
-            val frameBytes = instance.frameLength.toInt().coerceAtLeast(FALLBACK_FRAME_SIZE_BYTES)
-            denoiser = instance
-            if (frameBytes != frameSizeBytes) {
-                frameSizeBytes = frameBytes
-                frameBuffer = ByteBuffer.allocateDirect(frameBytes).order(ByteOrder.LITTLE_ENDIAN)
+        if (!isEnabled) return
+        synchronized(nativeLock) {
+            if (denoiser != null) return
+            runCatching {
+                val instance = NativeDeepFilterNet(ctx)
+                instance.setAttenuationLimit(attenuationLimitDb)
+                val frameBytes = instance.frameLength.toInt().coerceAtLeast(FALLBACK_FRAME_SIZE_BYTES)
+                denoiser = instance
+                if (frameBytes != frameSizeBytes) {
+                    frameSizeBytes = frameBytes
+                    frameBuffer = ByteBuffer.allocateDirect(frameBytes).order(ByteOrder.LITTLE_ENDIAN)
+                }
+                residualBytes = 0
+                isNativeReady = true
+            }.onFailure { err ->
+                Log.w(TAG, "NativeDeepFilterNet unavailable; using lightweight DSP fallback", err)
+                denoiser = null
+                isNativeReady = false
             }
-            residualBytes = 0
-            isNativeReady = true
-        }.onFailure { err ->
-            Log.w(TAG, "NativeDeepFilterNet unavailable; using lightweight DSP fallback", err)
-            denoiser = null
-            isNativeReady = false
         }
     }
 
     fun setStrength(attenuationDb: Float) {
         val clamped = attenuationDb.coerceIn(12f, 48f)
         attenuationLimitDb = clamped
-        runCatching { denoiser?.setAttenuationLimit(clamped) }
+        synchronized(nativeLock) {
+            runCatching { denoiser?.setAttenuationLimit(clamped) }
+        }
     }
 
     override fun onConfigure(inputAudioFormat: AudioFormat): AudioFormat {
@@ -150,110 +155,123 @@ class DeepFilterAudioProcessor(
         ) {
             return AudioFormat.NOT_SET
         }
-        ensureDenoiserInitialized()
+        if (isEnabled) {
+            ensureDenoiserInitialized()
+        }
         return inputAudioFormat
     }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
-        val activeDenoiser = denoiser
-        if (!isEnabled || !isNativeReady || activeDenoiser == null) {
-            if (residualBytes > 0) {
-                val out = replaceOutputBuffer(residualBytes + inputBuffer.remaining())
-                frameBuffer.limit(residualBytes)
-                frameBuffer.rewind()
-                out.put(frameBuffer)
-                out.put(inputBuffer)
-                out.flip()
-                residualBytes = 0
-                frameBuffer.clear()
-            } else {
-                val out = replaceOutputBuffer(inputBuffer.remaining())
-                out.put(inputBuffer)
-                out.flip()
-            }
-            return
+        if (isEnabled && !isNativeReady && denoiser == null) {
+            ensureDenoiserInitialized()
         }
+        synchronized(nativeLock) {
+            val activeDenoiser = denoiser
+            if (!isEnabled || !isNativeReady || activeDenoiser == null) {
+                if (residualBytes > 0) {
+                    val out = replaceOutputBuffer(residualBytes + inputBuffer.remaining())
+                    frameBuffer.limit(residualBytes)
+                    frameBuffer.rewind()
+                    out.put(frameBuffer)
+                    out.put(inputBuffer)
+                    out.flip()
+                    residualBytes = 0
+                    frameBuffer.clear()
+                } else {
+                    val out = replaceOutputBuffer(inputBuffer.remaining())
+                    out.put(inputBuffer)
+                    out.flip()
+                }
+                return
+            }
 
-        val totalAvailable = residualBytes + inputBuffer.remaining()
-        val fullFramesCount = totalAvailable / frameSizeBytes
-        if (fullFramesCount == 0) {
-            val toCopy = inputBuffer.remaining()
-            if (toCopy > 0) {
+            val totalAvailable = residualBytes + inputBuffer.remaining()
+            val fullFramesCount = totalAvailable / frameSizeBytes
+            if (fullFramesCount == 0) {
+                val toCopy = inputBuffer.remaining()
+                if (toCopy > 0) {
+                    frameBuffer.limit(frameBuffer.capacity())
+                    frameBuffer.position(residualBytes)
+                    frameBuffer.put(inputBuffer)
+                    residualBytes += toCopy
+                }
+                return
+            }
+
+            val out = replaceOutputBuffer(fullFramesCount * frameSizeBytes)
+            repeat(fullFramesCount) {
+                val needed = frameSizeBytes - residualBytes
+                val oldLimit = inputBuffer.limit()
+                inputBuffer.limit(inputBuffer.position() + needed)
                 frameBuffer.limit(frameBuffer.capacity())
                 frameBuffer.position(residualBytes)
                 frameBuffer.put(inputBuffer)
-                residualBytes += toCopy
+                inputBuffer.limit(oldLimit)
+
+                frameBuffer.limit(frameSizeBytes)
+                frameBuffer.rewind()
+                runCatching { activeDenoiser.processFrame(frameBuffer) }
+                frameBuffer.limit(frameSizeBytes)
+                frameBuffer.rewind()
+                out.put(frameBuffer)
+                residualBytes = 0
             }
-            return
-        }
 
-        val out = replaceOutputBuffer(fullFramesCount * frameSizeBytes)
-        repeat(fullFramesCount) {
-            val needed = frameSizeBytes - residualBytes
-            val oldLimit = inputBuffer.limit()
-            inputBuffer.limit(inputBuffer.position() + needed)
-            frameBuffer.limit(frameBuffer.capacity())
-            frameBuffer.position(residualBytes)
-            frameBuffer.put(inputBuffer)
-            inputBuffer.limit(oldLimit)
-
-            frameBuffer.limit(frameSizeBytes)
-            frameBuffer.rewind()
-            runCatching { activeDenoiser.processFrame(frameBuffer) }
-            frameBuffer.limit(frameSizeBytes)
-            frameBuffer.rewind()
-            out.put(frameBuffer)
-            residualBytes = 0
+            val leftover = inputBuffer.remaining()
+            if (leftover > 0) {
+                frameBuffer.clear()
+                frameBuffer.put(inputBuffer)
+                residualBytes = leftover
+            }
+            out.flip()
         }
-
-        val leftover = inputBuffer.remaining()
-        if (leftover > 0) {
-            frameBuffer.clear()
-            frameBuffer.put(inputBuffer)
-            residualBytes = leftover
-        }
-        out.flip()
     }
 
     override fun onQueueEndOfStream() {
-        val remaining = residualBytes
-        if (remaining <= 0) return
-        val activeDenoiser = denoiser
-        if (isEnabled && isNativeReady && activeDenoiser != null && remaining < frameSizeBytes) {
-            frameBuffer.limit(frameSizeBytes)
-            frameBuffer.position(remaining)
-            while (frameBuffer.hasRemaining()) {
-                frameBuffer.put(0)
+        synchronized(nativeLock) {
+            val remaining = residualBytes
+            if (remaining <= 0) return
+            val activeDenoiser = denoiser
+            if (isEnabled && isNativeReady && activeDenoiser != null && remaining < frameSizeBytes) {
+                frameBuffer.limit(frameSizeBytes)
+                frameBuffer.position(remaining)
+                while (frameBuffer.hasRemaining()) {
+                    frameBuffer.put(0)
+                }
+                frameBuffer.rewind()
+                runCatching { activeDenoiser.processFrame(frameBuffer) }
+                frameBuffer.limit(remaining)
+                frameBuffer.rewind()
+                val out = replaceOutputBuffer(remaining)
+                out.put(frameBuffer)
+                out.flip()
+            } else {
+                frameBuffer.limit(remaining)
+                frameBuffer.rewind()
+                val out = replaceOutputBuffer(remaining)
+                out.put(frameBuffer)
+                out.flip()
             }
-            frameBuffer.rewind()
-            runCatching { activeDenoiser.processFrame(frameBuffer) }
-            frameBuffer.limit(remaining)
-            frameBuffer.rewind()
-            val out = replaceOutputBuffer(remaining)
-            out.put(frameBuffer)
-            out.flip()
-        } else {
-            frameBuffer.limit(remaining)
-            frameBuffer.rewind()
-            val out = replaceOutputBuffer(remaining)
-            out.put(frameBuffer)
-            out.flip()
+            residualBytes = 0
+            frameBuffer.clear()
         }
-        residualBytes = 0
-        frameBuffer.clear()
     }
 
     override fun onFlush(streamMetadata: AudioProcessor.StreamMetadata) {
-        residualBytes = 0
-        frameBuffer.clear()
+        synchronized(nativeLock) {
+            residualBytes = 0
+            frameBuffer.clear()
+        }
     }
 
     override fun onReset() {
-        residualBytes = 0
-        frameBuffer.clear()
-        runCatching { denoiser?.release() }
-        denoiser = null
-        isNativeReady = false
+        synchronized(nativeLock) {
+            residualBytes = 0
+            frameBuffer.clear()
+            runCatching { denoiser?.release() }
+            denoiser = null
+            isNativeReady = false
+        }
     }
 }
 

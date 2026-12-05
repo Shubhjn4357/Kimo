@@ -226,8 +226,63 @@ object TimelineEngine {
     }
 
     /**
+     * Unified top-to-bottom visual hierarchy rank shared by Timeline rows, Interactive Canvas,
+     * and Media3 Composition. Lower rank = closer to top of Timeline = rendered HIGHER on Canvas.
+     */
+    fun trackHierarchyPriority(type: TrackType): Int = when (type) {
+        TrackType.ADJUSTMENT, TrackType.EFFECT -> 0
+        TrackType.TEXT -> 1
+        TrackType.STICKER, TrackType.GRAPHIC -> 2
+        TrackType.OVERLAY, TrackType.IMAGE -> 3
+        TrackType.VIDEO -> 4
+        TrackType.SUBTITLE -> 5
+        TrackType.VOICEOVER -> 6
+        TrackType.AUDIO -> 7
+        TrackType.MUSIC -> 8
+        TrackType.SFX -> 9
+    }
+
+    /**
+     * Deterministic top-to-bottom timeline row order (index 0 = topmost visual layer).
+     * Within identical track types, preserves [tracks] list order so prepended layers stay on top.
+     */
+    fun sortTracksForTimelineHierarchy(tracks: List<EditorTrack>): List<EditorTrack> {
+        return tracks.withIndex()
+            .sortedWith(compareBy<IndexedValue<EditorTrack>> { trackHierarchyPriority(it.value.type) }.thenBy { it.index })
+            .map { it.value }
+    }
+
+    /**
+     * Deterministic bottom-to-top compositing order for Canvas rendering.
+     * Exact reverse of timeline visual order: VIDEO (bottom) -> OVERLAY/IMAGE -> STICKER/GRAPHIC -> TEXT (top).
+     */
+    fun sortVisualTracksBottomToTop(tracks: List<EditorTrack>): List<EditorTrack> {
+        return sortTracksForTimelineHierarchy(
+            tracks.filter { it.visible && (it.type.isVisualTrack || it.type == TrackType.TEXT) }
+        ).reversed()
+    }
+
+    /**
+     * Checks whether placing a clip of [durationUs] at [startUs] overlaps any existing clip in [track].
+     */
+    fun hasTimeOverlap(
+        track: EditorTrack,
+        startUs: Long,
+        durationUs: Long,
+        excludeClipId: String? = null
+    ): Boolean {
+        val candidateEnd = startUs + durationUs.coerceAtLeast(MIN_CLIP_DURATION_US)
+        return track.clips.any { existing ->
+            if (existing.id == excludeClipId) return@any false
+            val existEnd = existing.timelineStartUs + clipDurationUs(existing)
+            startUs < existEnd - 40_000L && candidateEnd > existing.timelineStartUs + 40_000L
+        }
+    }
+
+    /**
      * Moves a clip horizontally along its row OR vertically onto another compatible track row,
-     * or creates a brand-new stacked layer row on top when [createNewStackAbove] is true.
+     * automatically stacking onto an upper layer if dropping onto an occupied visual slot so
+     * overlaid assets NEVER hide behind another clip/video.
      */
     fun moveClipAcrossTracks(
         project: EditorProject,
@@ -245,7 +300,27 @@ object TimelineEngine {
         val clip = sourceTrack.clips.firstOrNull { it.id == clipId }
             ?: return Triple(project, sourceTrackId, false)
 
-        if (!createNewStackAbove && targetTrackId == sourceTrackId) {
+        val snap = snapTimeUs(
+            candidateUs = newTimelineStartUs,
+            project = project,
+            excludeClipId = clipId,
+            playheadUs = playheadUs,
+            snapEnabled = snapEnabled
+        )
+        val movedDurationUs = clipDurationUs(clip)
+        val movedClip = clip.copy(timelineStartUs = snap.snappedTimeUs)
+
+        // Check if dropping onto same track or another visual track causes an overlap:
+        // auto-stack onto a clean upper layer so overlaid assets stay visible on top!
+        val requestedTarget = project.tracks.firstOrNull { it.id == targetTrackId }
+        val shouldAutoStackOverlap = !createNewStackAbove &&
+            requestedTarget != null &&
+            !requestedTarget.locked &&
+            (requestedTarget.type.isVisualTrack || requestedTarget.type == TrackType.TEXT) &&
+            targetTrackId != sourceTrackId &&
+            hasTimeOverlap(requestedTarget, snap.snappedTimeUs, movedDurationUs, excludeClipId = clipId)
+
+        if (!createNewStackAbove && !shouldAutoStackOverlap && targetTrackId == sourceTrackId) {
             val (movedProject, didSnap) = moveClip(
                 project = project,
                 trackId = sourceTrackId,
@@ -257,25 +332,26 @@ object TimelineEngine {
             return Triple(movedProject, sourceTrackId, didSnap)
         }
 
-        val snap = snapTimeUs(
-            candidateUs = newTimelineStartUs,
-            project = project,
-            excludeClipId = clipId,
-            playheadUs = playheadUs,
-            snapEnabled = snapEnabled
-        )
-        val movedClip = clip.copy(timelineStartUs = snap.snappedTimeUs)
-
-        if (createNewStackAbove) {
+        if (createNewStackAbove || shouldAutoStackOverlap) {
             val newType = when {
+                requestedTarget?.type == TrackType.TEXT || sourceTrack.type == TrackType.TEXT -> TrackType.TEXT
+                sourceTrack.type == TrackType.STICKER || sourceTrack.type == TrackType.GRAPHIC -> sourceTrack.type
                 sourceTrack.type == TrackType.VIDEO || sourceTrack.type == TrackType.IMAGE || sourceTrack.type == TrackType.OVERLAY -> TrackType.OVERLAY
                 sourceTrack.type.isAudioTrack -> sourceTrack.type
                 else -> sourceTrack.type
             }
+            // If moving from base VIDEO to an overlay layer, scale nicely as PiP if still full 1.0x
+            val stackedClip = if (sourceTrack.type == TrackType.VIDEO && newType == TrackType.OVERLAY &&
+                abs(movedClip.transform.scaleX - 1f) < 0.02f && abs(movedClip.transform.scaleY - 1f) < 0.02f
+            ) {
+                movedClip.copy(transform = movedClip.transform.copy(scaleX = 0.68f, scaleY = 0.68f))
+            } else {
+                movedClip
+            }
             val existingSameFamily = project.tracks.count { it.type == newType }
             val newTrackId = "track_${newType.name.lowercase()}_${UUID.randomUUID().toString().take(6)}"
             val newTrackName = when (newType) {
-                TrackType.OVERLAY -> "Layer ${existingSameFamily + 2}"
+                TrackType.OVERLAY -> "Overlay ${existingSameFamily + 1}"
                 TrackType.TEXT -> "Text ${existingSameFamily + 1}"
                 else -> "${newType.displayLabel} ${existingSameFamily + 1}"
             }
@@ -283,7 +359,7 @@ object TimelineEngine {
                 id = newTrackId,
                 name = newTrackName,
                 type = newType,
-                clips = listOf(movedClip)
+                clips = listOf(stackedClip)
             )
             val stripped = project.tracks.map { t ->
                 if (t.id == sourceTrackId) t.copy(clips = t.clips.filterNot { it.id == clipId }) else t
@@ -293,8 +369,7 @@ object TimelineEngine {
             return Triple(next.copy(durationUs = computeProjectDurationUs(next)), newTrackId, snap.didSnap)
         }
 
-        val targetTrack = project.tracks.firstOrNull { it.id == targetTrackId }
-            ?: return Triple(project, sourceTrackId, false)
+        val targetTrack = requestedTarget ?: return Triple(project, sourceTrackId, false)
         if (targetTrack.locked || !areTrackTypesCompatible(sourceTrack.type, targetTrack.type)) {
             val (movedProject, didSnap) = moveClip(
                 project = project,
@@ -319,6 +394,56 @@ object TimelineEngine {
         return Triple(next.copy(durationUs = computeProjectDurationUs(next)), targetTrackId, snap.didSnap)
     }
 
+    /**
+     * Easy 1-tap layer arranging: moves a clip's track forward (higher in visual hierarchy / above)
+     * or backward (lower in visual hierarchy / behind). Promotes a VIDEO clip onto a new OVERLAY layer
+     * when bringing forward, or swaps track order among peer visual tracks.
+     */
+    fun shiftClipLayerOrder(
+        project: EditorProject,
+        trackId: String,
+        clipId: String,
+        bringForward: Boolean
+    ): Pair<EditorProject, String> {
+        val track = project.tracks.firstOrNull { it.id == trackId } ?: return project to trackId
+        if (track.locked) return project to trackId
+        val clip = track.clips.firstOrNull { it.id == clipId } ?: return project to trackId
+
+        // Promoting a base VIDEO clip forward moves it cleanly onto a top OVERLAY layer
+        if (bringForward && track.type == TrackType.VIDEO) {
+            val (moved, newTrackId, _) = moveClipAcrossTracks(
+                project = project,
+                sourceTrackId = trackId,
+                clipId = clipId,
+                targetTrackId = trackId,
+                newTimelineStartUs = clip.timelineStartUs,
+                createNewStackAbove = true,
+                playheadUs = clip.timelineStartUs,
+                snapEnabled = false
+            )
+            return moved to newTrackId
+        }
+
+        // Reorder track within its visual hierarchy group
+        val groupPriority = trackHierarchyPriority(track.type)
+        val groupIndices = project.tracks.indices.filter { idx ->
+            val t = project.tracks[idx]
+            t.clips.isNotEmpty() && trackHierarchyPriority(t.type) == groupPriority
+        }
+        val posInGroup = groupIndices.indexOf(project.tracks.indexOfFirst { it.id == trackId })
+        if (posInGroup < 0) return project to trackId
+
+        val targetPosInGroup = if (bringForward) posInGroup - 1 else posInGroup + 1
+        if (targetPosInGroup !in groupIndices.indices) return project to trackId
+
+        val fromIdx = groupIndices[posInGroup]
+        val toIdx = groupIndices[targetPosInGroup]
+        val mutable = project.tracks.toMutableList()
+        val movedTrack = mutable.removeAt(fromIdx)
+        mutable.add(toIdx, movedTrack)
+        return project.copy(tracks = mutable, updatedAt = System.currentTimeMillis()) to trackId
+    }
+
     fun areTrackTypesCompatible(from: TrackType, to: TrackType): Boolean {
         val visual = setOf(TrackType.VIDEO, TrackType.IMAGE, TrackType.OVERLAY, TrackType.STICKER, TrackType.GRAPHIC)
         return when {
@@ -338,7 +463,7 @@ object TimelineEngine {
         val existingCount = project.tracks.count { it.type == type }
         val newTrackId = "track_${type.name.lowercase()}_${UUID.randomUUID().toString().take(6)}"
         val name = customName?.takeIf { it.isNotBlank() } ?: when (type) {
-            TrackType.OVERLAY -> "Layer ${existingCount + 2}"
+            TrackType.OVERLAY -> "Overlay ${existingCount + 1}"
             else -> "${type.displayLabel} ${existingCount + 1}"
         }
         val newTrack = EditorTrack(id = newTrackId, name = name, type = type, clips = emptyList())

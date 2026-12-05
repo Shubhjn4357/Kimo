@@ -797,6 +797,7 @@ fun KimoApp(viewModel: MainViewModel) {
                                 viewModel.moveClip(trackId, clipId, newStartUs, playheadUs)
                             },
                             onMoveClipAcrossTracks = viewModel::moveClipAcrossTracks,
+                            onShiftClipLayerOrder = viewModel::shiftSelectedClipLayerOrder,
                             onReorderClipInTrack = viewModel::reorderClipInTrack,
                             onTrimClipStart = viewModel::trimClipStart,
                             onTrimClipEnd = viewModel::trimClipEnd,
