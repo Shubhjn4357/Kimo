@@ -52,6 +52,7 @@ import com.kimo.R
 import com.kimo.core.model.BrandKitSpec
 import com.kimo.core.storage.BrandColorSwatch
 import com.kimo.core.storage.BrandKitRepository
+import com.kimo.design.components.KimoColorPaletteRow
 import com.kimo.design.components.StudioBorderlessButton
 import com.kimo.design.components.StudioBottomDrawer
 import com.kimo.design.components.StudioExpressiveButtonGroup
@@ -350,50 +351,13 @@ private fun ColorSwatchRow(
     hapticsEnabled: Boolean,
     testTagPrefix: String
 ) {
-    val view = LocalView.current
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        swatches.forEachIndexed { idx, swatch ->
-            val selected = swatch.colorHex == selectedHex
-            Surface(
-                shape = CircleShape,
-                color = Color.Transparent,
-                border = if (selected) {
-                    BorderStroke(2.5.dp, MaterialTheme.colorScheme.primary)
-                } else {
-                    BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
-                },
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .clickable {
-                        KimoHaptics.performSegmentSelect(view, hapticsEnabled)
-                        onSelectHex(swatch.colorHex)
-                    }
-                    .padding(4.dp)
-                    .testTag("${testTagPrefix}_$idx")
-            ) {
-                Box(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(Color(swatch.colorHex)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (selected) {
-                        Icon(
-                            imageVector = AppIcons.Check,
-                            contentDescription = swatch.label,
-                            tint = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-            }
-        }
-    }
+    KimoColorPaletteRow(
+        selectedHex = selectedHex,
+        onSelectHex = onSelectHex,
+        swatches = swatches.map { it.colorHex },
+        swatchSize = 40.dp,
+        hapticsEnabled = hapticsEnabled,
+        pickerTitle = "Brand Color",
+        testTagPrefix = testTagPrefix
+    )
 }

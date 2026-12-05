@@ -58,6 +58,7 @@ import com.kimo.core.ui.icons.AppIcons
 import com.kimo.core.ui.icons.EditorIcons
 import com.kimo.design.components.EditsPreviewTileCard
 import com.kimo.design.components.EditsUnderlineTabRow
+import com.kimo.design.components.KimoColorPaletteRow
 import com.kimo.design.components.StudioBorderlessButton
 import com.kimo.design.components.StudioExpressiveSwitch
 import com.kimo.design.components.StudioPrimaryPillButton
@@ -797,46 +798,16 @@ private fun SwatchPickerRow(
     onSelect: (Long) -> Unit,
     testTagPrefix: String
 ) {
-    val view = LocalView.current
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            modifier = Modifier.width(56.dp)
-        )
-        Row(
-            modifier = Modifier
-                .weight(1f)
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            swatches.forEachIndexed { idx, hex ->
-                val selected = (selectedHex and 0x00FFFFFFL) == (hex and 0x00FFFFFFL)
-                Box(
-                    modifier = Modifier
-                        .size(26.dp)
-                        .clip(CircleShape)
-                        .background(Color(hex))
-                        .border(
-                            width = if (selected) 2.5.dp else 1.dp,
-                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
-                            shape = CircleShape
-                        )
-                        .clickable {
-                            KimoHaptics.performSnapTick(view, hapticsEnabled)
-                            onSelect(hex)
-                        }
-                        .testTag("${testTagPrefix}_$idx")
-                )
-            }
-        }
-    }
+    KimoColorPaletteRow(
+        label = label,
+        swatches = swatches,
+        selectedHex = selectedHex,
+        onSelectHex = onSelect,
+        swatchSize = 26.dp,
+        hapticsEnabled = hapticsEnabled,
+        pickerTitle = "$label Color",
+        testTagPrefix = testTagPrefix
+    )
 }
 
 @Composable

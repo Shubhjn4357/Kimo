@@ -106,7 +106,7 @@ class CameraPreferencesDataStore(context: Context) {
                 micSource = micSource,
                 aspectRatio = aspect,
                 maxDurationSeconds = p[Keys.MAX_DURATION_SEC] ?: 0,
-                saveToGalleryCopy = p[Keys.SAVE_GALLERY_COPY] ?: false
+                saveToGalleryCopy = p[Keys.SAVE_GALLERY_COPY] ?: true
             ),
             teleprompter = TeleprompterConfig(
                 scrollSpeedPxPerSec = p[Keys.TP_SPEED] ?: 42f,

@@ -5,6 +5,7 @@ import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
 import android.media.MediaActionSound
+import android.media.ToneGenerator
 import android.os.Build
 import android.os.SystemClock
 import java.util.concurrent.Executors
@@ -25,8 +26,8 @@ data class CameraSoundConfig(
  * Ultra-low-latency tactile camera sound engine generating authentic mechanical zoom detents ("tick-tick"),
  * photo shutter release ("chichak"), video record start/stop clicks, and studio timer chimes.
  *
- * Uses pre-allocated MODE_STATIC AudioTrack buffers for sub-millisecond playback with zero
- * per-tick allocation or Thread.sleep stalls during rapid 120Hz zoom gestures.
+ * Uses pre-allocated MODE_STATIC AudioTrack buffers routed via USAGE_MEDIA so timer countdown chimes
+ * remain clearly audible even when Android System Touch Sounds are muted, with a ToneGenerator fallback.
  */
 class CameraSoundEngine {
 
@@ -42,12 +43,14 @@ class CameraSoundEngine {
         }
     }.getOrNull()
 
+    private var toneGenerator: ToneGenerator? = null
+
     private val zoomTickPcm = synthesizeZoomTickPcm()
     private val shutterClickPcm = synthesizeShutterChichakPcm()
     private val recordStartPcm = synthesizeRecordTonePcm(ascending = true)
     private val recordStopPcm = synthesizeRecordTonePcm(ascending = false)
-    private val countdownTickPcm = synthesizeBellChimePcm(freqHz = 980.0, durationMs = 75)
-    private val countdownFinalPcm = synthesizeBellChimePcm(freqHz = 1480.0, durationMs = 150)
+    private val countdownTickPcm = synthesizeBellChimePcm(freqHz = 1046.5, durationMs = 110)
+    private val countdownFinalPcm = synthesizeBellChimePcm(freqHz = 1568.0, durationMs = 190)
 
     // Pre-warmed static tracks for zero-allocation instant playback
     private var zoomTickTrack: AudioTrack? = null
@@ -69,13 +72,14 @@ class CameraSoundEngine {
     init {
         executor.execute {
             if (released.get()) return@execute
-            zoomTickTrack = createStaticTrack(zoomTickPcm, volume = 0.42f)
-            focusLockTrack = createStaticTrack(zoomTickPcm, volume = 0.28f)
-            shutterTrack = createStaticTrack(shutterClickPcm, volume = 0.85f)
-            recordStartTrack = createStaticTrack(recordStartPcm, volume = 0.72f)
-            recordStopTrack = createStaticTrack(recordStopPcm, volume = 0.72f)
-            countdownTrack = createStaticTrack(countdownTickPcm, volume = 0.60f)
-            countdownFinalTrack = createStaticTrack(countdownFinalPcm, volume = 0.68f)
+            zoomTickTrack = createStaticTrack(zoomTickPcm, volume = 0.48f)
+            focusLockTrack = createStaticTrack(zoomTickPcm, volume = 0.34f)
+            shutterTrack = createStaticTrack(shutterClickPcm, volume = 0.88f)
+            recordStartTrack = createStaticTrack(recordStartPcm, volume = 0.78f)
+            recordStopTrack = createStaticTrack(recordStopPcm, volume = 0.78f)
+            countdownTrack = createStaticTrack(countdownTickPcm, volume = 0.90f)
+            countdownFinalTrack = createStaticTrack(countdownFinalPcm, volume = 0.96f)
+            toneGenerator = runCatching { ToneGenerator(AudioManager.STREAM_MUSIC, 90) }.getOrNull()
         }
     }
 
@@ -143,8 +147,27 @@ class CameraSoundEngine {
         val c = config
         if (!c.masterEnabled || !c.countdownEnabled || released.get()) return
         executor.execute {
-            if (!released.get()) {
-                replayStaticTrack(if (isFinal) countdownFinalTrack else countdownTrack)
+            if (released.get()) return@execute
+            val targetTrack = if (isFinal) {
+                countdownFinalTrack ?: createStaticTrack(countdownFinalPcm, volume = 0.96f).also {
+                    countdownFinalTrack = it
+                }
+            } else {
+                countdownTrack ?: createStaticTrack(countdownTickPcm, volume = 0.90f).also {
+                    countdownTrack = it
+                }
+            }
+            val played = replayStaticTrack(targetTrack)
+            if (!played) {
+                runCatching {
+                    val tg = toneGenerator ?: ToneGenerator(AudioManager.STREAM_MUSIC, 90).also {
+                        toneGenerator = it
+                    }
+                    tg.startTone(
+                        if (isFinal) ToneGenerator.TONE_PROP_ACK else ToneGenerator.TONE_PROP_BEEP,
+                        if (isFinal) 180 else 110
+                    )
+                }
             }
         }
     }
@@ -152,7 +175,7 @@ class CameraSoundEngine {
     private fun createStaticTrack(pcm: ShortArray, volume: Float): AudioTrack? = runCatching {
         val byteSize = pcm.size * 2
         val attrs = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+            .setUsage(AudioAttributes.USAGE_MEDIA)
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
             .build()
         val format = AudioFormat.Builder()
@@ -170,7 +193,7 @@ class CameraSoundEngine {
         } else {
             @Suppress("DEPRECATION")
             AudioTrack(
-                AudioManager.STREAM_SYSTEM,
+                AudioManager.STREAM_MUSIC,
                 SAMPLE_RATE,
                 AudioFormat.CHANNEL_OUT_MONO,
                 AudioFormat.ENCODING_PCM_16BIT,
@@ -183,23 +206,27 @@ class CameraSoundEngine {
             return null
         }
         track.setVolume(volume.coerceIn(0f, 1f))
-        track.write(pcm, 0, pcm.size)
+        val written = track.write(pcm, 0, pcm.size)
+        if (written <= 0) {
+            track.release()
+            return null
+        }
         track
     }.getOrNull()
 
-    private fun replayStaticTrack(track: AudioTrack?) {
-        val t = track ?: return
-        runCatching {
-            if (t.state != AudioTrack.STATE_INITIALIZED) return
-            if (t.playState == AudioTrack.PLAYSTATE_PLAYING) {
-                t.pause()
-                t.flush()
-            } else {
+    private fun replayStaticTrack(track: AudioTrack?): Boolean {
+        val t = track ?: return false
+        return runCatching {
+            if (t.state != AudioTrack.STATE_INITIALIZED) return false
+            // MODE_STATIC requires PLAYSTATE_STOPPED before reloadStaticData() on Android
+            if (t.playState != AudioTrack.PLAYSTATE_STOPPED) {
                 t.stop()
             }
-            t.reloadStaticData()
+            val reloaded = t.reloadStaticData()
+            t.setPlaybackHeadPosition(0)
             t.play()
-        }
+            reloaded == AudioTrack.SUCCESS || t.playState == AudioTrack.PLAYSTATE_PLAYING
+        }.getOrDefault(false)
     }
 
     fun release() {
@@ -226,6 +253,8 @@ class CameraSoundEngine {
             recordStopTrack = null
             countdownTrack = null
             countdownFinalTrack = null
+            runCatching { toneGenerator?.release() }
+            toneGenerator = null
             runCatching { mediaActionSound?.release() }
         }
         runCatching { executor.shutdown() }

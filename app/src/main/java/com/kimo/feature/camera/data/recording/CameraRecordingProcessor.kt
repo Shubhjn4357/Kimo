@@ -28,6 +28,7 @@ import androidx.media3.common.C
 import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.transformer.Transformer
 import com.kimo.core.filesystem.AppPrivateStorageLayout
+import com.kimo.core.media.NativeGallerySaver
 import com.kimo.core.model.AspectRatioPreset
 import com.kimo.core.model.AudioEnhancementSpec
 import com.kimo.core.model.CreationMode
@@ -140,9 +141,9 @@ class CameraRecordingProcessor(
             rawFile
         }
 
-        if (quality.saveToGalleryCopy) {
-            copyToMediaStoreGallery(finalFile)
-        }
+        val savedGalleryUri = if (quality.saveToGalleryCopy) {
+            NativeGallerySaver.saveVideoToGallery(context, finalFile).uri?.toString()
+        } else null
 
         val probe = probeMetadataAndGenerateThumbnail(finalFile)
         RecordedTake(
@@ -163,8 +164,13 @@ class CameraRecordingProcessor(
             preserveSeparateAudioTrack = music.preserveSeparateAudioTrack,
             fileSizeBytes = finalFile.length(),
             lensFacing = lensFacing,
-            createdAtMs = System.currentTimeMillis()
+            createdAtMs = System.currentTimeMillis(),
+            galleryUri = savedGalleryUri
         )
+    }
+
+    suspend fun savePhotoToNativeGallery(photoFile: File): String? = withContext(Dispatchers.IO) {
+        NativeGallerySaver.savePhotoToGallery(context, photoFile).uri?.toString()
     }
 
     @OptIn(UnstableApi::class)
@@ -326,25 +332,7 @@ class CameraRecordingProcessor(
         }
     }
 
-    private fun copyToMediaStoreGallery(file: File) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
-        runCatching {
-            val values = ContentValues().apply {
-                put(MediaStore.Video.Media.DISPLAY_NAME, "Kimo_${file.name}")
-                put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
-                put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/KimoStudio")
-                put(MediaStore.Video.Media.IS_PENDING, 1)
-            }
-            val resolver = context.contentResolver
-            val uri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values) ?: return
-            resolver.openOutputStream(uri)?.use { out ->
-                FileInputStream(file).use { input -> input.copyTo(out) }
-            }
-            values.clear()
-            values.put(MediaStore.Video.Media.IS_PENDING, 0)
-            resolver.update(uri, values, null, null)
-        }
-    }
+    // Gallery saving delegated to Play-policy-compliant NativeGallerySaver.
 
     /**
      * Bridges one or multiple recorded camera takes directly into an editable EditorProject
@@ -458,9 +446,10 @@ class CameraRecordingProcessor(
                     sourceStartUs = 0L,
                     sourceEndUs = openerDurUs,
                     textStyle = TextOverlayStyleSpec(
-                        textColorHex = 0xFFFFFFFF,
+                        textColorHex = activeOpener.textColorHex,
                         accentColorHex = activeOpener.accentHex,
                         backgroundColorHex = activeOpener.backgroundHex,
+                        fontSizeSp = (26f * activeOpener.scale).coerceIn(16f, 48f),
                         alignment = "center",
                         motion = motion
                     )

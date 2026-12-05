@@ -52,6 +52,8 @@ import com.kimo.core.model.AspectRatioPreset
 import com.kimo.core.model.ExportResolution
 import com.kimo.core.model.NoiseCleanPreset
 import com.kimo.core.ui.icons.AppIcons
+import com.kimo.design.components.KimoColorPickerSheet
+import com.kimo.design.components.KimoCustomColorTriggerDot
 import com.kimo.design.components.KimoRulerSlider
 import com.kimo.design.components.StudioBorderlessButton
 import com.kimo.design.components.StudioExpressiveButtonGroup
@@ -177,6 +179,7 @@ fun SettingsScreen(
     var expandAudio by rememberSaveable { mutableStateOf(false) }
     var expandPrivacy by rememberSaveable { mutableStateOf(false) }
     var showAdvancedPerformance by remember { mutableStateOf(false) }
+    var showAccentColorPicker by remember { mutableStateOf(false) }
 
     val activeAccentSummary = when {
         settings.dynamicColorEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> "Wallpaper Dynamic"
@@ -261,6 +264,15 @@ fun SettingsScreen(
                         hapticsEnabled = settings.hapticsEnabled,
                         testTag = "settings_accent_auto"
                     )
+                    val isCustomAccent = settings.customAccentArgb != null &&
+                        SettingsAccentSwatches.none { it.argb == settings.customAccentArgb }
+                    KimoCustomColorTriggerDot(
+                        size = 38.dp,
+                        customHex = if (isCustomAccent) settings.customAccentArgb else null,
+                        darkChrome = false,
+                        testTag = "settings_accent_custom_picker",
+                        onClick = { showAccentColorPicker = true }
+                    )
                     SettingsAccentSwatches.forEach { swatch ->
                         val selected = settings.customAccentArgb == swatch.argb
                         Box(
@@ -297,6 +309,21 @@ fun SettingsScreen(
                             }
                         }
                     }
+                }
+                if (showAccentColorPicker) {
+                    KimoColorPickerSheet(
+                        title = "Studio Accent Color",
+                        initialHex = settings.customAccentArgb ?: SettingsAccentSwatches.first().argb,
+                        presets = SettingsAccentSwatches.map { it.argb },
+                        darkChrome = false,
+                        hapticsEnabled = settings.hapticsEnabled,
+                        onConfirm = { picked ->
+                            onDynamicColorChange(false)
+                            onCustomAccentChange(picked)
+                            showAccentColorPicker = false
+                        },
+                        onDismiss = { showAccentColorPicker = false }
+                    )
                 }
             }
 

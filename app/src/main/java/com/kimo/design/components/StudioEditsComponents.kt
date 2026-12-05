@@ -258,6 +258,7 @@ fun <T> EditsUnderlineTabRow(
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
     leadingIconProvider: ((T) -> ImageVector?)? = null,
+    darkChrome: Boolean = false,
     hapticsEnabled: Boolean = true,
     testTagPrefix: String = "edits_tab"
 ) {
@@ -274,14 +275,18 @@ fun <T> EditsUnderlineTabRow(
                 val isSelected = item == selectedItem
                 val textColor by animateColorAsState(
                     targetValue = if (isSelected) {
-                        MaterialTheme.colorScheme.onSurface
+                        if (darkChrome) Color.White else MaterialTheme.colorScheme.onSurface
                     } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
+                        if (darkChrome) Color.White.copy(alpha = 0.56f) else MaterialTheme.colorScheme.onSurfaceVariant
                     },
                     label = "edits_tab_color"
                 )
                 val indicatorColor by animateColorAsState(
-                    targetValue = if (isSelected) MaterialTheme.colorScheme.onSurface else Color.Transparent,
+                    targetValue = if (isSelected) {
+                        if (darkChrome) Color.White else MaterialTheme.colorScheme.onSurface
+                    } else {
+                        Color.Transparent
+                    },
                     label = "edits_tab_indicator"
                 )
                 val icon = leadingIconProvider?.invoke(item)

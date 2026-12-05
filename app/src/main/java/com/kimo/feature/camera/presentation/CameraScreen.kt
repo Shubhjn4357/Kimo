@@ -2,6 +2,7 @@ package com.kimo.feature.camera.presentation
 
 import android.Manifest
 import android.app.Activity
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -17,6 +18,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -32,6 +34,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -49,6 +52,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -62,7 +67,10 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
+import com.kimo.core.media.NativeGallerySaver
 import com.kimo.core.ui.icons.CameraIcons
+import com.kimo.core.ui.icons.MediaIcons
 import com.kimo.design.tokens.KimoHaptics
 import com.kimo.design.tokens.KimoPalette
 import com.kimo.feature.camera.domain.model.CameraCaptureMode
@@ -74,6 +82,7 @@ import com.kimo.feature.camera.permissions.CameraPermissionManager
 import com.kimo.feature.camera.presentation.components.CameraActiveToolSheet
 import com.kimo.feature.camera.presentation.components.CameraModeCarousel
 import com.kimo.feature.camera.presentation.components.CameraMusicBottomDrawer
+import com.kimo.feature.camera.presentation.components.CameraOpenerEditDrawer
 import com.kimo.feature.camera.presentation.components.CameraPreview
 import com.kimo.feature.camera.presentation.components.CameraToolRail
 import com.kimo.feature.camera.presentation.components.CameraToolsOptionWindow
@@ -85,6 +94,7 @@ import com.kimo.feature.camera.presentation.components.RecordButtonBar
 import com.kimo.feature.camera.presentation.components.StoryboardSheet
 import com.kimo.feature.camera.presentation.components.TeleprompterOverlay
 import kotlinx.coroutines.delay
+import java.io.File
 
 /**
  * Full-bleed rounded Camera Studio (iPhone Reference Architecture — Zero Duplicate Controls):
@@ -162,6 +172,13 @@ fun CameraScreen(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         viewModel.onAudioPermissionResult(granted)
+    }
+
+    // Legacy WRITE_EXTERNAL_STORAGE only on Android 8–9 (API <= 28); zero storage permissions needed on Android 10+
+    val legacyGalleryWriteLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ ->
+        viewModel.refreshPermissionsAndHardware()
     }
 
     val gsImagePicker = rememberLauncherForActivityResult(
@@ -250,6 +267,7 @@ fun CameraScreen(
                 onFlipCamera = viewModel::toggleLensFacing,
                 onSensorOrientationChanged = { sensorUiRotationDeg = it },
                 onHorizonRollChanged = viewModel::onHorizonRollUpdated,
+                onTapOpener = { focusSubtitle -> viewModel.openOpenerEditDrawer(focusSubtitle) },
                 onReady = viewModel::onCameraReady,
                 onError = viewModel::onCameraError,
                 modifier = Modifier.fillMaxSize()
@@ -426,6 +444,8 @@ fun CameraScreen(
                             onDismiss = { viewModel.selectTool(null) },
                             onUpdateGreenScreen = viewModel::updateGreenScreen,
                             onSetGreenScreenColor = viewModel::setGreenScreenColor,
+                            onSetGreenScreenCustomKeyColor = viewModel::setGreenScreenCustomKeyColor,
+                            onSetGreenScreenSolidBackdrop = viewModel::setGreenScreenSolidBackdropColor,
                             onSelectGreenScreenBackdrop = viewModel::selectGreenScreenBackdrop,
                             onPickGreenScreenImage = {
                                 runCatching { gsImagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
@@ -447,6 +467,7 @@ fun CameraScreen(
                             onResetRetouch = viewModel::resetRetouch,
                             onSelectEffect = viewModel::selectEffect,
                             onSelectOpener = viewModel::selectOpener,
+                            onOpenOpenerEditDrawer = { focusSub -> viewModel.openOpenerEditDrawer(focusSub) },
                             onUpdateOpenerCustomization = viewModel::updateOpenerCustomization,
                             onSetEffectIntensity = viewModel::setEffectIntensity,
                             onResetEffect = viewModel::resetEffect,
@@ -547,6 +568,12 @@ fun CameraScreen(
                     },
                     onRecordTap = {
                         viewModel.setShowSettingsSheet(false)
+                        if (state.quality.saveToGalleryCopy &&
+                            CameraPermissionManager.needsLegacyGalleryWritePermission() &&
+                            !CameraPermissionManager.hasLegacyGalleryWritePermission(context)
+                        ) {
+                            legacyGalleryWriteLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                        }
                         if (state.captureMode != CameraCaptureMode.PHOTO &&
                             state.recordingPhase == RecordingPhase.IDLE &&
                             state.quality.recordAudio &&
@@ -565,9 +592,9 @@ fun CameraScreen(
                     }
                 )
 
-                // iPhone-style Bottom Mode Row: symmetrical spacer | dead-center draggable [VIDEO | PHOTO | SLOW-MO] | Flip Camera
-                // (No duplicate Review badge here — single Review CTA lives cleanly in top bar!)
+                // Native Gallery Thumbnail | Dead-center draggable [VIDEO | PHOTO | SLOW-MO] | Flip Camera
                 if (!isCapturing && activeSheetKey == null) {
+                    val galleryThumbPath = state.lastSavedThumbnailPath ?: state.sessionTakes.lastOrNull()?.thumbnailPath
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -575,7 +602,46 @@ fun CameraScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Spacer(modifier = Modifier.size(44.dp))
+                        // Left slot: Native Android Gallery shortcut with last captured thumbnail
+                        Surface(
+                            onClick = {
+                                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                val savedUri = state.lastSavedGalleryUri?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                                val intent = NativeGallerySaver.buildOpenNativeGalleryIntent(
+                                    lastSavedUri = savedUri,
+                                    isVideo = state.lastSavedGalleryIsVideo
+                                )
+                                runCatching { context.startActivity(intent) }
+                            },
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.45f),
+                            border = BorderStroke(1.25.dp, Color.White.copy(alpha = 0.65f)),
+                            modifier = Modifier
+                                .size(44.dp)
+                                .testTag("camera_gallery_shortcut_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                                if (!galleryThumbPath.isNullOrBlank() && File(galleryThumbPath).exists()) {
+                                    AsyncImage(
+                                        model = File(galleryThumbPath),
+                                        contentDescription = "Open Gallery",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .clip(CircleShape)
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = MediaIcons.Image,
+                                        contentDescription = "Open Android Gallery",
+                                        tint = Color.White,
+                                        modifier = Modifier
+                                            .size(20.dp)
+                                            .graphicsLayer { rotationZ = uiRot }
+                                    )
+                                }
+                            }
+                        }
 
                         CameraModeCarousel(
                             currentMode = state.captureMode,
@@ -672,6 +738,25 @@ fun CameraScreen(
             onDeleteScene = viewModel::deleteStoryboardScene,
             onLoadIntoTeleprompter = viewModel::loadSceneIntoTeleprompter,
             onDismiss = { viewModel.setShowStoryboardSheet(false) }
+        )
+    }
+
+    // Dynamic Bottom Drawer when user taps live Opener text on viewfinder
+    val activeOpener = state.activeOpener
+    if (state.showOpenerEditDrawer && activeOpener != null && !isCapturing) {
+        CameraOpenerEditDrawer(
+            opener = activeOpener,
+            focusSubtitle = state.openerEditFocusSubtitle,
+            onUpdateText = viewModel::updateOpenerCustomization,
+            onUpdateStyle = { textHex, accentHex, scale ->
+                viewModel.updateCustomOpenerStyle(
+                    textColorHex = textHex,
+                    accentHex = accentHex,
+                    scale = scale
+                )
+            },
+            onRemoveOpener = { viewModel.selectOpener(null) },
+            onDismiss = viewModel::dismissOpenerEditDrawer
         )
     }
 

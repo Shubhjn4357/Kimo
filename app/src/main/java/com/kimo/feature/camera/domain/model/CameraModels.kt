@@ -99,8 +99,8 @@ data class CameraQualityConfig(
     val micSource: CameraMicSource = CameraMicSource.UNPROCESSED,
     val aspectRatio: AspectRatioPreset = AspectRatioPreset.PORTRAIT_9_16,
     val maxDurationSeconds: Int = 0, // 0 = Unlimited
-    val saveToGalleryCopy: Boolean = false,
-    val saveLocationLabel: String = "App Studio Vault"
+    val saveToGalleryCopy: Boolean = true,
+    val saveLocationLabel: String = "Gallery & Studio"
 ) {
     /**
      * Estimates megabytes required for a recording of [durationSeconds] (defaults to 60s when unlimited).
@@ -331,8 +331,20 @@ data class GreenScreenConfig(
     val backgroundOffsetY: Float = 0f,  // -0.5..0.5
     val subjectScale: Float = 1.0f,     // 0.5..2.2
     val subjectOffsetX: Float = 0f,     // -0.45..0.45
-    val subjectOffsetY: Float = 0f      // -0.45..0.45
-)
+    val subjectOffsetY: Float = 0f,     // -0.45..0.45
+    val customKeyColorHex: Long? = null,
+    val customBackdropColorHex: Long? = null
+) {
+    fun effectiveKeySwatchHex(): Long = customKeyColorHex ?: keyColor.swatchHex
+
+    fun effectiveKeyRgb(): Triple<Float, Float, Float> {
+        val custom = customKeyColorHex ?: return Triple(keyColor.r, keyColor.g, keyColor.b)
+        val r = ((custom shr 16) and 0xFFL).toFloat() / 255f
+        val g = ((custom shr 8) and 0xFFL).toFloat() / 255f
+        val b = (custom and 0xFFL).toFloat() / 255f
+        return Triple(r, g, b)
+    }
+}
 
 data class GreenScreenBackdropPreset(
     val id: String,
@@ -439,7 +451,8 @@ data class RecordedTake(
     val isProcessing: Boolean = false,
     val createdAtMs: Long = System.currentTimeMillis(),
     val trimStartMs: Long = 0L,
-    val trimEndMs: Long? = null
+    val trimEndMs: Long? = null,
+    val galleryUri: String? = null
 ) {
     val effectiveDurationMs: Long
         get() {
@@ -470,7 +483,9 @@ data class TitleCardSpec(
     val backgroundHex: Long,
     val accentHex: Long,
     val animationLabel: String,
-    val durationSec: Int = 3
+    val durationSec: Int = 3,
+    val textColorHex: Long = 0xFFFFFFFFL,
+    val scale: Float = 1.0f
 )
 
 object BuiltInTitleCards {
@@ -548,6 +563,11 @@ data class CameraUiState(
     val customOpenerTitle: String = "",
     val customOpenerSubtitle: String = "",
     val customOpenerDurationSec: Int? = null,
+    val customOpenerTextColorHex: Long? = null,
+    val customOpenerAccentHex: Long? = null,
+    val customOpenerScale: Float = 1.0f,
+    val showOpenerEditDrawer: Boolean = false,
+    val openerEditFocusSubtitle: Boolean = false,
     val greenScreen: GreenScreenConfig = GreenScreenConfig(),
     val music: CameraMusicConfig = CameraMusicConfig(),
     val isMusicPreviewPlaying: Boolean = false,
@@ -558,6 +578,9 @@ data class CameraUiState(
     val scripts: List<TeleprompterScript> = emptyList(),
     val storyboardScenes: List<StoryboardScene> = emptyList(),
     val sessionTakes: List<RecordedTake> = emptyList(),
+    val lastSavedGalleryUri: String? = null,
+    val lastSavedGalleryIsVideo: Boolean = false,
+    val lastSavedThumbnailPath: String? = null,
     val availableStorageMb: Long = 2048L,
     val isLowStorage: Boolean = false,
     val thermalWarningBanner: String? = null,
@@ -584,7 +607,10 @@ data class CameraUiState(
             return base.copy(
                 title = customOpenerTitle.ifBlank { base.title },
                 subtitle = customOpenerSubtitle.ifBlank { base.subtitle },
-                durationSec = (customOpenerDurationSec ?: base.durationSec).coerceIn(2, 6)
+                durationSec = (customOpenerDurationSec ?: base.durationSec).coerceIn(2, 6),
+                accentHex = customOpenerAccentHex ?: base.accentHex,
+                textColorHex = customOpenerTextColorHex ?: base.textColorHex,
+                scale = customOpenerScale.coerceIn(0.75f, 1.45f)
             )
         }
 

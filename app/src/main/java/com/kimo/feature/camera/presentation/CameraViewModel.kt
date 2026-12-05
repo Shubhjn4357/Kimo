@@ -1,13 +1,10 @@
 package com.kimo.feature.camera.presentation
 
-import android.content.ContentValues
 import android.content.Context
 import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Build
-import android.os.Environment
 import android.os.PowerManager
-import android.provider.MediaStore
 import android.speech.SpeechRecognizer
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -65,7 +62,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.util.UUID
 import kotlin.math.roundToInt
@@ -632,9 +628,30 @@ class CameraViewModel(
                 activeOpenerId = toggled,
                 customOpenerTitle = card?.title.orEmpty(),
                 customOpenerSubtitle = card?.subtitle.orEmpty(),
-                customOpenerDurationSec = card?.durationSec
+                customOpenerDurationSec = card?.durationSec,
+                customOpenerTextColorHex = null,
+                customOpenerAccentHex = null,
+                customOpenerScale = 1.0f,
+                showOpenerEditDrawer = false,
+                statusBanner = if (toggled != null) "Tap opener text on screen to edit" else it.statusBanner
             )
         }
+    }
+
+    fun openOpenerEditDrawer(focusSubtitle: Boolean = false) {
+        if (_uiState.value.activeOpener == null) return
+        _uiState.update {
+            it.copy(
+                showOpenerEditDrawer = true,
+                openerEditFocusSubtitle = focusSubtitle,
+                activeTool = null,
+                showSettingsSheet = false
+            )
+        }
+    }
+
+    fun dismissOpenerEditDrawer() {
+        _uiState.update { it.copy(showOpenerEditDrawer = false) }
     }
 
     fun updateOpenerCustomization(title: String, subtitle: String, durationSec: Int) {
@@ -644,6 +661,29 @@ class CameraViewModel(
                 customOpenerSubtitle = subtitle,
                 customOpenerDurationSec = durationSec.coerceIn(2, 6)
             )
+        }
+    }
+
+    fun updateCustomOpenerStyle(
+        textColorHex: Long? = null,
+        accentHex: Long? = null,
+        scale: Float? = null,
+        clearOverrides: Boolean = false
+    ) {
+        _uiState.update { cur ->
+            if (clearOverrides) {
+                cur.copy(
+                    customOpenerTextColorHex = null,
+                    customOpenerAccentHex = null,
+                    customOpenerScale = 1.0f
+                )
+            } else {
+                cur.copy(
+                    customOpenerTextColorHex = textColorHex ?: cur.customOpenerTextColorHex,
+                    customOpenerAccentHex = accentHex ?: cur.customOpenerAccentHex,
+                    customOpenerScale = scale?.coerceIn(0.75f, 1.45f) ?: cur.customOpenerScale
+                )
+            }
         }
     }
 
@@ -658,7 +698,11 @@ class CameraViewModel(
                 activeOpenerId = null,
                 customOpenerTitle = "",
                 customOpenerSubtitle = "",
-                customOpenerDurationSec = null
+                customOpenerDurationSec = null,
+                customOpenerTextColorHex = null,
+                customOpenerAccentHex = null,
+                customOpenerScale = 1.0f,
+                showOpenerEditDrawer = false
             )
         }
     }
@@ -669,7 +713,40 @@ class CameraViewModel(
     }
 
     fun setGreenScreenColor(color: GreenScreenKeyColor) {
-        _uiState.update { it.copy(greenScreen = it.greenScreen.copy(keyColor = color, enabled = true)) }
+        _uiState.update {
+            it.copy(greenScreen = it.greenScreen.copy(keyColor = color, customKeyColorHex = null, enabled = true))
+        }
+    }
+
+    fun setGreenScreenCustomKeyColor(argbHex: Long) {
+        val matchedPreset = GreenScreenKeyColor.entries.firstOrNull {
+            (it.swatchHex and 0x00FFFFFFL) == (argbHex and 0x00FFFFFFL)
+        }
+        _uiState.update {
+            it.copy(
+                greenScreen = it.greenScreen.copy(
+                    keyColor = matchedPreset ?: it.greenScreen.keyColor,
+                    customKeyColorHex = if (matchedPreset != null) null else (argbHex or 0xFF000000L),
+                    useOfflinePersonSegmentation = false,
+                    enabled = true
+                )
+            )
+        }
+    }
+
+    fun setGreenScreenSolidBackdropColor(argbHex: Long?) {
+        _uiState.update {
+            it.copy(
+                greenScreen = it.greenScreen.copy(
+                    enabled = true,
+                    customBackdropColorHex = argbHex?.let { hex -> hex or 0xFF000000L },
+                    backgroundUri = null,
+                    backgroundLocalPath = null,
+                    backgroundIsVideo = false,
+                    backgroundLabel = if (argbHex != null) "Solid Color" else "Studio Backdrop"
+                )
+            )
+        }
     }
 
     fun selectGreenScreenBackdrop(backdropId: String, label: String) {
@@ -678,6 +755,7 @@ class CameraViewModel(
                 greenScreen = it.greenScreen.copy(
                     enabled = true,
                     backdropPresetId = backdropId,
+                    customBackdropColorHex = null,
                     backgroundUri = null,
                     backgroundLocalPath = null,
                     backgroundIsVideo = false,
@@ -702,6 +780,7 @@ class CameraViewModel(
                     it.copy(
                         greenScreen = it.greenScreen.copy(
                             enabled = true,
+                            customBackdropColorHex = null,
                             backgroundUri = uri.toString(),
                             backgroundLocalPath = target.absolutePath,
                             backgroundIsVideo = isVideo,
@@ -1089,37 +1168,27 @@ class CameraViewModel(
                 _uiState.update { it.copy(screenFlashActive = false) }
             }
             if (savedFile != null) {
+                _uiState.update {
+                    it.copy(
+                        lastSavedThumbnailPath = savedFile.absolutePath,
+                        lastSavedGalleryIsVideo = false,
+                        statusBanner = if (state.quality.saveToGalleryCopy) "Saving photo to Gallery…" else "Photo saved"
+                    )
+                }
                 if (state.quality.saveToGalleryCopy) {
                     viewModelScope.launch(Dispatchers.IO) {
-                        savePhotoCopyToGallery(savedFile)
+                        val savedUri = recordingProcessor.savePhotoToNativeGallery(savedFile)
+                        _uiState.update {
+                            it.copy(
+                                lastSavedGalleryUri = savedUri?.toString() ?: it.lastSavedGalleryUri,
+                                lastSavedGalleryIsVideo = false,
+                                statusBanner = if (savedUri != null) "Photo saved to Gallery" else "Photo saved to Studio"
+                            )
+                        }
                     }
                 }
-                _uiState.update { it.copy(statusBanner = "Photo saved") }
             } else {
                 _uiState.update { it.copy(errorBanner = err ?: "Photo capture failed.") }
-            }
-        }
-    }
-
-    private fun savePhotoCopyToGallery(file: File) {
-        runCatching {
-            val values = ContentValues().apply {
-                put(MediaStore.Images.Media.DISPLAY_NAME, file.name)
-                put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/KimoStudio")
-                    put(MediaStore.Images.Media.IS_PENDING, 1)
-                }
-            }
-            val resolver = appContext.contentResolver
-            val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return
-            resolver.openOutputStream(uri)?.use { out ->
-                FileInputStream(file).use { input -> input.copyTo(out) }
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                values.clear()
-                values.put(MediaStore.Images.Media.IS_PENDING, 0)
-                resolver.update(uri, values, null, null)
             }
         }
     }
@@ -1271,11 +1340,15 @@ class CameraViewModel(
             if (take != null) {
                 repository.saveRecording(take)
                 _uiState.update { cur ->
+                    val gallerySuffix = if (take.galleryUri != null) " • Saved to Gallery" else ""
                     cur.copy(
                         recordingPhase = RecordingPhase.IDLE,
                         recordingDurationMs = 0L,
                         sessionTakes = cur.sessionTakes + take,
-                        statusBanner = "Clip ${cur.sessionTakes.size + 1} saved (${take.durationMs / 1000}s) • Tap Review or Edit"
+                        lastSavedGalleryUri = take.galleryUri ?: cur.lastSavedGalleryUri,
+                        lastSavedGalleryIsVideo = true,
+                        lastSavedThumbnailPath = take.thumbnailPath ?: cur.lastSavedThumbnailPath,
+                        statusBanner = "Clip ${cur.sessionTakes.size + 1} saved (${take.durationMs / 1000}s)$gallerySuffix"
                     )
                 }
             } else {

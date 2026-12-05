@@ -90,6 +90,7 @@ import com.kimo.core.ui.icons.AudioIcons
 import com.kimo.core.ui.icons.CameraIcons
 import com.kimo.core.ui.icons.EditorIcons
 import com.kimo.core.ui.icons.MediaIcons
+import com.kimo.design.components.KimoColorPaletteRow
 import com.kimo.design.components.StudioExpressiveSwitch
 import com.kimo.design.components.StudioSelectableChip
 import com.kimo.design.tokens.KimoHaptics
@@ -732,22 +733,18 @@ fun TeleprompterOverlay(
                                     )
                                 }
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                TELEPROMPTER_COLORS.forEach { hex ->
-                                    Box(
-                                        modifier = Modifier
-                                            .size(18.dp)
-                                            .clip(CircleShape)
-                                            .background(Color(hex))
-                                            .border(
-                                                width = if (config.textColorHex == hex) 2.dp else 0.5.dp,
-                                                color = if (config.textColorHex == hex) Color.White else Color.White.copy(alpha = 0.3f),
-                                                shape = CircleShape
-                                            )
-                                            .clickable { onUpdateConfig { it.copy(textColorHex = hex) } }
-                                    )
-                                }
-                            }
+                            KimoColorPaletteRow(
+                                selectedHex = config.textColorHex,
+                                onSelectHex = { hex -> onUpdateConfig { it.copy(textColorHex = hex) } },
+                                swatches = TELEPROMPTER_COLORS,
+                                swatchSize = 22.dp,
+                                darkChrome = true,
+                                pickerTitle = "Teleprompter Text Color",
+                                testTagPrefix = "teleprompter_text_color",
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(start = 8.dp)
+                            )
                         }
 
                         TeleprompterToggleRow(

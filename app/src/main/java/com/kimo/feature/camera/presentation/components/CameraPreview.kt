@@ -121,42 +121,23 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-private const val CAMERA_GRADE_SHADER = """
+/**
+ * Unified single-pass AGSL RuntimeShader combining:
+ * 1. Highlight shoulder roll-off + photographic finishing
+ * 2. Active Filter / Retouch / Effect 3x3 color matrix + RGB offset
+ * 3. YCbCr Chroma Key + spill suppression
+ *
+ * Eliminates double GPU offscreen passes (PreviewView RenderEffect + Compose RenderEffect)
+ * and prevents per-frame RuntimeShader/RenderEffect allocations during 60/120fps camera rendering.
+ */
+private const val UNIFIED_CAMERA_LIVE_SHADER = """
     uniform shader inputShader;
-    uniform float uContrast;
-    uniform float uSaturation;
-    uniform float uWarmth;
-
-    half4 main(float2 fragCoord) {
-        half4 color = inputShader.eval(fragCoord);
-        float3 rgb = max(color.rgb, float3(0.0));
-
-        // 1. Clean highlight shoulder roll-off (>0.82) without lifting dark noise floor
-        float3 over = max(rgb - float3(0.82), float3(0.0));
-        float3 shoulder = float3(0.82) + (over / (float3(1.0) + over * 2.2)) * 0.24;
-        rgb = mix(rgb, shoulder, step(float3(0.82), rgb));
-
-        // 2. Gentle neutral-pivoted micro-contrast (preserves clean blacks on budget sensors)
-        float3 contrasted = (rgb - float3(0.5)) * uContrast + float3(0.5);
-        rgb = clamp(contrasted, 0.0, 1.0);
-
-        // 3. Subtle natural warmth
-        rgb.r += uWarmth;
-        rgb.b -= uWarmth * 0.75;
-
-        // 4. Luminance-preserving natural vibrance
-        float luma = dot(rgb, float3(0.2126, 0.7152, 0.0722));
-        float maxC = max(rgb.r, max(rgb.g, rgb.b));
-        float minC = min(rgb.r, min(rgb.g, rgb.b));
-        float satBoost = mix(uSaturation, 1.0, clamp(maxC - minC, 0.0, 1.0) * 0.45);
-        rgb = mix(float3(luma), rgb, satBoost);
-
-        return half4(clamp(rgb, 0.0, 1.0), color.a);
-    }
-"""
-
-private const val CHROMA_KEY_AGSL_SHADER = """
-    uniform shader inputShader;
+    uniform float uApplyPhotoFinish;
+    uniform float uApplyGrade;
+    uniform float4 uRowR;
+    uniform float4 uRowG;
+    uniform float4 uRowB;
+    uniform float uApplyChroma;
     uniform float3 uKeyColor;
     uniform float uThreshold;
     uniform float uSoftness;
@@ -169,59 +150,47 @@ private const val CHROMA_KEY_AGSL_SHADER = """
     }
 
     half4 main(float2 fragCoord) {
-        half4 fg = inputShader.eval(fragCoord);
-        float3 rgb = fg.rgb;
-        float2 fgChroma = rgbToCbCr(rgb);
-        float2 keyChroma = rgbToCbCr(uKeyColor);
-        float dist = distance(fgChroma, keyChroma);
-        float mask = smoothstep(uThreshold, uThreshold + uSoftness, dist);
+        half4 color = inputShader.eval(fragCoord);
+        float3 rgb = max(color.rgb, float3(0.0));
 
-        // Spill suppression cleans green/blue color bounce on subject edges
-        float3 keyNorm = normalize(max(uKeyColor, float3(0.001)));
-        float keyDom = max(0.0, dot(rgb, keyNorm) - max(rgb.r, min(rgb.g, rgb.b)));
-        float luma = dot(rgb, float3(0.299, 0.587, 0.114));
-        rgb = mix(rgb, float3(luma), keyDom * uSpill * (1.0 - mask * 0.6));
+        // 1. Chroma key alpha mask evaluated on raw sensor color before stylized grading
+        float mask = 1.0;
+        if (uApplyChroma > 0.5) {
+            float2 fgChroma = rgbToCbCr(rgb);
+            float2 keyChroma = rgbToCbCr(uKeyColor);
+            float dist = distance(fgChroma, keyChroma);
+            mask = smoothstep(uThreshold, uThreshold + uSoftness, dist);
+            float3 keyNorm = normalize(max(uKeyColor, float3(0.001)));
+            float keyDom = max(0.0, dot(rgb, keyNorm) - max(rgb.r, min(rgb.g, rgb.b)));
+            float keyLuma = dot(rgb, float3(0.299, 0.587, 0.114));
+            rgb = mix(rgb, float3(keyLuma), keyDom * uSpill * (1.0 - mask * 0.6));
+        }
 
-        return half4(clamp(rgb, 0.0, 1.0) * mask, mask);
-    }
-"""
+        // 2. Photographic highlight roll-off & subtle contrast
+        if (uApplyPhotoFinish > 0.5) {
+            float3 over = max(rgb - float3(0.82), float3(0.0));
+            float3 shoulder = float3(0.82) + (over / (float3(1.0) + over * 2.2)) * 0.24;
+            rgb = mix(rgb, shoulder, step(float3(0.82), rgb));
+            rgb = clamp((rgb - float3(0.5)) * 1.03 + float3(0.5), 0.0, 1.0);
+            rgb.r += 0.006;
+            rgb.b -= 0.0045;
+            float lumaP = dot(rgb, float3(0.2126, 0.7152, 0.0722));
+            float maxC = max(rgb.r, max(rgb.g, rgb.b));
+            float minC = min(rgb.r, min(rgb.g, rgb.b));
+            float satBoost = mix(1.05, 1.0, clamp(maxC - minC, 0.0, 1.0) * 0.45);
+            rgb = mix(float3(lumaP), rgb, satBoost);
+        }
 
-private const val SUBJECT_CUTOUT_AGSL_SHADER = """
-    uniform shader inputShader;
-    uniform float2 uResolution;
-    uniform float uThreshold;
-    uniform float uSoftness;
+        // 3. Active Filter / Retouch / Effect color matrix (single-pass GPU)
+        if (uApplyGrade > 0.5) {
+            float rOut = dot(rgb, uRowR.xyz) + uRowR.w;
+            float gOut = dot(rgb, uRowG.xyz) + uRowG.w;
+            float bOut = dot(rgb, uRowB.xyz) + uRowB.w;
+            rgb = float3(rOut, gOut, bOut);
+        }
 
-    half4 main(float2 fragCoord) {
-        half4 fg = inputShader.eval(fragCoord);
-        float3 rgb = fg.rgb;
-        float2 uv = fragCoord / max(uResolution, float2(1.0));
-
-        // Sample border corners as live background reference for real-time subject separation
-        float3 bgTL = inputShader.eval(uResolution * float2(0.06, 0.08)).rgb;
-        float3 bgTR = inputShader.eval(uResolution * float2(0.94, 0.08)).rgb;
-        float3 bgML = inputShader.eval(uResolution * float2(0.05, 0.42)).rgb;
-        float3 bgMR = inputShader.eval(uResolution * float2(0.95, 0.42)).rgb;
-        float dBg = min(
-            min(distance(rgb, bgTL), distance(rgb, bgTR)),
-            min(distance(rgb, bgML), distance(rgb, bgMR))
-        );
-
-        // Portrait silhouette prior (head + torso centered in lower/middle 72% of frame)
-        float2 p = float2((uv.x - 0.5) / 0.34, (uv.y - 0.62) / 0.48);
-        float radial = length(p);
-        float portraitPrior = 1.0 - smoothstep(0.58, 1.18, radial);
-
-        // Skin-tone & foreground contrast cues boost subject retention
-        float skinCue = smoothstep(0.03, 0.18, rgb.r - rgb.b) * smoothstep(0.15, 0.55, rgb.r);
-        float score = dBg * 1.45 + portraitPrior * 0.52 + skinCue * 0.22;
-
-        float cut = clamp(0.42 + (uThreshold - 0.36) * 0.8, 0.18, 0.82);
-        float feather = clamp(uSoftness * 1.1, 0.06, 0.30);
-        float mask = smoothstep(cut, cut + feather, score);
-
-        // Edge anti-fringe keeps cutout clean against Chroma Green (#00B140) or custom photo/video BG
-        return half4(clamp(rgb, 0.0, 1.0) * mask, mask);
+        rgb = clamp(rgb, 0.0, 1.0);
+        return half4(rgb * mask, color.a * mask);
     }
 """
 
@@ -251,6 +220,7 @@ fun CameraPreview(
     onFlipCamera: () -> Unit = {},
     onSensorOrientationChanged: (Float) -> Unit = {},
     onHorizonRollChanged: (Float) -> Unit = {},
+    onTapOpener: (focusSubtitle: Boolean) -> Unit = {},
     onReady: () -> Unit,
     onError: (String) -> Unit,
     modifier: Modifier = Modifier
@@ -380,59 +350,6 @@ fun CameraPreview(
         }
     }
 
-    // Rebind CameraX whenever permission or lens/mode/quality config changes
-    LaunchedEffect(
-        state.cameraPermissionGranted,
-        state.cameraAvailable,
-        state.lensFacing,
-        state.captureMode,
-        state.quality.resolution,
-        state.quality.fps,
-        state.quality.colorMode,
-        state.quality.videoStabilizationEnabled,
-        state.quality.horizontalLockEnabled,
-        previewViewRef
-    ) {
-        val pv = previewViewRef ?: return@LaunchedEffect
-        if (state.cameraPermissionGranted && state.cameraAvailable) {
-            controller.bindCamera(
-                lifecycleOwner = lifecycleOwner,
-                previewView = pv,
-                lensFacing = state.lensFacing,
-                qualityConfig = state.quality,
-                flashMode = state.flashMode,
-                captureMode = state.captureMode,
-                onCapabilitiesReady = onCapabilitiesReady,
-                onZoomChanged = onZoomObserved,
-                onReady = onReady,
-                onError = onError
-            )
-        }
-    }
-
-    // Throttled live tile frame sampler (~11fps, 160px downscaled off main thread via HardwarePreviewBuffer)
-    LaunchedEffect(sampleLiveTiles, state.cameraPermissionGranted, state.cameraAvailable, previewViewRef) {
-        if (!sampleLiveTiles || !state.cameraPermissionGranted || !state.cameraAvailable) {
-            latestOnLiveTileFrame(null)
-            return@LaunchedEffect
-        }
-        while (isActive) {
-            val pv = previewViewRef
-            if (pv != null && pv.width > 0 && pv.height > 0) {
-                val raw = controller.snapshotPreviewBitmap(pv)
-                if (raw != null && !raw.isRecycled) {
-                    val scaledImg = withContext(Dispatchers.Default) {
-                        HardwarePreviewBuffer.downsampleCameraBitmap(raw, targetWidthPx = 160)
-                    }
-                    if (scaledImg != null) {
-                        latestOnLiveTileFrame(scaledImg)
-                    }
-                }
-            }
-            delay(90L)
-        }
-    }
-
     // Green Screen backdrop bitmap cache (used by GPU backdrop layer on API 33+ and fallback compositor on API < 33)
     val useGpuAgslChromaKey = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
     val latestGsConfig by rememberUpdatedState(state.greenScreen)
@@ -446,20 +363,77 @@ fun CameraPreview(
         } else null
     }
 
-    // Real-time MediaPipe SelfieSegmenter foreground person cutout (Instagram Edits-style live Green Screen)
+    // Real-time MediaPipe SelfieSegmenter foreground person cutout (fed by zero-stall background ImageAnalysis!)
     val useNeuralPersonCutout = state.greenScreen.enabled &&
         state.greenScreen.useOfflinePersonSegmentation &&
         hasSelfieSegmenterModel &&
         neuralVisionRuntime != null
 
+    // Clear neural cutout immediately when disabled
+    LaunchedEffect(useNeuralPersonCutout) {
+        if (!useNeuralPersonCutout) {
+            neuralCutoutBitmap = null
+        }
+    }
+
+    // Rebind CameraX whenever permission, lens/mode/quality, or neural frame-analysis flag changes
+    val lastAnalysisTs = remember { java.util.concurrent.atomic.AtomicLong(0L) }
     LaunchedEffect(
-        useNeuralPersonCutout,
         state.cameraPermissionGranted,
         state.cameraAvailable,
+        state.lensFacing,
+        state.captureMode,
+        state.quality.resolution,
+        state.quality.fps,
+        state.quality.colorMode,
+        state.quality.videoStabilizationEnabled,
+        state.quality.horizontalLockEnabled,
+        useNeuralPersonCutout,
         previewViewRef
     ) {
-        if (!useNeuralPersonCutout || !state.cameraPermissionGranted || !state.cameraAvailable) {
-            neuralCutoutBitmap = null
+        val pv = previewViewRef ?: return@LaunchedEffect
+        if (state.cameraPermissionGranted && state.cameraAvailable) {
+            controller.bindCamera(
+                lifecycleOwner = lifecycleOwner,
+                previewView = pv,
+                lensFacing = state.lensFacing,
+                qualityConfig = state.quality,
+                flashMode = state.flashMode,
+                captureMode = state.captureMode,
+                enableFrameAnalysis = useNeuralPersonCutout,
+                onAnalysisFrame = if (useNeuralPersonCutout) {
+                    { rawFrame ->
+                        try {
+                            val now = android.os.SystemClock.uptimeMillis()
+                            if (now - lastAnalysisTs.get() >= 38L) {
+                                lastAnalysisTs.set(now)
+                                val gs = latestGsConfig
+                                val seg = neuralVisionRuntime?.segmentForegroundCutout(
+                                    source = rawFrame,
+                                    threshold = (0.30f + gs.threshold * 0.45f).coerceIn(0.25f, 0.78f),
+                                    softness = (0.10f + gs.edgeSoftness * 0.45f).coerceIn(0.08f, 0.35f)
+                                )
+                                if (seg != null) {
+                                    neuralCutoutBitmap = seg.asImageBitmap()
+                                }
+                            }
+                        } finally {
+                            if (!rawFrame.isRecycled) rawFrame.recycle()
+                        }
+                    }
+                } else null,
+                onCapabilitiesReady = onCapabilitiesReady,
+                onZoomChanged = onZoomObserved,
+                onReady = onReady,
+                onError = onError
+            )
+        }
+    }
+
+    // Throttled live tile frame sampler (~10fps, 160px downscaled off main thread, recycles raw frame cleanly)
+    LaunchedEffect(sampleLiveTiles, state.cameraPermissionGranted, state.cameraAvailable, previewViewRef) {
+        if (!sampleLiveTiles || !state.cameraPermissionGranted || !state.cameraAvailable) {
+            latestOnLiveTileFrame(null)
             return@LaunchedEffect
         }
         while (isActive) {
@@ -467,27 +441,16 @@ fun CameraPreview(
             if (pv != null && pv.width > 0 && pv.height > 0) {
                 val raw = controller.snapshotPreviewBitmap(pv)
                 if (raw != null && !raw.isRecycled) {
-                    val gs = latestGsConfig
-                    val cutout = withContext(Dispatchers.Default) {
-                        val targetW = 360
-                        val targetH = ((raw.height.toFloat() / raw.width.coerceAtLeast(1).toFloat()) * targetW)
-                            .roundToInt()
-                            .coerceIn(160, 640)
-                        val scaled = Bitmap.createScaledBitmap(raw, targetW, targetH, true)
-                        val seg = neuralVisionRuntime?.segmentForegroundCutout(
-                            source = scaled,
-                            threshold = (0.30f + gs.threshold * 0.45f).coerceIn(0.25f, 0.78f),
-                            softness = (0.10f + gs.edgeSoftness * 0.45f).coerceIn(0.08f, 0.35f)
-                        )
-                        if (scaled !== raw && !scaled.isRecycled) scaled.recycle()
-                        seg?.asImageBitmap()
+                    val scaledImg = withContext(Dispatchers.Default) {
+                        HardwarePreviewBuffer.downsampleCameraBitmap(raw, targetWidthPx = 160)
                     }
-                    if (cutout != null) {
-                        neuralCutoutBitmap = cutout
+                    raw.recycle()
+                    if (scaledImg != null) {
+                        latestOnLiveTileFrame(scaledImg)
                     }
                 }
             }
-            delay(55L) // ~18 fps neural alpha matte smoothly composited over live backdrop
+            delay(100L)
         }
     }
 
@@ -616,21 +579,85 @@ fun CameraPreview(
                 onOpenSettings = onOpenAppSettings
             )
         } else {
-            val photographicShader = remember {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    RuntimeShader(CAMERA_GRADE_SHADER)
-                } else null
-            }
-            val chromaKeyShader = remember {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    RuntimeShader(CHROMA_KEY_AGSL_SHADER)
-                } else null
-            }
+            val hidingRawForNeuralCutout = useNeuralPersonCutout && neuralCutoutBitmap != null
             val applyPhotographicGrade = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                photographicShader != null &&
-                activeFilter.saturation > 0.25f
+                activeFilter.saturation > 0.25f &&
+                !hidingRawForNeuralCutout
+            val applyChromaInShader = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                state.greenScreen.enabled &&
+                !useNeuralPersonCutout
+            val applyGradeInShader = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                activeGrade != null &&
+                !hidingRawForNeuralCutout
 
-            // Layer 0 (Green Screen Backdrop): Chroma Green (#00B140), studio presets, Photo, OR looping ExoPlayer Video
+            val unifiedShader = remember {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    RuntimeShader(UNIFIED_CAMERA_LIVE_SHADER)
+                } else null
+            }
+
+            // Single cached Compose RenderEffect — NEVER reallocated inside graphicsLayer on 60/120fps sensor ticks!
+            val cachedUnifiedRenderEffect = remember(
+                unifiedShader,
+                applyPhotographicGrade,
+                applyGradeInShader,
+                activeGrade,
+                applyChromaInShader,
+                state.greenScreen.keyColor,
+                state.greenScreen.customKeyColorHex,
+                state.greenScreen.threshold,
+                state.greenScreen.edgeSoftness,
+                state.greenScreen.spillSuppression,
+                hidingRawForNeuralCutout
+            ) {
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || unifiedShader == null || hidingRawForNeuralCutout) {
+                    null
+                } else if (!applyPhotographicGrade && !applyGradeInShader && !applyChromaInShader) {
+                    null
+                } else {
+                    unifiedShader.setFloatUniform("uApplyPhotoFinish", if (applyPhotographicGrade) 1f else 0f)
+                    if (applyGradeInShader && activeGrade != null) {
+                        val m = com.kimo.core.color.ColorGradingEngine.computeColorMatrixArray(activeGrade)
+                        unifiedShader.setFloatUniform("uApplyGrade", 1f)
+                        unifiedShader.setFloatUniform("uRowR", m[0], m[1], m[2], m[4] / 255f)
+                        unifiedShader.setFloatUniform("uRowG", m[5], m[6], m[7], m[9] / 255f)
+                        unifiedShader.setFloatUniform("uRowB", m[10], m[11], m[12], m[14] / 255f)
+                    } else {
+                        unifiedShader.setFloatUniform("uApplyGrade", 0f)
+                        unifiedShader.setFloatUniform("uRowR", 1f, 0f, 0f, 0f)
+                        unifiedShader.setFloatUniform("uRowG", 0f, 1f, 0f, 0f)
+                        unifiedShader.setFloatUniform("uRowB", 0f, 0f, 1f, 0f)
+                    }
+                    if (applyChromaInShader) {
+                        val (kr, kg, kb) = state.greenScreen.effectiveKeyRgb()
+                        unifiedShader.setFloatUniform("uApplyChroma", 1f)
+                        unifiedShader.setFloatUniform("uKeyColor", kr, kg, kb)
+                        unifiedShader.setFloatUniform("uThreshold", state.greenScreen.threshold.coerceIn(0.05f, 0.85f))
+                        unifiedShader.setFloatUniform("uSoftness", state.greenScreen.edgeSoftness.coerceIn(0.01f, 0.45f))
+                        unifiedShader.setFloatUniform("uSpill", state.greenScreen.spillSuppression.coerceIn(0f, 1f))
+                    } else {
+                        unifiedShader.setFloatUniform("uApplyChroma", 0f)
+                        unifiedShader.setFloatUniform("uKeyColor", 0f, 0.82f, 0.22f)
+                        unifiedShader.setFloatUniform("uThreshold", 0.36f)
+                        unifiedShader.setFloatUniform("uSoftness", 0.14f)
+                        unifiedShader.setFloatUniform("uSpill", 0.45f)
+                    }
+                    AndroidRenderEffect.createRuntimeShaderEffect(unifiedShader, "inputShader").asComposeRenderEffect()
+                }
+            }
+
+            // On API 33+, PreviewView only needs a native RenderEffect when blur is active (color grade & chroma key run in unifiedShader!)
+            val pvNativeEffectSignature = remember(activeGrade, blurRadiusPx, hidingRawForNeuralCutout) {
+                when {
+                    hidingRawForNeuralCutout -> "none"
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> {
+                        if (blurRadiusPx > 0.05f) "blur_${(blurRadiusPx * 10f).roundToInt()}" else "none"
+                    }
+                    else -> effectSignature
+                }
+            }
+
+            // Layer 0 (Green Screen Backdrop): Chroma Green (#00B140), studio presets, solid color, Photo, OR looping ExoPlayer Video
             if (state.greenScreen.enabled && (useNeuralPersonCutout || useGpuAgslChromaKey)) {
                 GreenScreenBackdropLayer(
                     config = state.greenScreen,
@@ -653,12 +680,23 @@ fun CameraPreview(
                         previewViewRef = pv
                         lastAppliedEffectSignature = null
                     }
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && lastAppliedEffectSignature != effectSignature) {
-                        lastAppliedEffectSignature = effectSignature
-                        val finalEffect = HardwarePreviewBuffer.getOrBuildCameraNativeRenderEffect(
-                            gradeSpec = activeGrade,
-                            blurRadiusPx = blurRadiusPx
-                        )
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && lastAppliedEffectSignature != pvNativeEffectSignature) {
+                        lastAppliedEffectSignature = pvNativeEffectSignature
+                        val finalEffect = when {
+                            pvNativeEffectSignature == "none" -> null
+                            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> {
+                                HardwarePreviewBuffer.getOrBuildCameraNativeRenderEffect(
+                                    gradeSpec = null,
+                                    blurRadiusPx = blurRadiusPx
+                                )
+                            }
+                            else -> {
+                                HardwarePreviewBuffer.getOrBuildCameraNativeRenderEffect(
+                                    gradeSpec = activeGrade,
+                                    blurRadiusPx = blurRadiusPx
+                                )
+                            }
+                        }
                         pv.setRenderEffect(finalEffect)
                     }
                 },
@@ -666,35 +704,8 @@ fun CameraPreview(
                     .fillMaxSize()
                     .graphicsLayer {
                         // When real MediaPipe SelfieSegmenter cutout is compositing on top, keep PreviewView alive at near-zero alpha
-                        val hidingRawForNeuralCutout = useNeuralPersonCutout && neuralCutoutBitmap != null
                         alpha = if (hidingRawForNeuralCutout) 0.001f else 1f
-
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            val gs = state.greenScreen
-                            val baseEffect = if (applyPhotographicGrade && photographicShader != null) {
-                                // Clean neutral-preserving photographic finishing without noise lift or highlight clipping
-                                photographicShader.setFloatUniform("uContrast", 1.03f)
-                                photographicShader.setFloatUniform("uSaturation", 1.05f)
-                                photographicShader.setFloatUniform("uWarmth", 0.006f)
-                                AndroidRenderEffect.createRuntimeShaderEffect(photographicShader, "inputShader")
-                            } else null
-
-                            // Use clean YCbCr Chroma Key when Green Screen is active without neural cutout matte
-                            val finalRenderEffect = when {
-                                gs.enabled && !useNeuralPersonCutout && chromaKeyShader != null -> {
-                                    chromaKeyShader.setFloatUniform("uKeyColor", gs.keyColor.r, gs.keyColor.g, gs.keyColor.b)
-                                    chromaKeyShader.setFloatUniform("uThreshold", gs.threshold.coerceIn(0.05f, 0.85f))
-                                    chromaKeyShader.setFloatUniform("uSoftness", gs.edgeSoftness.coerceIn(0.01f, 0.45f))
-                                    chromaKeyShader.setFloatUniform("uSpill", gs.spillSuppression.coerceIn(0f, 1f))
-                                    val chromaEff = AndroidRenderEffect.createRuntimeShaderEffect(chromaKeyShader, "inputShader")
-                                    if (baseEffect != null) AndroidRenderEffect.createChainEffect(chromaEff, baseEffect) else chromaEff
-                                }
-                                else -> baseEffect
-                            }
-                            renderEffect = finalRenderEffect?.asComposeRenderEffect()
-                        } else {
-                            renderEffect = null
-                        }
+                        renderEffect = cachedUnifiedRenderEffect
 
                         // Always explicitly assign every transform property so toggling Horizon Lock / Green Screen / Flip resets cleanly!
                         val flip = lensFlipAnim.value
@@ -769,10 +780,14 @@ fun CameraPreview(
             // Real MediaPipe SelfieSegmenter foreground person cutout layer over Green Screen Backdrop
             val neuralImg = neuralCutoutBitmap
             if (useNeuralPersonCutout && neuralImg != null) {
+                val neuralColorFilter = remember(activeGrade) {
+                    activeGrade?.let { HardwarePreviewBuffer.getOrBuildColorFilter(it) }
+                }
                 Image(
                     bitmap = neuralImg,
                     contentDescription = "Live AI person cutout over green screen backdrop",
                     contentScale = ContentScale.Crop,
+                    colorFilter = neuralColorFilter,
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
@@ -911,17 +926,25 @@ fun CameraPreview(
                         },
                         label = "camera_opener_live_preview"
                     ) { opener ->
-                        // 2027 Minimal Borderless Editorial Opener Typography (zero heavy box or border)
+                        // 2027 Minimal Borderless Editorial Opener Typography — tap directly on text to edit in bottom drawer
+                        val titleSp = (24f * opener.scale).coerceIn(18f, 36f).sp
+                        val subtitleSp = (11f * opener.scale).coerceIn(9.5f, 16f).sp
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                             modifier = Modifier
-                                .padding(horizontal = 28.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable {
+                                    KimoHaptics.performSnapTick(view, latestHaptics)
+                                    onTapOpener(false)
+                                }
+                                .padding(horizontal = 24.dp, vertical = 6.dp)
                                 .testTag("camera_active_opener_preview")
                         ) {
                             Text(
                                 text = opener.subtitle.uppercase(Locale.US),
                                 style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = subtitleSp,
                                     letterSpacing = 2.2.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     shadow = Shadow(
@@ -932,11 +955,18 @@ fun CameraPreview(
                                 ),
                                 color = Color(opener.accentHex),
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .clickable {
+                                        KimoHaptics.performSnapTick(view, latestHaptics)
+                                        onTapOpener(true)
+                                    }
+                                    .testTag("camera_active_opener_subtitle")
                             )
                             Text(
                                 text = opener.title,
                                 style = MaterialTheme.typography.headlineSmall.copy(
+                                    fontSize = titleSp,
                                     fontWeight = FontWeight.Bold,
                                     letterSpacing = (-0.4).sp,
                                     shadow = Shadow(
@@ -945,10 +975,11 @@ fun CameraPreview(
                                         blurRadius = 10f
                                     )
                                 ),
-                                color = Color.White,
+                                color = Color(opener.textColorHex),
                                 maxLines = 2,
                                 textAlign = TextAlign.Center,
-                                overflow = TextOverflow.Ellipsis
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.testTag("camera_active_opener_title")
                             )
                             Box(
                                 modifier = Modifier
@@ -957,6 +988,17 @@ fun CameraPreview(
                                     .height(2.dp)
                                     .background(Color(opener.accentHex).copy(alpha = 0.90f), CircleShape)
                             )
+                            if (state.recordingPhase == com.kimo.feature.camera.domain.model.RecordingPhase.IDLE) {
+                                Text(
+                                    text = "Tap to edit",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = 9.5.sp,
+                                        shadow = Shadow(Color.Black.copy(alpha = 0.75f), Offset(0f, 1f), 4f)
+                                    ),
+                                    color = Color.White.copy(alpha = 0.58f),
+                                    modifier = Modifier.padding(top = 2.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -1006,7 +1048,7 @@ fun CameraPreview(
                                 .clip(CircleShape)
                                 .background(
                                     if (state.greenScreen.useOfflinePersonSegmentation) Color(0xFF00B140)
-                                    else Color(state.greenScreen.keyColor.swatchHex)
+                                    else Color(state.greenScreen.effectiveKeySwatchHex())
                                 )
                         )
                         Text(
@@ -1085,12 +1127,14 @@ private fun composeGreenScreenPreviewFrame(
         bgScaled.recycle()
     } else {
         val preset = BuiltInGreenScreenBackdrops.byId(config.backdropPresetId)
-        val topR = ((preset.topHex shr 16) and 0xFF).toInt()
-        val topG = ((preset.topHex shr 8) and 0xFF).toInt()
-        val topB = (preset.topHex and 0xFF).toInt()
-        val botR = ((preset.bottomHex shr 16) and 0xFF).toInt()
-        val botG = ((preset.bottomHex shr 8) and 0xFF).toInt()
-        val botB = (preset.bottomHex and 0xFF).toInt()
+        val topHex = config.customBackdropColorHex ?: preset.topHex
+        val botHex = config.customBackdropColorHex ?: preset.bottomHex
+        val topR = ((topHex shr 16) and 0xFF).toInt()
+        val topG = ((topHex shr 8) and 0xFF).toInt()
+        val topB = (topHex and 0xFF).toInt()
+        val botR = ((botHex shr 16) and 0xFF).toInt()
+        val botG = ((botHex shr 8) and 0xFF).toInt()
+        val botB = (botHex and 0xFF).toInt()
         for (y in 0 until targetH) {
             val t = y.toFloat() / (targetH - 1).coerceAtLeast(1)
             val r = (topR + (botR - topR) * t).toInt()
@@ -1104,9 +1148,7 @@ private fun composeGreenScreenPreviewFrame(
         }
     }
 
-    val keyR = config.keyColor.r
-    val keyG = config.keyColor.g
-    val keyB = config.keyColor.b
+    val (keyR, keyG, keyB) = config.effectiveKeyRgb()
     val thresh = config.threshold.coerceIn(0.05f, 0.85f)
     val softness = config.edgeSoftness.coerceIn(0.02f, 0.45f)
     val spill = config.spillSuppression.coerceIn(0f, 1f)
@@ -1274,6 +1316,13 @@ private fun GreenScreenBackdropLayer(
                     contentDescription = "Green screen photo backdrop",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
+                )
+            }
+            config.customBackdropColorHex != null -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(config.customBackdropColorHex))
                 )
             }
             else -> {

@@ -43,6 +43,7 @@ import com.kimo.core.model.EditorClip
 import com.kimo.core.model.ImageMaskShape
 import com.kimo.core.model.KenBurnsPreset
 import com.kimo.core.timeline.TimelineEngine
+import com.kimo.design.components.KimoColorPaletteRow
 import com.kimo.design.components.StudioExpressiveButtonGroup
 import com.kimo.design.components.StudioSlider
 import com.kimo.design.components.StudioSurfaceCard
@@ -335,70 +336,26 @@ private fun SwatchPickerRow(
     allowNone: Boolean,
     onSelectHex: (Long?) -> Unit
 ) {
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 4.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (allowNone) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(
-                        width = if (selectedHex == null) 2.dp else 1.dp,
-                        color = if (selectedHex == null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-                    ),
-                    modifier = Modifier
-                        .size(28.dp)
-                        .minimumInteractiveComponentSize()
-                        .clickable { onSelectHex(null) }
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text(
-                            text = "Ø",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                }
-            }
-            studioSwatchHexes.forEach { hex ->
-                val isSelected = selectedHex == hex
-                Surface(
-                    shape = CircleShape,
-                    color = Color(hex),
-                    border = BorderStroke(
-                        width = if (isSelected) 2.5.dp else 1.dp,
-                        color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-                    ),
-                    modifier = Modifier
-                        .size(26.dp)
-                        .clickable { onSelectHex(hex) }
-                ) {
-                    if (isSelected) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = AppIcons.Check,
-                                contentDescription = "Selected",
-                                tint = if (hex == 0xFFFFFFFFL || hex == 0xFFFFB703L) Color.Black else Color.White,
-                                modifier = Modifier.size(14.dp)
-                            )
-                        }
-                    }
-                }
-            }
-        }
+        KimoColorPaletteRow(
+            selectedHex = selectedHex,
+            onSelectHex = { onSelectHex(it) },
+            swatches = studioSwatchHexes,
+            allowNone = allowNone,
+            onClearNone = if (allowNone) ({ onSelectHex(null) }) else null,
+            swatchSize = 28.dp,
+            pickerTitle = label,
+            testTagPrefix = "image_${label.lowercase().replace(' ', '_')}"
+        )
     }
 }

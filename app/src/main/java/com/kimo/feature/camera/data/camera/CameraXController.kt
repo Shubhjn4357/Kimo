@@ -16,6 +16,7 @@ import androidx.camera.core.CameraInfo
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.DynamicRange
 import androidx.camera.core.FocusMeteringAction
+import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
@@ -47,7 +48,10 @@ import com.kimo.feature.camera.domain.model.CameraLensFacing
 import com.kimo.feature.camera.domain.model.CameraQualityConfig
 import com.kimo.feature.camera.domain.model.CameraResolution
 import java.io.File
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import android.graphics.Matrix
+import android.util.Size as AndroidSize
 
 /**
  * High-performance CameraX 1.5 controller engineered for flagship capture quality and 60/120fps responsiveness:
@@ -68,7 +72,12 @@ class CameraXController(
     private var camera: Camera? = null
     private var videoCapture: VideoCapture<Recorder>? = null
     private var imageCapture: ImageCapture? = null
+    private var imageAnalysis: ImageAnalysis? = null
     private var activeRecording: Recording? = null
+    private val analysisExecutor = Executors.newSingleThreadExecutor()
+
+    @Volatile
+    private var analysisCallback: ((Bitmap) -> Unit)? = null
 
     private var zoomObserver: Observer<ZoomState>? = null
     private var observedCameraInfo: CameraInfo? = null
@@ -97,6 +106,8 @@ class CameraXController(
         val qualityConfig: CameraQualityConfig,
         val flashMode: CameraFlashMode,
         val captureMode: CameraCaptureMode,
+        val enableFrameAnalysis: Boolean,
+        val onAnalysisFrame: ((Bitmap) -> Unit)?,
         val onCapabilitiesReady: (CameraCapabilities) -> Unit,
         val onZoomChanged: (Float) -> Unit,
         val onReady: () -> Unit,
@@ -114,6 +125,8 @@ class CameraXController(
         qualityConfig: CameraQualityConfig,
         flashMode: CameraFlashMode,
         captureMode: CameraCaptureMode = CameraCaptureMode.VIDEO,
+        enableFrameAnalysis: Boolean = false,
+        onAnalysisFrame: ((Bitmap) -> Unit)? = null,
         onCapabilitiesReady: (CameraCapabilities) -> Unit,
         onZoomChanged: (Float) -> Unit,
         onReady: () -> Unit,
@@ -122,6 +135,7 @@ class CameraXController(
         if (lensFacing != CameraLensFacing.BACK) {
             activeUsingPhysicalUltraWide = false
         }
+        analysisCallback = if (enableFrameAnalysis) onAnalysisFrame else null
         lastBindRequest = BindRequest(
             lifecycleOwner = lifecycleOwner,
             previewView = previewView,
@@ -129,6 +143,8 @@ class CameraXController(
             qualityConfig = qualityConfig,
             flashMode = flashMode,
             captureMode = captureMode,
+            enableFrameAnalysis = enableFrameAnalysis,
+            onAnalysisFrame = onAnalysisFrame,
             onCapabilitiesReady = onCapabilitiesReady,
             onZoomChanged = onZoomChanged,
             onReady = onReady,
@@ -136,7 +152,8 @@ class CameraXController(
         )
         val previewIdentity = System.identityHashCode(previewView)
         val uwFlag = if (activeUsingPhysicalUltraWide && lensFacing == CameraLensFacing.BACK) "UW" else "MAIN"
-        val signature = "$previewIdentity|${lensFacing.name}|$uwFlag|${captureMode.name}|${qualityConfig.resolution.name}|${qualityConfig.fps}|${qualityConfig.colorMode.name}|${qualityConfig.videoStabilizationEnabled}"
+        val analysisFlag = if (enableFrameAnalysis) "AN1" else "AN0"
+        val signature = "$previewIdentity|${lensFacing.name}|$uwFlag|$analysisFlag|${captureMode.name}|${qualityConfig.resolution.name}|${qualityConfig.fps}|${qualityConfig.colorMode.name}|${qualityConfig.videoStabilizationEnabled}"
         if (cameraProvider != null && lastBindSignature == signature && camera != null) {
             applyFlashMode(flashMode, lensFacing)
             onReady()
@@ -152,6 +169,8 @@ class CameraXController(
                     qualityConfig = qualityConfig,
                     flashMode = flashMode,
                     captureMode = captureMode,
+                    enableFrameAnalysis = enableFrameAnalysis,
+                    onAnalysisFrame = onAnalysisFrame,
                     onCapabilitiesReady = onCapabilitiesReady,
                     onZoomChanged = onZoomChanged,
                     onReady = onReady,
@@ -318,31 +337,74 @@ class CameraXController(
             applyImageCaptureQualityTuning(imageCaptureBuilder)
             val boundImageCapture = imageCaptureBuilder.build()
 
+            val boundAnalysis = if (enableFrameAnalysis) {
+                val analysisResSelector = ResolutionSelector.Builder()
+                    .setResolutionStrategy(
+                        ResolutionStrategy(
+                            AndroidSize(320, 240),
+                            ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
+                        )
+                    )
+                    .build()
+                ImageAnalysis.Builder()
+                    .setResolutionSelector(analysisResSelector)
+                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                    .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
+                    .build()
+                    .apply {
+                        val isFrontLens = lensFacing == CameraLensFacing.FRONT
+                        setAnalyzer(analysisExecutor) { imageProxy ->
+                            try {
+                                val cb = analysisCallback
+                                if (cb != null) {
+                                    val rawBmp = imageProxy.toBitmap()
+                                    val rot = imageProxy.imageInfo.rotationDegrees
+                                    val oriented = if (rot != 0 || isFrontLens) {
+                                        val m = Matrix().apply {
+                                            if (rot != 0) postRotate(rot.toFloat())
+                                            if (isFrontLens) postScale(-1f, 1f)
+                                        }
+                                        Bitmap.createBitmap(rawBmp, 0, 0, rawBmp.width, rawBmp.height, m, true).also {
+                                            if (it !== rawBmp && !rawBmp.isRecycled) rawBmp.recycle()
+                                        }
+                                    } else {
+                                        rawBmp
+                                    }
+                                    cb(oriented)
+                                }
+                            } catch (_: Throwable) {
+                                // Drop transient frame errors smoothly
+                            } finally {
+                                imageProxy.close()
+                            }
+                        }
+                    }
+            } else null
+
             try {
                 detachZoomObserver()
                 provider.unbindAll()
 
                 val viewPort = previewView.viewPort
                 val boundCamera = runCatching {
+                    val primaryUseCases = buildList {
+                        add(preview)
+                        add(boundVideoCapture)
+                        if (boundAnalysis != null) {
+                            add(boundAnalysis)
+                        } else {
+                            add(boundImageCapture)
+                        }
+                    }
                     if (viewPort != null) {
-                        val group = UseCaseGroup.Builder()
-                            .addUseCase(preview)
-                            .addUseCase(boundVideoCapture)
-                            .addUseCase(boundImageCapture)
-                            .setViewPort(viewPort)
-                            .build()
-                        provider.bindToLifecycle(lifecycleOwner, selector, group)
+                        val gb = UseCaseGroup.Builder().setViewPort(viewPort)
+                        primaryUseCases.forEach { gb.addUseCase(it) }
+                        provider.bindToLifecycle(lifecycleOwner, selector, gb.build())
                     } else {
-                        provider.bindToLifecycle(
-                            lifecycleOwner,
-                            selector,
-                            preview,
-                            boundVideoCapture,
-                            boundImageCapture
-                        )
+                        provider.bindToLifecycle(lifecycleOwner, selector, *primaryUseCases.toTypedArray())
                     }
                 }.getOrElse {
-                    // Graceful fallback: retry base selector if vendor extension or 3-stream fails
+                    // Graceful fallback: retry base selector with Preview + Video + ImageCapture
                     provider.unbindAll()
                     runCatching {
                         if (viewPort != null) {
@@ -385,6 +447,7 @@ class CameraXController(
                 camera = boundCamera
                 videoCapture = boundVideoCapture
                 imageCapture = boundImageCapture
+                imageAnalysis = boundAnalysis
                 lastBindSignature = signature
                 applyFlashMode(flashMode, lensFacing)
 
@@ -768,6 +831,8 @@ class CameraXController(
                     qualityConfig = req.qualityConfig,
                     flashMode = req.flashMode,
                     captureMode = req.captureMode,
+                    enableFrameAnalysis = req.enableFrameAnalysis,
+                    onAnalysisFrame = req.onAnalysisFrame,
                     onCapabilitiesReady = req.onCapabilitiesReady,
                     onZoomChanged = req.onZoomChanged,
                     onReady = req.onReady,
@@ -784,6 +849,8 @@ class CameraXController(
                     qualityConfig = req.qualityConfig,
                     flashMode = req.flashMode,
                     captureMode = req.captureMode,
+                    enableFrameAnalysis = req.enableFrameAnalysis,
+                    onAnalysisFrame = req.onAnalysisFrame,
                     onCapabilitiesReady = req.onCapabilitiesReady,
                     onZoomChanged = req.onZoomChanged,
                     onReady = req.onReady,
@@ -978,6 +1045,9 @@ class CameraXController(
     fun release() {
         stopRecording()
         detachZoomObserver()
+        analysisCallback = null
+        runCatching { imageAnalysis?.clearAnalyzer() }
+        imageAnalysis = null
         pendingRebind = null
         runCatching { cameraProvider?.unbindAll() }
         camera = null
@@ -988,5 +1058,6 @@ class CameraXController(
 
     fun shutdown() {
         release()
+        runCatching { analysisExecutor.shutdown() }
     }
 }

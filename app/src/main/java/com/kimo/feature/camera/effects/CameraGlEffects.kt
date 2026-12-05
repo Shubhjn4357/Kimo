@@ -149,12 +149,15 @@ private class ChromaKeyShaderProgram(
                 uploadVideoBackdropFrameAt(presentationTimeUs)
             }
             val preset = BuiltInGreenScreenBackdrops.byId(config.backdropPresetId)
-            val topR = ((preset.topHex shr 16) and 0xFF) / 255f
-            val topG = ((preset.topHex shr 8) and 0xFF) / 255f
-            val topB = (preset.topHex and 0xFF) / 255f
-            val botR = ((preset.bottomHex shr 16) and 0xFF) / 255f
-            val botG = ((preset.bottomHex shr 8) and 0xFF) / 255f
-            val botB = (preset.bottomHex and 0xFF) / 255f
+            val topHex = config.customBackdropColorHex ?: preset.topHex
+            val botHex = config.customBackdropColorHex ?: preset.bottomHex
+            val topR = ((topHex shr 16) and 0xFF) / 255f
+            val topG = ((topHex shr 8) and 0xFF) / 255f
+            val topB = (topHex and 0xFF) / 255f
+            val botR = ((botHex shr 16) and 0xFF) / 255f
+            val botG = ((botHex shr 8) and 0xFF) / 255f
+            val botB = (botHex and 0xFF) / 255f
+            val (keyR, keyG, keyB) = config.effectiveKeyRgb()
 
             program.use()
             program.setSamplerTexIdUniform("uTexSampler", inputTexId, 0)
@@ -165,7 +168,7 @@ private class ChromaKeyShaderProgram(
             program.setFloatsUniform("uBgBotColor", floatArrayOf(botR, botG, botB))
             program.setFloatsUniform(
                 "uKeyColor",
-                floatArrayOf(config.keyColor.r, config.keyColor.g, config.keyColor.b)
+                floatArrayOf(keyR, keyG, keyB)
             )
             program.setFloatUniform("uThreshold", config.threshold.coerceIn(0.05f, 0.85f))
             program.setFloatUniform("uSoftness", config.edgeSoftness.coerceIn(0.01f, 0.45f))

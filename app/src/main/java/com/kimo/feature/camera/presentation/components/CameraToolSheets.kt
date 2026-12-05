@@ -34,6 +34,11 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import com.kimo.design.components.EditsUnderlineTabRow
+import com.kimo.design.components.KimoColorPaletteRow
 import com.kimo.design.components.StudioBottomDrawer
 import com.kimo.design.components.StudioExpressiveSwitch
 import com.kimo.design.components.StudioIconButton
@@ -41,6 +46,7 @@ import com.kimo.design.components.StudioSelectableChip
 import com.kimo.design.components.StudioSlider
 import com.kimo.design.tokens.KimoPalette
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -85,6 +91,7 @@ import com.kimo.feature.camera.domain.model.GreenScreenConfig
 import com.kimo.feature.camera.domain.model.GreenScreenKeyColor
 import com.kimo.feature.camera.domain.model.RetouchConfig
 import com.kimo.feature.camera.domain.model.TimerCountdownMode
+import com.kimo.feature.camera.domain.model.TitleCardSpec
 import kotlin.math.roundToInt
 
 /**
@@ -448,6 +455,8 @@ fun CameraActiveToolSheet(
     onDismiss: () -> Unit,
     onUpdateGreenScreen: ((GreenScreenConfig) -> GreenScreenConfig) -> Unit,
     onSetGreenScreenColor: (GreenScreenKeyColor) -> Unit,
+    onSetGreenScreenCustomKeyColor: (Long) -> Unit = {},
+    onSetGreenScreenSolidBackdrop: (Long?) -> Unit = {},
     onSelectGreenScreenBackdrop: (String, String) -> Unit = { _, _ -> },
     onPickGreenScreenImage: () -> Unit,
     onPickGreenScreenVideo: () -> Unit,
@@ -465,6 +474,7 @@ fun CameraActiveToolSheet(
     onResetRetouch: () -> Unit,
     onSelectEffect: (CameraEffectKind) -> Unit,
     onSelectOpener: (String?) -> Unit = {},
+    onOpenOpenerEditDrawer: (Boolean) -> Unit = {},
     onUpdateOpenerCustomization: (title: String, subtitle: String, durationSec: Int) -> Unit = { _, _, _ -> },
     onSetEffectIntensity: (Float) -> Unit,
     onResetEffect: () -> Unit,
@@ -486,7 +496,7 @@ fun CameraActiveToolSheet(
             verticalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 330.dp)
+                .heightIn(max = 316.dp)
                 .verticalScroll(rememberScrollState())
                 .padding(14.dp)
         ) {
@@ -518,6 +528,8 @@ fun CameraActiveToolSheet(
                     onOpenAiModels = onOpenAiModels,
                     onUpdate = onUpdateGreenScreen,
                     onSetColor = onSetGreenScreenColor,
+                    onSetCustomKeyColor = onSetGreenScreenCustomKeyColor,
+                    onSetSolidBackdrop = onSetGreenScreenSolidBackdrop,
                     onSelectBackdrop = onSelectGreenScreenBackdrop,
                     onPickImage = onPickGreenScreenImage,
                     onPickVideo = onPickGreenScreenVideo
@@ -550,10 +562,9 @@ fun CameraActiveToolSheet(
                 )
                 CameraTool.EFFECTS -> EffectsToolContent(
                     state = state,
-                    liveTileBitmap = liveTileBitmap,
                     onSelect = onSelectEffect,
                     onSelectOpener = onSelectOpener,
-                    onUpdateOpenerCustomization = onUpdateOpenerCustomization,
+                    onOpenOpenerEditDrawer = onOpenOpenerEditDrawer,
                     onIntensity = onSetEffectIntensity,
                     onReset = onResetEffect,
                     onOpenAiModels = onOpenAiModels
@@ -571,41 +582,77 @@ private fun GreenScreenToolContent(
     onOpenAiModels: () -> Unit,
     onUpdate: ((GreenScreenConfig) -> GreenScreenConfig) -> Unit,
     onSetColor: (GreenScreenKeyColor) -> Unit,
+    onSetCustomKeyColor: (Long) -> Unit,
+    onSetSolidBackdrop: (Long?) -> Unit,
     onSelectBackdrop: (String, String) -> Unit,
     onPickImage: () -> Unit,
     onPickVideo: () -> Unit
 ) {
-    CameraCompactActionPill(
-        label = "Vision: ${visionModelLabel ?: "None (Tap to choose)"}",
-        icon = AppIcons.Sparkle,
-        onClick = onOpenAiModels,
-        testTag = "camera_gs_vision_model_pill"
-    )
-    DarkToggle("Enable Green Screen", config.enabled) { v ->
-        onUpdate { it.copy(enabled = v) }
-    }
-    DarkToggle("Subject Cutout (AI / Meta Edits)", config.useOfflinePersonSegmentation) { v ->
-        onUpdate { it.copy(useOfflinePersonSegmentation = v, enabled = true) }
+    var showFineTune by remember { mutableStateOf(false) }
+
+    // Row 1: Simple On/Off + Mode Pills (AI Cutout vs Chroma Key)
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            StudioSelectableChip(
+                label = "AI Cutout",
+                selected = config.enabled && config.useOfflinePersonSegmentation,
+                darkChrome = true,
+                onClick = { onUpdate { it.copy(enabled = true, useOfflinePersonSegmentation = true) } },
+                testTag = "camera_gs_mode_ai"
+            )
+            StudioSelectableChip(
+                label = "Chroma Key",
+                selected = config.enabled && !config.useOfflinePersonSegmentation,
+                darkChrome = true,
+                onClick = { onUpdate { it.copy(enabled = true, useOfflinePersonSegmentation = false) } },
+                testTag = "camera_gs_mode_chroma"
+            )
+        }
+        StudioExpressiveSwitch(
+            checked = config.enabled,
+            onCheckedChange = { v -> onUpdate { it.copy(enabled = v) } },
+            testTag = "camera_dark_switch_enable_green_screen"
+        )
     }
 
-    // Studio Preset Backdrops row (defaults to Chroma Green #00B140)
+    // Row 2: One clean horizontal strip for Photo / Video / Studio Backdrops
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
+        CameraCompactActionPill(
+            label = "Photo",
+            icon = MediaIcons.Image,
+            onClick = onPickImage,
+            testTag = "camera_gs_pick_image"
+        )
+        CameraCompactActionPill(
+            label = "Video",
+            icon = MediaIcons.Video,
+            onClick = onPickVideo,
+            testTag = "camera_gs_pick_video"
+        )
         BuiltInGreenScreenBackdrops.presets.forEach { preset ->
-            val selected = config.enabled && config.backgroundLocalPath == null && config.backdropPresetId == preset.id
+            val selected = config.enabled &&
+                config.backgroundLocalPath == null &&
+                config.customBackdropColorHex == null &&
+                config.backdropPresetId == preset.id
             Surface(
                 onClick = { onSelectBackdrop(preset.id, preset.label) },
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(10.dp),
                 border = BorderStroke(
-                    width = if (selected) 2.dp else 1.dp,
-                    color = if (selected) Color.White else Color.White.copy(alpha = 0.2f)
+                    width = if (selected) 1.5.dp else 0.75.dp,
+                    color = if (selected) Color.White else Color.White.copy(alpha = 0.18f)
                 ),
                 modifier = Modifier
-                    .size(width = 76.dp, height = 42.dp)
+                    .size(width = 72.dp, height = 36.dp)
                     .testTag("camera_gs_backdrop_${preset.id}")
             ) {
                 Box(
@@ -618,7 +665,7 @@ private fun GreenScreenToolContent(
                         text = preset.label.substringBefore(" "),
                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                         color = if (preset.id == "clean_white") Color.Black else Color.White,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.SemiBold,
                         maxLines = 1
                     )
                 }
@@ -626,60 +673,86 @@ private fun GreenScreenToolContent(
         }
     }
 
+    // Row 3: Reusable Spectrum Color Picker for Solid Backdrop Color
+    KimoColorPaletteRow(
+        label = "Backdrop",
+        selectedHex = config.customBackdropColorHex,
+        onSelectHex = { hex -> onSetSolidBackdrop(hex) },
+        allowNone = true,
+        onClearNone = { onSetSolidBackdrop(null) },
+        darkChrome = true,
+        swatchSize = 24.dp,
+        pickerTitle = "Backdrop Color",
+        testTagPrefix = "camera_gs_bg_color"
+    )
+
+    // Row 4: Chroma Key Target Color Picker (only when Chroma Key is active)
     if (!config.useOfflinePersonSegmentation) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            GreenScreenKeyColor.entries.forEach { color ->
-                val selected = config.keyColor == color
-                Box(
-                    modifier = Modifier
-                        .size(28.dp)
-                        .clip(CircleShape)
-                        .background(Color(color.swatchHex))
-                        .border(if (selected) 2.5.dp else 1.dp, Color.White, CircleShape)
-                        .clickable { onSetColor(color) }
-                        .testTag("camera_gs_color_${color.name.lowercase()}")
-                )
+        KimoColorPaletteRow(
+            label = "Key Color",
+            selectedHex = config.effectiveKeySwatchHex(),
+            onSelectHex = { hex ->
+                val preset = GreenScreenKeyColor.entries.firstOrNull { (it.swatchHex and 0x00FFFFFFL) == (hex and 0x00FFFFFFL) }
+                if (preset != null) onSetColor(preset) else onSetCustomKeyColor(hex)
+            },
+            swatches = GreenScreenKeyColor.entries.map { it.swatchHex } + listOf(0xFFE63946L, 0xFFFFD60AL),
+            darkChrome = true,
+            swatchSize = 24.dp,
+            pickerTitle = "Chroma Key Color",
+            testTagPrefix = "camera_gs_key_color"
+        )
+    }
+
+    // Collapsible Fine-Tune section keeps default experience effortless (Complexity 2/10)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable { showFineTune = !showFineTune }
+            .padding(vertical = 4.dp)
+            .testTag("camera_gs_finetune_toggle"),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = if (showFineTune) "Hide fine-tune" else "Fine-tune edges & size",
+            style = MaterialTheme.typography.labelMedium,
+            color = Color.White.copy(alpha = 0.78f)
+        )
+        Icon(
+            imageVector = if (showFineTune) AppIcons.ExpandLess else AppIcons.ExpandMore,
+            contentDescription = if (showFineTune) "Collapse fine tune" else "Expand fine tune",
+            tint = Color.White.copy(alpha = 0.72f),
+            modifier = Modifier.size(16.dp)
+        )
+    }
+
+    if (showFineTune) {
+        DarkSlider("Subject Size", "${(config.subjectScale * 100).roundToInt()}%", config.subjectScale, 0.55f..1.85f) { v ->
+            onUpdate { it.copy(subjectScale = v, enabled = true) }
+        }
+        DarkSlider(
+            if (config.useOfflinePersonSegmentation) "Sensitivity" else "Key Strength",
+            "${(config.threshold * 100).roundToInt()}%",
+            config.threshold,
+            0.05f..0.85f
+        ) { v ->
+            onUpdate { it.copy(threshold = v, enabled = true) }
+        }
+        DarkSlider("Edge Softness", "${(config.edgeSoftness * 100).roundToInt()}%", config.edgeSoftness, 0.01f..0.45f) { v ->
+            onUpdate { it.copy(edgeSoftness = v) }
+        }
+        if (!config.useOfflinePersonSegmentation) {
+            DarkSlider("Spill Clean", "${(config.spillSuppression * 100).roundToInt()}%", config.spillSuppression, 0f..1f) { v ->
+                onUpdate { it.copy(spillSuppression = v) }
             }
-            Text(config.keyColor.label, style = MaterialTheme.typography.labelSmall, color = Color.White)
         }
-    }
-
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         CameraCompactActionPill(
-            label = "Photo BG",
-            icon = MediaIcons.Image,
-            onClick = onPickImage,
-            testTag = "camera_gs_pick_image"
+            label = "Vision Model: ${visionModelLabel ?: "Auto"}",
+            icon = AppIcons.Sparkle,
+            onClick = onOpenAiModels,
+            testTag = "camera_gs_vision_model_pill"
         )
-        CameraCompactActionPill(
-            label = "Video BG",
-            icon = MediaIcons.Video,
-            onClick = onPickVideo,
-            testTag = "camera_gs_pick_video"
-        )
-    }
-
-    DarkSlider("Subject Size", "${(config.subjectScale * 100).roundToInt()}%", config.subjectScale, 0.55f..1.85f) { v ->
-        onUpdate { it.copy(subjectScale = v, enabled = true) }
-    }
-    DarkSlider(
-        if (config.useOfflinePersonSegmentation) "Cutout Sensitivity" else "Chroma Threshold",
-        "${(config.threshold * 100).roundToInt()}%",
-        config.threshold,
-        0.05f..0.85f
-    ) { v ->
-        onUpdate { it.copy(threshold = v, enabled = true) }
-    }
-    DarkSlider("Edge Softness", "${(config.edgeSoftness * 100).roundToInt()}%", config.edgeSoftness, 0.01f..0.45f) { v ->
-        onUpdate { it.copy(edgeSoftness = v) }
-    }
-    if (!config.useOfflinePersonSegmentation) {
-        DarkSlider("Spill Suppression", "${(config.spillSuppression * 100).roundToInt()}%", config.spillSuppression, 0f..1f) { v ->
-            onUpdate { it.copy(spillSuppression = v) }
-        }
     }
 }
 
@@ -836,21 +909,49 @@ private fun RetouchToolContent(
     onUpdate: ((RetouchConfig) -> RetouchConfig) -> Unit,
     onReset: () -> Unit
 ) {
-    DarkToggle("GPU Retouch", retouch.enabled) { v -> onUpdate { it.copy(enabled = v) } }
-    DarkSlider("Smooth", "${(retouch.skinSmoothing * 100).roundToInt()}%", retouch.skinSmoothing, 0f..1f) { v ->
+    var showFineTune by remember { mutableStateOf(false) }
+
+    DarkToggle("Natural Retouch", retouch.enabled) { v -> onUpdate { it.copy(enabled = v) } }
+    DarkSlider("Glow & Smooth", "${(retouch.skinSmoothing * 100).roundToInt()}%", retouch.skinSmoothing, 0f..1f) { v ->
         onUpdate { it.copy(enabled = true, skinSmoothing = v) }
     }
-    DarkSlider("Brightness", String.format("%+.0f%%", retouch.brightness * 100), retouch.brightness, -0.35f..0.35f) { v ->
-        onUpdate { it.copy(enabled = true, brightness = v) }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable { showFineTune = !showFineTune }
+            .padding(vertical = 4.dp)
+            .testTag("camera_retouch_finetune_toggle"),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = if (showFineTune) "Hide fine-tune" else "Fine-tune tone & warmth",
+            style = MaterialTheme.typography.labelMedium,
+            color = Color.White.copy(alpha = 0.78f)
+        )
+        Icon(
+            imageVector = if (showFineTune) AppIcons.ExpandLess else AppIcons.ExpandMore,
+            contentDescription = if (showFineTune) "Collapse retouch fine tune" else "Expand retouch fine tune",
+            tint = Color.White.copy(alpha = 0.72f),
+            modifier = Modifier.size(16.dp)
+        )
     }
-    DarkSlider("Exposure", String.format("%+.0f%%", retouch.exposure * 100), retouch.exposure, -0.35f..0.35f) { v ->
-        onUpdate { it.copy(enabled = true, exposure = v) }
-    }
-    DarkSlider("Contrast", String.format("%+.0f%%", retouch.contrast * 100), retouch.contrast, -0.30f..0.30f) { v ->
-        onUpdate { it.copy(enabled = true, contrast = v) }
-    }
-    DarkSlider("Balance", String.format("%+.0f%%", retouch.colorBalance * 100), retouch.colorBalance, -0.40f..0.40f) { v ->
-        onUpdate { it.copy(enabled = true, colorBalance = v) }
+
+    if (showFineTune) {
+        DarkSlider("Brightness", String.format("%+.0f%%", retouch.brightness * 100), retouch.brightness, -0.35f..0.35f) { v ->
+            onUpdate { it.copy(enabled = true, brightness = v) }
+        }
+        DarkSlider("Exposure", String.format("%+.0f%%", retouch.exposure * 100), retouch.exposure, -0.35f..0.35f) { v ->
+            onUpdate { it.copy(enabled = true, exposure = v) }
+        }
+        DarkSlider("Contrast", String.format("%+.0f%%", retouch.contrast * 100), retouch.contrast, -0.30f..0.30f) { v ->
+            onUpdate { it.copy(enabled = true, contrast = v) }
+        }
+        DarkSlider("Warmth", String.format("%+.0f%%", retouch.colorBalance * 100), retouch.colorBalance, -0.40f..0.40f) { v ->
+            onUpdate { it.copy(enabled = true, colorBalance = v) }
+        }
     }
     CameraCompactActionPill(
         label = "Reset",
@@ -863,172 +964,326 @@ private fun RetouchToolContent(
 @Composable
 private fun EffectsToolContent(
     state: CameraUiState,
-    liveTileBitmap: ImageBitmap?,
     onSelect: (CameraEffectKind) -> Unit,
     onSelectOpener: (String?) -> Unit,
-    onUpdateOpenerCustomization: (title: String, subtitle: String, durationSec: Int) -> Unit,
+    onOpenOpenerEditDrawer: (Boolean) -> Unit,
     onIntensity: (Float) -> Unit,
     onReset: () -> Unit,
     onOpenAiModels: () -> Unit
 ) {
-    CameraCompactActionPill(
-        label = "Vision: ${state.selectedVisionModelLabel ?: "None (Tap to choose)"}",
-        icon = AppIcons.Sparkle,
-        onClick = onOpenAiModels,
-        testTag = "camera_effects_vision_model_pill"
+    var selectedTab by remember { mutableIntStateOf(if (state.activeOpenerId != null && !state.activeEffect.enabled) 1 else 0) }
+    val tabLabels = remember { listOf("Effects", "Openers") }
+
+    EditsUnderlineTabRow(
+        items = tabLabels,
+        selectedItem = tabLabels[selectedTab],
+        labelProvider = { it },
+        onSelect = { selectedTab = tabLabels.indexOf(it).coerceAtLeast(0) },
+        darkChrome = true,
+        testTagPrefix = "camera_effects_tab"
     )
-    LazyRow(
-        modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        items(items = CameraEffectKind.entries, key = { it.name }) { kind ->
-            val unavailableAi = kind.requiresOptionalModel && !state.segmentationModelInstalled
-            val selected = state.activeEffect.kind == kind && (kind == CameraEffectKind.NONE || state.activeEffect.enabled)
-            val effectiveIntensity = if (selected) state.activeEffect.intensity else 0.7f
-            val gradeSpec = remember(kind, effectiveIntensity) {
-                cameraEffectToColorGradeSpec(
-                    kind = kind,
-                    intensity = effectiveIntensity
+
+    if (selectedTab == 0) {
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            items(items = CameraEffectKind.entries, key = { it.name }) { kind ->
+                val unavailableAi = kind.requiresOptionalModel && !state.segmentationModelInstalled
+                val selected = state.activeEffect.kind == kind && (kind == CameraEffectKind.NONE || state.activeEffect.enabled)
+                val effectiveIntensity = if (selected) state.activeEffect.intensity else 0.7f
+                val gradeSpec = remember(kind, effectiveIntensity) {
+                    cameraEffectToColorGradeSpec(
+                        kind = kind,
+                        intensity = effectiveIntensity
+                    )
+                }
+                KimoLiveFilterTile(
+                    label = if (unavailableAi) "Get Blur" else kind.label,
+                    gradeSpec = gradeSpec,
+                    liveBitmap = null,
+                    selected = selected,
+                    blurRadius = if (kind == CameraEffectKind.BG_BLUR) 2.5.dp else 0.dp,
+                    grainAmount = if (kind == CameraEffectKind.SUBTLE_GRAIN) 0.55f else 0f,
+                    darkChrome = true,
+                    tileWidth = 72.dp,
+                    previewHeight = 96.dp,
+                    onClick = {
+                        if (unavailableAi) onOpenAiModels() else onSelect(kind)
+                    },
+                    testTag = "camera_effect_${kind.name.lowercase()}"
                 )
             }
-            KimoLiveFilterTile(
-                label = if (unavailableAi) "Get Blur" else kind.label,
-                gradeSpec = gradeSpec,
-                liveBitmap = null,
-                selected = selected,
-                blurRadius = if (kind == CameraEffectKind.BG_BLUR) 2.5.dp else 0.dp,
-                grainAmount = if (kind == CameraEffectKind.SUBTLE_GRAIN) 0.55f else 0f,
-                darkChrome = true,
-                tileWidth = 72.dp,
-                previewHeight = 96.dp,
-                onClick = {
-                    if (unavailableAi) onOpenAiModels() else onSelect(kind)
-                },
-                testTag = "camera_effect_${kind.name.lowercase()}"
+        }
+        if (state.activeEffect.enabled && state.activeEffect.kind != CameraEffectKind.NONE) {
+            DarkSlider(
+                label = "Intensity",
+                valueText = "${(state.activeEffect.intensity * 100).roundToInt()}%",
+                value = state.activeEffect.intensity,
+                range = 0f..1f,
+                onChange = onIntensity
+            )
+            CameraCompactActionPill(
+                label = "Reset",
+                icon = AppIcons.Reset,
+                onClick = onReset,
+                testTag = "camera_effect_reset"
             )
         }
-    }
-    if (state.activeEffect.enabled && state.activeEffect.kind != CameraEffectKind.NONE) {
-        DarkSlider(
-            label = "Intensity",
-            valueText = "${(state.activeEffect.intensity * 100).roundToInt()}%",
-            value = state.activeEffect.intensity,
-            range = 0f..1f,
-            onChange = onIntensity
-        )
-        CameraCompactActionPill(
-            label = "Reset",
-            icon = AppIcons.Reset,
-            onClick = onReset,
-            testTag = "camera_effect_reset"
-        )
-    }
-
-    Text(
-        text = "Openers (Live Viewfinder & Editor Text)",
-        style = MaterialTheme.typography.labelSmall,
-        color = Color.White.copy(alpha = 0.78f),
-        maxLines = 1,
-        softWrap = false
-    )
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Surface(
-            onClick = { onSelectOpener(null) },
-            shape = RoundedCornerShape(12.dp),
-            color = Color.White.copy(alpha = 0.08f),
-            border = BorderStroke(
-                width = if (state.activeOpenerId == null) 2.dp else 1.dp,
-                color = if (state.activeOpenerId == null) Color.White else Color.White.copy(alpha = 0.18f)
-            ),
+    } else {
+        // Minimal Opener Cards (zero heavy borders, crisp visual preview, no inline text inputs)
+        Row(
             modifier = Modifier
-                .width(70.dp)
-                .testTag("camera_opener_none")
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Column(modifier = Modifier.padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("None", style = MaterialTheme.typography.labelSmall, color = Color.White, fontWeight = FontWeight.SemiBold)
-                Text("Clear", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = Color.White.copy(alpha = 0.6f))
-            }
-        }
-        BuiltInTitleCards.cards.forEach { card ->
-            val selected = state.activeOpenerId == card.id
             Surface(
-                onClick = { onSelectOpener(card.id) },
-                shape = RoundedCornerShape(12.dp),
-                color = Color(card.backgroundHex),
-                border = BorderStroke(
-                    width = if (selected) 2.dp else 1.dp,
-                    color = if (selected) Color.White else Color(card.accentHex).copy(alpha = 0.65f)
-                ),
+                onClick = { onSelectOpener(null) },
+                shape = RoundedCornerShape(14.dp),
+                color = Color.White.copy(alpha = if (state.activeOpenerId == null) 0.16f else 0.06f),
+                border = if (state.activeOpenerId == null) BorderStroke(1.5.dp, Color.White) else null,
                 modifier = Modifier
-                    .width(114.dp)
-                    .testTag("camera_opener_${card.id}")
+                    .size(width = 68.dp, height = 64.dp)
+                    .testTag("camera_opener_none")
             ) {
-                Column(modifier = Modifier.padding(8.dp)) {
+                Box(contentAlignment = Alignment.Center) {
                     Text(
-                        text = card.title,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                    Text(
-                        text = if (selected) "Active • ${card.animationLabel}" else card.animationLabel,
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                        color = Color(card.accentHex),
-                        maxLines = 1,
-                        softWrap = false
+                        text = "None",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White.copy(alpha = if (state.activeOpenerId == null) 1f else 0.72f),
+                        fontWeight = FontWeight.Medium
                     )
                 }
             }
+            BuiltInTitleCards.cards.forEach { card ->
+                val selected = state.activeOpenerId == card.id
+                Surface(
+                    onClick = { onSelectOpener(card.id) },
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color(card.backgroundHex).copy(alpha = 0.88f),
+                    border = if (selected) BorderStroke(1.5.dp, Color.White) else null,
+                    modifier = Modifier
+                        .size(width = 104.dp, height = 64.dp)
+                        .testTag("camera_opener_${card.id}")
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.Center,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(width = 18.dp, height = 2.5.dp)
+                                .clip(CircleShape)
+                                .background(Color(card.accentHex))
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = card.title,
+                            style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.5.sp),
+                            color = Color.White,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = card.animationLabel,
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                            color = Color.White.copy(alpha = 0.56f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+
+        if (state.activeOpener != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color.White.copy(alpha = 0.07f))
+                    .clickable { onOpenOpenerEditDrawer(false) }
+                    .padding(horizontal = 12.dp, vertical = 9.dp)
+                    .testTag("camera_opener_open_drawer_btn"),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Tap opener text on screen to edit style",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.82f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = "Customize",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(state.activeOpener!!.accentHex)
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Reusable Bottom Drawer for dynamic tap-on-text Camera Opener customization.
+ * Opens whenever the creator taps the live opener title/subtitle on the viewfinder
+ * or taps Customize in the Openers tab.
+ */
+@Composable
+fun CameraOpenerEditDrawer(
+    opener: TitleCardSpec,
+    focusSubtitle: Boolean,
+    onUpdateText: (title: String, subtitle: String, durationSec: Int) -> Unit,
+    onUpdateStyle: (textColorHex: Long?, accentHex: Long?, scale: Float?) -> Unit,
+    onRemoveOpener: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val titleFocusRequester = remember { FocusRequester() }
+    val subtitleFocusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(focusSubtitle) {
+        runCatching {
+            if (focusSubtitle) subtitleFocusRequester.requestFocus()
         }
     }
 
-    val activeOpener = state.activeOpener
-    if (activeOpener != null) {
-        OutlinedTextField(
-            value = activeOpener.title,
-            onValueChange = { onUpdateOpenerCustomization(it, activeOpener.subtitle, activeOpener.durationSec) },
-            label = { Text("Opener Headline", fontSize = 11.sp, color = Color.White.copy(alpha = 0.72f)) },
-            singleLine = true,
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedTextColor = Color.White,
-                unfocusedTextColor = Color.White,
-                focusedBorderColor = Color(activeOpener.accentHex),
-                unfocusedBorderColor = Color.White.copy(alpha = 0.24f)
-            ),
+    StudioBottomDrawer(
+        onDismiss = onDismiss,
+        containerColor = KimoPalette.CameraTraySurface,
+        contentColor = Color.White,
+        modifier = Modifier.testTag("camera_opener_edit_drawer")
+    ) {
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .testTag("camera_opener_title_input")
-        )
-        OutlinedTextField(
-            value = activeOpener.subtitle,
-            onValueChange = { onUpdateOpenerCustomization(activeOpener.title, it, activeOpener.durationSec) },
-            label = { Text("Subtitle", fontSize = 11.sp, color = Color.White.copy(alpha = 0.72f)) },
-            singleLine = true,
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedTextColor = Color.White,
-                unfocusedTextColor = Color.White,
-                focusedBorderColor = Color(activeOpener.accentHex),
-                unfocusedBorderColor = Color.White.copy(alpha = 0.24f)
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("camera_opener_subtitle_input")
-        )
-        DarkSlider(
-            label = "Duration",
-            valueText = "${activeOpener.durationSec}s",
-            value = activeOpener.durationSec.toFloat(),
-            range = 2f..6f,
-            onChange = { sec -> onUpdateOpenerCustomization(activeOpener.title, activeOpener.subtitle, sec.roundToInt()) }
-        )
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 4.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Customize Opener",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        onClick = onRemoveOpener,
+                        shape = CircleShape,
+                        color = KimoPalette.ErrorCoral.copy(alpha = 0.16f),
+                        modifier = Modifier.testTag("camera_opener_remove_btn")
+                    ) {
+                        Text(
+                            text = "Remove",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = KimoPalette.ErrorCoral,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
+                    Surface(
+                        onClick = onDismiss,
+                        shape = CircleShape,
+                        color = Color.White,
+                        modifier = Modifier.testTag("camera_opener_edit_done_btn")
+                    ) {
+                        Text(
+                            text = "Done",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.Black,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+            }
+
+            OutlinedTextField(
+                value = opener.title,
+                onValueChange = { onUpdateText(it, opener.subtitle, opener.durationSec) },
+                label = { Text("Headline", fontSize = 11.sp, color = Color.White.copy(alpha = 0.7f)) },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = Color.White,
+                    unfocusedTextColor = Color.White,
+                    focusedBorderColor = Color(opener.accentHex),
+                    unfocusedBorderColor = Color.White.copy(alpha = 0.22f)
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(titleFocusRequester)
+                    .testTag("camera_opener_title_input")
+            )
+
+            OutlinedTextField(
+                value = opener.subtitle,
+                onValueChange = { onUpdateText(opener.title, it, opener.durationSec) },
+                label = { Text("Subtitle", fontSize = 11.sp, color = Color.White.copy(alpha = 0.7f)) },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = Color.White,
+                    unfocusedTextColor = Color.White,
+                    focusedBorderColor = Color(opener.accentHex),
+                    unfocusedBorderColor = Color.White.copy(alpha = 0.22f)
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(subtitleFocusRequester)
+                    .testTag("camera_opener_subtitle_input")
+            )
+
+            KimoColorPaletteRow(
+                label = "Text",
+                selectedHex = opener.textColorHex,
+                onSelectHex = { hex -> onUpdateStyle(hex, null, null) },
+                darkChrome = true,
+                pickerTitle = "Opener Text Color",
+                testTagPrefix = "camera_opener_text_color"
+            )
+
+            KimoColorPaletteRow(
+                label = "Accent",
+                selectedHex = opener.accentHex,
+                onSelectHex = { hex -> onUpdateStyle(null, hex, null) },
+                darkChrome = true,
+                pickerTitle = "Opener Accent Color",
+                testTagPrefix = "camera_opener_accent_color"
+            )
+
+            DarkSlider(
+                label = "Size",
+                valueText = "${(opener.scale * 100).roundToInt()}%",
+                value = opener.scale,
+                range = 0.75f..1.45f,
+                onChange = { sc -> onUpdateStyle(null, null, sc) }
+            )
+
+            DarkSlider(
+                label = "Duration",
+                valueText = "${opener.durationSec}s",
+                value = opener.durationSec.toFloat(),
+                range = 2f..6f,
+                onChange = { sec -> onUpdateText(opener.title, opener.subtitle, sec.roundToInt()) }
+            )
+
+            Spacer(Modifier.height(4.dp))
+        }
     }
 }
 

@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.StatFs
 import android.provider.Settings
 import androidx.core.content.ContextCompat
@@ -18,7 +19,8 @@ data class StorageStatus(
 
 /**
  * Least-privilege camera, microphone, hardware capability, and storage helper.
- * Never requests broad storage permissions (relies on app-private storage, Photo Picker, and SAF).
+ * On Android 10+ (API 29+), gallery saves use zero-permission Scoped Storage MediaStore;
+ * WRITE_EXTERNAL_STORAGE is only checked on API <= 28.
  */
 object CameraPermissionManager {
     const val LOW_STORAGE_THRESHOLD_MB = 250L
@@ -34,6 +36,18 @@ object CameraPermissionManager {
         return ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    fun needsLegacyGalleryWritePermission(): Boolean {
+        return Build.VERSION.SDK_INT <= Build.VERSION_CODES.P
+    }
+
+    fun hasLegacyGalleryWritePermission(context: Context): Boolean {
+        if (!needsLegacyGalleryWritePermission()) return true
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.WRITE_EXTERNAL_STORAGE
         ) == PackageManager.PERMISSION_GRANTED
     }
 
