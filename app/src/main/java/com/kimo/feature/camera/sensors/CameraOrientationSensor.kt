@@ -44,7 +44,8 @@ data class HorizonRollSample(
  * [com.kimo.feature.camera.effects.HorizonLockGlEffect] during Media3 GPU baking.
  */
 class HorizonRollTrack(
-    initialSamples: List<HorizonRollSample> = emptyList()
+    initialSamples: List<HorizonRollSample> = emptyList(),
+    private val maxAbsRollDegreesLimit: Float = 45f
 ) {
     private val samples = CopyOnWriteArrayList<HorizonRollSample>(initialSamples)
 
@@ -54,7 +55,8 @@ class HorizonRollTrack(
 
     fun recordSample(timestampMs: Long, rollDegrees: Float) {
         val clampedMs = timestampMs.coerceAtLeast(0L)
-        val normalizedRoll = normalizeAngleDegrees(rollDegrees)
+        val limit = maxAbsRollDegreesLimit.coerceIn(1f, 180f)
+        val normalizedRoll = normalizeAngleDegrees(rollDegrees).coerceIn(-limit, limit)
         val last = samples.lastOrNull()
         if (last != null && clampedMs <= last.timestampMs) {
             samples[samples.lastIndex] = HorizonRollSample(clampedMs, normalizedRoll)
@@ -63,7 +65,7 @@ class HorizonRollTrack(
         }
     }
 
-    fun snapshot(): HorizonRollTrack = HorizonRollTrack(samples.toList())
+    fun snapshot(): HorizonRollTrack = HorizonRollTrack(samples.toList(), maxAbsRollDegreesLimit)
 
     fun sampleCount(): Int = samples.size
 

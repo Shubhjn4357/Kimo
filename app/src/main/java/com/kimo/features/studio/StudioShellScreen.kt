@@ -340,6 +340,15 @@ fun StudioShellScreen(
     pendingRecoveryDraft: com.kimo.core.storage.ProjectRecoveryDraft? = null,
     onRestoreRecoveryDraft: () -> Unit = {},
     onDiscardRecoveryDraft: () -> Unit = {},
+    onSaveProjectLink: (com.kimo.core.model.ProjectLinkSpec) -> Unit = {},
+    onRemoveProjectLink: (String) -> Unit = {},
+    onToggleProjectLinkPin: (String) -> Unit = {},
+    onUpdateClipCutout: (com.kimo.core.model.ClipCutoutSpec) -> Unit = {},
+    onUpdateClipRestyle: (String?, Float) -> Unit = { _, _ -> },
+    onSlipSelectedClipSourceWindow: (Long) -> Unit = {},
+    onToggleSelectedClipMirror: (Boolean) -> Unit = {},
+    onDetectBeatsForSelectedClip: (Float) -> Unit = {},
+    onSplitClipAtNextBeat: (Long) -> Unit = {},
     onDismissNotification: () -> Unit
 ) {
     val view = LocalView.current
@@ -397,6 +406,7 @@ fun StudioShellScreen(
     var showEditHistoryDialog by remember { mutableStateOf(false) }
     var showCoverOptionsSheet by remember { mutableStateOf(false) }
     var colorCompareBefore by rememberSaveable { mutableStateOf(false) }
+    var showProjectSearchSheet by remember { mutableStateOf(false) }
 
     val coverPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -1124,7 +1134,7 @@ fun StudioShellScreen(
                         }
                         else -> 1f
                     }
-                    player?.volume = targetVolume
+                    runCatching { player?.volume = targetVolume }
                 }
                 LaunchedEffect(isLiveVoiceRecording, monitorVideoWhileRecording) {
                     if (isLiveVoiceRecording && monitorVideoWhileRecording) {
@@ -1308,7 +1318,9 @@ fun StudioShellScreen(
                         playheadUs >= s.timelineStartUs && playheadUs < s.timelineStartUs + s.durationUs
                     }
                     val shouldDuckNow = voiceoverActiveNow && (activeAudioClip?.audioEnhancement?.autoDuckEnabled ?: true)
-                    secondaryAudioPlayer?.volume = (audioTrackVolume * if (shouldDuckNow) 0.55f else 1f).coerceIn(0f, 1f)
+                    runCatching {
+                        secondaryAudioPlayer?.volume = (audioTrackVolume * if (shouldDuckNow) 0.55f else 1f).coerceIn(0f, 1f)
+                    }
                     val activeVoClip = project.tracks
                         .filter { it.type == TrackType.VOICEOVER && !it.muted }
                         .flatMap { it.clips }
@@ -1326,7 +1338,7 @@ fun StudioShellScreen(
                         project.tracks.any { it.type == TrackType.VOICEOVER && !it.muted } -> 1f
                         else -> 0f
                     }
-                    voiceoverAudioPlayer?.volume = voVol.coerceIn(0f, 1f)
+                    runCatching { voiceoverAudioPlayer?.volume = voVol.coerceIn(0f, 1f) }
                 }
 
                 // Dual playback clock: syncs cleanly with ExoPlayer for pure video timelines (surviving
@@ -1362,9 +1374,9 @@ fun StudioShellScreen(
                         while (isPlaying && !playerErrorOccurred) {
                             val slicesNow = previewSlices
                             if (slicesNow.isEmpty()) break
-                            val idx = player.currentMediaItemIndex.coerceIn(0, slicesNow.lastIndex)
+                            val idx = runCatching { player.currentMediaItemIndex }.getOrDefault(0).coerceIn(0, slicesNow.lastIndex)
                             val slice = slicesNow[idx]
-                            val posUs = (player.currentPosition.coerceAtLeast(0L)) * 1000L
+                            val posUs = (runCatching { player.currentPosition }.getOrDefault(0L).coerceAtLeast(0L)) * 1000L
                             val currentPlayhead = (slice.timelineStartUs + posUs.coerceIn(0L, slice.durationUs))
                                 .coerceIn(0L, totalUs)
                             playheadUs = currentPlayhead
@@ -1515,7 +1527,7 @@ fun StudioShellScreen(
                     if (leadVisualAsset?.mediaType == com.kimo.core.model.MediaType.IMAGE) {
                         leadVisualAsset.localPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
                             ?: thumb
-                            ?: Uri.parse(leadVisualAsset.uri)
+                            ?: leadVisualAsset.uri.takeIf { it.isNotBlank() }?.let { runCatching { Uri.parse(it) }.getOrNull() }
                     } else {
                         thumb ?: liveClipPreviewBitmap
                     }
@@ -1533,7 +1545,7 @@ fun StudioShellScreen(
                         activePreviewAsset?.mediaType == com.kimo.core.model.MediaType.IMAGE -> {
                             activePreviewAsset.localPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
                                 ?: thumbFile
-                                ?: Uri.parse(activePreviewAsset.uri)
+                                ?: activePreviewAsset.uri.takeIf { it.isNotBlank() }?.let { runCatching { Uri.parse(it) }.getOrNull() }
                         }
                         thumbFile != null -> thumbFile
                         else -> leadPreviewModel
@@ -1671,6 +1683,17 @@ fun StudioShellScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
+                                    StudioIconButton(
+                                        icon = AppIcons.Search,
+                                        contentDescription = "Search timeline",
+                                        onClick = {
+                                            player?.pause()
+                                            showProjectSearchSheet = true
+                                        },
+                                        containerColor = Color.Transparent,
+                                        hapticsEnabled = hapticsEnabled,
+                                        testTag = "studio_search_button"
+                                    )
                                     // Resolution / FPS / Aspect Ratio Popover Trigger (FHD badge)
                                     Box {
                                         val resShortLabel = when (project.targetResolution) {
@@ -2824,6 +2847,59 @@ fun StudioShellScreen(
                                         hapticsEnabled = hapticsEnabled,
                                         testTag = "studio_action_nudge_forward"
                                     )
+                                    StudioBorderlessButton(
+                                        text = "Slip -0.25s",
+                                        leadingIcon = EditorIcons.Rewind,
+                                        enabled = selectedClip != null,
+                                        onClick = { onSlipSelectedClipSourceWindow(-250_000L) },
+                                        hapticsEnabled = hapticsEnabled,
+                                        testTag = "studio_action_slip_back"
+                                    )
+                                    StudioBorderlessButton(
+                                        text = "Slip +0.25s",
+                                        leadingIcon = EditorIcons.FastForward,
+                                        enabled = selectedClip != null,
+                                        onClick = { onSlipSelectedClipSourceWindow(250_000L) },
+                                        hapticsEnabled = hapticsEnabled,
+                                        testTag = "studio_action_slip_forward"
+                                    )
+                                    StudioBorderlessButton(
+                                        text = "Mirror H",
+                                        leadingIcon = EditorIcons.Flip,
+                                        selected = selectedClip?.transform?.flipHorizontal == true,
+                                        enabled = effectiveVisualClip != null,
+                                        onClick = { onToggleSelectedClipMirror(true) },
+                                        hapticsEnabled = hapticsEnabled,
+                                        testTag = "studio_action_mirror_h"
+                                    )
+                                    StudioBorderlessButton(
+                                        text = "Mirror V",
+                                        leadingIcon = EditorIcons.Flip,
+                                        selected = selectedClip?.transform?.flipVertical == true,
+                                        enabled = effectiveVisualClip != null,
+                                        onClick = { onToggleSelectedClipMirror(false) },
+                                        hapticsEnabled = hapticsEnabled,
+                                        testTag = "studio_action_mirror_v"
+                                    )
+                                    StudioBorderlessButton(
+                                        text = "Detect Beats",
+                                        leadingIcon = AudioIcons.Waveform,
+                                        enabled = selectedClip != null || timelineSnapshot.totalDurationUs > 0L,
+                                        onClick = { onDetectBeatsForSelectedClip(0.55f) },
+                                        hapticsEnabled = hapticsEnabled,
+                                        testTag = "studio_action_detect_beats"
+                                    )
+                                    StudioBorderlessButton(
+                                        text = "Split Beat",
+                                        leadingIcon = EditorIcons.Split,
+                                        enabled = timelineSnapshot.totalDurationUs > 0L,
+                                        onClick = {
+                                            player?.pause()
+                                            onSplitClipAtNextBeat(playheadUs)
+                                        },
+                                        hapticsEnabled = hapticsEnabled,
+                                        testTag = "studio_action_split_next_beat"
+                                    )
                                 }
                                 if (selectedClip != null) {
                                     Spacer(modifier = Modifier.height(8.dp))
@@ -3067,6 +3143,24 @@ fun StudioShellScreen(
                                             testTag = "audio_toggle_link_button"
                                         )
                                     }
+                                    StudioBorderlessButton(
+                                        text = "Detect Beats",
+                                        leadingIcon = AudioIcons.Waveform,
+                                        selected = selectedClip?.beatMarkersUs?.isNotEmpty() == true,
+                                        onClick = { onDetectBeatsForSelectedClip(0.55f) },
+                                        hapticsEnabled = hapticsEnabled,
+                                        testTag = "audio_detect_beats_button"
+                                    )
+                                    StudioBorderlessButton(
+                                        text = "Split Beat",
+                                        leadingIcon = EditorIcons.Split,
+                                        onClick = {
+                                            player?.pause()
+                                            onSplitClipAtNextBeat(playheadUs)
+                                        },
+                                        hapticsEnabled = hapticsEnabled,
+                                        testTag = "audio_split_beat_button"
+                                    )
                                 }
                                 if (selectedClip != null &&
                                     (selectedTrackType?.isAudioTrack == true || selectedTrackType == TrackType.VIDEO)
@@ -3142,7 +3236,7 @@ fun StudioShellScreen(
                                                 asset.mediaType == com.kimo.core.model.MediaType.IMAGE -> {
                                                     asset.localPath?.let { File(it) }?.takeIf { it.exists() }
                                                         ?: thumbnailsByAssetId[asset.id]?.firstOrNull()?.let { File(it) }?.takeIf { it.exists() }
-                                                        ?: Uri.parse(asset.uri)
+                                                        ?: asset.uri.takeIf { it.isNotBlank() }?.let { runCatching { Uri.parse(it) }.getOrNull() }
                                                 }
                                                 else -> {
                                                     // Video layer: use extracted JPEG thumbnail (never pass .mp4 to Coil)
@@ -3482,6 +3576,33 @@ fun StudioShellScreen(
                                             activeTool = null
                                         }
                                     }
+                                )
+                            }
+
+                            StudioToolOption.LINKS -> {
+                                StudioLinksPanel(
+                                    links = project.links,
+                                    hapticsEnabled = hapticsEnabled,
+                                    onSaveLink = onSaveProjectLink,
+                                    onTogglePin = onToggleProjectLinkPin,
+                                    onRemoveLink = onRemoveProjectLink
+                                )
+                            }
+
+                            StudioToolOption.CUTOUTS -> {
+                                StudioCutoutsPanel(
+                                    clip = effectiveVisualClip,
+                                    hapticsEnabled = hapticsEnabled,
+                                    onUpdateCutout = onUpdateClipCutout
+                                )
+                            }
+
+                            StudioToolOption.RESTYLE -> {
+                                StudioRestylePanel(
+                                    clip = effectiveVisualClip,
+                                    previewModel = selectedClipPreviewModel,
+                                    hapticsEnabled = hapticsEnabled,
+                                    onUpdateRestyle = onUpdateClipRestyle
                                 )
                             }
 
@@ -4142,6 +4263,21 @@ fun StudioShellScreen(
                             onAddStudioAsset(assetItem, customization, playheadUs)
                         },
                         onDismiss = { showAssetsPickerDrawer = false }
+                    )
+                }
+
+                if (showProjectSearchSheet) {
+                    StudioProjectSearchSheet(
+                        project = project,
+                        hapticsEnabled = hapticsEnabled,
+                        onJumpToMatch = { timestampUs, trackId, clipId ->
+                            player?.pause()
+                            seekToUs(timestampUs)
+                            if (trackId != null && clipId != null) {
+                                onSelectClip(trackId, clipId)
+                            }
+                        },
+                        onDismiss = { showProjectSearchSheet = false }
                     )
                 }
             }

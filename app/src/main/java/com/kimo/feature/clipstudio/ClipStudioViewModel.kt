@@ -133,10 +133,11 @@ class ClipStudioViewModel(
     fun importVideos(uris: List<Uri>) {
         if (uris.isEmpty()) return
         viewModelScope.launch {
-            val session = if (_uiState.value.sessionId == null) {
+            val existingSessionId = _uiState.value.sessionId
+            val session = if (existingSessionId == null) {
                 container.multiVideoImportCoordinator.ensureSession(null, "Smart Clip Session")
             } else {
-                ClipAnalysisSession(id = _uiState.value.sessionId!!, title = "Smart Clip Session")
+                ClipAnalysisSession(id = existingSessionId, title = "Smart Clip Session")
             }
             attachSession(session.id)
             val added = container.multiVideoImportCoordinator.importUrisIntoSession(session.id, uris)

@@ -276,7 +276,17 @@ class MediaImportEngine(private val context: Context) {
 
     suspend fun materializeAsset(staged: StagedMediaItem): MediaAsset = withContext(Dispatchers.IO) {
         val assetId = "ast_${UUID.randomUUID().toString().take(8)}"
-        val uri = Uri.parse(staged.uriString)
+        val uri = staged.uriString.takeIf { it.isNotBlank() }?.let { runCatching { Uri.parse(it) }.getOrNull() }
+            ?: return@withContext MediaAsset(
+                id = assetId,
+                uri = staged.uriString,
+                displayName = staged.displayName,
+                mediaType = staged.mediaType,
+                durationUs = staged.durationUs,
+                width = staged.width,
+                height = staged.height,
+                rotation = staged.rotation
+            )
         var durationUs = staged.durationUs
         var width = staged.width
         var height = staged.height
@@ -506,7 +516,9 @@ class MediaImportEngine(private val context: Context) {
             }
         }
         val localFile = asset.localPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
-        val uri = localFile?.let { Uri.fromFile(it) } ?: Uri.parse(asset.uri)
+        val uri = localFile?.let { Uri.fromFile(it) }
+            ?: asset.uri.takeIf { it.isNotBlank() }?.let { runCatching { Uri.parse(it) }.getOrNull() }
+            ?: return@withContext emptyList()
 
         if (asset.mediaType == MediaType.IMAGE) {
             val outFile = File(thumbsDir, "${asset.id}_0.jpg")
@@ -590,9 +602,11 @@ class MediaImportEngine(private val context: Context) {
         for (asset in assets) {
             val localOk = asset.localPath?.let { File(it).exists() } == true
             if (localOk) continue
-            val uriOk = runCatching {
-                context.contentResolver.openAssetFileDescriptor(Uri.parse(asset.uri), "r")?.use { true } ?: false
-            }.getOrDefault(false)
+            val uriOk = asset.uri.takeIf { it.isNotBlank() }?.let { raw ->
+                runCatching {
+                    context.contentResolver.openAssetFileDescriptor(Uri.parse(raw), "r")?.use { true } ?: false
+                }.getOrDefault(false)
+            } ?: false
             if (!uriOk) {
                 missing.add(asset.id)
             }

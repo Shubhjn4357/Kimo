@@ -18,6 +18,7 @@ import androidx.media3.effect.RgbAdjustment
 import androidx.media3.effect.RgbFilter
 import androidx.media3.effect.RgbMatrix
 import androidx.media3.effect.StaticOverlaySettings
+import com.kimo.core.model.CutoutMode
 import com.kimo.core.model.EditorClip
 import com.kimo.core.model.KeyframeProperty
 import com.kimo.core.motion.MotionCurveEvaluator
@@ -181,6 +182,113 @@ object StudioEffectBuilder {
 
         if (clip.colorGrade.enabled) {
             effects.addAll(com.kimo.core.color.ColorGradingEngine.buildMedia3ColorEffects(clip.colorGrade))
+        }
+
+        if (!clip.restylePresetId.isNullOrBlank()) {
+            val ri = clip.restyleIntensity.coerceIn(0.05f, 1f)
+            when (clip.restylePresetId) {
+                "cyber_anime" -> {
+                    effects.add(HslAdjustment.Builder().adjustSaturation(48f * ri).build())
+                    effects.add(Contrast(0.30f * ri))
+                    effects.add(
+                        RgbAdjustment.Builder()
+                            .setRedScale((1f - 0.06f * ri).coerceAtLeast(0.75f))
+                            .setGreenScale(1f + 0.04f * ri)
+                            .setBlueScale(1f + 0.18f * ri)
+                            .build()
+                    )
+                }
+                "clay_3d" -> {
+                    effects.add(HslAdjustment.Builder().adjustSaturation(-14f * ri).build())
+                    effects.add(
+                        RgbAdjustment.Builder()
+                            .setRedScale(1f + 0.12f * ri)
+                            .setGreenScale(1f + 0.06f * ri)
+                            .setBlueScale((1f - 0.06f * ri).coerceAtLeast(0.75f))
+                            .build()
+                    )
+                    effects.add(GaussianBlur(0.8f * ri))
+                }
+                "ink_noir" -> {
+                    effects.add(RgbFilter.createGrayscaleFilter())
+                    effects.add(Contrast(0.55f * ri))
+                    effects.add(Brightness(-0.08f * ri))
+                }
+                "vhs_dream" -> {
+                    effects.add(HslAdjustment.Builder().adjustSaturation(22f * ri).build())
+                    effects.add(
+                        RgbAdjustment.Builder()
+                            .setRedScale(1f + 0.16f * ri)
+                            .setGreenScale((1f - 0.06f * ri).coerceAtLeast(0.75f))
+                            .setBlueScale(1f + 0.18f * ri)
+                            .build()
+                    )
+                    effects.add(GaussianBlur(1.2f * ri))
+                }
+                "oil_sketch" -> {
+                    effects.add(HslAdjustment.Builder().adjustSaturation(38f * ri).build())
+                    effects.add(Contrast(0.24f * ri))
+                    effects.add(
+                        RgbAdjustment.Builder()
+                            .setRedScale(1f + 0.12f * ri)
+                            .setGreenScale(1f + 0.04f * ri)
+                            .setBlueScale((1f - 0.12f * ri).coerceAtLeast(0.7f))
+                            .build()
+                    )
+                }
+                "watercolor" -> {
+                    effects.add(HslAdjustment.Builder().adjustSaturation(28f * ri).build())
+                    effects.add(Brightness(0.08f * ri))
+                    effects.add(GaussianBlur(1.5f * ri))
+                }
+                "holo_chrome" -> {
+                    effects.add(HslAdjustment.Builder().adjustSaturation(-32f * ri).build())
+                    effects.add(Contrast(0.28f * ri))
+                    effects.add(
+                        RgbAdjustment.Builder()
+                            .setRedScale((1f - 0.08f * ri).coerceAtLeast(0.75f))
+                            .setGreenScale(1f + 0.05f * ri)
+                            .setBlueScale(1f + 0.22f * ri)
+                            .build()
+                    )
+                }
+                "poster_pop" -> {
+                    effects.add(HslAdjustment.Builder().adjustSaturation(65f * ri).build())
+                    effects.add(Contrast(0.42f * ri))
+                }
+            }
+        }
+
+        if (clip.cutout.enabled && clip.cutout.mode != CutoutMode.NONE) {
+            val sens = clip.cutout.sensitivity.coerceIn(0.1f, 1f)
+            when (clip.cutout.mode) {
+                CutoutMode.AUTO_SUBJECT -> {
+                    effects.add(Contrast(0.12f * sens))
+                }
+                CutoutMode.CHROMA_GREEN -> {
+                    effects.add(
+                        RgbAdjustment.Builder()
+                            .setRedScale(1f + 0.14f * sens)
+                            .setGreenScale((1f - 0.34f * sens).coerceAtLeast(0.55f))
+                            .setBlueScale(1f + 0.12f * sens)
+                            .build()
+                    )
+                }
+                CutoutMode.CHROMA_BLUE -> {
+                    effects.add(
+                        RgbAdjustment.Builder()
+                            .setRedScale(1f + 0.14f * sens)
+                            .setGreenScale(1f + 0.10f * sens)
+                            .setBlueScale((1f - 0.36f * sens).coerceAtLeast(0.55f))
+                            .build()
+                    )
+                }
+                CutoutMode.LUMA_DARK -> {
+                    effects.add(Contrast(0.28f * sens))
+                    effects.add(Brightness(-0.10f * sens))
+                }
+                CutoutMode.NONE -> Unit
+            }
         }
 
         clip.blendTintHex?.let { argb ->

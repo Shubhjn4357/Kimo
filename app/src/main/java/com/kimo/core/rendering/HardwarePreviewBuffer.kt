@@ -26,7 +26,9 @@ import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import com.kimo.core.color.ColorGradingEngine
+import com.kimo.core.model.ClipCutoutSpec
 import com.kimo.core.model.ColorGradeSpec
+import com.kimo.core.model.CutoutMode
 import com.kimo.core.model.EffectSpec
 import com.kimo.core.model.MediaAsset
 import com.kimo.core.model.MediaType
@@ -54,6 +56,86 @@ data class CachedVisualLook(
     val vignetteAlpha: Float = 0f,
     val fallbackOverlayColor: Color? = null
 )
+
+data class RestylePresetSpec(
+    val id: String,
+    val name: String,
+    val badge: String,
+    val accentHex: Long,
+    val secondaryHex: Long,
+    val description: String
+)
+
+object RestylePresetCatalog {
+    val presets: List<RestylePresetSpec> = listOf(
+        RestylePresetSpec(
+            id = "cyber_anime",
+            name = "Cyber Anime",
+            badge = "Neon",
+            accentHex = 0xFF00E5FFL,
+            secondaryHex = 0xFFFF2E93L,
+            description = "Electric cel contrast with neon cyan highlights"
+        ),
+        RestylePresetSpec(
+            id = "clay_3d",
+            name = "Clay 3D",
+            badge = "Matte",
+            accentHex = 0xFFFFB74DL,
+            secondaryHex = 0xFFF48FB1L,
+            description = "Soft tactile pastel warmth and smooth skin roll-off"
+        ),
+        RestylePresetSpec(
+            id = "ink_noir",
+            name = "Ink Noir",
+            badge = "B&W",
+            accentHex = 0xFFE5E7EBL,
+            secondaryHex = 0xFF1F2937L,
+            description = "High-contrast graphic ink shadows and silver highlights"
+        ),
+        RestylePresetSpec(
+            id = "vhs_dream",
+            name = "VHS Dream",
+            badge = "Retro",
+            accentHex = 0xFFC084FCL,
+            secondaryHex = 0xFF38BDF8L,
+            description = "Analog tape softness with magenta/violet bloom"
+        ),
+        RestylePresetSpec(
+            id = "oil_sketch",
+            name = "Oil Sketch",
+            badge = "Art",
+            accentHex = 0xFFF59E0BL,
+            secondaryHex = 0xFF78350FL,
+            description = "Rich ochre canvas warmth with sculpted midtone contrast"
+        ),
+        RestylePresetSpec(
+            id = "watercolor",
+            name = "Watercolor",
+            badge = "Wash",
+            accentHex = 0xFF60A5FAL,
+            secondaryHex = 0xFF6EE7B7L,
+            description = "Airy pigment diffusion and soft atmospheric bloom"
+        ),
+        RestylePresetSpec(
+            id = "holo_chrome",
+            name = "Holo Chrome",
+            badge = "Prism",
+            accentHex = 0xFF67E8F9L,
+            secondaryHex = 0xFFA78BFAL,
+            description = "Metallic cool-cobalt sheen with crisp specular punch"
+        ),
+        RestylePresetSpec(
+            id = "poster_pop",
+            name = "Poster Pop",
+            badge = "Bold",
+            accentHex = 0xFFFB7185L,
+            secondaryHex = 0xFFFACC15L,
+            description = "Vibrant editorial print saturation and punchy contrast"
+        )
+    )
+
+    fun findById(id: String?): RestylePresetSpec? = id?.let { target -> presets.firstOrNull { it.id == target } }
+}
 
 object HardwarePreviewBuffer {
 
@@ -116,12 +198,18 @@ object HardwarePreviewBuffer {
     fun getOrBuildVisualLook(
         effects: List<EffectSpec>,
         colorGrade: ColorGradeSpec? = null,
-        extraBlurRadius: Float = 0f
+        extraBlurRadius: Float = 0f,
+        restylePresetId: String? = null,
+        restyleIntensity: Float = 0.85f,
+        cutout: ClipCutoutSpec? = null
     ): CachedVisualLook {
         val enabled = effects.filter { it.enabled }
         val hasGrade = colorGrade?.enabled == true
+        val hasRestyle = !restylePresetId.isNullOrBlank()
+        val hasCutout = cutout?.enabled == true && cutout.mode != CutoutMode.NONE
         val quantizedExtraBlur = (extraBlurRadius.coerceIn(0f, 14f) * 4f).roundToInt()
-        if (enabled.isEmpty() && !hasGrade && quantizedExtraBlur == 0) {
+        val quantizedRestyle = if (hasRestyle) (restyleIntensity.coerceIn(0.05f, 1f) * 20f).roundToInt() else 0
+        if (enabled.isEmpty() && !hasGrade && !hasRestyle && !hasCutout && quantizedExtraBlur == 0) {
             return CachedVisualLook()
         }
 
@@ -131,6 +219,12 @@ object HardwarePreviewBuffer {
             append(if (hasGrade) colorGrade.hashCode() else 0)
             append('|')
             append(quantizedExtraBlur)
+            append('|')
+            append(restylePresetId.orEmpty())
+            append('|')
+            append(quantizedRestyle)
+            append('|')
+            append(if (hasCutout) cutout.hashCode() else 0)
         }
         visualLookCache.get(cacheKey)?.let { return it }
 
@@ -227,6 +321,185 @@ object HardwarePreviewBuffer {
         if (hasGrade) {
             val gradeArray = ColorGradingEngine.computeColorMatrixArray(colorGrade)
             combined.postConcat(AndroidColorMatrix(gradeArray))
+            hasColorMatrix = true
+        }
+
+        if (hasRestyle) {
+            val ri = restyleIntensity.coerceIn(0.05f, 1f)
+            when (restylePresetId) {
+                "cyber_anime" -> {
+                    val sat = AndroidColorMatrix().apply { setSaturation(1f + 0.85f * ri) }
+                    val c = 1f + 0.34f * ri
+                    val o = -24f * ri
+                    val mat = AndroidColorMatrix(
+                        floatArrayOf(
+                            c * 0.94f, 0f, 0.08f * ri, 0f, o,
+                            0f, c * 1.04f, 0.06f * ri, 0f, o,
+                            0.06f * ri, 0.08f * ri, c * 1.18f, 0f, o + 12f * ri,
+                            0f, 0f, 0f, 1f, 0f
+                        )
+                    )
+                    combined.postConcat(sat)
+                    combined.postConcat(mat)
+                    hasColorMatrix = true
+                    fallbackTint = Color(0xFF00E5FF).copy(alpha = 0.14f * ri)
+                }
+                "clay_3d" -> {
+                    val sat = AndroidColorMatrix().apply { setSaturation(1f - 0.14f * ri) }
+                    val mat = AndroidColorMatrix(
+                        floatArrayOf(
+                            1f + 0.12f * ri, 0.04f * ri, 0f, 0f, 14f * ri,
+                            0.02f * ri, 1f + 0.06f * ri, 0f, 0f, 10f * ri,
+                            0f, 0.02f * ri, 1f - 0.06f * ri, 0f, 6f * ri,
+                            0f, 0f, 0f, 1f, 0f
+                        )
+                    )
+                    combined.postConcat(sat)
+                    combined.postConcat(mat)
+                    hasColorMatrix = true
+                    totalBlurDp = (totalBlurDp + 0.65f * ri).coerceAtMost(14f)
+                    fallbackTint = Color(0xFFFFB74D).copy(alpha = 0.12f * ri)
+                }
+                "ink_noir" -> {
+                    val sat = AndroidColorMatrix().apply { setSaturation((1f - ri).coerceIn(0f, 1f)) }
+                    val c = 1f + 0.62f * ri
+                    val o = -48f * ri
+                    val mat = AndroidColorMatrix(
+                        floatArrayOf(
+                            c, 0f, 0f, 0f, o,
+                            0f, c, 0f, 0f, o,
+                            0f, 0f, c, 0f, o,
+                            0f, 0f, 0f, 1f, 0f
+                        )
+                    )
+                    combined.postConcat(sat)
+                    combined.postConcat(mat)
+                    hasColorMatrix = true
+                    fallbackTint = Color(0xFF111827).copy(alpha = 0.24f * ri)
+                }
+                "vhs_dream" -> {
+                    val sat = AndroidColorMatrix().apply { setSaturation(1f + 0.22f * ri) }
+                    val mat = AndroidColorMatrix(
+                        floatArrayOf(
+                            1f + 0.16f * ri, 0f, 0.10f * ri, 0f, 8f * ri,
+                            0f, 1f - 0.06f * ri, 0f, 0f, 4f * ri,
+                            0.12f * ri, 0f, 1f + 0.18f * ri, 0f, 12f * ri,
+                            0f, 0f, 0f, 1f, 0f
+                        )
+                    )
+                    combined.postConcat(sat)
+                    combined.postConcat(mat)
+                    hasColorMatrix = true
+                    totalBlurDp = (totalBlurDp + 1.15f * ri).coerceAtMost(14f)
+                    fallbackTint = Color(0xFFC084FC).copy(alpha = 0.16f * ri)
+                }
+                "oil_sketch" -> {
+                    val sat = AndroidColorMatrix().apply { setSaturation(1f + 0.42f * ri) }
+                    val c = 1f + 0.28f * ri
+                    val o = -18f * ri
+                    val mat = AndroidColorMatrix(
+                        floatArrayOf(
+                            c * 1.12f, 0.05f * ri, 0f, 0f, o + 12f * ri,
+                            0.02f * ri, c * 1.04f, 0f, 0f, o + 6f * ri,
+                            0f, 0f, c * 0.88f, 0f, o - 6f * ri,
+                            0f, 0f, 0f, 1f, 0f
+                        )
+                    )
+                    combined.postConcat(sat)
+                    combined.postConcat(mat)
+                    hasColorMatrix = true
+                    fallbackTint = Color(0xFFF59E0B).copy(alpha = 0.14f * ri)
+                }
+                "watercolor" -> {
+                    val sat = AndroidColorMatrix().apply { setSaturation(1f + 0.30f * ri) }
+                    val mat = AndroidColorMatrix(
+                        floatArrayOf(
+                            0.96f, 0f, 0f, 0f, 18f * ri,
+                            0f, 1.02f, 0f, 0f, 20f * ri,
+                            0f, 0f, 1.08f, 0f, 24f * ri,
+                            0f, 0f, 0f, 1f, 0f
+                        )
+                    )
+                    combined.postConcat(sat)
+                    combined.postConcat(mat)
+                    hasColorMatrix = true
+                    totalBlurDp = (totalBlurDp + 1.45f * ri).coerceAtMost(14f)
+                    fallbackTint = Color(0xFF60A5FA).copy(alpha = 0.14f * ri)
+                }
+                "holo_chrome" -> {
+                    val sat = AndroidColorMatrix().apply { setSaturation((1f - 0.35f * ri).coerceAtLeast(0.15f)) }
+                    val c = 1f + 0.32f * ri
+                    val mat = AndroidColorMatrix(
+                        floatArrayOf(
+                            c * 0.92f, 0.06f * ri, 0.08f * ri, 0f, -12f * ri,
+                            0.04f * ri, c * 1.05f, 0.08f * ri, 0f, -6f * ri,
+                            0.08f * ri, 0.06f * ri, c * 1.22f, 0f, 10f * ri,
+                            0f, 0f, 0f, 1f, 0f
+                        )
+                    )
+                    combined.postConcat(sat)
+                    combined.postConcat(mat)
+                    hasColorMatrix = true
+                    fallbackTint = Color(0xFF67E8F9).copy(alpha = 0.14f * ri)
+                }
+                "poster_pop" -> {
+                    val sat = AndroidColorMatrix().apply { setSaturation(1f + 0.95f * ri) }
+                    val c = 1f + 0.44f * ri
+                    val o = -34f * ri
+                    val mat = AndroidColorMatrix(
+                        floatArrayOf(
+                            c, 0f, 0f, 0f, o,
+                            0f, c, 0f, 0f, o,
+                            0f, 0f, c, 0f, o,
+                            0f, 0f, 0f, 1f, 0f
+                        )
+                    )
+                    combined.postConcat(sat)
+                    combined.postConcat(mat)
+                    hasColorMatrix = true
+                    fallbackTint = Color(0xFFFB7185).copy(alpha = 0.12f * ri)
+                }
+            }
+        }
+
+        if (hasCutout && cutout != null) {
+            val sens = cutout.sensitivity.coerceIn(0.1f, 1f)
+            val mat = when (cutout.mode) {
+                CutoutMode.AUTO_SUBJECT -> AndroidColorMatrix(
+                    floatArrayOf(
+                        1f + 0.12f * sens, 0f, 0f, 0f, -6f * sens,
+                        0f, 1f + 0.12f * sens, 0f, 0f, -6f * sens,
+                        0f, 0f, 1f + 0.14f * sens, 0f, -4f * sens,
+                        0f, 0f, 0f, 1f, 0f
+                    )
+                )
+                CutoutMode.CHROMA_GREEN -> AndroidColorMatrix(
+                    floatArrayOf(
+                        1f + 0.14f * sens, 0f, 0f, 0f, 4f * sens,
+                        0f, 1f - 0.34f * sens, 0f, 0f, -8f * sens,
+                        0f, 0f, 1f + 0.12f * sens, 0f, 4f * sens,
+                        0f, 0f, 0f, 1f, 0f
+                    )
+                )
+                CutoutMode.CHROMA_BLUE -> AndroidColorMatrix(
+                    floatArrayOf(
+                        1f + 0.14f * sens, 0f, 0f, 0f, 4f * sens,
+                        0f, 1f + 0.10f * sens, 0f, 0f, 2f * sens,
+                        0f, 0f, 1f - 0.36f * sens, 0f, -8f * sens,
+                        0f, 0f, 0f, 1f, 0f
+                    )
+                )
+                CutoutMode.LUMA_DARK -> AndroidColorMatrix(
+                    floatArrayOf(
+                        1f + 0.28f * sens, 0f, 0f, 0f, -26f * sens,
+                        0f, 1f + 0.28f * sens, 0f, 0f, -26f * sens,
+                        0f, 0f, 1f + 0.28f * sens, 0f, -26f * sens,
+                        0f, 0f, 0f, 1f, 0f
+                    )
+                )
+                CutoutMode.NONE -> AndroidColorMatrix()
+            }
+            combined.postConcat(mat)
             hasColorMatrix = true
         }
 
@@ -328,7 +601,9 @@ object HardwarePreviewBuffer {
             if (localFile != null) {
                 retriever.setDataSource(localFile.absolutePath)
             } else {
-                retriever.setDataSource(context, Uri.parse(asset.uri))
+                val uri = asset.uri.takeIf { it.isNotBlank() }?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                    ?: return@runCatching null
+                retriever.setDataSource(context, uri)
             }
             val rawBmp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
                 retriever.getScaledFrameAtTime(
@@ -374,7 +649,8 @@ object HardwarePreviewBuffer {
             return decodeFileDownsampled(localFile, targetWidthPx)
         }
         return runCatching {
-            val uri = Uri.parse(asset.uri)
+            val uri = asset.uri.takeIf { it.isNotBlank() }?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                ?: return@runCatching null
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
             val sampleSize = computeInSampleSize(bounds.outWidth, bounds.outHeight, targetWidthPx)

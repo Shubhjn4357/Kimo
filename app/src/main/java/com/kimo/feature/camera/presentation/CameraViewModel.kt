@@ -103,7 +103,7 @@ class CameraViewModel(
     private var lastZoomTickStep = -1
     private var lastUserZoomDispatchMs = 0L
     private var lastThermalStorageSampleMs = 0L
-    private val activeHorizonRollTrack = HorizonRollTrack()
+    private val activeHorizonRollTrack = HorizonRollTrack(maxAbsRollDegreesLimit = 180f)
     @Volatile
     private var latestRollDegrees: Float = 0f
 

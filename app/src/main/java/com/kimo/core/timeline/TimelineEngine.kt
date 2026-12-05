@@ -1306,5 +1306,141 @@ object TimelineEngine {
         }
         return project.copy(tracks = updatedTracks)
     }
+
+    /**
+     * Slips a clip's [sourceStartUs..sourceEndUs] window inside its underlying asset duration while
+     * keeping [timelineStartUs] and rendered clip duration unchanged.
+     */
+    fun slipClipSourceWindow(
+        project: EditorProject,
+        trackId: String,
+        clipId: String,
+        deltaUs: Long
+    ): EditorProject {
+        if (deltaUs == 0L) return project
+        val track = project.tracks.firstOrNull { it.id == trackId } ?: return project
+        if (track.locked) return project
+        val targetClip = track.clips.firstOrNull { it.id == clipId } ?: return project
+        val asset = project.assets.firstOrNull { it.id == targetClip.assetId }
+        val maxDurationUs = asset?.durationUs?.coerceAtLeast(targetClip.sourceEndUs)
+            ?: (targetClip.sourceEndUs + 30_000_000L)
+        val sourceSpanUs = (targetClip.sourceEndUs - targetClip.sourceStartUs).coerceAtLeast(MIN_CLIP_DURATION_US)
+        val clampedStart = (targetClip.sourceStartUs + deltaUs).coerceIn(
+            0L,
+            (maxDurationUs - sourceSpanUs).coerceAtLeast(0L)
+        )
+        val clampedEnd = (clampedStart + sourceSpanUs).coerceAtMost(maxDurationUs)
+        if (clampedStart == targetClip.sourceStartUs && clampedEnd == targetClip.sourceEndUs) {
+            return project
+        }
+        val linkedAudioId = if (!targetClip.audioDetached) targetClip.linkedAudioClipId else null
+        val updatedTracks = project.tracks.map { t ->
+            t.copy(
+                clips = t.clips.map { c ->
+                    when {
+                        t.id == trackId && c.id == clipId -> c.copy(
+                            sourceStartUs = clampedStart,
+                            sourceEndUs = clampedEnd
+                        )
+                        linkedAudioId != null && c.id == linkedAudioId && !c.audioDetached -> {
+                            val aSpan = (c.sourceEndUs - c.sourceStartUs).coerceAtLeast(MIN_CLIP_DURATION_US)
+                            val aStart = (c.sourceStartUs + (clampedStart - targetClip.sourceStartUs)).coerceAtLeast(0L)
+                            c.copy(sourceStartUs = aStart, sourceEndUs = aStart + aSpan)
+                        }
+                        else -> c
+                    }
+                }
+            )
+        }
+        return project.copy(tracks = updatedTracks, updatedAt = System.currentTimeMillis())
+    }
+
+    fun toggleClipMirror(
+        project: EditorProject,
+        trackId: String,
+        clipId: String,
+        horizontal: Boolean
+    ): EditorProject {
+        val track = project.tracks.firstOrNull { it.id == trackId } ?: return project
+        if (track.locked) return project
+        val updatedTracks = project.tracks.map { t ->
+            if (t.id != trackId) t
+            else t.copy(
+                clips = t.clips.map { c ->
+                    if (c.id != clipId) c
+                    else c.copy(
+                        transform = if (horizontal) {
+                            c.transform.copy(flipHorizontal = !c.transform.flipHorizontal)
+                        } else {
+                            c.transform.copy(flipVertical = !c.transform.flipVertical)
+                        }
+                    )
+                }
+            )
+        }
+        return project.copy(tracks = updatedTracks, updatedAt = System.currentTimeMillis())
+    }
+
+    fun updateClipCutout(
+        project: EditorProject,
+        trackId: String,
+        clipId: String,
+        cutout: com.kimo.core.model.ClipCutoutSpec
+    ): EditorProject {
+        val track = project.tracks.firstOrNull { it.id == trackId } ?: return project
+        if (track.locked) return project
+        val updatedTracks = project.tracks.map { t ->
+            if (t.id != trackId) t
+            else t.copy(
+                clips = t.clips.map { c ->
+                    if (c.id == clipId) c.copy(cutout = cutout) else c
+                }
+            )
+        }
+        return project.copy(tracks = updatedTracks, updatedAt = System.currentTimeMillis())
+    }
+
+    fun updateClipRestyle(
+        project: EditorProject,
+        trackId: String,
+        clipId: String,
+        presetId: String?,
+        intensity: Float
+    ): EditorProject {
+        val track = project.tracks.firstOrNull { it.id == trackId } ?: return project
+        if (track.locked) return project
+        val cleanIntensity = intensity.coerceIn(0.05f, 1f)
+        val updatedTracks = project.tracks.map { t ->
+            if (t.id != trackId) t
+            else t.copy(
+                clips = t.clips.map { c ->
+                    if (c.id == clipId) {
+                        c.copy(restylePresetId = presetId, restyleIntensity = cleanIntensity)
+                    } else c
+                }
+            )
+        }
+        return project.copy(tracks = updatedTracks, updatedAt = System.currentTimeMillis())
+    }
+
+    fun updateClipBeatMarkers(
+        project: EditorProject,
+        trackId: String,
+        clipId: String,
+        beatMarkersUs: List<Long>
+    ): EditorProject {
+        val track = project.tracks.firstOrNull { it.id == trackId } ?: return project
+        if (track.locked) return project
+        val cleaned = beatMarkersUs.filter { it >= 0L }.distinct().sorted()
+        val updatedTracks = project.tracks.map { t ->
+            if (t.id != trackId) t
+            else t.copy(
+                clips = t.clips.map { c ->
+                    if (c.id == clipId) c.copy(beatMarkersUs = cleaned) else c
+                }
+            )
+        }
+        return project.copy(tracks = updatedTracks, updatedAt = System.currentTimeMillis())
+    }
 }
 

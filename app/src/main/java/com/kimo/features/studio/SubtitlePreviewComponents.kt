@@ -89,9 +89,8 @@ fun KimoAnimatedSubtitleOverlay(
 ) {
     val density = LocalDensity.current
     val fontFamily = SubtitleStyleEngine.resolveComposeFontFamily(style.fontKey)
-    val useFrameRelative = frameWidthPx != null && frameHeightPx != null && frameWidthPx > 1f && frameHeightPx > 1f
-    val primarySizePx = if (useFrameRelative) {
-        val minEdgePx = minOf(frameWidthPx!!, frameHeightPx!!)
+    val primarySizePx = if (frameWidthPx != null && frameHeightPx != null && frameWidthPx > 1f && frameHeightPx > 1f) {
+        val minEdgePx = minOf(frameWidthPx, frameHeightPx)
         (minEdgePx * (style.fontSizeSp.coerceIn(10f, 36f) / 360f)).coerceAtLeast(6f)
     } else {
         null
@@ -167,8 +166,8 @@ fun KimoAnimatedSubtitleOverlay(
     } else {
         2.dp
     }
-    val maxWidthModifier = if (useFrameRelative) {
-        Modifier.widthIn(max = with(density) { (frameWidthPx!! * 0.84f).toDp() })
+    val maxWidthModifier = if (frameWidthPx != null && frameHeightPx != null && frameWidthPx > 1f && frameHeightPx > 1f) {
+        Modifier.widthIn(max = with(density) { (frameWidthPx * 0.84f).toDp() })
     } else {
         Modifier
     }

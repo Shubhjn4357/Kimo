@@ -203,7 +203,9 @@ class StudioEditorUxUnitTest {
         assertFalse(audioTools.contains(StudioToolOption.TRANSFORM))
 
         val globalOverride = StudioContextualTools.resolveTools(TrackType.VIDEO, forceGlobalTools = true)
-        assertEquals(StudioToolOption.ADD_MEDIA, globalOverride.first())
+        assertEquals(StudioToolOption.AUDIO, globalOverride.first())
+        assertTrue(globalOverride.contains(StudioToolOption.ADD_MEDIA))
+        assertTrue(globalOverride.contains(StudioToolOption.LINKS))
         assertTrue(globalOverride.contains(StudioToolOption.FORMAT))
     }
 

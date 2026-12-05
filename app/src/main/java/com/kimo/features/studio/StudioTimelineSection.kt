@@ -600,7 +600,7 @@ fun StudioTimelineSection(
                                                     val thumbModel: Any? = thumbnailsByAssetId[clip.assetId]
                                                         ?.firstOrNull()?.let { File(it) }?.takeIf { it.exists() }
                                                         ?: clipAsset?.localPath?.let { File(it) }?.takeIf { it.exists() }
-                                                        ?: clipAsset?.takeIf { it.mediaType != MediaType.AUDIO }?.uri?.let { Uri.parse(it) }
+                                                        ?: clipAsset?.takeIf { it.mediaType != MediaType.AUDIO }?.uri?.takeIf { it.isNotBlank() }?.let { runCatching { Uri.parse(it) }.getOrNull() }
                                                     activeDrag = ActiveClipDragState(
                                                         sourceTrackId = track.id,
                                                         sourceRowIndex = rowIndex,
@@ -740,11 +740,12 @@ fun StudioTimelineSection(
                                                         }
                                                     }
                                                 }
-                                                val resolvedUs = (bestSnapUs ?: rawUs).coerceIn(0L, maxUs)
-                                                if (bestSnapUs != null && bestSnapUs != lastSnappedBoundaryUs) {
-                                                    lastSnappedBoundaryUs = bestSnapUs!!
+                                                val snappedUs = bestSnapUs
+                                                val resolvedUs = (snappedUs ?: rawUs).coerceIn(0L, maxUs)
+                                                if (snappedUs != null && snappedUs != lastSnappedBoundaryUs) {
+                                                    lastSnappedBoundaryUs = snappedUs
                                                     KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                                } else if (bestSnapUs == null) {
+                                                } else if (snappedUs == null) {
                                                     lastSnappedBoundaryUs = Long.MIN_VALUE
                                                 }
                                                 scrubbingPlayheadUs = rawUs
@@ -1448,7 +1449,7 @@ private fun TimelineDraggableClipItem(
             val directVisualModel: Any? = remember(asset?.localPath, asset?.uri, asset?.mediaType) {
                 if (asset == null || asset.mediaType == MediaType.AUDIO) null
                 else asset.localPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
-                    ?: Uri.parse(asset.uri)
+                    ?: asset.uri.takeIf { it.isNotBlank() }?.let { runCatching { Uri.parse(it) }.getOrNull() }
             }
 
             when {
@@ -1471,26 +1472,8 @@ private fun TimelineDraggableClipItem(
                         }
                     }
                 }
-                validThumbs.isNotEmpty() -> {
-                    val frameCount = (widthDp.value / 36f).toInt().coerceIn(1, 14)
-                    Row(modifier = Modifier.fillMaxSize()) {
-                        for (slotIdx in 0 until frameCount) {
-                            val thumbIdx = ((slotIdx.toFloat() / frameCount.coerceAtLeast(1)) * validThumbs.size)
-                                .toInt()
-                                .coerceIn(0, validThumbs.lastIndex)
-                            AsyncImage(
-                                model = validThumbs[thumbIdx],
-                                contentDescription = clip.label,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight()
-                            )
-                        }
-                    }
-                }
-                trackType == TrackType.STICKER || trackType == TrackType.GRAPHIC -> {
-                    // Subtle checkerboard backdrop for transparent stickers/overlays (matching ref)
+                clip.cutout.enabled || trackType == TrackType.STICKER || trackType == TrackType.GRAPHIC -> {
+                    // Subtle checkerboard backdrop for Cutouts, stickers, and transparent overlays
                     Box(modifier = Modifier.fillMaxSize()) {
                         Canvas(modifier = Modifier.fillMaxSize().background(Color(0xFF1B1D23))) {
                             val cell = 7.dp.toPx()
@@ -1508,7 +1491,25 @@ private fun TimelineDraggableClipItem(
                                 }
                             }
                         }
-                        if (directVisualModel != null) {
+                        if (validThumbs.isNotEmpty()) {
+                            val frameCount = (widthDp.value / 36f).toInt().coerceIn(1, 14)
+                            Row(modifier = Modifier.fillMaxSize()) {
+                                for (slotIdx in 0 until frameCount) {
+                                    val thumbIdx = ((slotIdx.toFloat() / frameCount.coerceAtLeast(1)) * validThumbs.size)
+                                        .toInt()
+                                        .coerceIn(0, validThumbs.lastIndex)
+                                    AsyncImage(
+                                        model = validThumbs[thumbIdx],
+                                        contentDescription = clip.label,
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight()
+                                            .padding(1.dp)
+                                    )
+                                }
+                            }
+                        } else if (directVisualModel != null) {
                             AsyncImage(
                                 model = directVisualModel,
                                 contentDescription = clip.label,
@@ -1516,6 +1517,24 @@ private fun TimelineDraggableClipItem(
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .padding(3.dp)
+                            )
+                        }
+                    }
+                }
+                validThumbs.isNotEmpty() -> {
+                    val frameCount = (widthDp.value / 36f).toInt().coerceIn(1, 14)
+                    Row(modifier = Modifier.fillMaxSize()) {
+                        for (slotIdx in 0 until frameCount) {
+                            val thumbIdx = ((slotIdx.toFloat() / frameCount.coerceAtLeast(1)) * validThumbs.size)
+                                .toInt()
+                                .coerceIn(0, validThumbs.lastIndex)
+                            AsyncImage(
+                                model = validThumbs[thumbIdx],
+                                contentDescription = clip.label,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
                             )
                         }
                     }
@@ -1586,6 +1605,39 @@ private fun TimelineDraggableClipItem(
                             .fillMaxSize()
                             .background(Color(0xFF4F46E5))
                     )
+                }
+            }
+
+            // Embedded Meta Edits purple waveform band along bottom 22% of Video track clips
+            if (trackType == TrackType.VIDEO && !clip.audioEnhancement.muted) {
+                Canvas(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .fillMaxHeight(0.22f)
+                        .background(Color(0xFF581C87).copy(alpha = 0.62f))
+                ) {
+                    val sampleBars = (size.width / 3.4.dp.toPx()).toInt().coerceIn(8, 84)
+                    val step = size.width / sampleBars
+                    for (i in 0 until sampleBars) {
+                        val amp = if (waveformPeaks.isNotEmpty()) {
+                            val peakIdx = ((i.toFloat() / sampleBars.coerceAtLeast(1)) * waveformPeaks.size)
+                                .toInt()
+                                .coerceIn(0, waveformPeaks.lastIndex)
+                            waveformPeaks[peakIdx].coerceIn(0.18f, 1f)
+                        } else {
+                            (0.28f + 0.58f * kotlin.math.abs(kotlin.math.sin((i * 0.72f).toDouble())).toFloat())
+                        }
+                        val barH = size.height * amp
+                        val x = i * step + step * 0.5f
+                        drawLine(
+                            color = Color(0xFFC084FC).copy(alpha = 0.72f),
+                            start = Offset(x, size.height - barH),
+                            end = Offset(x, size.height),
+                            strokeWidth = 1.8.dp.toPx(),
+                            cap = StrokeCap.Round
+                        )
+                    }
                 }
             }
 
@@ -1660,6 +1712,25 @@ private fun TimelineDraggableClipItem(
                             }
                         }
                     }
+                }
+            }
+
+            // Beat Sync marker ticks along bottom edge of clip
+            if (clip.beatMarkersUs.isNotEmpty()) {
+                val clipWidthPx = with(density) { widthDp.toPx() }
+                val usableWidthPx = (clipWidthPx - 12f).coerceAtLeast(12f)
+                clip.beatMarkersUs.forEachIndexed { beatIdx, beatUs ->
+                    val fraction = (beatUs.toFloat() / clipDurUs.toFloat()).coerceIn(0f, 1f)
+                    val xPx = (6f + fraction * usableWidthPx - 2.5f).roundToInt()
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .offset { IntOffset(xPx, -2) }
+                            .size(5.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFFFACC15))
+                            .testTag("clip_beat_marker_${clip.id}_$beatIdx")
+                    )
                 }
             }
 

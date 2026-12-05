@@ -104,20 +104,22 @@ fun ClipStudioScreen(
                 }
             }
 
-            if (uiState.errorMessage != null) {
+            val errorText = uiState.errorMessage
+            val statusText = uiState.statusMessage
+            if (errorText != null) {
                 item {
                     StudioNotificationBanner(
                         visible = true,
-                        message = uiState.errorMessage!!,
+                        message = errorText,
                         type = StudioNotificationType.WARNING,
                         onDismiss = viewModel::dismissMessages
                     )
                 }
-            } else if (uiState.statusMessage != null) {
+            } else if (statusText != null) {
                 item {
                     StudioNotificationBanner(
                         visible = true,
-                        message = uiState.statusMessage!!,
+                        message = statusText,
                         type = StudioNotificationType.INFO,
                         onDismiss = viewModel::dismissMessages
                     )

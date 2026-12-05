@@ -87,7 +87,7 @@ data class DeviceCodecProfile(
     val supportsH264: Boolean,
     val supportsHevc: Boolean,
     val supportsAac: Boolean,
-    val supports2kH264: Boolean = true,
+    val supports2kH264: Boolean = false,
     val supports2kHevc: Boolean = false,
     val supports4kH264: Boolean,
     val supports4kHevc: Boolean,

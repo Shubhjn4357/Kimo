@@ -290,7 +290,7 @@ fun ThumbnailStudioScreen(
                 }
             }
 
-            if (!statusBanner.isNullOrBlank()) {
+            statusBanner?.takeIf { it.isNotBlank() }?.let { banner ->
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.primaryContainer,
@@ -299,7 +299,7 @@ fun ThumbnailStudioScreen(
                         .padding(bottom = 6.dp)
                 ) {
                     Text(
-                        text = statusBanner!!,
+                        text = banner,
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
@@ -325,9 +325,9 @@ fun ThumbnailStudioScreen(
                     val boxW = constraints.maxWidth.toFloat().coerceAtLeast(1f)
                     val boxH = constraints.maxHeight.toFloat().coerceAtLeast(1f)
 
-                    if (!backgroundImagePath.isNullOrBlank()) {
+                    backgroundImagePath?.takeIf { it.isNotBlank() }?.let { bgPath ->
                         AsyncImage(
-                            model = File(backgroundImagePath!!),
+                            model = File(bgPath),
                             contentDescription = "Background frame",
                             contentScale = ContentScale.Crop,
                             colorFilter = composeFilterFor(backgroundFilter),

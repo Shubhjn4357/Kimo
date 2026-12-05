@@ -1149,7 +1149,7 @@ private fun EffectsToolContent(
             }
         }
 
-        if (state.activeOpener != null) {
+        state.activeOpener?.let { activeOpener ->
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1173,7 +1173,7 @@ private fun EffectsToolContent(
                     text = "Customize",
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Bold,
-                    color = Color(state.activeOpener!!.accentHex)
+                    color = Color(activeOpener.accentHex)
                 )
             }
         }

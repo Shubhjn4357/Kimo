@@ -489,6 +489,43 @@ data class DoodleLayerSpec(
 )
 
 @Serializable
+enum class ProjectLinkType(val label: String) {
+    AUDIO_LINK("Audio"),
+    REEL_COLLAB("Collab"),
+    URL("Web Link"),
+    SHOP("Shop")
+}
+
+@Serializable
+data class ProjectLinkSpec(
+    val id: String,
+    val title: String,
+    val subtitle: String = "",
+    val url: String = "",
+    val type: ProjectLinkType = ProjectLinkType.URL,
+    val showOnCanvas: Boolean = true,
+    val accentHex: Long = 0xFF38BDF8L
+)
+
+@Serializable
+enum class CutoutMode(val label: String) {
+    NONE("Off"),
+    AUTO_SUBJECT("Subject"),
+    CHROMA_GREEN("Green Key"),
+    CHROMA_BLUE("Blue Key"),
+    LUMA_DARK("Dark Key")
+}
+
+@Serializable
+data class ClipCutoutSpec(
+    val enabled: Boolean = false,
+    val mode: CutoutMode = CutoutMode.NONE,
+    val sensitivity: Float = 0.45f,
+    val feather: Float = 0.25f,
+    val backgroundColorHex: Long? = null
+)
+
+@Serializable
 data class EditorClip(
     val id: String,
     val assetId: String,
@@ -519,7 +556,12 @@ data class EditorClip(
     val inTransition: ClipTransitionSpec = ClipTransitionSpec(),
     val outTransition: ClipTransitionSpec = ClipTransitionSpec(),
     // Phase 14 Animated Doodle Overlay
-    val doodleSpec: DoodleLayerSpec? = null
+    val doodleSpec: DoodleLayerSpec? = null,
+    // Meta Edits parity: Cutout, Restyle, Beat Sync markers
+    val cutout: ClipCutoutSpec = ClipCutoutSpec(),
+    val restylePresetId: String? = null,
+    val restyleIntensity: Float = 0.85f,
+    val beatMarkersUs: List<Long> = emptyList()
 )
 
 @Serializable
@@ -577,6 +619,7 @@ data class EditorProject(
     val coverAccentColorHex: Long = 0xFFFFFFFFL,
     val coverFrameUs: Long = 0L,
     val exportSettings: ProjectExportSettings = ProjectExportSettings(),
+    val links: List<ProjectLinkSpec> = emptyList(),
     val durationUs: Long = 0L,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()

@@ -27,7 +27,9 @@ import androidx.compose.foundation.gestures.calculateRotation
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -241,10 +243,11 @@ fun StudioInteractiveCanvas(
 
     // Smooth 60fps local transform state: keep unsnapped rawTransform separate from snapped liveTransform
     // so dragging across center (x=0 or y=0) never gets trapped on the center snap guide.
-    var rawTransform by remember(selectedClipId) {
+    // Note: intentionally unkeyed on selectedClipId so selecting a layer at gesture start never resets mid-drag/pinch.
+    var rawTransform by remember {
         mutableStateOf(selectedLayer?.clip?.transform ?: TransformSpec())
     }
-    var liveTransform by remember(selectedClipId) {
+    var liveTransform by remember {
         mutableStateOf(selectedLayer?.clip?.transform ?: TransformSpec())
     }
     var activeTransformClipId by remember { mutableStateOf<String?>(null) }
@@ -257,19 +260,22 @@ fun StudioInteractiveCanvas(
         playheadUs,
         isTransforming
     ) {
-        if (!isTransforming && selectedLayer != null) {
-            val localUs = (playheadUs - selectedLayer.clip.timelineStartUs).coerceAtLeast(0L)
-            val evaluated = MotionCurveEvaluator.evaluateTransformAt(selectedLayer.clip, localUs)
-            rawTransform = evaluated
-            liveTransform = evaluated
-            activeTransformClipId = selectedLayer.clip.id
+        if (!isTransforming) {
+            if (selectedLayer != null) {
+                val localUs = (playheadUs - selectedLayer.clip.timelineStartUs).coerceAtLeast(0L)
+                val evaluated = MotionCurveEvaluator.evaluateTransformAt(selectedLayer.clip, localUs)
+                rawTransform = evaluated
+                liveTransform = evaluated
+                activeTransformClipId = selectedLayer.clip.id
+            } else {
+                activeTransformClipId = null
+            }
         }
     }
 
     val latestSelectedLayer by rememberUpdatedState(selectedLayer)
     val latestBaseVideoLayer by rememberUpdatedState(baseVideoLayer)
     val latestIsVisualSelection by rememberUpdatedState(isVisualSelection)
-    val latestRawTransform by rememberUpdatedState(rawTransform)
     val latestLiveTransform by rememberUpdatedState(liveTransform)
     val latestPlayheadUs by rememberUpdatedState(playheadUs)
     val latestOnSelectClip by rememberUpdatedState(onSelectClip)
@@ -313,7 +319,7 @@ fun StudioInteractiveCanvas(
     }
     val latestHitTestLayers by rememberUpdatedState(hitTestLayersTopToBottom)
 
-    fun applyGestureTransform(nextRaw: TransformSpec, saveNow: Boolean) {
+    fun applyGestureTransform(nextRaw: TransformSpec, saveNow: Boolean): TransformSpec {
         val normalizedDeg = normalizeAngleDegrees(nextRaw.rotationDegrees)
         val normalizedRaw = nextRaw.copy(rotationDegrees = normalizedDeg)
         rawTransform = normalizedRaw
@@ -331,12 +337,13 @@ fun StudioInteractiveCanvas(
         snappedRotationAngle = cardinalSnap.second
         liveTransform = finalTransform
         latestOnUpdateTransform(finalTransform, saveNow)
+        return finalTransform
     }
 
-    fun beginLayerTransform(layer: CanvasLayerClip) {
+    fun beginLayerTransform(layer: CanvasLayerClip): TransformSpec {
+        val localUs = (latestPlayheadUs - layer.clip.timelineStartUs).coerceAtLeast(0L)
+        val evaluated = MotionCurveEvaluator.evaluateTransformAt(layer.clip, localUs)
         if (!isTransforming || activeTransformClipId != layer.clip.id) {
-            val localUs = (latestPlayheadUs - layer.clip.timelineStartUs).coerceAtLeast(0L)
-            val evaluated = MotionCurveEvaluator.evaluateTransformAt(layer.clip, localUs)
             rawTransform = evaluated
             liveTransform = evaluated
             activeTransformClipId = layer.clip.id
@@ -346,6 +353,7 @@ fun StudioInteractiveCanvas(
             snapshotPushed = true
         }
         isTransforming = true
+        return evaluated
     }
 
     BoxWithConstraints(
@@ -421,6 +429,8 @@ fun StudioInteractiveCanvas(
                             var totalRotation = 0f
                             var hadMultiTouch = false
                             var transformed = false
+                            var workingRawTransform: TransformSpec? = null
+                            var latestCommittedTransform: TransformSpec? = null
 
                             while (true) {
                                 val event = awaitPointerEvent()
@@ -448,8 +458,8 @@ fun StudioInteractiveCanvas(
                                     totalZoom *= zoomChange
                                     totalRotation += rotationChange
                                     val movedPx = hypot(totalPan.x.toDouble(), totalPan.y.toDouble()).toFloat()
-                                    val zoomedEnough = abs(1f - totalZoom) > 0.02f
-                                    val rotatedEnough = abs(totalRotation) > 1.8f
+                                    val zoomedEnough = abs(1f - totalZoom) > 0.015f
+                                    val rotatedEnough = abs(totalRotation) > 1.2f
                                     if (movedPx > touchSlop || zoomedEnough || rotatedEnough || hadMultiTouch) {
                                         pastTouchSlop = true
                                         val target = gestureTarget
@@ -457,16 +467,21 @@ fun StudioInteractiveCanvas(
                                             if (latestSelectedLayer?.clip?.id != target.clip.id) {
                                                 latestOnSelectClip(target.trackId, target.clip.id)
                                             }
-                                            beginLayerTransform(target)
+                                            workingRawTransform = beginLayerTransform(target)
                                         }
                                     }
                                 }
 
                                 if (pastTouchSlop) {
                                     val target = gestureTarget
-                                    if (target != null && (panChange != Offset.Zero || zoomChange != 1f || rotationChange != 0f)) {
+                                    val cur = workingRawTransform
+                                    if (target != null && cur != null &&
+                                        (panChange != Offset.Zero || zoomChange != 1f || rotationChange != 0f)
+                                    ) {
                                         transformed = true
-                                        val cur = latestRawTransform
+                                        if (latestSelectedLayer?.clip?.id != target.clip.id) {
+                                            latestOnSelectClip(target.trackId, target.clip.id)
+                                        }
                                         val nextRaw = cur.copy(
                                             translateX = (cur.translateX + panChange.x / wPx).coerceIn(-0.95f, 0.95f),
                                             translateY = (cur.translateY + panChange.y / hPx).coerceIn(-0.95f, 0.95f),
@@ -474,7 +489,8 @@ fun StudioInteractiveCanvas(
                                             scaleY = (cur.scaleY * zoomChange).coerceIn(0.20f, 3.5f),
                                             rotationDegrees = normalizeAngleDegrees(cur.rotationDegrees + rotationChange)
                                         )
-                                        applyGestureTransform(nextRaw, saveNow = false)
+                                        workingRawTransform = nextRaw
+                                        latestCommittedTransform = applyGestureTransform(nextRaw, saveNow = false)
                                     }
                                     event.changes.forEach { change ->
                                         if (change.pressed) change.consume()
@@ -483,14 +499,16 @@ fun StudioInteractiveCanvas(
                             }
 
                             if (transformed || isTransforming || snapshotPushed) {
+                                val finalToCommit = latestCommittedTransform ?: latestLiveTransform
                                 if (isTransforming) {
-                                    latestOnUpdateTransform(latestLiveTransform, true)
+                                    latestOnUpdateTransform(finalToCommit, true)
                                 }
                                 isTransforming = false
                                 snapshotPushed = false
                                 showHorizontalGuide = false
                                 showVerticalGuide = false
                                 snappedRotationAngle = null
+                                activeTransformClipId = null
                             } else if (!hadMultiTouch && !pastTouchSlop) {
                                 // Clean single-finger tap: select hit overlay/text or toggle base video
                                 val hit = hitLayerOnDown
@@ -525,11 +543,24 @@ fun StudioInteractiveCanvas(
                 } ?: com.kimo.core.motion.TransitionFrameState.Identity
                 val baseKeyframedBlur = (baseVideoLayer?.let { MotionCurveEvaluator.evaluateBlurAt(it.clip, baseLocalUs) } ?: 0f) + baseTransition.blurDp
                 val baseColorGrade = if (colorCompareBefore) null else baseVideoLayer?.clip?.colorGrade
-                val baseVisualLook = remember(baseVideoLayer?.clip?.effects, baseColorGrade, (baseKeyframedBlur * 4f).roundToInt()) {
+                val baseRestyleId = if (colorCompareBefore) null else baseVideoLayer?.clip?.restylePresetId
+                val baseRestyleInt = baseVideoLayer?.clip?.restyleIntensity ?: 0.85f
+                val baseCutout = baseVideoLayer?.clip?.cutout
+                val baseVisualLook = remember(
+                    baseVideoLayer?.clip?.effects,
+                    baseColorGrade,
+                    baseRestyleId,
+                    baseRestyleInt,
+                    baseCutout,
+                    (baseKeyframedBlur * 4f).roundToInt()
+                ) {
                     buildCanvasVisualLook(
                         effects = baseVideoLayer?.clip?.effects.orEmpty(),
                         colorGrade = baseColorGrade,
-                        extraBlurRadius = baseKeyframedBlur
+                        extraBlurRadius = baseKeyframedBlur,
+                        restylePresetId = baseRestyleId,
+                        restyleIntensity = baseRestyleInt,
+                        cutout = baseCutout
                     )
                 }
 
@@ -563,9 +594,15 @@ fun StudioInteractiveCanvas(
                             } else Modifier
                         )
                         .then(
-                            if (baseIsImage && baseClip?.backgroundColorHex != null) {
-                                Modifier.background(Color(baseClip.backgroundColorHex))
-                            } else Modifier
+                            when {
+                                baseClip?.cutout?.enabled == true && baseClip.cutout.backgroundColorHex != null -> {
+                                    Modifier.background(Color(baseClip.cutout.backgroundColorHex))
+                                }
+                                baseIsImage && baseClip?.backgroundColorHex != null -> {
+                                    Modifier.background(Color(baseClip.backgroundColorHex))
+                                }
+                                else -> Modifier
+                            }
                         )
                         .then(
                             if (baseTransform.cropLeft > 0.001f || baseTransform.cropRight > 0.001f ||
@@ -653,7 +690,7 @@ fun StudioInteractiveCanvas(
                         val model: Any? = if (baseIsImage) {
                             baseAsset.localPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
                                 ?: fallbackThumb
-                                ?: Uri.parse(baseAsset.uri)
+                                ?: baseAsset.uri.takeIf { it.isNotBlank() }?.let { runCatching { Uri.parse(it) }.getOrNull() }
                         } else {
                             // For VIDEO assets, NEVER pass .mp4 directly to Coil AsyncImage (Coil cannot decode mp4 -> black screen)
                             fallbackThumb ?: liveVideoPosterBitmap
@@ -747,11 +784,24 @@ fun StudioInteractiveCanvas(
                     )
                     val overlayKeyframedBlur = MotionCurveEvaluator.evaluateBlurAt(overlayLayer.clip, overlayLocalUs) + overlayTr.blurDp
                     val overlayColorGrade = if (colorCompareBefore) null else overlayLayer.clip.colorGrade
-                    val overlayLook = remember(overlayLayer.clip.effects, overlayColorGrade, (overlayKeyframedBlur * 4f).roundToInt()) {
+                    val overlayRestyleId = if (colorCompareBefore) null else overlayLayer.clip.restylePresetId
+                    val overlayRestyleInt = overlayLayer.clip.restyleIntensity
+                    val overlayCutout = overlayLayer.clip.cutout
+                    val overlayLook = remember(
+                        overlayLayer.clip.effects,
+                        overlayColorGrade,
+                        overlayRestyleId,
+                        overlayRestyleInt,
+                        overlayCutout,
+                        (overlayKeyframedBlur * 4f).roundToInt()
+                    ) {
                         buildCanvasVisualLook(
                             effects = overlayLayer.clip.effects,
                             colorGrade = overlayColorGrade,
-                            extraBlurRadius = overlayKeyframedBlur
+                            extraBlurRadius = overlayKeyframedBlur,
+                            restylePresetId = overlayRestyleId,
+                            restyleIntensity = overlayRestyleInt,
+                            cutout = overlayCutout
                         )
                     }
                     val overlayBaseModel = resolveOverlayVisualModel(
@@ -809,9 +859,15 @@ fun StudioInteractiveCanvas(
                             }
                             .clip(overlayMaskShape)
                             .then(
-                                if (overlayLayer.clip.backgroundColorHex != null) {
-                                    Modifier.background(Color(overlayLayer.clip.backgroundColorHex))
-                                } else Modifier
+                                when {
+                                    overlayLayer.clip.cutout.enabled && overlayLayer.clip.cutout.backgroundColorHex != null -> {
+                                        Modifier.background(Color(overlayLayer.clip.cutout.backgroundColorHex))
+                                    }
+                                    overlayLayer.clip.backgroundColorHex != null -> {
+                                        Modifier.background(Color(overlayLayer.clip.backgroundColorHex))
+                                    }
+                                    else -> Modifier
+                                }
                             )
                             .then(
                                 if (overlayLayer.clip.borderWidthDp > 0.2f) {
@@ -1337,6 +1393,47 @@ fun StudioInteractiveCanvas(
                         )
                     }
                 }
+                val pinnedLinks = remember(project.links) { project.links.filter { it.showOnCanvas } }
+                if (pinnedLinks.isNotEmpty() && !isTransforming) {
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .zIndex(178f)
+                            .padding(start = 8.dp, bottom = 30.dp, end = 8.dp)
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        pinnedLinks.forEach { link ->
+                            Surface(
+                                shape = CircleShape,
+                                color = Color(0xCC111318),
+                                border = BorderStroke(0.8.dp, Color(link.accentHex).copy(alpha = 0.65f)),
+                                modifier = Modifier.testTag("canvas_link_pill_${link.id}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = com.kimo.core.ui.icons.AppIcons.Link,
+                                        contentDescription = link.title,
+                                        tint = Color(link.accentHex),
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Text(
+                                        text = link.title,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
                 if (onTogglePreviewCollapsed != null && !isFullscreen && !isTransforming) {
                     Box(
                         contentAlignment = Alignment.Center,
@@ -1462,7 +1559,9 @@ private fun decodeScaledVideoFrame(
         if (localFile != null) {
             retriever.setDataSource(localFile.absolutePath)
         } else {
-            retriever.setDataSource(context, Uri.parse(asset.uri))
+            val uri = asset.uri.takeIf { it.isNotBlank() }?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                ?: return@runCatching null
+            retriever.setDataSource(context, uri)
         }
         val raw = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             retriever.getScaledFrameAtTime(
@@ -1511,12 +1610,18 @@ private data class CanvasVisualLook(
 private fun buildCanvasVisualLook(
     effects: List<com.kimo.core.model.EffectSpec>,
     colorGrade: com.kimo.core.model.ColorGradeSpec? = null,
-    extraBlurRadius: Float
+    extraBlurRadius: Float,
+    restylePresetId: String? = null,
+    restyleIntensity: Float = 0.85f,
+    cutout: com.kimo.core.model.ClipCutoutSpec? = null
 ): CanvasVisualLook {
     val cached = com.kimo.core.rendering.HardwarePreviewBuffer.getOrBuildVisualLook(
         effects = effects,
         colorGrade = colorGrade,
-        extraBlurRadius = extraBlurRadius
+        extraBlurRadius = extraBlurRadius,
+        restylePresetId = restylePresetId,
+        restyleIntensity = restyleIntensity,
+        cutout = cutout
     )
     return CanvasVisualLook(
         composeColorFilter = cached.composeColorFilter,

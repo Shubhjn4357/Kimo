@@ -38,6 +38,7 @@ import com.kimo.core.color.ColorGradingEngine
 import com.kimo.core.model.AspectRatioPreset
 import com.kimo.core.model.AudioEnhancementSpec
 import com.kimo.core.model.BrandKitSpec
+import com.kimo.core.model.ClipCutoutSpec
 import com.kimo.core.model.ClipTransitionSpec
 import com.kimo.core.model.ColorGradeSpec
 import com.kimo.core.model.CreationMode
@@ -60,6 +61,7 @@ import com.kimo.core.model.ModelCategory
 import com.kimo.core.model.ModelInstallStatus
 import com.kimo.core.model.MotionTemplatePreset
 import com.kimo.core.model.NoiseCleanPreset
+import com.kimo.core.model.ProjectLinkSpec
 import com.kimo.core.model.SubtitleCue
 import com.kimo.core.model.SubtitleStyleSpec
 import com.kimo.core.model.TextOverlayMotion
@@ -2963,6 +2965,196 @@ class MainViewModel(
         _activeProjectState.value = ProjectLoadState.Ready(updated)
         persistProjectImmediately(updated)
         showStudioNotification("Color grading reset on clip.", StudioNotificationType.INFO)
+    }
+
+    // --- Meta Edits Parity Actions (Links, Cutouts, Restyle, Slip, Mirror, Beat Sync) ---
+
+    fun addOrUpdateProjectLink(link: ProjectLinkSpec) {
+        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
+        val cleanTitle = link.title.trim()
+        if (cleanTitle.isBlank()) return
+        val normalized = link.copy(
+            title = cleanTitle,
+            subtitle = link.subtitle.trim(),
+            url = link.url.trim()
+        )
+        commandStack.pushBeforeEdit(current, "Update Link")
+        syncUndoRedoFlags()
+        val exists = current.links.any { it.id == normalized.id }
+        val updatedLinks = if (exists) {
+            current.links.map { if (it.id == normalized.id) normalized else it }
+        } else {
+            current.links + normalized
+        }
+        val updated = current.copy(links = updatedLinks, updatedAt = System.currentTimeMillis())
+        _activeProjectState.value = ProjectLoadState.Ready(updated)
+        persistProjectImmediately(updated)
+        showStudioNotification(
+            message = if (exists) "Updated link \"${normalized.title}\"." else "Added link \"${normalized.title}\".",
+            type = StudioNotificationType.SUCCESS
+        )
+    }
+
+    fun removeProjectLink(linkId: String) {
+        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
+        val updatedLinks = current.links.filterNot { it.id == linkId }
+        if (updatedLinks.size == current.links.size) return
+        commandStack.pushBeforeEdit(current, "Remove Link")
+        syncUndoRedoFlags()
+        val updated = current.copy(links = updatedLinks, updatedAt = System.currentTimeMillis())
+        _activeProjectState.value = ProjectLoadState.Ready(updated)
+        persistProjectImmediately(updated)
+        showStudioNotification("Removed link from project.", StudioNotificationType.INFO)
+    }
+
+    fun toggleProjectLinkCanvasPin(linkId: String) {
+        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
+        commandStack.pushBeforeEdit(current, "Toggle Link Pin")
+        syncUndoRedoFlags()
+        val updated = current.copy(
+            links = current.links.map { if (it.id == linkId) it.copy(showOnCanvas = !it.showOnCanvas) else it },
+            updatedAt = System.currentTimeMillis()
+        )
+        _activeProjectState.value = ProjectLoadState.Ready(updated)
+        persistProjectImmediately(updated)
+    }
+
+    fun updateSelectedClipCutout(cutout: ClipCutoutSpec) {
+        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
+        val (trackId, clipId) = resolveTargetVisualClip(current) ?: run {
+            showStudioNotification("Add or select a video/photo clip for Cutout.", StudioNotificationType.WARNING)
+            return
+        }
+        val updated = TimelineEngine.updateClipCutout(current, trackId, clipId, cutout)
+        if (updated != current) {
+            pushContinuousHistorySnapshot(current, "Cutout")
+            _activeProjectState.value = ProjectLoadState.Ready(updated)
+            scheduleDebouncedProjectSave(updated, actionLabel = "Cutout")
+        }
+    }
+
+    fun updateSelectedClipRestyle(presetId: String?, intensity: Float) {
+        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
+        val (trackId, clipId) = resolveTargetVisualClip(current) ?: run {
+            showStudioNotification("Add or select a video/photo clip to Restyle.", StudioNotificationType.WARNING)
+            return
+        }
+        val updated = TimelineEngine.updateClipRestyle(current, trackId, clipId, presetId, intensity)
+        if (updated != current) {
+            pushContinuousHistorySnapshot(current, "Restyle")
+            _activeProjectState.value = ProjectLoadState.Ready(updated)
+            scheduleDebouncedProjectSave(updated, actionLabel = "Restyle")
+        }
+    }
+
+    fun slipSelectedClipSourceWindow(deltaUs: Long) {
+        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
+        val targetTrackId = _selectedTrackId.value
+        val targetClipId = _selectedClipId.value
+        val (trackId, clipId) = if (targetTrackId != null && targetClipId != null) {
+            targetTrackId to targetClipId
+        } else {
+            resolveTargetVisualClip(current) ?: return
+        }
+        val updated = TimelineEngine.slipClipSourceWindow(current, trackId, clipId, deltaUs)
+        if (updated != current) {
+            pushContinuousHistorySnapshot(current, "Slip Clip")
+            _activeProjectState.value = ProjectLoadState.Ready(updated)
+            scheduleDebouncedProjectSave(updated, actionLabel = "Slip Clip")
+        }
+    }
+
+    fun toggleSelectedClipMirror(horizontal: Boolean) {
+        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
+        val (trackId, clipId) = resolveTargetVisualClip(current) ?: return
+        val updated = TimelineEngine.toggleClipMirror(current, trackId, clipId, horizontal)
+        if (updated != current) {
+            commandStack.pushBeforeEdit(current, if (horizontal) "Mirror Horizontal" else "Mirror Vertical")
+            syncUndoRedoFlags()
+            _activeProjectState.value = ProjectLoadState.Ready(updated)
+            persistProjectImmediately(updated)
+        }
+    }
+
+    fun detectBeatsForSelectedClip(sensitivity: Float = 0.55f) {
+        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
+        val targetPair = run {
+            val st = _selectedTrackId.value
+            val sc = _selectedClipId.value
+            val track = current.tracks.firstOrNull { it.id == st }
+            val clip = track?.clips?.firstOrNull { it.id == sc }
+            if (track != null && clip != null) Triple(track.id, clip, current.assets.firstOrNull { it.id == clip.assetId })
+            else {
+                val audioClipPair = current.tracks.firstOrNull { it.type.isAudioTrack && it.clips.isNotEmpty() }
+                    ?.let { t -> t.id to t.clips.first() }
+                    ?: resolveTargetVisualClip(current)?.let { (tid, cid) ->
+                        val t = current.tracks.firstOrNull { it.id == tid }
+                        t?.clips?.firstOrNull { it.id == cid }?.let { tid to it }
+                    }
+                audioClipPair?.let { (tid, c) -> Triple(tid, c, current.assets.firstOrNull { it.id == c.assetId }) }
+            }
+        }
+        if (targetPair == null) {
+            showStudioNotification("Select an audio or video clip first.", StudioNotificationType.WARNING)
+            return
+        }
+        val (trackId, clip, asset) = targetPair
+        viewModelScope.launch {
+            val cacheKey = clip.waveformCacheKey ?: asset?.let { "wf_${it.id}" } ?: ""
+            var peaks = _waveformsByKey.value[cacheKey].orEmpty()
+            if (peaks.isEmpty() && asset != null) {
+                val resolved = withContext(container.dispatchers.io) {
+                    runCatching {
+                        AudioExtractionManager.ensureWaveformForAsset(container.appContext, asset)
+                    }.getOrNull()
+                }
+                if (resolved != null && resolved.second.isNotEmpty()) {
+                    peaks = resolved.second
+                    _waveformsByKey.update { cur -> cur + (resolved.first to resolved.second) }
+                }
+            }
+            val clipDurUs = TimelineEngine.clipDurationUs(clip)
+            val fallbackPeaks = if (peaks.isNotEmpty()) {
+                peaks
+            } else {
+                // Deterministic fallback cadence grid if asset has no audio stream
+                val count = ((clipDurUs / 500_000L).toInt() * 4).coerceIn(12, 96)
+                List(count) { idx -> if (idx % 4 == 0) 0.92f else 0.28f }
+            }
+            val beats = AudioExtractionManager.detectBeatMarkersUs(
+                peaks = fallbackPeaks,
+                durationUs = clipDurUs,
+                sensitivity = sensitivity
+            )
+            val latest = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return@launch
+            val updated = TimelineEngine.updateClipBeatMarkers(latest, trackId, clip.id, beats)
+            if (updated != latest) {
+                commandStack.pushBeforeEdit(latest, "Beat Sync")
+                syncUndoRedoFlags()
+                _activeProjectState.value = ProjectLoadState.Ready(updated)
+                persistProjectImmediately(updated)
+            }
+            showStudioNotification(
+                message = if (beats.isNotEmpty()) "Detected ${beats.size} beat markers." else "No distinct beats detected — try lower threshold.",
+                type = if (beats.isNotEmpty()) StudioNotificationType.SUCCESS else StudioNotificationType.INFO
+            )
+        }
+    }
+
+    fun splitClipAtNextBeat(playheadUs: Long) {
+        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
+        val beatTimestamps = current.tracks.flatMap { t ->
+            t.clips.flatMap { c ->
+                c.beatMarkersUs.map { offset -> c.timelineStartUs + offset }
+            }
+        }.sorted()
+        val nextBeatUs = beatTimestamps.firstOrNull { it > playheadUs + 60_000L }
+        if (nextBeatUs == null) {
+            showStudioNotification("Run Detect Beats first to snap-split on beat.", StudioNotificationType.INFO)
+            return
+        }
+        studioPlayheadUs = nextBeatUs
+        splitSelectedOrActiveClipAtPlayhead(nextBeatUs)
     }
 
     fun saveCustomColorPreset(name: String, grade: com.kimo.core.model.ColorGradeSpec) {

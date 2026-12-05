@@ -71,12 +71,15 @@ enum class StudioToolOption(
     MOTION("Motion", AppIcons.Sparkle, "dock_tool_motion"),
     COLOR("Adjust", EditorIcons.Tune, "dock_tool_color"),
     LOOKS("Filters", EditorIcons.ColorPalette, "dock_tool_looks"),
-    AUDIO("Mixer", AudioIcons.VolumeOn, "dock_tool_audio"),
+    AUDIO("Audio", AudioIcons.VolumeOn, "dock_tool_audio"),
     EXTRACT_AUDIO("Extract Audio", AudioIcons.Waveform, "dock_tool_extract_audio"),
     VOICEOVER("Voice", AudioIcons.Voiceover, "dock_tool_voiceover"),
+    LINKS("Links", AppIcons.Link, "dock_tool_links"),
     EDIT_TEXT("Text", EditorIcons.Text, "dock_tool_text"),
     SUBTITLES("Captions", EditorIcons.Subtitles, "dock_tool_subtitles"),
     DOODLES("Doodles", EditorIcons.Doodle, "dock_tool_doodles"),
+    CUTOUTS("Cutouts", EditorIcons.Cutout, "dock_tool_cutouts"),
+    RESTYLE("Restyle", AppIcons.Sparkle, "dock_tool_restyle"),
     LAYERS("Layers", EditorIcons.Layers, "dock_tool_layers"),
     FORMAT("Canvas", EditorIcons.AspectRatio, "dock_tool_format"),
     DELETE("Delete", AppIcons.Delete, "dock_tool_delete", isDestructive = true)
@@ -89,18 +92,22 @@ object StudioContextualTools {
     ): List<StudioToolOption> {
         if (selectedTrackType == null || forceGlobalTools) {
             return listOf(
-                StudioToolOption.ADD_MEDIA,
                 StudioToolOption.AUDIO,
                 StudioToolOption.EDIT_TEXT,
                 StudioToolOption.VOICEOVER,
+                StudioToolOption.LINKS,
                 StudioToolOption.SUBTITLES,
                 StudioToolOption.DOODLES,
                 StudioToolOption.COLOR,
                 StudioToolOption.LOOKS,
+                StudioToolOption.CUTOUTS,
+                StudioToolOption.RESTYLE,
+                StudioToolOption.STICKERS,
+                StudioToolOption.ADD_MEDIA,
+                StudioToolOption.TRANSITIONS,
+                StudioToolOption.MOTION,
                 StudioToolOption.MUSIC,
                 StudioToolOption.SFX,
-                StudioToolOption.STICKERS,
-                StudioToolOption.TRANSITIONS,
                 StudioToolOption.LAYERS,
                 StudioToolOption.FORMAT
             )
@@ -108,9 +115,11 @@ object StudioContextualTools {
         return when (selectedTrackType) {
             TrackType.VIDEO -> listOf(
                 StudioToolOption.CUT,
-                StudioToolOption.TRANSITIONS,
                 StudioToolOption.COLOR,
                 StudioToolOption.LOOKS,
+                StudioToolOption.CUTOUTS,
+                StudioToolOption.RESTYLE,
+                StudioToolOption.TRANSITIONS,
                 StudioToolOption.EXTRACT_AUDIO,
                 StudioToolOption.DOODLES,
                 StudioToolOption.TRANSFORM,
@@ -120,6 +129,8 @@ object StudioContextualTools {
             )
             TrackType.IMAGE, TrackType.OVERLAY, TrackType.STICKER, TrackType.GRAPHIC, TrackType.EFFECT, TrackType.ADJUSTMENT -> listOf(
                 StudioToolOption.TRANSFORM,
+                StudioToolOption.CUTOUTS,
+                StudioToolOption.RESTYLE,
                 StudioToolOption.DOODLES,
                 StudioToolOption.TRANSITIONS,
                 StudioToolOption.STICKERS,

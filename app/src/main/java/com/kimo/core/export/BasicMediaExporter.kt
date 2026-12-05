@@ -428,9 +428,11 @@ class BasicMediaExporter(private val context: Context) {
         if (asset.id in missingAssetIds) return@filter false
         val local = asset.localPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
         if (local != null) return@filter false
-        val canOpen = runCatching {
-            context.contentResolver.openAssetFileDescriptor(Uri.parse(asset.uri), "r")?.use { true } ?: false
-        }.getOrDefault(false)
+        val canOpen = asset.uri.takeIf { it.isNotBlank() }?.let { raw ->
+            runCatching {
+                context.contentResolver.openAssetFileDescriptor(Uri.parse(raw), "r")?.use { true } ?: false
+            }.getOrDefault(false)
+        } ?: false
         !canOpen
     }
 

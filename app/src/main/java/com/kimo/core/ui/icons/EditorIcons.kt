@@ -547,5 +547,20 @@ object EditorIcons {
             }
         }
     }
+
+    val Cutout: ImageVector by lazy {
+        build("Cutout") {
+            stroke {
+                circle(12f, 8.2f, 3.2f)
+                moveTo(6.2f, 19.6f)
+                curveTo(6.6f, 15.6f, 9f, 13.8f, 12f, 13.8f)
+                curveTo(15f, 13.8f, 17.4f, 15.6f, 17.8f, 19.6f)
+                moveTo(4f, 6.5f); lineTo(4f, 4f); lineTo(6.5f, 4f)
+                moveTo(17.5f, 4f); lineTo(20f, 4f); lineTo(20f, 6.5f)
+                moveTo(20f, 17.5f); lineTo(20f, 20f); lineTo(17.5f, 20f)
+                moveTo(6.5f, 20f); lineTo(4f, 20f); lineTo(4f, 17.5f)
+            }
+        }
+    }
 }
 

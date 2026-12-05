@@ -224,7 +224,9 @@ class ProjectRepository(
             if (localFile != null) {
                 retriever.setDataSource(localFile.absolutePath)
             } else {
-                retriever.setDataSource(context, android.net.Uri.parse(visualAsset.uri))
+                val parsed = visualAsset.uri.takeIf { it.isNotBlank() }?.let { runCatching { android.net.Uri.parse(it) }.getOrNull() }
+                    ?: return@runCatching null
+                retriever.setDataSource(context, parsed)
             }
             val durUs = (visualAsset.durationUs ?: 4_000_000L).coerceAtLeast(500_000L)
             val targetUs = (durUs / 4L).coerceIn(250_000L, 4_000_000L)
@@ -333,9 +335,11 @@ class ProjectRepository(
 
     fun auditProjectMedia(project: EditorProject): ProjectMediaAuditResult =
         auditMediaIntegrity(project) { uriStr ->
-            runCatching {
-                context.contentResolver.openAssetFileDescriptor(android.net.Uri.parse(uriStr), "r")?.use { true } ?: false
-            }.getOrDefault(false)
+            uriStr.takeIf { it.isNotBlank() }?.let { raw ->
+                runCatching {
+                    context.contentResolver.openAssetFileDescriptor(android.net.Uri.parse(raw), "r")?.use { true } ?: false
+                }.getOrDefault(false)
+            } ?: false
         }
 
     fun migrateIfNeeded(project: EditorProject): EditorProject {

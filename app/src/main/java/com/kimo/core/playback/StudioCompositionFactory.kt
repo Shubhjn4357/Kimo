@@ -342,7 +342,9 @@ object StudioCompositionFactory {
                 if (localFile != null) {
                     extractor.setDataSource(localFile.absolutePath)
                 } else {
-                    extractor.setDataSource(context, Uri.parse(asset.uri), null)
+                    val parsed = asset.uri.takeIf { it.isNotBlank() }?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                        ?: return@runCatching false
+                    extractor.setDataSource(context, parsed, null)
                 }
                 var hdr = false
                 for (i in 0 until extractor.trackCount) {
@@ -379,7 +381,9 @@ object StudioCompositionFactory {
                 if (localFile != null) {
                     extractor.setDataSource(localFile.absolutePath)
                 } else {
-                    extractor.setDataSource(context, Uri.parse(asset.uri), null)
+                    val parsed = asset.uri.takeIf { it.isNotBlank() }?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                        ?: return@runCatching true
+                    extractor.setDataSource(context, parsed, null)
                 }
                 var hasAudio = false
                 for (i in 0 until extractor.trackCount) {
@@ -460,7 +464,9 @@ object StudioCompositionFactory {
         skipVideoEffects: Boolean = false
     ): EditedMediaItem {
         val localFile = asset.localPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
-        val uri = localFile?.let { Uri.fromFile(it) } ?: Uri.parse(asset.uri)
+        val uri = localFile?.let { Uri.fromFile(it) }
+            ?: runCatching { Uri.parse(asset.uri) }.getOrNull()
+            ?: Uri.EMPTY
         val clipDurationUs = clipDurationUs(clip).coerceAtLeast(250_000L)
         val clipDurationMs = (clipDurationUs / 1000L).coerceAtLeast(250L)
         val videoEffects = if (!skipVideoEffects && asset.mediaType != MediaType.AUDIO) {

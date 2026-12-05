@@ -176,11 +176,11 @@ data class CameraCapabilities(
             val safeMin = effectiveMin.coerceAtLeast(0.1f)
             val safeMax = maxZoom.coerceAtLeast(safeMin)
             val wideLabel = when {
-                safeMin <= 0.65f -> "0.5x"
+                safeMin <= 0.55f -> "0.5x"
                 safeMin < 0.88f -> String.format(java.util.Locale.US, "%.1fx", safeMin)
                 else -> "0.5x"
             }
-            val wideRatio = if (safeMin <= 0.65f) 0.5f.coerceAtLeast(safeMin) else if (safeMin < 0.88f) safeMin else 0.5f
+            val wideRatio = if (safeMin <= 0.55f) 0.5f.coerceAtLeast(safeMin) else if (safeMin < 0.88f) safeMin else 0.5f
 
             val candidates = listOf(
                 Triple(wideLabel, wideRatio, safeMin < 0.92f || forceIncludeUltraWideStop),

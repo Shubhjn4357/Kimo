@@ -618,10 +618,10 @@ fun KimoApp(viewModel: MainViewModel) {
                             when {
                                 !projectThumb.isNullOrBlank() && projectThumb.startsWith("/") ->
                                     java.io.File(projectThumb).takeIf { it.exists() }
-                                !projectThumb.isNullOrBlank() -> android.net.Uri.parse(projectThumb)
+                                !projectThumb.isNullOrBlank() -> runCatching { android.net.Uri.parse(projectThumb) }.getOrNull()
                                 else -> stagedMedia.firstOrNull()?.let { item ->
                                     item.previewPath?.let { java.io.File(it).takeIf { f -> f.exists() } }
-                                        ?: android.net.Uri.parse(item.uriString)
+                                        ?: item.uriString.takeIf { it.isNotBlank() }?.let { runCatching { android.net.Uri.parse(it) }.getOrNull() }
                                 }
                             }
                         }
@@ -945,6 +945,15 @@ fun KimoApp(viewModel: MainViewModel) {
                             },
                             onRelinkOrDetachAudio = { viewModel.relinkOrDetachSelectedClipAudio() },
                             onPlayheadChanged = viewModel::updateStudioPlayheadUs,
+                            onSaveProjectLink = viewModel::addOrUpdateProjectLink,
+                            onRemoveProjectLink = viewModel::removeProjectLink,
+                            onToggleProjectLinkPin = viewModel::toggleProjectLinkCanvasPin,
+                            onUpdateClipCutout = viewModel::updateSelectedClipCutout,
+                            onUpdateClipRestyle = viewModel::updateSelectedClipRestyle,
+                            onSlipSelectedClipSourceWindow = viewModel::slipSelectedClipSourceWindow,
+                            onToggleSelectedClipMirror = viewModel::toggleSelectedClipMirror,
+                            onDetectBeatsForSelectedClip = viewModel::detectBeatsForSelectedClip,
+                            onSplitClipAtNextBeat = viewModel::splitClipAtNextBeat,
                             onDismissNotification = viewModel::dismissStudioNotification
                         )
                     }

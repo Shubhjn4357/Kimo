@@ -90,6 +90,47 @@ object AudioExtractionManager {
         return peaks
     }
 
+    /**
+     * Detects musical/speech onset beat offsets (in microseconds relative to clip start)
+     * directly from normalized RMS waveform peaks using adaptive local energy flux.
+     */
+    fun detectBeatMarkersUs(
+        peaks: List<Float>,
+        durationUs: Long,
+        sensitivity: Float = 0.55f
+    ): List<Long> {
+        if (peaks.size < 3 || durationUs <= 200_000L) return emptyList()
+        val clampedSens = sensitivity.coerceIn(0.15f, 0.95f)
+        val meanEnergy = peaks.average().toFloat()
+        // Higher sensitivity lowers threshold factor toward local average
+        val thresholdScale = 1.48f - clampedSens * 0.48f
+        val minSpacingUs = 220_000L
+        val markers = mutableListOf<Long>()
+        var lastAcceptedUs = -minSpacingUs
+
+        for (i in 1 until peaks.lastIndex) {
+            val prev = peaks[i - 1]
+            val cur = peaks[i]
+            val next = peaks[i + 1]
+            val localWindowStart = (i - 3).coerceAtLeast(0)
+            val localWindowEnd = (i + 3).coerceAtMost(peaks.lastIndex)
+            var localSum = 0f
+            for (j in localWindowStart..localWindowEnd) localSum += peaks[j]
+            val localAvg = localSum / (localWindowEnd - localWindowStart + 1).coerceAtLeast(1)
+            val threshold = maxOf(localAvg * thresholdScale, meanEnergy * 0.92f)
+            val isLocalPeak = cur >= prev && cur > next
+            val flux = cur - prev
+            if (isLocalPeak && cur >= threshold && flux >= 0.04f) {
+                val timeUs = ((i.toDouble() / peaks.size.toDouble()) * durationUs.toDouble()).toLong()
+                if (timeUs - lastAcceptedUs >= minSpacingUs && timeUs < durationUs) {
+                    markers.add(timeUs)
+                    lastAcceptedUs = timeUs
+                }
+            }
+        }
+        return markers
+    }
+
     private fun saveCachedWaveform(context: Context, cacheKey: String, peaks: List<Float>) {
         if (cacheKey.isBlank() || peaks.isEmpty()) return
         waveformMemoryCache.put(cacheKey, peaks)
@@ -113,7 +154,9 @@ object AudioExtractionManager {
             if (localFile != null) {
                 extractor.setDataSource(localFile.absolutePath)
             } else {
-                extractor.setDataSource(context, Uri.parse(asset.uri), null)
+                val parsed = asset.uri.takeIf { it.isNotBlank() }?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                    ?: return false
+                extractor.setDataSource(context, parsed, null)
             }
             var found = false
             for (i in 0 until extractor.trackCount) {
@@ -272,7 +315,9 @@ object AudioExtractionManager {
             if (localFile != null) {
                 extractor.setDataSource(localFile.absolutePath)
             } else {
-                extractor.setDataSource(context, Uri.parse(asset.uri), null)
+                val parsed = asset.uri.takeIf { it.isNotBlank() }?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                    ?: return null
+                extractor.setDataSource(context, parsed, null)
             }
 
             var audioIdx = -1

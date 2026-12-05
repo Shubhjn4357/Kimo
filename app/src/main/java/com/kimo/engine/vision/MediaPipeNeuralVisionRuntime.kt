@@ -335,7 +335,8 @@ class MediaPipeNeuralVisionRuntime(
     private fun getOrCreateFaceDetector(file: File): FaceDetector {
         val key = "${file.absolutePath}:${file.lastModified()}"
         synchronized(lock) {
-            if (faceDetector != null && faceModelKey == key) return faceDetector!!
+            val cached = faceDetector
+            if (cached != null && faceModelKey == key) return cached
             runCatching { faceDetector?.close() }
             val base = BaseOptions.builder()
                 .setModelAssetBuffer(mapFileReadOnly(file))
@@ -355,7 +356,8 @@ class MediaPipeNeuralVisionRuntime(
     private fun getOrCreateObjectDetector(file: File): ObjectDetector {
         val key = "${file.absolutePath}:${file.lastModified()}"
         synchronized(lock) {
-            if (objectDetector != null && objectModelKey == key) return objectDetector!!
+            val cached = objectDetector
+            if (cached != null && objectModelKey == key) return cached
             runCatching { objectDetector?.close() }
             val base = BaseOptions.builder()
                 .setModelAssetBuffer(mapFileReadOnly(file))
@@ -376,7 +378,8 @@ class MediaPipeNeuralVisionRuntime(
     private fun getOrCreateImageSegmenter(file: File): ImageSegmenter {
         val key = "${file.absolutePath}:${file.lastModified()}"
         synchronized(lock) {
-            if (imageSegmenter != null && segmenterModelKey == key) return imageSegmenter!!
+            val cached = imageSegmenter
+            if (cached != null && segmenterModelKey == key) return cached
             runCatching { imageSegmenter?.close() }
             val base = BaseOptions.builder()
                 .setModelAssetBuffer(mapFileReadOnly(file))

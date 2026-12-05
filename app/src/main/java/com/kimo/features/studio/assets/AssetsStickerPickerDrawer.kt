@@ -450,14 +450,14 @@ private fun StickerPreviewGridTile(
                     .padding(10.dp),
                 contentAlignment = Alignment.Center
             ) {
-                if (previewBitmap != null) {
+                previewBitmap?.let { bmp ->
                     Image(
-                        bitmap = previewBitmap!!.asImageBitmap(),
+                        bitmap = bmp.asImageBitmap(),
                         contentDescription = item.title,
                         contentScale = ContentScale.Fit,
                         modifier = Modifier.fillMaxSize()
                     )
-                } else {
+                } ?: run {
                     Text(
                         text = item.title,
                         style = MaterialTheme.typography.labelSmall,
