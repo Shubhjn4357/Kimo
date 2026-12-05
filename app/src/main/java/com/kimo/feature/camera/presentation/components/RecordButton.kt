@@ -77,11 +77,11 @@ fun RecordButtonBar(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 30.dp, vertical = 6.dp),
+            .padding(horizontal = 30.dp, vertical = 2.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // 1. Left: Pause/Resume during capture OR frosted Effects button when idle
+        // 1. Left: Pause/Resume during capture OR clean Effects icon when idle
         if (isActiveCapture) {
             FrostedCameraCircleIcon(
                 icon = if (isPaused) CameraIcons.ResumeRecording else CameraIcons.PauseRecording,
@@ -197,7 +197,7 @@ fun RecordButtonBar(
             }
         }
 
-        // 3. Right: Single Frosted Camera Tools Window button (single entry for Flash/H-Lock/Timer/Res/FPS/Grid/Level/HDR)
+        // 3. Right: Clean Camera Tools Window toggle
         FrostedCameraCircleIcon(
             icon = CameraIcons.Sliders,
             contentDescription = "Open camera tools",
@@ -228,19 +228,14 @@ fun FrostedCameraCircleIcon(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .minimumInteractiveComponentSize()
-            .size(46.dp)
-            .clip(CircleShape)
+            .size(44.dp)
+            .clip(RoundedCornerShape(14.dp))
             .background(
                 when {
-                    !enabled -> Color.Black.copy(alpha = 0.25f)
-                    active -> KimoPalette.FocusGold
-                    else -> Color.Black.copy(alpha = 0.44f)
+                    !enabled -> Color.Transparent
+                    active -> Color.White
+                    else -> Color.Black.copy(alpha = 0.24f)
                 }
-            )
-            .border(
-                width = 0.75.dp,
-                color = if (active) KimoPalette.FocusGold else Color.White.copy(alpha = 0.16f),
-                shape = CircleShape
             )
             .clickable(enabled = enabled, onClick = onClick)
             .testTag(testTag)
@@ -250,11 +245,11 @@ fun FrostedCameraCircleIcon(
             contentDescription = contentDescription,
             tint = when {
                 !enabled -> Color.White.copy(alpha = 0.34f)
-                active -> KimoPalette.CameraTrayBackground
+                active -> Color(0xFF14171B)
                 else -> Color.White
             },
             modifier = Modifier
-                .size(22.dp)
+                .size(23.dp)
                 .graphicsLayer { rotationZ = iconRotation }
         )
     }

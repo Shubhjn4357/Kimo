@@ -69,7 +69,8 @@ enum class StudioToolOption(
     COLOR("Color", EditorIcons.Tune, "dock_tool_color"),
     LOOKS("Filters", EditorIcons.ColorPalette, "dock_tool_looks"),
     AUDIO("Audio", AudioIcons.VolumeOn, "dock_tool_audio"),
-    VOICEOVER("Voice", AudioIcons.Voiceover, "dock_tool_voiceover"),
+    EXTRACT_AUDIO("Extract Audio", AudioIcons.Waveform, "dock_tool_extract_audio"),
+    VOICEOVER("Record", AudioIcons.Voiceover, "dock_tool_voiceover"),
     EDIT_TEXT("Text", EditorIcons.Text, "dock_tool_text"),
     SUBTITLES("Captions", EditorIcons.Subtitles, "dock_tool_subtitles"),
     LAYERS("Layers", EditorIcons.Layers, "dock_tool_layers"),
@@ -87,6 +88,7 @@ object StudioContextualTools {
                 StudioToolOption.ADD_MEDIA,
                 StudioToolOption.STICKERS,
                 StudioToolOption.AUDIO,
+                StudioToolOption.VOICEOVER,
                 StudioToolOption.EDIT_TEXT,
                 StudioToolOption.SUBTITLES,
                 StudioToolOption.LAYERS,
@@ -98,6 +100,7 @@ object StudioContextualTools {
         return when (selectedTrackType) {
             TrackType.VIDEO -> listOf(
                 StudioToolOption.CUT,
+                StudioToolOption.EXTRACT_AUDIO,
                 StudioToolOption.TRANSFORM,
                 StudioToolOption.MOTION,
                 StudioToolOption.COLOR,

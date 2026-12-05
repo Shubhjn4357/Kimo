@@ -114,6 +114,16 @@ fun CameraScreen(
     var sensorUiRotationDeg by remember { mutableFloatStateOf(0f) }
     var previewContainerSize by remember { mutableStateOf(IntSize.Zero) }
 
+    // Pro Camera Orientation Lock: keep viewfinder & chrome locked in Portrait while ONLY icons & Teleprompter smoothly rotate
+    DisposableEffect(context) {
+        val activity = context as? Activity
+        val previousOrientation = activity?.requestedOrientation ?: android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        activity?.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        onDispose {
+            activity?.requestedOrientation = previousOrientation
+        }
+    }
+
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -443,16 +453,85 @@ fun CameraScreen(
                             modifier = Modifier.padding(bottom = 6.dp)
                         )
                     } else if (state.cameraPermissionGranted && state.cameraAvailable && !state.showSettingsSheet) {
-                        CameraZoomSelector(
-                            stops = state.capabilities.zoomStops,
-                            currentZoom = state.zoomRatio,
-                            minZoom = state.capabilities.minZoomRatio,
-                            maxZoom = state.capabilities.maxZoomRatio,
-                            hapticsEnabled = hapticsEnabled,
-                            onSelectZoom = viewModel::setZoomRatio,
-                            onAnimateZoomTo = viewModel::animateZoomTo,
-                            modifier = Modifier.padding(bottom = 4.dp)
-                        )
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            // Dedicated aligned Slow-Mo Speed + FPS control bar (visible ONLY in Slow-Mo mode)
+                            if (state.captureMode == CameraCaptureMode.SLOW_MO && !isCapturing) {
+                                val slowPresets = remember(state.capabilities.highSpeedFpsOptions, state.capabilities.supportedFps) {
+                                    val maxFps = state.capabilities.maxSlowMoFps
+                                    buildList {
+                                        add(
+                                            Triple(
+                                                com.kimo.feature.camera.domain.model.CameraSpeedMode.SLOW_0_5X,
+                                                if (60 in state.capabilities.supportedFps || maxFps >= 60) 60 else 30,
+                                                "0.5x • ${if (60 in state.capabilities.supportedFps || maxFps >= 60) 60 else 30} FPS"
+                                            )
+                                        )
+                                        val ultraFps = when {
+                                            240 in state.capabilities.highSpeedFpsOptions -> 240
+                                            120 in state.capabilities.highSpeedFpsOptions || 120 in state.capabilities.supportedFps -> 120
+                                            maxFps >= 60 -> 60
+                                            else -> 30
+                                        }
+                                        add(
+                                            Triple(
+                                                com.kimo.feature.camera.domain.model.CameraSpeedMode.SLOW_0_25X,
+                                                ultraFps,
+                                                "0.25x • $ultraFps FPS"
+                                            )
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    shape = CircleShape,
+                                    color = Color.Black.copy(alpha = 0.50f),
+                                    modifier = Modifier.testTag("camera_slomo_speed_fps_bar")
+                                ) {
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 4.dp)
+                                    ) {
+                                        slowPresets.forEach { (speedMode, fpsTarget, label) ->
+                                            val isSelected = state.speedMode == speedMode && state.quality.fps == fpsTarget
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = if (isSelected) KimoPalette.FocusGold else Color.Transparent,
+                                                modifier = Modifier
+                                                    .clip(CircleShape)
+                                                    .clickable {
+                                                        KimoHaptics.performSegmentSelect(view, hapticsEnabled)
+                                                        viewModel.selectSlowMoPreset(speedMode, fpsTarget)
+                                                    }
+                                                    .testTag("camera_slomo_preset_${speedMode.name.lowercase()}")
+                                            ) {
+                                                Text(
+                                                    text = label,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                                    color = if (isSelected) KimoPalette.CameraTrayBackground else Color.White.copy(alpha = 0.90f),
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            CameraZoomSelector(
+                                stops = state.capabilities.zoomStops,
+                                currentZoom = state.zoomRatio,
+                                minZoom = state.capabilities.minZoomRatio,
+                                maxZoom = state.capabilities.maxZoomRatio,
+                                hapticsEnabled = hapticsEnabled,
+                                onSelectZoom = viewModel::setZoomRatio,
+                                onAnimateZoomTo = viewModel::animateZoomTo
+                            )
+                        }
                     }
                 }
 
@@ -486,7 +565,8 @@ fun CameraScreen(
                     }
                 )
 
-                // iPhone-style Bottom Mode Row: [Spacer/Clip Review]  [VIDEO | PHOTO | SLOW-MO]  [Flip Camera]
+                // iPhone-style Bottom Mode Row: symmetrical spacer | dead-center draggable [VIDEO | PHOTO | SLOW-MO] | Flip Camera
+                // (No duplicate Review badge here — single Review CTA lives cleanly in top bar!)
                 if (!isCapturing && activeSheetKey == null) {
                     Row(
                         modifier = Modifier
@@ -495,29 +575,7 @@ fun CameraScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        // Left balance slot: Clip Review shortcut badge if takes exist, otherwise spacer
-                        if (state.sessionTakes.isNotEmpty()) {
-                            Surface(
-                                shape = CircleShape,
-                                color = Color.Black.copy(alpha = 0.44f),
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(CircleShape)
-                                    .clickable { viewModel.setShowClipReviewSheet(true) }
-                                    .testTag("camera_recent_takes_thumb")
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text(
-                                        text = "${state.sessionTakes.size}",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color.White
-                                    )
-                                }
-                            }
-                        } else {
-                            Spacer(modifier = Modifier.size(44.dp))
-                        }
+                        Spacer(modifier = Modifier.size(44.dp))
 
                         CameraModeCarousel(
                             currentMode = state.captureMode,
@@ -552,9 +610,9 @@ fun CameraScreen(
             }
         }
 
-        // Topmost Z-Index Floating Teleprompter Overlay — guaranteed above EVERY camera control, sheet, and HUD
+        // Topmost Z-Index Floating Teleprompter Overlay — rotates cleanly with sensorUiRotationDeg while screen stays Portrait
         if (state.teleprompter.visible) {
-            val topOffsetDp = (56 + (state.teleprompter.verticalPositionFraction * 240f).toInt()).dp
+            val topOffsetDp = (14 + (state.teleprompter.verticalPositionFraction * 240f).toInt()).dp
             val xShiftDp = ((state.teleprompter.horizontalOffsetFraction * 200f).toInt()).dp
             TeleprompterOverlay(
                 config = state.teleprompter,
@@ -576,6 +634,7 @@ fun CameraScreen(
                 onSetVoiceListening = viewModel::setVoiceFollowingListening,
                 onClose = { viewModel.updateTeleprompter { it.copy(visible = false) } },
                 containerSize = previewContainerSize,
+                sensorUiRotationDeg = sensorUiRotationDeg,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .zIndex(1000f)

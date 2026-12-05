@@ -79,6 +79,30 @@ class CameraXController(
     @Volatile
     private var cachedMaxZoom: Float = 4.0f
 
+    @Volatile
+    private var physicalUltraWideCameraId: String? = null
+
+    @Volatile
+    private var mainBackLogicalMinZoom: Float = 1.0f
+
+    @Volatile
+    private var activeUsingPhysicalUltraWide: Boolean = false
+
+    private var lastBindRequest: BindRequest? = null
+
+    private data class BindRequest(
+        val lifecycleOwner: LifecycleOwner,
+        val previewView: PreviewView,
+        val lensFacing: CameraLensFacing,
+        val qualityConfig: CameraQualityConfig,
+        val flashMode: CameraFlashMode,
+        val captureMode: CameraCaptureMode,
+        val onCapabilitiesReady: (CameraCapabilities) -> Unit,
+        val onZoomChanged: (Float) -> Unit,
+        val onReady: () -> Unit,
+        val onError: (String) -> Unit
+    )
+
     private var isInitializing = false
     private var lastBindSignature: String? = null
     private var pendingRebind: (() -> Unit)? = null
@@ -95,8 +119,24 @@ class CameraXController(
         onReady: () -> Unit,
         onError: (String) -> Unit
     ) {
+        if (lensFacing != CameraLensFacing.BACK) {
+            activeUsingPhysicalUltraWide = false
+        }
+        lastBindRequest = BindRequest(
+            lifecycleOwner = lifecycleOwner,
+            previewView = previewView,
+            lensFacing = lensFacing,
+            qualityConfig = qualityConfig,
+            flashMode = flashMode,
+            captureMode = captureMode,
+            onCapabilitiesReady = onCapabilitiesReady,
+            onZoomChanged = onZoomChanged,
+            onReady = onReady,
+            onError = onError
+        )
         val previewIdentity = System.identityHashCode(previewView)
-        val signature = "$previewIdentity|${lensFacing.name}|${captureMode.name}|${qualityConfig.resolution.name}|${qualityConfig.fps}|${qualityConfig.colorMode.name}|${qualityConfig.videoStabilizationEnabled}"
+        val uwFlag = if (activeUsingPhysicalUltraWide && lensFacing == CameraLensFacing.BACK) "UW" else "MAIN"
+        val signature = "$previewIdentity|${lensFacing.name}|$uwFlag|${captureMode.name}|${qualityConfig.resolution.name}|${qualityConfig.fps}|${qualityConfig.colorMode.name}|${qualityConfig.videoStabilizationEnabled}"
         if (cameraProvider != null && lastBindSignature == signature && camera != null) {
             applyFlashMode(flashMode, lensFacing)
             onReady()
@@ -139,8 +179,15 @@ class CameraXController(
                 return@addListener
             }
 
+            val detectedUltraWideId = if (lensFacing == CameraLensFacing.BACK && hasBack) {
+                detectPhysicalRearUltraWideCameraId(provider)
+            } else null
+            physicalUltraWideCameraId = detectedUltraWideId
+
             val baseSelector = when {
                 lensFacing == CameraLensFacing.FRONT && hasFront -> CameraSelector.DEFAULT_FRONT_CAMERA
+                lensFacing == CameraLensFacing.BACK && hasBack && activeUsingPhysicalUltraWide && detectedUltraWideId != null ->
+                    buildPhysicalCameraSelector(detectedUltraWideId)
                 lensFacing == CameraLensFacing.BACK && hasBack -> CameraSelector.DEFAULT_BACK_CAMERA
                 hasBack -> CameraSelector.DEFAULT_BACK_CAMERA
                 else -> CameraSelector.DEFAULT_FRONT_CAMERA
@@ -170,8 +217,17 @@ class CameraXController(
                 else -> baseSelector
             }
 
+            val mainBackInfo = if (lensFacing == CameraLensFacing.BACK && hasBack) {
+                runCatching { provider.getCameraInfo(CameraSelector.DEFAULT_BACK_CAMERA) }.getOrNull()
+            } else null
             val cameraInfo = runCatching { provider.getCameraInfo(baseSelector) }.getOrNull()
-            val caps = queryCapabilities(cameraInfo, hasBack = hasBack, hasFront = hasFront)
+            val caps = queryCapabilities(
+                cameraInfo = mainBackInfo ?: cameraInfo,
+                hasBack = hasBack,
+                hasFront = hasFront,
+                hasSeparatePhysicalUltraWide = detectedUltraWideId != null && lensFacing == CameraLensFacing.BACK
+            )
+            mainBackLogicalMinZoom = (mainBackInfo?.zoomState?.value?.minZoomRatio ?: caps.minZoomRatio).coerceAtLeast(0.1f)
             cachedMinZoom = caps.minZoomRatio
             cachedMaxZoom = caps.maxZoomRatio
             onCapabilitiesReady(caps)
@@ -525,16 +581,66 @@ class CameraXController(
     }
 
     @OptIn(ExperimentalCamera2Interop::class)
+    private fun detectPhysicalRearUltraWideCameraId(provider: ProcessCameraProvider): String? {
+        return runCatching {
+            val defaultBack = runCatching { provider.getCameraInfo(CameraSelector.DEFAULT_BACK_CAMERA) }.getOrNull()
+            val defaultLogicalMin = defaultBack?.zoomState?.value?.minZoomRatio ?: 1.0f
+            // If logical multi-camera already exposes < 0.85x zoom natively, CameraX auto-shifts lenses seamlessly!
+            if (defaultLogicalMin < 0.85f) return@runCatching null
+
+            val defaultId = defaultBack?.let { runCatching { Camera2CameraInfo.from(it).cameraId }.getOrNull() }
+            val defaultFocal = defaultBack?.let { info ->
+                runCatching {
+                    Camera2CameraInfo.from(info)
+                        .getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
+                        ?.minOrNull()
+                }.getOrNull()
+            } ?: 4.2f
+
+            var widestId: String? = null
+            var widestFocal = defaultFocal
+            for (info in provider.availableCameraInfos) {
+                val c2 = runCatching { Camera2CameraInfo.from(info) }.getOrNull() ?: continue
+                val facing = c2.getCameraCharacteristic(CameraCharacteristics.LENS_FACING)
+                if (facing != CameraCharacteristics.LENS_FACING_BACK) continue
+                if (c2.cameraId == defaultId) continue
+                val minFocal = c2.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
+                    ?.filter { it > 0f }
+                    ?.minOrNull() ?: continue
+                if (minFocal < widestFocal * 0.78f) {
+                    widestFocal = minFocal
+                    widestId = c2.cameraId
+                }
+            }
+            widestId
+        }.getOrNull()
+    }
+
+    @OptIn(ExperimentalCamera2Interop::class)
+    private fun buildPhysicalCameraSelector(cameraId: String): CameraSelector {
+        return CameraSelector.Builder()
+            .addCameraFilter { infos ->
+                infos.filter { info ->
+                    runCatching { Camera2CameraInfo.from(info).cameraId == cameraId }.getOrDefault(false)
+                }
+            }
+            .build()
+    }
+
+    @OptIn(ExperimentalCamera2Interop::class)
     private fun queryCapabilities(
         cameraInfo: CameraInfo?,
         hasBack: Boolean,
-        hasFront: Boolean
+        hasFront: Boolean,
+        hasSeparatePhysicalUltraWide: Boolean = false
     ): CameraCapabilities {
         if (cameraInfo == null) {
             return CameraCapabilities(hasBackCamera = hasBack, hasFrontCamera = hasFront)
         }
         val zoomState = cameraInfo.zoomState.value
-        val minZoom = (zoomState?.minZoomRatio ?: 1.0f).coerceAtLeast(0.1f)
+        val logicalMinZoom = (zoomState?.minZoomRatio ?: 1.0f).coerceAtLeast(0.1f)
+        val hasUltraWide = logicalMinZoom < 0.88f || hasSeparatePhysicalUltraWide
+        val minZoom = if (hasUltraWide) minOf(logicalMinZoom, 0.5f) else logicalMinZoom
         val maxZoom = (zoomState?.maxZoomRatio ?: 4.0f).coerceAtLeast(minZoom)
 
         val videoCaps = Recorder.getVideoCapabilities(cameraInfo)
@@ -554,10 +660,17 @@ class CameraXController(
                 add(1.0f)
                 addAll(ratios.filter { it in minZoom..maxZoom })
             }.distinct()
+        } else if (hasUltraWide) {
+            listOf(minZoom, 1.0f)
         } else {
             emptyList()
         }
-        val zoomStops = CameraCapabilities.buildZoomStops(minZoom, maxZoom, physicalOpticalRatios)
+        val zoomStops = CameraCapabilities.buildZoomStops(
+            minZoom = minZoom,
+            maxZoom = maxZoom,
+            physicalOpticalRatios = physicalOpticalRatios,
+            forceIncludeUltraWideStop = hasUltraWide
+        )
 
         val streamMap = runCatching {
             c2Info?.getCameraCharacteristic(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
@@ -614,6 +727,7 @@ class CameraXController(
         return CameraCapabilities(
             hasBackCamera = hasBack,
             hasFrontCamera = hasFront,
+            hasUltraWideLens = hasUltraWide,
             hasFlashUnit = cameraInfo.hasFlashUnit(),
             supportsScreenFlash = true,
             minZoomRatio = minZoom,
@@ -632,11 +746,64 @@ class CameraXController(
 
     /**
      * Lock-free direct zoom dispatch for silky 120Hz pinch & radial wheel dragging.
+     * Automatically shifts to a separate physical ultra-wide rear lens when zooming below 1x
+     * on devices that do not merge ultra-wide into the logical back multi-camera.
      */
     fun setZoomRatio(ratio: Float) {
-        val cam = camera ?: return
         val clamped = ratio.coerceIn(cachedMinZoom, cachedMaxZoom)
-        cam.cameraControl.setZoomRatio(clamped)
+        val uwId = physicalUltraWideCameraId
+        val req = lastBindRequest
+        val needsSeparatePhysicalShift = uwId != null && mainBackLogicalMinZoom >= 0.92f && req?.lensFacing == CameraLensFacing.BACK && activeRecording == null
+
+        if (needsSeparatePhysicalShift && req != null) {
+            val wantUltraWide = clamped < 0.92f
+            val wantMain = clamped >= 0.96f
+            if (wantUltraWide && !activeUsingPhysicalUltraWide) {
+                activeUsingPhysicalUltraWide = true
+                lastBindSignature = null
+                bindCamera(
+                    lifecycleOwner = req.lifecycleOwner,
+                    previewView = req.previewView,
+                    lensFacing = req.lensFacing,
+                    qualityConfig = req.qualityConfig,
+                    flashMode = req.flashMode,
+                    captureMode = req.captureMode,
+                    onCapabilitiesReady = req.onCapabilitiesReady,
+                    onZoomChanged = req.onZoomChanged,
+                    onReady = req.onReady,
+                    onError = req.onError
+                )
+                return
+            } else if (wantMain && activeUsingPhysicalUltraWide) {
+                activeUsingPhysicalUltraWide = false
+                lastBindSignature = null
+                bindCamera(
+                    lifecycleOwner = req.lifecycleOwner,
+                    previewView = req.previewView,
+                    lensFacing = req.lensFacing,
+                    qualityConfig = req.qualityConfig,
+                    flashMode = req.flashMode,
+                    captureMode = req.captureMode,
+                    onCapabilitiesReady = req.onCapabilitiesReady,
+                    onZoomChanged = req.onZoomChanged,
+                    onReady = req.onReady,
+                    onError = req.onError
+                )
+                return
+            }
+        }
+
+        val cam = camera ?: return
+        val camState = cam.cameraInfo.zoomState.value
+        val hwMin = camState?.minZoomRatio ?: 1.0f
+        val hwMax = camState?.maxZoomRatio ?: cachedMaxZoom
+        val hwTarget = if (activeUsingPhysicalUltraWide) {
+            // Map 0.5x..0.95x onto the physical ultra-wide lens's 1.0x..1.9x range
+            ((clamped / 0.5f).coerceIn(hwMin, hwMax))
+        } else {
+            clamped.coerceIn(hwMin, hwMax)
+        }
+        cam.cameraControl.setZoomRatio(hwTarget)
     }
 
     fun setExposureIndex(index: Int) {

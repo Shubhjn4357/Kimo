@@ -415,18 +415,23 @@ class CameraViewModel(
         val state = _uiState.value
         if (state.recordingPhase != RecordingPhase.IDLE) return
         val caps = state.capabilities
+        val allowedTools = com.kimo.feature.camera.presentation.components.visibleRailToolsForMode(mode) + CameraTool.EFFECTS
+        val sanitizedActiveTool = state.activeTool?.takeIf { it in allowedTools }
+        val keepTeleprompter = mode == CameraCaptureMode.VIDEO && state.teleprompter.visible
         when (mode) {
             CameraCaptureMode.SLOW_MO -> {
                 val slowFps = caps.maxSlowMoFps
                 val slowSpeed = if (slowFps >= 120) CameraSpeedMode.SLOW_0_25X else CameraSpeedMode.SLOW_0_5X
                 val banner = if (caps.supportsHardwareSlowMo) {
-                    "Slow-Mo • ${slowFps}fps capture (${slowSpeed.label} playback)"
+                    "Slow-Mo • ${slowFps}fps (${slowSpeed.label} playback)"
                 } else {
-                    "Slow-Mo • 30fps sensor (smooth ${slowSpeed.label} playback)"
+                    "Slow-Mo • 30fps (${slowSpeed.label} smooth playback)"
                 }
                 _uiState.update {
                     it.copy(
                         captureMode = mode,
+                        activeTool = sanitizedActiveTool,
+                        teleprompter = it.teleprompter.copy(visible = false),
                         speedMode = slowSpeed,
                         quality = it.quality.copy(fps = slowFps.coerceIn(30, 240)),
                         statusBanner = banner
@@ -447,14 +452,41 @@ class CameraViewModel(
                 _uiState.update {
                     it.copy(
                         captureMode = mode,
+                        activeTool = sanitizedActiveTool,
+                        teleprompter = it.teleprompter.copy(visible = keepTeleprompter),
                         speedMode = restoredSpeed,
                         quality = it.quality.copy(fps = restoredFps)
                     )
                 }
             }
             CameraCaptureMode.PHOTO -> {
-                _uiState.update { it.copy(captureMode = mode) }
+                _uiState.update {
+                    it.copy(
+                        captureMode = mode,
+                        activeTool = sanitizedActiveTool,
+                        teleprompter = it.teleprompter.copy(visible = false)
+                    )
+                }
             }
+        }
+    }
+
+    /**
+     * Synchronizes Slow-Mo speed multiplier (0.25x / 0.5x) and sensor FPS (60 / 120 / 240)
+     * in lockstep from the on-screen Slow-Mo Speed & FPS bar.
+     */
+    fun selectSlowMoPreset(speed: CameraSpeedMode, targetFps: Int) {
+        val state = _uiState.value
+        if (state.recordingPhase != RecordingPhase.IDLE) return
+        val caps = state.capabilities
+        val availableFps = (caps.highSpeedFpsOptions + caps.supportedFps).distinct().sorted()
+        val resolvedFps = availableFps.lastOrNull { it <= targetFps } ?: caps.maxSlowMoFps.coerceIn(30, 240)
+        _uiState.update {
+            it.copy(
+                speedMode = speed,
+                quality = it.quality.copy(fps = resolvedFps),
+                statusBanner = "Slow-Mo • ${speed.label} at ${resolvedFps}fps"
+            )
         }
     }
 

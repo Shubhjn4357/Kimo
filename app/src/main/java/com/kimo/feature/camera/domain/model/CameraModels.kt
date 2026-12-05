@@ -129,6 +129,7 @@ data class CameraZoomStop(
 data class CameraCapabilities(
     val hasBackCamera: Boolean = true,
     val hasFrontCamera: Boolean = true,
+    val hasUltraWideLens: Boolean = false,
     val hasFlashUnit: Boolean = false,
     val supportsScreenFlash: Boolean = true,
     val minZoomRatio: Float = 1.0f,
@@ -168,19 +169,21 @@ data class CameraCapabilities(
         fun buildZoomStops(
             minZoom: Float,
             maxZoom: Float,
-            physicalOpticalRatios: List<Float> = emptyList()
+            physicalOpticalRatios: List<Float> = emptyList(),
+            forceIncludeUltraWideStop: Boolean = false
         ): List<CameraZoomStop> {
-            val safeMin = minZoom.coerceAtLeast(0.1f)
+            val effectiveMin = if (forceIncludeUltraWideStop) minOf(minZoom, 0.5f) else minZoom
+            val safeMin = effectiveMin.coerceAtLeast(0.1f)
             val safeMax = maxZoom.coerceAtLeast(safeMin)
             val wideLabel = when {
-                safeMin <= 0.55f -> "0.5x"
-                safeMin < 0.85f -> String.format(java.util.Locale.US, "%.1fx", safeMin)
+                safeMin <= 0.65f -> "0.5x"
+                safeMin < 0.88f -> String.format(java.util.Locale.US, "%.1fx", safeMin)
                 else -> "0.5x"
             }
-            val wideRatio = if (safeMin < 0.85f) safeMin else 0.5f
+            val wideRatio = if (safeMin <= 0.65f) 0.5f.coerceAtLeast(safeMin) else if (safeMin < 0.88f) safeMin else 0.5f
 
             val candidates = listOf(
-                Triple(wideLabel, wideRatio, safeMin < 0.92f),
+                Triple(wideLabel, wideRatio, safeMin < 0.92f || forceIncludeUltraWideStop),
                 Triple("1x", 1.0f, true),
                 Triple("2x", 2.0f, safeMax >= 4.0f),
                 Triple("3x", 3.0f, safeMax >= 6.0f),
@@ -194,7 +197,7 @@ data class CameraCapabilities(
                         val isHardwareOptical = if (physicalOpticalRatios.isNotEmpty()) {
                             physicalOpticalRatios.any { optical ->
                                 kotlin.math.abs(optical - clamped) <= (clamped * 0.12f).coerceAtLeast(0.08f)
-                            } || kotlin.math.abs(clamped - 1.0f) < 0.05f
+                            } || kotlin.math.abs(clamped - 1.0f) < 0.05f || (forceIncludeUltraWideStop && clamped < 0.8f)
                         } else {
                             fallbackOptical
                         }

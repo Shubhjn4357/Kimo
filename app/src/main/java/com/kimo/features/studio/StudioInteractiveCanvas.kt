@@ -888,14 +888,19 @@ fun StudioInteractiveCanvas(
                         )
                     } else null
 
+                    val isBorderlessText = style.backgroundAlpha <= 0.01f
                     val textShape = RoundedCornerShape(style.cornerRadiusDp.dp)
-                    val bgColor = Color(style.backgroundColorHex).copy(alpha = style.backgroundAlpha.coerceIn(0f, 1f))
+                    val bgColor = if (isBorderlessText) {
+                        Color.Transparent
+                    } else {
+                        Color(style.backgroundColorHex).copy(alpha = style.backgroundAlpha.coerceIn(0f, 1f))
+                    }
 
                     Surface(
                         shape = textShape,
                         color = bgColor,
                         border = if (isSelectedText) {
-                            BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.90f))
+                            BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.72f))
                         } else {
                             null
                         },
@@ -944,7 +949,10 @@ fun StudioInteractiveCanvas(
                             .testTag("canvas_text_${textLayer.clip.id}")
                     ) {
                         Box(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.padding(
+                                horizontal = if (isBorderlessText) 6.dp else 12.dp,
+                                vertical = if (isBorderlessText) 2.dp else 6.dp
+                            ),
                             contentAlignment = Alignment.Center
                         ) {
                             val baseTypography = MaterialTheme.typography.titleMedium.copy(

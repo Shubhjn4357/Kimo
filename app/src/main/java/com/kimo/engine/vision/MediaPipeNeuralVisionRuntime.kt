@@ -70,6 +70,127 @@ class MediaPipeNeuralVisionRuntime(
             resolveModelFile(MODEL_SELFIE_SEGMENTER) != null
     }
 
+    fun hasSelfieSegmenterInstalled(): Boolean {
+        return resolveModelFile(MODEL_SELFIE_SEGMENTER) != null
+    }
+
+    /**
+     * Instagram Edits-style real-time neural person cutout using MediaPipe SelfieSegmenter
+     * confidence masks. Returns an ARGB_8888 bitmap containing ONLY the foreground subject
+     * with smooth feathered alpha edges over a transparent background, ready to composite over
+     * Chroma Green (#00B140), custom photo, or looping video backdrops.
+     */
+    fun segmentForegroundCutout(
+        source: Bitmap,
+        threshold: Float = 0.42f,
+        softness: Float = 0.18f
+    ): Bitmap? {
+        val segFile = resolveModelFile(MODEL_SELFIE_SEGMENTER) ?: return null
+        if (source.isRecycled || source.width < 16 || source.height < 16) return null
+
+        val ownsCopy = source.config != Bitmap.Config.ARGB_8888
+        val argbBitmap = if (ownsCopy) {
+            source.copy(Bitmap.Config.ARGB_8888, false) ?: return null
+        } else {
+            source
+        }
+
+        val mpImage = BitmapImageBuilder(argbBitmap).build()
+        return try {
+            val segmenter = getOrCreateImageSegmenter(segFile)
+            val result = segmenter.segment(mpImage)
+            val w = argbBitmap.width
+            val h = argbBitmap.height
+            val srcPixels = IntArray(w * h)
+            argbBitmap.getPixels(srcPixels, 0, w, 0, 0, w, h)
+            val outPixels = IntArray(w * h)
+
+            val lowEdge = (threshold - softness * 0.5f).coerceIn(0.05f, 0.85f)
+            val highEdge = (threshold + softness * 0.5f).coerceIn(lowEdge + 0.04f, 0.98f)
+            val invSpan = 1f / (highEdge - lowEdge)
+
+            val confMasksOpt = result.confidenceMasks()
+            if (confMasksOpt.isPresent && confMasksOpt.get().isNotEmpty()) {
+                val masks = confMasksOpt.get()
+                // SelfieSegmenter: channel 1 is person foreground (or channel 0 for single-channel binary model)
+                val fgMaskImg = if (masks.size >= 2) masks[1] else masks[0]
+                try {
+                    val mw = fgMaskImg.width.coerceAtLeast(1)
+                    val mh = fgMaskImg.height.coerceAtLeast(1)
+                    val floatBuf = com.google.mediapipe.framework.image.ByteBufferExtractor.extract(fgMaskImg)
+                        .asFloatBuffer()
+                    val maskData = FloatArray(mw * mh)
+                    floatBuf.rewind()
+                    floatBuf.get(maskData, 0, minOf(maskData.size, floatBuf.remaining()))
+
+                    // Check if single-channel mask has inverted polarity (corners high = background)
+                    val cornerAvg = (maskData[0] + maskData[mw - 1] + maskData[(mh - 1) * mw] + maskData[mh * mw - 1]) * 0.25f
+                    val centerVal = maskData[(mh / 2) * mw + (mw / 2)]
+                    val invertMask = masks.size == 1 && cornerAvg > 0.65f && centerVal < 0.45f
+
+                    for (y in 0 until h) {
+                        val my = ((y * mh) / h).coerceIn(0, mh - 1)
+                        val rowSrc = y * w
+                        val rowMask = my * mw
+                        for (x in 0 until w) {
+                            val mx = ((x * mw) / w).coerceIn(0, mw - 1)
+                            val rawProb = maskData[rowMask + mx]
+                            val fgProb = if (invertMask) 1f - rawProb else rawProb
+                            val t = ((fgProb - lowEdge) * invSpan).coerceIn(0f, 1f)
+                            val smoothAlpha = t * t * (3f - 2f * t)
+                            val a = (smoothAlpha * 255f).toInt().coerceIn(0, 255)
+                            val px = srcPixels[rowSrc + x]
+                            outPixels[rowSrc + x] = (a shl 24) or (px and 0x00FFFFFF)
+                        }
+                    }
+                } finally {
+                    masks.forEach { m -> runCatching { m.close() } }
+                }
+            } else {
+                val catOpt = result.categoryMask()
+                if (!catOpt.isPresent) return null
+                val catImg = catOpt.get()
+                try {
+                    val mw = catImg.width.coerceAtLeast(1)
+                    val mh = catImg.height.coerceAtLeast(1)
+                    val byteBuf = ByteBufferExtractor.extract(catImg)
+                    byteBuf.rewind()
+                    val maskBytes = ByteArray(mw * mh)
+                    byteBuf.get(maskBytes, 0, minOf(maskBytes.size, byteBuf.remaining()))
+                    val c0 = maskBytes[0].toInt() and 0xFF
+                    val c1 = maskBytes[mw - 1].toInt() and 0xFF
+                    val bgVal = if (c0 == c1) c0 else 0
+
+                    for (y in 0 until h) {
+                        val my = ((y * mh) / h).coerceIn(0, mh - 1)
+                        val rowSrc = y * w
+                        val rowMask = my * mw
+                        for (x in 0 until w) {
+                            val mx = ((x * mw) / w).coerceIn(0, mw - 1)
+                            val isFg = (maskBytes[rowMask + mx].toInt() and 0xFF) != bgVal
+                            val px = srcPixels[rowSrc + x]
+                            outPixels[rowSrc + x] = if (isFg) (0xFF shl 24) or (px and 0x00FFFFFF) else 0x00000000
+                        }
+                    }
+                } finally {
+                    runCatching { catImg.close() }
+                }
+            }
+
+            Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply {
+                setPixels(outPixels, 0, w, 0, 0, w, h)
+            }
+        } catch (e: Throwable) {
+            Log.w(MP_VISION_TAG, "SelfieSegmenter live cutout error: ${e.message}")
+            null
+        } finally {
+            runCatching { mpImage.close() }
+            if (ownsCopy && !argbBitmap.isRecycled) {
+                argbBitmap.recycle()
+            }
+        }
+    }
+
     fun analyzeFrame(bitmap: Bitmap): NeuralVisionFrameOutput {
         val w = bitmap.width.coerceAtLeast(1).toFloat()
         val h = bitmap.height.coerceAtLeast(1).toFloat()
@@ -264,7 +385,7 @@ class MediaPipeNeuralVisionRuntime(
                 .setBaseOptions(base)
                 .setRunningMode(RunningMode.IMAGE)
                 .setOutputCategoryMask(true)
-                .setOutputConfidenceMasks(false)
+                .setOutputConfidenceMasks(true)
                 .build()
             val created = ImageSegmenter.createFromOptions(context, options)
             imageSegmenter = created

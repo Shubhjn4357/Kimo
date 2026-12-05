@@ -402,7 +402,10 @@ class OnnxWhisperAsrRuntime : Closeable {
     }
 
     /**
-     * Fallback path for standard HuggingFace/Optimum Whisper ONNX decoders (`input_ids` + `encoder_hidden_states`).
+     * Supports HuggingFace/Optimum Whisper ONNX decoders:
+     * - Merged KV-cache decoders (`input_ids`, `encoder_hidden_states`, `use_cache_branch`, `past_key_values.*`)
+     *   such as Oriserve Hinglish Swift/Apex ONNX
+     * - Stateless decoders (`input_ids`, `encoder_hidden_states`)
      */
     private fun runStandardDecoder(
         env: OrtEnvironment,
@@ -413,8 +416,14 @@ class OnnxWhisperAsrRuntime : Closeable {
         requestedLanguage: String?
     ): Pair<String, String?> {
         val hiddenStates = encoderResult.get(0) as OnnxTensor
-        val tokenInputName = decoder.inputNames.firstOrNull { it.contains("token") || it.contains("input_id") } ?: "input_ids"
-        val encStateName = decoder.inputNames.firstOrNull { it != tokenInputName } ?: "encoder_hidden_states"
+        val inputNames = decoder.inputNames
+        val tokenInputName = inputNames.firstOrNull { it.contains("token") || it.contains("input_id") } ?: "input_ids"
+        val encStateName = inputNames.firstOrNull {
+            it.contains("encoder_hidden", ignoreCase = true) ||
+                (it != tokenInputName && !it.startsWith("past_key_values") && it != "use_cache_branch")
+        } ?: "encoder_hidden_states"
+        val hasUseCacheBranch = inputNames.contains("use_cache_branch")
+        val pastInputNames = inputNames.filter { it.startsWith("past_key_values.") }.sorted()
 
         val seq = mutableListOf(meta.sot)
         if (meta.isMultilingual) {
@@ -425,6 +434,132 @@ class OnnxWhisperAsrRuntime : Closeable {
         seq.add(meta.noTimestamps)
         val promptLen = seq.size
 
+        // Fast merged KV-cache decoder path (HuggingFace Optimum `decoder_model_merged*.onnx`)
+        if (pastInputNames.isNotEmpty()) {
+            val outputNames = decoder.outputNames.toList()
+            val presentOutputIndexByPastName = LinkedHashMap<String, Int>()
+            outputNames.forEachIndexed { idx, outName ->
+                if (outName.startsWith("present.")) {
+                    val pastKey = outName.replaceFirst("present.", "past_key_values.")
+                    presentOutputIndexByPastName[pastKey] = idx
+                }
+            }
+
+            // Build zero-length dummy past tensors matching each input's static [1, numHeads, 0, headDim] shape
+            val emptyPastTensors = LinkedHashMap<String, OnnxTensor>()
+            val inputInfoMap = decoder.inputInfo
+            try {
+                for (pastName in pastInputNames) {
+                    val tInfo = inputInfoMap[pastName]?.info as? ai.onnxruntime.TensorInfo
+                    val rawShape = tInfo?.shape
+                    val numHeads = rawShape?.getOrNull(1)?.takeIf { it > 0L } ?: 6L
+                    val headDim = rawShape?.getOrNull(3)?.takeIf { it > 0L } ?: 64L
+                    val shape = longArrayOf(1L, numHeads, 0L, headDim)
+                    emptyPastTensors[pastName] = OnnxTensor.createTensor(env, FloatBuffer.allocate(0), shape)
+                }
+
+                var step0Result: OrtSession.Result? = null
+                var prevStepResult: OrtSession.Result? = null
+                val generated = mutableListOf<Int>()
+                var repeatStreak = 0
+                var lastToken = -1
+
+                try {
+                    val maxSteps = 140
+                    for (step in 0 until maxSteps) {
+                        val isPrefill = step == 0
+                        val stepTokens = if (isPrefill || !hasUseCacheBranch) {
+                            seq.map { it.toLong() }.toLongArray()
+                        } else {
+                            longArrayOf(seq.last().toLong())
+                        }
+
+                        val tokensTensor = OnnxTensor.createTensor(
+                            env,
+                            LongBuffer.wrap(stepTokens),
+                            longArrayOf(1L, stepTokens.size.toLong())
+                        )
+                        val useCacheTensor = if (hasUseCacheBranch) {
+                            OnnxTensor.createTensor(env, booleanArrayOf(!isPrefill))
+                        } else null
+
+                        val inputs = LinkedHashMap<String, OnnxTensor>()
+                        inputs[tokenInputName] = tokensTensor
+                        if (inputNames.contains(encStateName)) {
+                            inputs[encStateName] = hiddenStates
+                        }
+                        if (useCacheTensor != null) {
+                            inputs["use_cache_branch"] = useCacheTensor
+                        }
+
+                        for (pastName in pastInputNames) {
+                            val isEncoderKv = pastName.contains(".encoder.")
+                            val mappedIdx = presentOutputIndexByPastName[pastName]
+                            val cachedTensor = when {
+                                isPrefill || mappedIdx == null -> emptyPastTensors[pastName]
+                                isEncoderKv -> step0Result?.get(mappedIdx) as? OnnxTensor ?: emptyPastTensors[pastName]
+                                else -> prevStepResult?.get(mappedIdx) as? OnnxTensor ?: emptyPastTensors[pastName]
+                            }
+                            if (cachedTensor != null) {
+                                inputs[pastName] = cachedTensor
+                            }
+                        }
+
+                        var currentResult: OrtSession.Result? = null
+                        try {
+                            currentResult = decoder.run(inputs)
+                            val logits = extractLastStepLogits(currentResult.get(0) as OnnxTensor)
+                            val next = argMaxSuppressed(logits, meta, isFirstToken = isPrefill)
+                            if (next == meta.eot) {
+                                runCatching { currentResult.close() }
+                                break
+                            }
+                            seq.add(next)
+                            generated.add(next)
+
+                            if (next == lastToken) {
+                                repeatStreak++
+                                if (repeatStreak >= 5) {
+                                    runCatching { currentResult.close() }
+                                    break
+                                }
+                            } else {
+                                repeatStreak = 0
+                                lastToken = next
+                            }
+
+                            if (isPrefill) {
+                                step0Result = currentResult
+                                prevStepResult = currentResult
+                            } else {
+                                val toClose = prevStepResult
+                                prevStepResult = currentResult
+                                if (toClose != null && toClose !== step0Result) {
+                                    runCatching { toClose.close() }
+                                }
+                            }
+                        } catch (e: Throwable) {
+                            runCatching { currentResult?.close() }
+                            throw e
+                        } finally {
+                            runCatching { tokensTensor.close() }
+                            runCatching { useCacheTensor?.close() }
+                        }
+                    }
+                } finally {
+                    if (prevStepResult != null && prevStepResult !== step0Result) {
+                        runCatching { prevStepResult.close() }
+                    }
+                    runCatching { step0Result?.close() }
+                }
+
+                return tokenizer.decodeTokens(generated, specialTokenFloor = meta.eot) to (requestedLanguage ?: "hi-en")
+            } finally {
+                emptyPastTensors.values.forEach { runCatching { it.close() } }
+            }
+        }
+
+        // Stateless decoder path (`input_ids` + `encoder_hidden_states`)
         for (step in 0 until 128) {
             val tokensTensor = OnnxTensor.createTensor(
                 env,

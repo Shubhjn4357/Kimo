@@ -155,10 +155,11 @@ class CameraStudioVerificationTest {
     @Test
     fun cameraToolRailDisplaysAllEightCreatorTools() {
         var activeTool: CameraTool? = null
+        val state = CameraUiState()
         composeRule.setContent {
             MaterialTheme {
                 CameraToolRail(
-                    state = CameraUiState(),
+                    state = state,
                     expanded = true,
                     hapticsEnabled = false,
                     onSetExpanded = {},
@@ -166,9 +167,11 @@ class CameraStudioVerificationTest {
                 )
             }
         }
-        CameraTool.entries.forEach { tool ->
+        com.kimo.feature.camera.presentation.components.visibleRailToolsForMode(state.captureMode).forEach { tool ->
             composeRule.onNodeWithTag("camera_rail_${tool.name.lowercase()}").assertExists()
         }
+        composeRule.onNodeWithTag("camera_rail_effects").assertDoesNotExist()
+        composeRule.onNodeWithTag("camera_rail_timer").assertDoesNotExist()
         composeRule.onNodeWithTag("camera_rail_teleprompter").performClick()
         assertEquals(CameraTool.TELEPROMPTER, activeTool)
     }

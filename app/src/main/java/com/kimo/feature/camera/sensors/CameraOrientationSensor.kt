@@ -21,8 +21,11 @@ import kotlin.math.sin
 @Immutable
 data class CameraOrientationState(
     val rollDegrees: Float = 0f,
+    val unwrappedRollDegrees: Float = 0f,
     val pitchDegrees: Float = 0f,
     val cardinalRotationDegrees: Float = 0f,
+    val shakeOffsetX: Float = 0f,
+    val shakeOffsetY: Float = 0f,
     val isLevel: Boolean = true
 )
 
@@ -127,7 +130,8 @@ class HorizonRollTrack(
 }
 
 /**
- * Consolidated hardware + software Horizon Lock orientation engine (Samsung S26-style full 360° horizon lock).
+ * Consolidated hardware + software Horizon Lock orientation engine (Samsung S26-style full 360° horizon lock
+ * + gyro micro-shake stabilization).
  * Priority order:
  * 1. [Sensor.TYPE_GAME_ROTATION_VECTOR] (drift-free high-rate hardware gyro + accel fusion)
  * 2. [Sensor.TYPE_ROTATION_VECTOR] (hardware 9-DOF fusion)
@@ -145,9 +149,12 @@ class CameraOrientationSensor(
 
     private var activeListener: SensorEventListener? = null
     private var filteredRoll = 0f
+    private var unwrappedRoll = 0f
     private var filteredPitch = 0f
     private var lastCardinal = 0f
     private var initializedRoll = false
+    private var shakeOffsetX = 0f
+    private var shakeOffsetY = 0f
 
     @Volatile
     var latestState: CameraOrientationState = CameraOrientationState()
@@ -193,16 +200,26 @@ class CameraOrientationSensor(
                         cardinalCandidate = quantizeCardinal(gx * 9.81f, gy * 9.81f, lastCardinal)
                     }
 
-                    Sensor.TYPE_GYROSCOPE -> if (useSoftwareComplementary) {
-                        if (lastGyroTimestampNs != 0L && softwareSeeded) {
-                            val dtSec = ((event.timestamp - lastGyroTimestampNs) * 1e-9f).coerceIn(0f, 0.08f)
-                            // Z-axis angular velocity integrates roll in portrait camera frame
+                    Sensor.TYPE_GYROSCOPE -> {
+                        val dtSec = if (lastGyroTimestampNs != 0L) {
+                            ((event.timestamp - lastGyroTimestampNs) * 1e-9f).coerceIn(0f, 0.08f)
+                        } else 0f
+                        lastGyroTimestampNs = event.timestamp
+
+                        // High-pass damped micro-shake counter-offset for X/Y hand tremor smoothing
+                        if (dtSec > 0f) {
+                            val omegaX = event.values.getOrElse(0) { 0f } // pitch tremor -> vertical shake
+                            val omegaY = event.values.getOrElse(1) { 0f } // yaw tremor -> horizontal shake
+                            shakeOffsetX = ((shakeOffsetX - omegaY * dtSec * 0.42f) * 0.86f).coerceIn(-0.036f, 0.036f)
+                            shakeOffsetY = ((shakeOffsetY + omegaX * dtSec * 0.42f) * 0.86f).coerceIn(-0.036f, 0.036f)
+                        }
+
+                        if (useSoftwareComplementary && dtSec > 0f && softwareSeeded) {
                             val omegaZDeg = Math.toDegrees(event.values.getOrElse(2) { 0f }.toDouble()).toFloat()
                             softwareRoll = HorizonRollTrack.normalizeAngleDegrees(softwareRoll - omegaZDeg * dtSec)
                             rawRoll = softwareRoll
                             rawPitch = softwarePitch
                         }
-                        lastGyroTimestampNs = event.timestamp
                     }
 
                     Sensor.TYPE_ACCELEROMETER -> {
@@ -243,27 +260,39 @@ class CameraOrientationSensor(
 
                 if (!initializedRoll) {
                     filteredRoll = HorizonRollTrack.normalizeAngleDegrees(targetRoll)
+                    unwrappedRoll = filteredRoll
                     filteredPitch = targetPitch
                     initializedRoll = true
                 } else {
                     val delta = HorizonRollTrack.shortestAngleDeltaDegrees(filteredRoll, targetRoll)
-                    // Adaptive responsiveness: fast tracking during quick tilt, buttery micro-jitter suppression when steady
+                    // Adaptive responsiveness: near-instant tracking during active rotation, rock-solid jitter damping when steady
                     val alpha = when {
-                        primaryFusion != null && abs(delta) > 6f -> 0.42f
-                        primaryFusion != null -> 0.24f
-                        useSoftwareComplementary -> 0.30f
-                        else -> 0.18f
+                        primaryFusion != null && abs(delta) > 4.5f -> 0.56f
+                        primaryFusion != null -> 0.30f
+                        useSoftwareComplementary -> 0.36f
+                        else -> 0.22f
                     }
-                    filteredRoll = HorizonRollTrack.normalizeAngleDegrees(filteredRoll + delta * alpha)
-                    filteredPitch += (targetPitch - filteredPitch) * 0.20f
+                    val appliedDelta = delta * alpha
+                    filteredRoll = HorizonRollTrack.normalizeAngleDegrees(filteredRoll + appliedDelta)
+                    unwrappedRoll += appliedDelta
+                    filteredPitch += (targetPitch - filteredPitch) * 0.22f
+                }
+
+                // Gentle decay when gyro isn't firing
+                if (gyroscopeSensor == null) {
+                    shakeOffsetX *= 0.85f
+                    shakeOffsetY *= 0.85f
                 }
 
                 lastCardinal = cardinalCandidate
                 val levelDelta = abs(HorizonRollTrack.shortestAngleDeltaDegrees(0f, filteredRoll))
                 val next = CameraOrientationState(
                     rollDegrees = filteredRoll,
+                    unwrappedRollDegrees = unwrappedRoll,
                     pitchDegrees = filteredPitch,
                     cardinalRotationDegrees = lastCardinal,
+                    shakeOffsetX = shakeOffsetX,
+                    shakeOffsetY = shakeOffsetY,
                     isLevel = levelDelta <= 1.6f
                 )
                 latestState = next
@@ -276,7 +305,8 @@ class CameraOrientationSensor(
         activeListener = listener
         when {
             primaryFusion != null -> {
-                manager.registerListener(listener, primaryFusion, SensorManager.SENSOR_DELAY_GAME)
+                manager.registerListener(listener, primaryFusion, SensorManager.SENSOR_DELAY_FASTEST)
+                gyroscopeSensor?.let { manager.registerListener(listener, it, SensorManager.SENSOR_DELAY_GAME) }
             }
             useSoftwareComplementary -> {
                 gyroscopeSensor?.let { manager.registerListener(listener, it, SensorManager.SENSOR_DELAY_GAME) }
@@ -293,6 +323,8 @@ class CameraOrientationSensor(
         sensorManager?.unregisterListener(listener)
         activeListener = null
         initializedRoll = false
+        shakeOffsetX = 0f
+        shakeOffsetY = 0f
     }
 
     companion object {

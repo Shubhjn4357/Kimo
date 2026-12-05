@@ -12,10 +12,12 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -502,14 +504,24 @@ fun StudioTimelineSection(
                             .weight(1f)
                             .horizontalScroll(
                                 state = timelineScrollState,
-                                enabled = gestureOwner == TimelineGestureOwner.NONE
+                                enabled = gestureOwner == TimelineGestureOwner.NONE && activeDrag == null
                             )
+                            // Two-finger pinch-only zoom so single-finger horizontal drags flow straight to horizontalScroll
                             .pointerInput(Unit) {
-                                detectTransformGestures { _, _, zoomChange, _ ->
-                                    if (latestGestureOwner == TimelineGestureOwner.NONE && abs(zoomChange - 1f) > 0.008f) {
-                                        val nextZoom = (latestZoom * zoomChange).coerceIn(0.35f, 4.0f)
-                                        latestOnZoomChange(nextZoom)
-                                    }
+                                awaitEachGesture {
+                                    awaitFirstDown(requireUnconsumed = false)
+                                    do {
+                                        val event = awaitPointerEvent()
+                                        val pressedCount = event.changes.count { it.pressed }
+                                        if (pressedCount >= 2 && latestGestureOwner == TimelineGestureOwner.NONE) {
+                                            val zoomChange = event.calculateZoom()
+                                            if (abs(zoomChange - 1f) > 0.008f) {
+                                                val nextZoom = (latestZoom * zoomChange).coerceIn(0.35f, 4.0f)
+                                                latestOnZoomChange(nextZoom)
+                                            }
+                                            event.changes.forEach { it.consume() }
+                                        }
+                                    } while (event.changes.any { it.pressed })
                                 }
                             }
                     ) {

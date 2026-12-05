@@ -1,6 +1,9 @@
 package com.kimo.feature.camera.presentation.components
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -13,7 +16,6 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -23,28 +25,28 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.kimo.core.ui.icons.AppIconSize
 import com.kimo.core.ui.icons.AppIcons
 import com.kimo.core.ui.icons.CameraIcons
 import com.kimo.design.tokens.KimoHaptics
 import com.kimo.design.tokens.KimoPalette
+import com.kimo.feature.camera.domain.model.CameraCaptureMode
 import com.kimo.feature.camera.domain.model.CameraEffectKind
 import com.kimo.feature.camera.domain.model.CameraFilterCatalog
 import com.kimo.feature.camera.domain.model.CameraSpeedMode
@@ -53,10 +55,36 @@ import com.kimo.feature.camera.domain.model.CameraUiState
 import com.kimo.feature.camera.domain.model.TimerCountdownMode
 
 /**
- * Reference-matched left-side floating camera tool rail:
- * - Clean borderless white icons + subtle shadowed labels (Music, Green screen, Timer, Speed, Teleprompter, Filters, Retouch, Effects).
- * - Supports swipe-left to hide, tap/swipe-right edge handle to reveal, and automatic collapse when Teleprompter is active
- *   so side options and Teleprompter never overlap.
+ * Mode-aware, zero-duplicate left rail tool selection:
+ * - Removes `EFFECTS` (lives on shutter bar left) and `TIMER` (lives in CameraToolsOptionWindow).
+ * - Shows only tools genuinely applicable to the active [CameraCaptureMode].
+ */
+fun visibleRailToolsForMode(mode: CameraCaptureMode): List<CameraTool> = when (mode) {
+    CameraCaptureMode.PHOTO -> listOf(
+        CameraTool.GREEN_SCREEN,
+        CameraTool.FILTERS,
+        CameraTool.RETOUCH
+    )
+    CameraCaptureMode.VIDEO -> listOf(
+        CameraTool.MUSIC,
+        CameraTool.GREEN_SCREEN,
+        CameraTool.SPEED,
+        CameraTool.TELEPROMPTER,
+        CameraTool.FILTERS,
+        CameraTool.RETOUCH
+    )
+    CameraCaptureMode.SLOW_MO -> listOf(
+        CameraTool.FILTERS,
+        CameraTool.RETOUCH
+    )
+}
+
+/**
+ * Clean icon-only floating left camera tool rail matching the Instagram Edits reference:
+ * - Crisp borderless white icons (zero cluttering text labels over the viewfinder).
+ * - Speed tool displays its crisp typographic multiplier (`1×`, `0.5×`, `2×`).
+ * - Active/open tools highlight inside a clean white rounded-square tile with a dark icon.
+ * - Swipe-left hides the rail cleanly; tap or swipe-right on the subtle edge handle reveals it.
  */
 @Composable
 fun CameraToolRail(
@@ -69,16 +97,17 @@ fun CameraToolRail(
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
-    val uiRot by androidx.compose.animation.core.animateFloatAsState(
+    val uiRot by animateFloatAsState(
         targetValue = sensorUiRotationDeg,
-        animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.8f, stiffness = 360f),
+        animationSpec = spring(dampingRatio = 0.8f, stiffness = 360f),
         label = "rail_sensor_rot"
     )
+    val visibleTools = visibleRailToolsForMode(state.captureMode)
 
     AnimatedContent(
         targetState = expanded,
         transitionSpec = {
-            (fadeIn(tween(180)) + slideInHorizontally(androidx.compose.animation.core.spring(dampingRatio = 0.84f, stiffness = 460f)) { -it / 2 }) togetherWith
+            (fadeIn(tween(180)) + slideInHorizontally(spring(dampingRatio = 0.84f, stiffness = 460f)) { -it / 2 }) togetherWith
                 (fadeOut(tween(140)) + slideOutHorizontally(tween(160)) { -it / 2 })
         },
         modifier = modifier,
@@ -100,19 +129,23 @@ fun CameraToolRail(
                         )
                     }
                     .verticalScroll(rememberScrollState())
-                    .padding(start = 14.dp, top = 6.dp, bottom = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-                horizontalAlignment = Alignment.Start
+                    .padding(start = 10.dp, top = 6.dp, bottom = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                CameraTool.entries.forEach { tool ->
+                visibleTools.forEach { tool ->
                     val isOpen = state.activeTool == tool || (tool == CameraTool.TELEPROMPTER && state.teleprompter.visible)
-                    val badgeText = activeBadgeForTool(tool, state)
-                    val isConfigured = badgeText != null
+                    val isConfigured = isToolConfigured(tool, state)
+                    val speedGlyph = if (tool == CameraTool.SPEED) {
+                        state.speedMode.label.replace("x", "×")
+                    } else {
+                        null
+                    }
 
-                    CameraRailItem(
+                    CameraRailIconTile(
                         icon = iconForTool(tool, isOpen || isConfigured),
-                        label = tool.label,
-                        badgeText = badgeText,
+                        contentLabel = tool.label,
+                        glyphText = speedGlyph,
                         selected = isOpen,
                         active = isConfigured,
                         iconRotationDeg = uiRot,
@@ -125,7 +158,6 @@ fun CameraToolRail(
                 }
             }
         } else {
-            // Minimal edge reveal tab when rail is auto-hidden or swiped away
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
@@ -142,8 +174,8 @@ fun CameraToolRail(
                             }
                         )
                     }
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Color.Black.copy(alpha = 0.44f))
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color.Black.copy(alpha = 0.36f))
                     .clickable {
                         KimoHaptics.performSnapTick(view, hapticsEnabled)
                         onSetExpanded(true)
@@ -154,7 +186,7 @@ fun CameraToolRail(
                 Icon(
                     imageVector = AppIcons.ChevronRight,
                     contentDescription = "Show camera tools",
-                    tint = Color.White.copy(alpha = 0.90f),
+                    tint = Color.White.copy(alpha = 0.88f),
                     modifier = Modifier.size(16.dp)
                 )
             }
@@ -163,61 +195,70 @@ fun CameraToolRail(
 }
 
 @Composable
-private fun CameraRailItem(
+private fun CameraRailIconTile(
     icon: ImageVector,
-    label: String,
-    badgeText: String?,
+    contentLabel: String,
+    glyphText: String?,
     selected: Boolean,
     active: Boolean,
     iconRotationDeg: Float = 0f,
     testTag: String,
     onClick: () -> Unit
 ) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    val tileBg by animateColorAsState(
+        targetValue = if (selected) Color.White else Color.Transparent,
+        label = "rail_tile_bg"
+    )
+    val contentTint by animateColorAsState(
+        targetValue = if (selected) Color(0xFF14171B) else Color.White,
+        label = "rail_tile_tint"
+    )
+
+    Box(
+        contentAlignment = Alignment.Center,
         modifier = Modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(if (selected) Color.Black.copy(alpha = 0.44f) else Color.Transparent)
+            .minimumInteractiveComponentSize()
+            .size(38.dp)
+            .clip(RoundedCornerShape(11.dp))
+            .background(tileBg)
             .clickable(onClick = onClick)
-            .padding(horizontal = if (selected) 8.dp else 2.dp, vertical = if (selected) 5.dp else 2.dp)
-            .semantics(mergeDescendants = true) {}
+            .semantics { contentDescription = contentLabel }
             .testTag(testTag)
     ) {
-        Box {
+        if (glyphText != null) {
+            Text(
+                text = glyphText,
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = (-0.4).sp
+                ),
+                color = contentTint,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.graphicsLayer { rotationZ = iconRotationDeg }
+            )
+        } else {
             Icon(
                 imageVector = icon,
-                contentDescription = label,
-                tint = if (selected || active) Color.White else Color.White.copy(alpha = 0.94f),
+                contentDescription = contentLabel,
+                tint = contentTint,
                 modifier = Modifier
-                    .size(22.dp)
+                    .size(23.dp)
                     .graphicsLayer { rotationZ = iconRotationDeg }
             )
-            if (active && !selected) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(KimoPalette.RecordingCrimson)
-                )
-            }
         }
-        Text(
-            text = badgeText ?: label,
-            style = MaterialTheme.typography.labelMedium.copy(
-                fontSize = 12.5.sp,
-                shadow = Shadow(
-                    color = Color.Black.copy(alpha = 0.72f),
-                    offset = Offset(0f, 1.5f),
-                    blurRadius = 6f
-                )
-            ),
-            fontWeight = if (selected || active) FontWeight.Bold else FontWeight.Medium,
-            color = Color.White.copy(alpha = if (selected || active) 1f else 0.92f),
-            maxLines = 1,
-            softWrap = false
-        )
+
+        if (active && !selected) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 4.dp, end = 4.dp)
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(KimoPalette.RecordingCrimson)
+            )
+        }
     }
 }
 
@@ -232,13 +273,13 @@ private fun iconForTool(tool: CameraTool, active: Boolean): ImageVector = when (
     CameraTool.EFFECTS -> if (active) CameraIcons.EffectsActive else CameraIcons.Effects
 }
 
-private fun activeBadgeForTool(tool: CameraTool, state: CameraUiState): String? = when (tool) {
-    CameraTool.MUSIC -> if (state.music.enabled && state.music.title.isNotBlank()) state.music.title.take(10) else null
-    CameraTool.GREEN_SCREEN -> if (state.greenScreen.enabled) "GS On" else null
-    CameraTool.TIMER -> if (state.timerMode != TimerCountdownMode.OFF) "${state.effectiveTimerSeconds}s" else null
-    CameraTool.SPEED -> if (state.speedMode != CameraSpeedMode.NORMAL_1X) state.speedMode.label else null
-    CameraTool.TELEPROMPTER -> if (state.teleprompter.visible) "Script" else null
-    CameraTool.FILTERS -> if (state.activeFilterId != CameraFilterCatalog.NONE.id) state.activeFilter.name.take(9) else null
-    CameraTool.RETOUCH -> if (!state.retouch.isDefault) "On" else null
-    CameraTool.EFFECTS -> if (state.activeEffect.enabled && state.activeEffect.kind != CameraEffectKind.NONE) state.activeEffect.kind.label.take(9) else null
+private fun isToolConfigured(tool: CameraTool, state: CameraUiState): Boolean = when (tool) {
+    CameraTool.MUSIC -> state.music.enabled && state.music.title.isNotBlank()
+    CameraTool.GREEN_SCREEN -> state.greenScreen.enabled
+    CameraTool.TIMER -> state.timerMode != TimerCountdownMode.OFF
+    CameraTool.SPEED -> state.speedMode != CameraSpeedMode.NORMAL_1X
+    CameraTool.TELEPROMPTER -> state.teleprompter.visible
+    CameraTool.FILTERS -> state.activeFilterId != CameraFilterCatalog.NONE.id
+    CameraTool.RETOUCH -> !state.retouch.isDefault
+    CameraTool.EFFECTS -> state.activeEffect.enabled && state.activeEffect.kind != CameraEffectKind.NONE
 }

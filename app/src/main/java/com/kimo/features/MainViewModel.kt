@@ -43,6 +43,7 @@ import com.kimo.core.model.ColorGradeSpec
 import com.kimo.core.model.CreationMode
 import com.kimo.core.model.CustomColorPreset
 import com.kimo.core.model.EasingSpec
+import com.kimo.core.model.EasingType
 import com.kimo.core.model.EditorClip
 import com.kimo.core.model.EditorProject
 import com.kimo.core.model.EditorTrack
@@ -61,6 +62,7 @@ import com.kimo.core.model.MotionTemplatePreset
 import com.kimo.core.model.NoiseCleanPreset
 import com.kimo.core.model.SubtitleCue
 import com.kimo.core.model.SubtitleStyleSpec
+import com.kimo.core.model.TextOverlayMotion
 import com.kimo.core.model.TextOverlayStyleSpec
 import com.kimo.core.model.TrackType
 import com.kimo.core.model.TransformSpec
@@ -830,7 +832,7 @@ class MainViewModel(
 
             // Store AI-analyzed look (from optional reference or prompt keywords) as a project preset
             val aiGrade = deriveAiColorGradeFromPromptAndRef(prompt, refAnalysis)
-            val updated = if (aiGrade.enabled) {
+            var updated = if (aiGrade.enabled) {
                 val aiPresetId = "ai_ref_${System.currentTimeMillis()}"
                 val aiPreset = CustomColorPreset(
                     id = aiPresetId,
@@ -847,18 +849,261 @@ class MainViewModel(
             } else {
                 created.copy(updatedAt = System.currentTimeMillis())
             }
+
+            // Synthesize full playable AI-directed storyboard scenes directly from the prompt
+            // so the user opens straight into an editable multi-scene timeline without needing any file upload!
+            val synthesized = withContext(container.dispatchers.io) {
+                synthesizeAiStoryboardScenes(
+                    project = updated,
+                    prompt = prompt.ifBlank { name.ifBlank { "AI Story" } },
+                    refAnalysis = refAnalysis,
+                    aiGrade = aiGrade
+                )
+            }
+            updated = synthesized
             container.projectRepository.saveProject(updated)
             loadProject(updated.id)
             showStudioNotification(
                 message = if (referenceUri != null) {
-                    "AI analyzed reference '${referenceName ?: "file"}' and set up your edit."
+                    "AI generated ${updated.assets.size} styled scenes using reference '${referenceName ?: "file"}'."
                 } else {
-                    "AI project ready — add clips anytime or edit directly in Studio."
+                    "AI generated ${updated.assets.size} storyboard scenes — edit, restyle, or export now."
                 },
                 type = StudioNotificationType.SUCCESS
             )
             onCreated(updated.id)
         }
+    }
+
+    /**
+     * Synthesizes a multi-scene playable storyboard (1080p styled canvases + Ken Burns motion
+     * + minimal editorial text + timed subtitle beats) directly from a creator prompt & optional
+     * reference palette so Prompt Mode produces a complete editable video immediately.
+     */
+    private fun synthesizeAiStoryboardScenes(
+        project: EditorProject,
+        prompt: String,
+        refAnalysis: ReferenceAnalysisResult,
+        aiGrade: ColorGradeSpec
+    ): EditorProject {
+        val rawBeats = prompt
+            .split(Regex("[\\n.!?।;]+"))
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .ifEmpty { listOf(prompt.trim().ifBlank { project.name }) }
+        val scenes = when {
+            rawBeats.size >= 3 -> rawBeats.take(5)
+            rawBeats.size == 2 -> rawBeats + listOf("Closing CTA • ${project.name}")
+            else -> {
+                val base = rawBeats.first()
+                val words = base.split(Regex("\\s+")).filter { it.isNotBlank() }
+                if (words.size >= 9) {
+                    words.chunked((words.size + 2) / 3).map { it.joinToString(" ") }
+                } else {
+                    listOf(base, "Visual Focus • ${project.name}", "Final Beat")
+                }
+            }
+        }
+
+        val (frameW, frameH) = when (project.aspectRatio) {
+            AspectRatioPreset.PORTRAIT_9_16 -> 1080 to 1920
+            AspectRatioPreset.SQUARE_1_1 -> 1080 to 1080
+            AspectRatioPreset.SOCIAL_4_5 -> 1080 to 1350
+            else -> 1920 to 1080
+        }
+
+        val lower = prompt.lowercase()
+        val palettes: List<Pair<Int, Int>> = when {
+            lower.contains("neon") || lower.contains("cyber") || lower.contains("night") -> listOf(
+                0xFF0A0E2A.toInt() to 0xFF3A1C71.toInt(),
+                0xFF091B2C.toInt() to 0xFF0077B6.toInt(),
+                0xFF1A0826.toInt() to 0xFFD76D77.toInt()
+            )
+            lower.contains("warm") || lower.contains("sunset") || lower.contains("golden") || refAnalysis.warmthBias > 0.12f -> listOf(
+                0xFF2B140C.toInt() to 0xFFD96B27.toInt(),
+                0xFF3A1C14.toInt() to 0xFFF2A65A.toInt(),
+                0xFF1F120E.toInt() to 0xFFC85A32.toInt()
+            )
+            lower.contains("noir") || lower.contains("minimal") || lower.contains("clean") -> listOf(
+                0xFF0E1014.toInt() to 0xFF2B313C.toInt(),
+                0xFF161920.toInt() to 0xFF3B4252.toInt(),
+                0xFF0B0C10.toInt() to 0xFF232730.toInt()
+            )
+            lower.contains("nature") || lower.contains("travel") || lower.contains("ocean") || refAnalysis.warmthBias < -0.10f -> listOf(
+                0xFF0B2535.toInt() to 0xFF1D6F8A.toInt(),
+                0xFF0E2A24.toInt() to 0xFF2A9D8F.toInt(),
+                0xFF10253B.toInt() to 0xFF457B9D.toInt()
+            )
+            else -> listOf(
+                0xFF11131C.toInt() to 0xFF2C2654.toInt(),
+                0xFF171324.toInt() to 0xFF4D2B6B.toInt(),
+                0xFF101828.toInt() to 0xFF1D4E89.toInt()
+            )
+        }
+
+        val outDir = File(container.appContext.filesDir, "ai_scenes/${project.id}").apply { mkdirs() }
+        val sceneDurUs = 3_200_000L
+        var result = project
+        val subtitleCues = mutableListOf<SubtitleCue>()
+
+        scenes.forEachIndexed { idx, beatText ->
+            val (topColor, bottomColor) = palettes[idx % palettes.size]
+            val outFile = File(outDir, "scene_${idx + 1}.png")
+            runCatching {
+                val bmp = android.graphics.Bitmap.createBitmap(frameW, frameH, android.graphics.Bitmap.Config.ARGB_8888)
+                val canvas = android.graphics.Canvas(bmp)
+                val gradPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = android.graphics.LinearGradient(
+                        0f, 0f, frameW * 0.85f, frameH.toFloat(),
+                        intArrayOf(topColor, bottomColor, 0xFF090A0F.toInt()),
+                        floatArrayOf(0f, 0.62f, 1f),
+                        android.graphics.Shader.TileMode.CLAMP
+                    )
+                }
+                canvas.drawRect(0f, 0f, frameW.toFloat(), frameH.toFloat(), gradPaint)
+
+                // Soft atmospheric radial bokeh glow for cinematic depth
+                val glowPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    val cx = frameW * (0.28f + (idx % 3) * 0.22f)
+                    val cy = frameH * (0.30f + ((idx + 1) % 2) * 0.24f)
+                    val radius = minOf(frameW, frameH) * 0.62f
+                    shader = android.graphics.RadialGradient(
+                        cx, cy, radius,
+                        intArrayOf(0x44FFFFFF, 0x12FFFFFF, 0x00000000),
+                        floatArrayOf(0f, 0.45f, 1f),
+                        android.graphics.Shader.TileMode.CLAMP
+                    )
+                }
+                canvas.drawCircle(
+                    frameW * (0.28f + (idx % 3) * 0.22f),
+                    frameH * (0.30f + ((idx + 1) % 2) * 0.24f),
+                    minOf(frameW, frameH) * 0.62f,
+                    glowPaint
+                )
+
+                // Subtle editorial grid hairline
+                val linePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    color = 0x1EFFFFFF
+                    strokeWidth = 2f
+                }
+                canvas.drawLine(frameW * 0.08f, frameH * 0.14f, frameW * 0.92f, frameH * 0.14f, linePaint)
+                canvas.drawLine(frameW * 0.08f, frameH * 0.86f, frameW * 0.92f, frameH * 0.86f, linePaint)
+
+                java.io.FileOutputStream(outFile).use { fos ->
+                    bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 92, fos)
+                }
+                bmp.recycle()
+            }
+
+            if (outFile.exists() && outFile.length() > 0L) {
+                val assetId = "ai_scene_${idx + 1}_${UUID.randomUUID().toString().take(6)}"
+                val asset = MediaAsset(
+                    id = assetId,
+                    uri = Uri.fromFile(outFile).toString(),
+                    localPath = outFile.absolutePath,
+                    displayName = "AI Scene ${idx + 1}",
+                    mediaType = MediaType.IMAGE,
+                    durationUs = sceneDurUs,
+                    width = frameW,
+                    height = frameH
+                )
+                val startUs = idx * sceneDurUs
+                val clip = EditorClip(
+                    id = "clip_ai_${idx + 1}_${UUID.randomUUID().toString().take(6)}",
+                    assetId = assetId,
+                    label = "Scene ${idx + 1}",
+                    timelineStartUs = startUs,
+                    sourceStartUs = 0L,
+                    sourceEndUs = sceneDurUs,
+                    colorGrade = if (aiGrade.enabled) aiGrade else ColorGradeSpec(),
+                    keyframes = listOf(
+                        Keyframe(
+                            id = "kf_scale_s_$idx",
+                            timeOffsetUs = 0L,
+                            property = KeyframeProperty.SCALE,
+                            value = 1.0f,
+                            easing = EasingSpec(type = EasingType.EASE_IN_OUT)
+                        ),
+                        Keyframe(
+                            id = "kf_scale_e_$idx",
+                            timeOffsetUs = sceneDurUs,
+                            property = KeyframeProperty.SCALE,
+                            value = 1.12f,
+                            easing = EasingSpec(type = EasingType.EASE_OUT)
+                        ),
+                        Keyframe(
+                            id = "kf_tx_s_$idx",
+                            timeOffsetUs = 0L,
+                            property = KeyframeProperty.TRANSLATE_X,
+                            value = if (idx % 2 == 0) -0.02f else 0.02f,
+                            easing = EasingSpec(type = EasingType.EASE_IN_OUT)
+                        ),
+                        Keyframe(
+                            id = "kf_tx_e_$idx",
+                            timeOffsetUs = sceneDurUs,
+                            property = KeyframeProperty.TRANSLATE_X,
+                            value = if (idx % 2 == 0) 0.02f else -0.02f,
+                            easing = EasingSpec(type = EasingType.EASE_OUT)
+                        )
+                    )
+                )
+                val videoTrack = result.tracks.firstOrNull { it.type == TrackType.VIDEO }
+                val updatedTracks = if (videoTrack != null) {
+                    result.tracks.map { tr ->
+                        if (tr.id == videoTrack.id) tr.copy(clips = tr.clips + clip) else tr
+                    }
+                } else {
+                    result.tracks + EditorTrack(
+                        id = "track_video_main",
+                        name = "Video",
+                        type = TrackType.VIDEO,
+                        clips = listOf(clip)
+                    )
+                }
+                result = result.copy(
+                    assets = result.assets + asset,
+                    tracks = updatedTracks
+                )
+
+                // Add minimal 2027 borderless editorial title overlay on Text track
+                val shortHeadline = beatText.take(44)
+                result = TimelineEngine.addTextOverlayClip(
+                    project = result,
+                    text = shortHeadline,
+                    startUs = startUs + 120_000L,
+                    durationUs = (sceneDurUs - 240_000L).coerceAtLeast(1_200_000L),
+                    style = TextOverlayStyleSpec(
+                        fontSizeSp = if (idx == 0) 30f else 24f,
+                        bold = true,
+                        textColorHex = 0xFFFFFFFFL,
+                        backgroundColorHex = 0x00000000L,
+                        backgroundAlpha = 0f,
+                        outlineEnabled = false,
+                        shadowEnabled = true,
+                        shadowColorHex = 0xAA000000L,
+                        shadowBlurRadius = 10f,
+                        letterSpacingSp = 0.35f,
+                        motion = TextOverlayMotion.SLIDE_UP
+                    )
+                ).first
+
+                subtitleCues += SubtitleCue(
+                    id = "ai_sub_${idx + 1}_${UUID.randomUUID().toString().take(6)}",
+                    startUs = startUs + 150_000L,
+                    endUs = startUs + sceneDurUs - 150_000L,
+                    originalText = beatText,
+                    sourceLanguage = "en"
+                )
+            }
+        }
+
+        if (subtitleCues.isNotEmpty()) {
+            result = SubtitleFormatter.syncSubtitlesToProject(result, subtitleCues)
+        }
+        return result.copy(
+            durationUs = TimelineEngine.computeProjectDurationUs(result),
+            updatedAt = System.currentTimeMillis()
+        )
     }
 
     private data class ReferenceAnalysisResult(
@@ -1331,9 +1576,14 @@ class MainViewModel(
         }
     }
 
+    /**
+     * Loads cached audio waveforms safely on Dispatchers.IO without automatically extracting
+     * audio from video clips (prevents MediaCodec/ExoPlayer contention crashes on upload & reopen).
+     * Users can extract audio from any video clip on demand via [extractAudioForSelectedVideoClip].
+     */
     private fun scheduleAudioExtractionAndWaveforms(projectId: String) {
         audioExtractionJob?.cancel()
-        audioExtractionJob = viewModelScope.launch {
+        audioExtractionJob = viewModelScope.launch(container.dispatchers.io) {
             val initialProject = (_activeProjectState.value as? ProjectLoadState.Ready)
                 ?.project
                 ?.takeIf { it.id == projectId }
@@ -1341,7 +1591,7 @@ class MainViewModel(
 
             val assetMap = initialProject.assets.associateBy { it.id }
 
-            // 1. Load cached waveforms or compute PCM peaks for all audio clips
+            // Load cached waveforms (or compute lightweight waveform peaks) ONLY for dedicated audio tracks
             initialProject.tracks
                 .filter { it.type.isAudioTrack }
                 .flatMap { it.clips }
@@ -1350,62 +1600,87 @@ class MainViewModel(
                     val asset = assetMap[clip.assetId] ?: return@forEach
                     val existingKey = clip.waveformCacheKey ?: "wf_${asset.id}"
                     if (_waveformsByKey.value[existingKey].isNullOrEmpty()) {
-                        val cached = AudioExtractionManager.loadCachedWaveform(container.appContext, existingKey)
+                        val cached = runCatching {
+                            AudioExtractionManager.loadCachedWaveform(container.appContext, existingKey)
+                        }.getOrDefault(emptyList())
                         val resolved = if (cached.isNotEmpty()) {
                             existingKey to cached
                         } else {
-                            AudioExtractionManager.ensureWaveformForAsset(container.appContext, asset)
+                            runCatching {
+                                AudioExtractionManager.ensureWaveformForAsset(container.appContext, asset)
+                            }.getOrNull()
                         }
                         if (resolved != null && resolved.second.isNotEmpty()) {
                             _waveformsByKey.update { cur -> cur + (resolved.first to resolved.second) }
                         }
                     }
                 }
+        }
+    }
 
-            // 2. Automatically extract linked audio from unlinked video clips without blocking video
-            val videoCandidates = initialProject.tracks
-                .filter { it.type == TrackType.VIDEO }
-                .flatMap { track ->
-                    track.clips
-                        .filter { !it.audioDetached && it.linkedAudioClipId == null }
-                        .map { clip -> track.id to clip }
+    /**
+     * Dedicated on-demand "Extract Audio" action triggered explicitly by the user from the Editor dock.
+     * Extracts the selected video clip's audio stream onto an editable Audio track cleanly on Dispatchers.IO.
+     */
+    fun extractAudioForSelectedVideoClip() {
+        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
+        val selectedTrack = current.tracks.firstOrNull { it.id == _selectedTrackId.value }
+        val selectedClip = selectedTrack?.clips?.firstOrNull { it.id == _selectedClipId.value }
+            ?: current.tracks.firstOrNull { it.type == TrackType.VIDEO }?.clips?.firstOrNull()
+        val trackId = selectedTrack?.takeIf { it.type == TrackType.VIDEO }?.id
+            ?: current.tracks.firstOrNull { it.type == TrackType.VIDEO }?.id
+        if (trackId == null || selectedClip == null) {
+            showStudioNotification("Select a video clip first to extract audio.", StudioNotificationType.WARNING)
+            return
+        }
+        if (selectedClip.linkedAudioClipId != null) {
+            showStudioNotification("Audio is already extracted for this video clip.", StudioNotificationType.INFO)
+            return
+        }
+        val asset = current.assets.firstOrNull { it.id == selectedClip.assetId }
+        if (asset == null || asset.mediaType != MediaType.VIDEO) {
+            showStudioNotification("Extract Audio works on video clips.", StudioNotificationType.WARNING)
+            return
+        }
+
+        showStudioNotification("Extracting audio track…", StudioNotificationType.INFO)
+        viewModelScope.launch {
+            val outcome = withContext(container.dispatchers.io) {
+                runCatching {
+                    AudioExtractionManager.extractLinkedAudioForVideo(container.appContext, asset)
+                }.getOrElse { err ->
+                    AudioExtractionOutcome.Failed(err.localizedMessage ?: "Audio extraction failed")
                 }
-
-            for ((trackId, clip) in videoCandidates) {
-                ensureActive()
-                val asset = assetMap[clip.assetId] ?: continue
-                if (asset.mediaType != MediaType.VIDEO || asset.id in _missingAssetIds.value) continue
-
-                when (val outcome = AudioExtractionManager.extractLinkedAudioForVideo(container.appContext, asset)) {
-                    is AudioExtractionOutcome.Extracted -> {
-                        if (outcome.peaks.isNotEmpty()) {
-                            _waveformsByKey.update { cur ->
-                                cur + (outcome.waveformCacheKey to outcome.peaks) + ("wf_${outcome.audioAsset.id}" to outcome.peaks)
-                            }
-                        }
-                        val latestProject = (_activeProjectState.value as? ProjectLoadState.Ready)
-                            ?.project
-                            ?.takeIf { it.id == projectId }
-                            ?: continue
-                        val linked = TimelineEngine.linkVideoClipToExtractedAudio(
-                            project = latestProject,
-                            videoTrackId = trackId,
-                            videoClipId = clip.id,
-                            extractedAudioAsset = outcome.audioAsset,
-                            waveformCacheKey = outcome.waveformCacheKey
-                        )
-                        if (linked != latestProject) {
-                            _activeProjectState.value = ProjectLoadState.Ready(linked)
-                            container.projectRepository.saveProject(linked)
+            }
+            when (outcome) {
+                is AudioExtractionOutcome.Extracted -> {
+                    if (outcome.peaks.isNotEmpty()) {
+                        _waveformsByKey.update { cur ->
+                            cur + (outcome.waveformCacheKey to outcome.peaks) + ("wf_${outcome.audioAsset.id}" to outcome.peaks)
                         }
                     }
-                    AudioExtractionOutcome.NoAudioStream -> {
-                        // Video has no audio track; keep video intact cleanly.
+                    val latest = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return@launch
+                    val linked = TimelineEngine.linkVideoClipToExtractedAudio(
+                        project = latest,
+                        videoTrackId = trackId,
+                        videoClipId = selectedClip.id,
+                        extractedAudioAsset = outcome.audioAsset,
+                        waveformCacheKey = outcome.waveformCacheKey
+                    )
+                    if (linked != latest) {
+                        commandStack.pushBeforeEdit(latest)
+                        syncUndoRedoFlags()
+                        _activeProjectState.value = ProjectLoadState.Ready(linked)
+                        container.projectRepository.saveProject(linked)
                     }
-                    is AudioExtractionOutcome.Failed -> {
-                        _audioExtractionErrors.update { it + (clip.id to outcome.message) }
-                        showStudioNotification(outcome.message, StudioNotificationType.WARNING)
-                    }
+                    showStudioNotification("Audio extracted to Audio track.", StudioNotificationType.SUCCESS)
+                }
+                AudioExtractionOutcome.NoAudioStream -> {
+                    showStudioNotification("This video clip has no audio stream.", StudioNotificationType.WARNING)
+                }
+                is AudioExtractionOutcome.Failed -> {
+                    _audioExtractionErrors.update { it + (selectedClip.id to outcome.message) }
+                    showStudioNotification(outcome.message, StudioNotificationType.WARNING)
                 }
             }
         }

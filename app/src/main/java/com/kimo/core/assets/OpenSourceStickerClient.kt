@@ -40,14 +40,28 @@ object OpenSourceStickerClient {
 
     private val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(3, TimeUnit.SECONDS)
-            .readTimeout(5, TimeUnit.SECONDS)
-            .callTimeout(6, TimeUnit.SECONDS)
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .callTimeout(20, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
             .followRedirects(true)
             .build()
     }
 
     private const val DEFAULT_PREFIXES = "openmoji,noto,fluent-emoji-flat,lucide,tabler"
+
+    internal val ICONIFY_HOSTS = listOf(
+        "https://api.iconify.design",
+        "https://api.unisvg.com"
+    )
+
+    internal fun buildEffectiveSearchQuery(rawQuery: String): String {
+        val trimmed = rawQuery.trim()
+        if (trimmed.isBlank()) return "star"
+        // Iconify search treats multiple space-separated tokens as strict AND; keep 1-2 clean keywords max
+        val tokens = trimmed.split(Regex("\\s+")).filter { it.isNotBlank() }
+        return if (tokens.size <= 2) tokens.joinToString(" ") else tokens.first()
+    }
 
     suspend fun searchRemoteAssets(
         context: Context,
@@ -55,28 +69,40 @@ object OpenSourceStickerClient {
         offset: Int = 0,
         limit: Int = 24
     ): OpenSourceAssetPage = withContext(Dispatchers.IO) {
-        val effectiveQuery = query.trim().ifBlank { "sparkles arrow heart star fire camera" }
+        val effectiveQuery = buildEffectiveSearchQuery(query)
         val encodedQuery = URLEncoder.encode(effectiveQuery, "UTF-8")
-        val url = "https://api.iconify.design/search?query=$encodedQuery&prefixes=$DEFAULT_PREFIXES&limit=$limit&start=$offset"
 
         val cacheDir = File(context.filesDir, "kimo_assets_cache/remote_search").apply { mkdirs() }
         val cacheKey = "${effectiveQuery.replace(Regex("[^A-Za-z0-9]"), "_")}_${offset}_$limit.json"
         val cacheFile = File(cacheDir, cacheKey)
 
-        val responseJson = runCatching {
-            val request = Request.Builder()
-                .url(url)
-                .header("User-Agent", "KimoCreatorStudio/1.0 (Android; OpenSourceAssets)")
-                .header("Accept", "application/json")
-                .build()
-            httpClient.newCall(request).execute().use { resp ->
-                if (!resp.isSuccessful) null
-                else resp.body?.string()?.takeIf { it.isNotBlank() }?.also { body ->
-                    runCatching { cacheFile.writeText(body) }
+        var responseJson: String? = null
+        for (host in ICONIFY_HOSTS) {
+            val url = "$host/search?query=$encodedQuery&prefixes=$DEFAULT_PREFIXES&limit=$limit&start=$offset"
+            val fetched = runCatching {
+                val request = Request.Builder()
+                    .url(url)
+                    .header("User-Agent", "KimoCreatorStudio/1.0 (Android; OpenSourceAssets)")
+                    .header("Accept", "application/json")
+                    .build()
+                httpClient.newCall(request).execute().use { resp ->
+                    if (!resp.isSuccessful) null
+                    else resp.body?.string()?.takeIf { it.isNotBlank() }
+                }
+            }.getOrNull()
+            if (!fetched.isNullOrBlank()) {
+                val preview = parseIconifySearchResponse(fetched, offset, limit)
+                if (preview.items.isNotEmpty() || offset > 0) {
+                    runCatching { cacheFile.writeText(fetched) }
+                    responseJson = fetched
+                    break
                 }
             }
-        }.getOrNull() ?: cacheFile.takeIf { it.exists() && it.length() > 10L }?.let {
-            runCatching { it.readText() }.getOrNull()
+        }
+        if (responseJson == null) {
+            responseJson = cacheFile.takeIf { it.exists() && it.length() > 10L }?.let {
+                runCatching { it.readText() }.getOrNull()
+            }
         }
 
         if (responseJson != null) {
@@ -174,19 +200,23 @@ object OpenSourceStickerClient {
             return@withContext runCatching { safeFile.readText() }.getOrNull()
         }
 
-        val url = "https://api.iconify.design/$prefix/$name.svg"
-        runCatching {
-            val req = Request.Builder()
-                .url(url)
-                .header("User-Agent", "KimoCreatorStudio/1.0 (Android; OpenSourceAssets)")
-                .build()
-            httpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) null
-                else resp.body?.string()?.takeIf { it.contains("<svg", ignoreCase = true) }?.also { svg ->
-                    runCatching { safeFile.writeText(svg) }
+        for (host in ICONIFY_HOSTS) {
+            val url = "$host/$prefix/$name.svg"
+            val downloaded = runCatching {
+                val req = Request.Builder()
+                    .url(url)
+                    .header("User-Agent", "KimoCreatorStudio/1.0 (Android; OpenSourceAssets)")
+                    .build()
+                httpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) null
+                    else resp.body?.string()?.takeIf { it.contains("<svg", ignoreCase = true) }?.also { svg ->
+                        runCatching { safeFile.writeText(svg) }
+                    }
                 }
-            }
-        }.getOrNull()
+            }.getOrNull()
+            if (downloaded != null) return@withContext downloaded
+        }
+        null
     }
 
     suspend fun materializeRemoteAssetPng(

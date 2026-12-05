@@ -495,7 +495,7 @@ fun ProjectsScreen(
         Column(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(bottom = 14.dp, end = 4.dp),
+                .padding(bottom = 12.dp, end = 4.dp),
             horizontalAlignment = Alignment.End,
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -504,48 +504,60 @@ fun ProjectsScreen(
                 enter = fadeIn() + expandVertically(expandFrom = Alignment.Bottom),
                 exit = fadeOut() + shrinkVertically(shrinkTowards = Alignment.Bottom)
             ) {
-                Column(
-                    modifier = Modifier.testTag("projects_fab_menu"),
-                    horizontalAlignment = Alignment.End,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier
+                        .width(204.dp)
+                        .testTag("projects_fab_menu")
                 ) {
-                    ProjectsFabMenuItem(
-                        label = stringResource(R.string.projects_menu_templates),
-                        icon = NavigationIcons.Inspiration,
-                        onClick = {
-                            fabMenuExpanded = false
-                            onOpenTemplates()
-                        },
-                        testTag = "projects_menu_templates"
-                    )
-                    ProjectsFabMenuItem(
-                        label = stringResource(R.string.projects_menu_camera),
-                        icon = CameraIcons.Camera,
-                        onClick = {
-                            fabMenuExpanded = false
-                            onOpenCamera()
-                        },
-                        testTag = "projects_menu_camera"
-                    )
-                    ProjectsFabMenuItem(
-                        label = stringResource(R.string.projects_menu_prompt),
-                        icon = AppIcons.Edit,
-                        onClick = {
-                            fabMenuExpanded = false
-                            onOpenPromptDrawer()
-                        },
-                        testTag = "projects_menu_prompt"
-                    )
-                    ProjectsFabMenuItem(
-                        label = stringResource(R.string.projects_menu_upload),
-                        icon = MediaIcons.Gallery,
-                        highlighted = true,
-                        onClick = {
-                            fabMenuExpanded = false
-                            onOpenUploadDrawer()
-                        },
-                        testTag = "projects_menu_upload"
-                    )
+                    Column(
+                        modifier = Modifier.padding(vertical = 8.dp)
+                    ) {
+                        ProjectsFabMenuItem(
+                            label = stringResource(R.string.projects_menu_prompt),
+                            icon = AppIcons.Edit,
+                            onClick = {
+                                fabMenuExpanded = false
+                                onOpenPromptDrawer()
+                            },
+                            testTag = "projects_menu_prompt"
+                        )
+                        ProjectsFabMenuItem(
+                            label = stringResource(R.string.projects_menu_templates),
+                            icon = NavigationIcons.Inspiration,
+                            onClick = {
+                                fabMenuExpanded = false
+                                onOpenTemplates()
+                            },
+                            testTag = "projects_menu_templates"
+                        )
+                        Text(
+                            text = "Video",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 18.dp, top = 8.dp, bottom = 4.dp)
+                        )
+                        ProjectsFabMenuItem(
+                            label = stringResource(R.string.projects_menu_camera),
+                            icon = CameraIcons.Camera,
+                            onClick = {
+                                fabMenuExpanded = false
+                                onOpenCamera()
+                            },
+                            testTag = "projects_menu_camera"
+                        )
+                        ProjectsFabMenuItem(
+                            label = stringResource(R.string.projects_menu_upload),
+                            icon = MediaIcons.Gallery,
+                            highlighted = true,
+                            onClick = {
+                                fabMenuExpanded = false
+                                onOpenUploadDrawer()
+                            },
+                            testTag = "projects_menu_upload"
+                        )
+                    }
                 }
             }
 
@@ -560,13 +572,12 @@ fun ProjectsScreen(
                     fabMenuExpanded = !fabMenuExpanded
                 },
                 interactionSource = fabInteraction,
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-                shadowElevation = 6.dp,
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.onBackground,
+                contentColor = MaterialTheme.colorScheme.background,
                 modifier = Modifier
                     .kimoPressScale(fabInteraction, pressedScale = 0.90f)
-                    .size(56.dp)
+                    .size(54.dp)
                     .testTag("projects_fab_add")
             ) {
                 Box(contentAlignment = Alignment.Center) {
@@ -892,33 +903,29 @@ private fun ProjectsFabMenuItem(
     testTag: String,
     highlighted: Boolean = false
 ) {
-    Surface(
-        onClick = onClick,
-        shape = CircleShape,
-        color = if (highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
-        contentColor = if (highlighted) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-        border = if (highlighted) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
-        shadowElevation = 4.dp,
-        modifier = Modifier.testTag(testTag)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 13.dp)
+            .testTag(testTag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp)
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                softWrap = false
-            )
-        }
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = if (highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.size(20.dp)
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Medium,
+            color = if (highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            softWrap = false
+        )
     }
 }
 

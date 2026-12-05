@@ -378,6 +378,7 @@ class LocalShrutiAsrEngine(
         }
 
         // 1. Real 100% offline neural Whisper ONNX Runtime inference on decoded 16 kHz PCM
+        var neuralFailureReason: String? = null
         if (whisperPack != null && onnxWhisperRuntime != null && pcm != null && pcm.samples.isNotEmpty()) {
             val neuralOutcome = runCatching {
                 onnxWhisperRuntime.transcribePcm(
@@ -417,7 +418,9 @@ class LocalShrutiAsrEngine(
                 }
                 return@withContext result
             } else {
-                Log.w(TAG, "ONNX Whisper inference failed, falling back to script alignment: ${neuralOutcome.exceptionOrNull()?.message}")
+                val err = neuralOutcome.exceptionOrNull()
+                neuralFailureReason = err?.localizedMessage?.take(120) ?: "ONNX decoder error"
+                Log.w(TAG, "ONNX Whisper inference failed for ${whisperPack.modelId}: $neuralFailureReason", err)
             }
         }
 
@@ -435,13 +438,19 @@ class LocalShrutiAsrEngine(
             totalDurationUs = effectiveDurationUs
         )
 
-        val engineLabel = if (shrutiModelInstalled) {
+        val engineLabel = if (whisperPack != null) {
+            whisperPack.displayName
+        } else if (shrutiModelInstalled) {
             "Offline Speech Aligner"
         } else {
             "Offline VAD Aligner"
         }
 
         val notice = when {
+            neuralFailureReason != null && cues.isEmpty() ->
+                "${whisperPack?.displayName ?: "Speech model"} could not decode audio ($neuralFailureReason). Try Whisper Tiny or add script notes."
+            whisperPack != null && (pcm == null || pcm.samples.isEmpty()) && cues.isEmpty() ->
+                "No audible audio track found in the selected clip for ${whisperPack.displayName}."
             whisperPack == null && scriptNotes.isBlank() && speechWindows.isNotEmpty() ->
                 "Detected ${speechWindows.size} speech segments. Download a speech pack for auto captions."
             whisperPack == null && scriptNotes.isBlank() ->

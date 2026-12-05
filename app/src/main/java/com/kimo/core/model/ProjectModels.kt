@@ -407,7 +407,7 @@ enum class TextOverlayMotion(val label: String) {
 
 @Serializable
 data class TextOverlayStyleSpec(
-    val fontSizeSp: Float = 24f,
+    val fontSizeSp: Float = 26f,
     val bold: Boolean = true,
     val italic: Boolean = false,
     val uppercase: Boolean = false,
@@ -415,17 +415,17 @@ data class TextOverlayStyleSpec(
     val accentColorHex: Long = 0xFF00E5FF,
     val activeColorHex: Long = 0xFFFFD54F,
     val backgroundColorHex: Long = 0xFF0B0E14,
-    val backgroundAlpha: Float = 0.68f,
-    val outlineEnabled: Boolean = true,
+    val backgroundAlpha: Float = 0.0f,
+    val outlineEnabled: Boolean = false,
     val outlineColorHex: Long = 0xFF000000,
-    val outlineWidthDp: Float = 2.0f,
+    val outlineWidthDp: Float = 1.5f,
     val shadowEnabled: Boolean = true,
-    val shadowColorHex: Long = 0xCC000000,
-    val shadowBlurRadius: Float = 8f,
-    val letterSpacingSp: Float = 0f,
-    val cornerRadiusDp: Float = 10f,
+    val shadowColorHex: Long = 0xB8000000,
+    val shadowBlurRadius: Float = 10f,
+    val letterSpacingSp: Float = 0.35f,
+    val cornerRadiusDp: Float = 12f,
     val alignment: String = "center",
-    val motion: TextOverlayMotion = TextOverlayMotion.POP_IN
+    val motion: TextOverlayMotion = TextOverlayMotion.SLIDE_UP
 )
 
 @Serializable

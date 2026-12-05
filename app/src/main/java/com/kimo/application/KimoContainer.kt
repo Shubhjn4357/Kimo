@@ -74,13 +74,31 @@ class KimoContainer(context: Context) {
         )
     }
     fun resolveInstalledWhisperModelFiles(
-        @Suppress("UNUSED_PARAMETER") language: AsrLanguage,
+        language: AsrLanguage,
         preferredModelId: String? = null
     ): WhisperModelFiles? {
-        val targetId = preferredModelId?.takeIf { it.isNotBlank() } ?: return null
-        val spec = modelRegistryRepository.catalog.firstOrNull { it.id == targetId } ?: return null
-        val dir = modelDownloadManager.getInstalledModelDir(spec) ?: return null
-        return OnnxWhisperAsrRuntime.resolveModelFiles(spec.id, spec.name, dir)
+        val speechSpecs = modelRegistryRepository.catalog.filter {
+            it.category == com.kimo.core.model.ModelCategory.SPEECH_TO_TEXT
+        }
+        val orderedCandidates = buildList {
+            preferredModelId?.takeIf { it.isNotBlank() }?.let { id ->
+                speechSpecs.firstOrNull { it.id == id }?.let { add(it) }
+            }
+            val langCode = language.code
+            val langMatched = speechSpecs.filter { spec ->
+                spec.id != preferredModelId && (langCode == "auto" || langCode in spec.languages || "auto" in spec.languages)
+            }
+            addAll(langMatched)
+            speechSpecs.filter { it !in this }.forEach { add(it) }
+        }
+        for (spec in orderedCandidates) {
+            val dir = modelDownloadManager.getInstalledModelDir(spec)
+                ?: modelDownloadManager.getInstalledModelDirById(spec.id)
+                ?: continue
+            val resolved = OnnxWhisperAsrRuntime.resolveModelFiles(spec.id, spec.name, dir)
+            if (resolved != null) return resolved
+        }
+        return null
     }
     val localMediaAnalyzer: LocalMediaAnalyzer by lazy {
         LocalMediaAnalyzer(

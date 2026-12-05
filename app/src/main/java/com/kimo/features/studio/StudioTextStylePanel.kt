@@ -160,6 +160,93 @@ fun StudioTextStylePanel(
                     )
                 }
 
+                // 2027 Minimal Borderless Editorial Presets (1-tap)
+                val editorialPresets = remember {
+                    listOf(
+                        "Editorial" to TextOverlayStyleSpec(
+                            fontSizeSp = 28f,
+                            bold = true,
+                            uppercase = false,
+                            textColorHex = 0xFFFFFFFFL,
+                            accentColorHex = 0xFFFFFFFFL,
+                            activeColorHex = 0xFFFFFFFFL,
+                            backgroundAlpha = 0f,
+                            outlineEnabled = false,
+                            shadowEnabled = true,
+                            shadowColorHex = 0xB8000000L,
+                            shadowBlurRadius = 10f,
+                            letterSpacingSp = 0.4f,
+                            motion = TextOverlayMotion.SLIDE_UP
+                        ),
+                        "Minimal" to TextOverlayStyleSpec(
+                            fontSizeSp = 22f,
+                            bold = false,
+                            uppercase = true,
+                            textColorHex = 0xFFFFFFFFL,
+                            accentColorHex = 0xFFFFFFFFL,
+                            activeColorHex = 0xFFFFFFFFL,
+                            backgroundAlpha = 0f,
+                            outlineEnabled = false,
+                            shadowEnabled = true,
+                            shadowColorHex = 0x99000000L,
+                            shadowBlurRadius = 8f,
+                            letterSpacingSp = 2.4f,
+                            motion = TextOverlayMotion.FADE_GLOW
+                        ),
+                        "Kinetic" to TextOverlayStyleSpec(
+                            fontSizeSp = 30f,
+                            bold = true,
+                            uppercase = true,
+                            textColorHex = 0xFFFFFFFFL,
+                            accentColorHex = 0xFF00E5FFL,
+                            activeColorHex = 0xFFFFD54FL,
+                            backgroundAlpha = 0f,
+                            outlineEnabled = false,
+                            shadowEnabled = true,
+                            shadowColorHex = 0xCC000000L,
+                            shadowBlurRadius = 12f,
+                            letterSpacingSp = 0.8f,
+                            motion = TextOverlayMotion.POP_IN
+                        ),
+                        "Cinema" to TextOverlayStyleSpec(
+                            fontSizeSp = 20f,
+                            bold = false,
+                            italic = true,
+                            uppercase = false,
+                            textColorHex = 0xFFF5F3EEL,
+                            accentColorHex = 0xFFF5F3EEL,
+                            activeColorHex = 0xFFF5F3EEL,
+                            backgroundAlpha = 0f,
+                            outlineEnabled = false,
+                            shadowEnabled = true,
+                            shadowColorHex = 0xD9000000L,
+                            shadowBlurRadius = 14f,
+                            letterSpacingSp = 0.9f,
+                            motion = TextOverlayMotion.NONE
+                        )
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    editorialPresets.forEach { (presetLabel, presetSpec) ->
+                        val isMatch = style.backgroundAlpha < 0.05f &&
+                            style.uppercase == presetSpec.uppercase &&
+                            style.italic == presetSpec.italic &&
+                            style.motion == presetSpec.motion
+                        StudioBorderlessButton(
+                            text = presetLabel,
+                            selected = isMatch,
+                            onClick = { onUpdateStyle(presetSpec.copy(alignment = style.alignment)) },
+                            hapticsEnabled = hapticsEnabled,
+                            testTag = "text_preset_${presetLabel.lowercase()}"
+                        )
+                    }
+                }
+
                 // Quick format toggles: Bold, Italic, CAPS, Align
                 Row(
                     modifier = Modifier

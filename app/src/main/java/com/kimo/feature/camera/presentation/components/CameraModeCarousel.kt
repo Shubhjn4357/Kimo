@@ -1,36 +1,45 @@
 package com.kimo.feature.camera.presentation.components
 
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.kimo.design.tokens.KimoHaptics
 import com.kimo.design.tokens.KimoPalette
 import com.kimo.feature.camera.domain.model.CameraCaptureMode
@@ -38,10 +47,43 @@ import com.kimo.feature.camera.domain.model.CameraFlashMode
 import com.kimo.feature.camera.domain.model.CameraQualityConfig
 import com.kimo.feature.camera.domain.model.CameraResolution
 import com.kimo.feature.camera.domain.model.TimerCountdownMode
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
- * iPhone-style centered scrollable/draggable Camera Mode Capsule (Video | Photo | Slow-Mo)
- * with haptic detents and hold-to-open unified CameraToolsOptionWindow.
+ * Pure math helper computing the horizontal pixel translation of [modeIndex] inside the
+ * centered mode carousel so [activeIndex] is mathematically dead-center (0px offset) when at rest
+ * and glides 1:1 with the user's finger during live horizontal dragging.
+ */
+fun computeCenteredModeOffsetPx(
+    modeIndex: Int,
+    activeIndex: Int,
+    slotWidthPx: Float,
+    liveDragPx: Float
+): Float = (modeIndex - activeIndex) * slotWidthPx + liveDragPx
+
+/**
+ * Resolves the target mode index from a live drag offset in pixels with natural midpoint snapping.
+ */
+fun resolveDraggedModeIndex(
+    activeIndex: Int,
+    liveDragPx: Float,
+    slotWidthPx: Float,
+    modeCount: Int
+): Int {
+    if (modeCount <= 1 || slotWidthPx <= 0f) return 0
+    val fractionalIndex = activeIndex.toFloat() - (liveDragPx / slotWidthPx)
+    return fractionalIndex.roundToInt().coerceIn(0, modeCount - 1)
+}
+
+/**
+ * iPhone-style mathematically centered, continuously live-draggable Camera Mode Capsule
+ * (`VIDEO` | `PHOTO` | `SLOW-MO`):
+ * - Active mode is ALWAYS dead-center inside the fixed center highlight pill.
+ * - Dragging horizontally moves the entire mode strip live 1:1 under the user's finger with
+ *   real-time scale/alpha/color focus interpolation, haptic midpoint detents, and spring snap on release.
+ * - Long-press opens the unified CameraToolsOptionWindow.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -71,11 +113,30 @@ fun CameraModeCarousel(
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
     val modes = CameraCaptureMode.entries
     val activeIdx = modes.indexOf(currentMode).coerceAtLeast(0)
-    val latestIdx by rememberUpdatedState(activeIdx)
-    var accumulatedDragPx by remember { mutableFloatStateOf(0f) }
+    val latestActiveIdx by rememberUpdatedState(activeIdx)
+    val latestOnSelectMode by rememberUpdatedState(onSelectMode)
+    val latestHaptics by rememberUpdatedState(hapticsEnabled)
+
+    val slotWidthDp = 78.dp
+    val slotWidthPx = with(density) { slotWidthDp.toPx() }
+    val dragOffsetPx = remember { Animatable(0f) }
+    var lastHapticPreviewIdx by remember { mutableIntStateOf(activeIdx) }
     var inlineToolsVisible by remember { mutableStateOf(false) }
+
+    // Smoothly spring back to 0 when external selection changes mode
+    LaunchedEffect(activeIdx) {
+        lastHapticPreviewIdx = activeIdx
+        if (abs(dragOffsetPx.value) > 0.5f) {
+            dragOffsetPx.animateTo(
+                targetValue = 0f,
+                animationSpec = spring(dampingRatio = 0.80f, stiffness = 520f)
+            )
+        }
+    }
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -110,78 +171,130 @@ fun CameraModeCarousel(
             )
         }
 
-        // Centered Draggable Translucent Mode Capsule Strip
+        // Centered, Live-Draggable Frosted Mode Capsule (fixed centered spotlight pill + live gliding track)
         Surface(
             shape = CircleShape,
-            color = Color.Black.copy(alpha = 0.44f),
+            color = Color.Black.copy(alpha = 0.46f),
             border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.16f)),
             modifier = Modifier
-                .pointerInput(modes) {
+                .width(226.dp)
+                .height(36.dp)
+                .clip(CircleShape)
+                .pointerInput(slotWidthPx, modes.size) {
                     detectHorizontalDragGestures(
-                        onDragStart = { accumulatedDragPx = 0f },
-                        onDragCancel = { accumulatedDragPx = 0f },
-                        onDragEnd = { accumulatedDragPx = 0f },
+                        onDragStart = {
+                            lastHapticPreviewIdx = latestActiveIdx
+                        },
                         onHorizontalDrag = { change, dragAmount ->
                             change.consume()
-                            accumulatedDragPx += dragAmount
-                            val stepThresholdPx = 52f
-                            if (accumulatedDragPx <= -stepThresholdPx && latestIdx < modes.lastIndex) {
-                                accumulatedDragPx = 0f
-                                KimoHaptics.performSegmentSelect(view, hapticsEnabled)
-                                onSelectMode(modes[latestIdx + 1])
-                            } else if (accumulatedDragPx >= stepThresholdPx && latestIdx > 0) {
-                                accumulatedDragPx = 0f
-                                KimoHaptics.performSegmentSelect(view, hapticsEnabled)
-                                onSelectMode(modes[latestIdx - 1])
+                            val curIdx = latestActiveIdx
+                            val minDrag = -((modes.lastIndex - curIdx) * slotWidthPx) - slotWidthPx * 0.28f
+                            val maxDrag = (curIdx * slotWidthPx) + slotWidthPx * 0.28f
+                            val rawNext = dragOffsetPx.value + dragAmount
+                            // Gentle rubber-band resistance past ends
+                            val bounded = when {
+                                rawNext < -((modes.lastIndex - curIdx) * slotWidthPx) -> {
+                                    val overscroll = rawNext + (modes.lastIndex - curIdx) * slotWidthPx
+                                    -((modes.lastIndex - curIdx) * slotWidthPx) + overscroll * 0.35f
+                                }
+                                rawNext > curIdx * slotWidthPx -> {
+                                    val overscroll = rawNext - curIdx * slotWidthPx
+                                    curIdx * slotWidthPx + overscroll * 0.35f
+                                }
+                                else -> rawNext
+                            }.coerceIn(minDrag, maxDrag)
+
+                            scope.launch { dragOffsetPx.snapTo(bounded) }
+
+                            val previewIdx = resolveDraggedModeIndex(curIdx, bounded, slotWidthPx, modes.size)
+                            if (previewIdx != lastHapticPreviewIdx) {
+                                lastHapticPreviewIdx = previewIdx
+                                KimoHaptics.performSnapTick(view, latestHaptics)
+                            }
+                        },
+                        onDragEnd = {
+                            val curIdx = latestActiveIdx
+                            val targetIdx = resolveDraggedModeIndex(curIdx, dragOffsetPx.value, slotWidthPx, modes.size)
+                            val deltaSlots = targetIdx - curIdx
+                            scope.launch {
+                                if (targetIdx != curIdx) {
+                                    // Preserve visual continuity while switching activeIdx so zero jump occurs!
+                                    val residualPx = dragOffsetPx.value + deltaSlots * slotWidthPx
+                                    KimoHaptics.performSegmentSelect(view, latestHaptics)
+                                    latestOnSelectMode(modes[targetIdx])
+                                    dragOffsetPx.snapTo(residualPx)
+                                }
+                                dragOffsetPx.animateTo(
+                                    targetValue = 0f,
+                                    animationSpec = spring(dampingRatio = 0.78f, stiffness = 540f)
+                                )
+                            }
+                        },
+                        onDragCancel = {
+                            scope.launch {
+                                dragOffsetPx.animateTo(
+                                    targetValue = 0f,
+                                    animationSpec = spring(dampingRatio = 0.80f, stiffness = 500f)
+                                )
                             }
                         }
                     )
                 }
                 .testTag("camera_capture_mode_strip")
         ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = 5.dp, vertical = 4.dp)
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.clip(CircleShape)
             ) {
-                val orderedModes = remember(currentMode) {
-                    val cIdx = modes.indexOf(currentMode).coerceAtLeast(0)
-                    when (cIdx) {
-                        0 -> listOf(modes[2], modes[0], modes[1]) // Slow-Mo | VIDEO | Photo
-                        1 -> listOf(modes[0], modes[1], modes[2]) // Video | PHOTO | Slow-Mo
-                        else -> listOf(modes[1], modes[2], modes[0]) // Photo | SLOW-MO | Video
-                    }
-                }
-                orderedModes.forEach { mode ->
-                    val selected = mode == currentMode
-                    val scale by animateFloatAsState(
-                        targetValue = if (selected) 1.0f else 0.90f,
-                        animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
-                        label = "mode_pill_scale"
+                // Fixed dead-center frosted active spotlight pill
+                Box(
+                    modifier = Modifier
+                        .width(78.dp)
+                        .height(28.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.16f))
+                )
+
+                val currentLiveDragPx = dragOffsetPx.value
+                modes.forEachIndexed { idx, mode ->
+                    val offsetX = computeCenteredModeOffsetPx(
+                        modeIndex = idx,
+                        activeIndex = activeIdx,
+                        slotWidthPx = slotWidthPx,
+                        liveDragPx = currentLiveDragPx
                     )
-                    val alpha by animateFloatAsState(
-                        targetValue = if (selected) 1f else 0.74f,
-                        animationSpec = spring(stiffness = 420f),
-                        label = "mode_pill_alpha"
-                    )
-                    val label = if (mode == CameraCaptureMode.SLOW_MO && selected) {
-                        "${mode.label.uppercase()} ${maxSlowMoFps}"
-                    } else {
-                        mode.label.uppercase()
-                    }
-                    Surface(
-                        shape = CircleShape,
-                        color = if (selected) Color.White.copy(alpha = 0.16f) else Color.Transparent,
+                    val distFromCenter = (abs(offsetX) / slotWidthPx).coerceIn(0f, 1.5f)
+                    val focusWeight = (1f - distFromCenter).coerceIn(0f, 1f)
+                    val itemScale = 0.88f + 0.14f * focusWeight
+                    val itemAlpha = (0.42f + 0.58f * focusWeight).coerceIn(0.28f, 1f)
+                    val labelColor = lerp(Color.White.copy(alpha = 0.85f), KimoPalette.FocusGold, focusWeight)
+
+                    Box(
+                        contentAlignment = Alignment.Center,
                         modifier = Modifier
+                            .width(slotWidthDp)
+                            .height(34.dp)
                             .graphicsLayer {
-                                scaleX = scale
-                                scaleY = scale
+                                translationX = offsetX
+                                scaleX = itemScale
+                                scaleY = itemScale
+                                alpha = itemAlpha
                             }
-                            .alpha(alpha)
+                            .clip(CircleShape)
                             .combinedClickable(
                                 onClick = {
-                                    KimoHaptics.performSegmentSelect(view, hapticsEnabled)
-                                    onSelectMode(mode)
+                                    if (mode != currentMode) {
+                                        val deltaSlots = idx - activeIdx
+                                        KimoHaptics.performSegmentSelect(view, hapticsEnabled)
+                                        scope.launch {
+                                            onSelectMode(mode)
+                                            dragOffsetPx.snapTo(deltaSlots * slotWidthPx)
+                                            dragOffsetPx.animateTo(
+                                                targetValue = 0f,
+                                                animationSpec = spring(dampingRatio = 0.80f, stiffness = 520f)
+                                            )
+                                        }
+                                    }
                                 },
                                 onLongClick = {
                                     KimoHaptics.performConfirm(view, hapticsEnabled)
@@ -195,13 +308,17 @@ fun CameraModeCarousel(
                             .testTag("camera_mode_${mode.name.lowercase()}")
                     ) {
                         Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
-                            color = if (selected) KimoPalette.FocusGold else Color.White,
+                            text = mode.label.uppercase(),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 11.sp,
+                                letterSpacing = 0.5.sp
+                            ),
+                            fontWeight = if (focusWeight > 0.55f) FontWeight.ExtraBold else FontWeight.SemiBold,
+                            color = labelColor,
+                            textAlign = TextAlign.Center,
                             maxLines = 1,
                             softWrap = false,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            modifier = Modifier.padding(horizontal = 4.dp)
                         )
                     }
                 }

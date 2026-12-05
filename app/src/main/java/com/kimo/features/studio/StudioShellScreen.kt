@@ -334,11 +334,14 @@ fun StudioShellScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     var isFullscreenPreview by rememberSaveable { mutableStateOf(false) }
     var isPreviewCollapsed by rememberSaveable { mutableStateOf(false) }
+    var showVoiceoverRecordBar by rememberSaveable { mutableStateOf(false) }
+    var showEditorTeleprompter by rememberSaveable { mutableStateOf(false) }
     BackHandler {
-        if (isFullscreenPreview) {
-            isFullscreenPreview = false
-        } else {
-            onBack()
+        when {
+            isFullscreenPreview -> isFullscreenPreview = false
+            showEditorTeleprompter -> showEditorTeleprompter = false
+            showVoiceoverRecordBar -> showVoiceoverRecordBar = false
+            else -> onBack()
         }
     }
 
@@ -2690,8 +2693,7 @@ fun StudioShellScreen(
                                         onClick = {
                                             player?.pause()
                                             activeTool = null
-                                            audioDrawerInitialTab = AudioStudioTab.RECORD_MIC
-                                            showAudioVoiceoverDrawer = true
+                                            showVoiceoverRecordBar = true
                                         },
                                         hapticsEnabled = hapticsEnabled,
                                         testTag = "audio_open_record_voiceover_button"
@@ -3115,49 +3117,107 @@ fun StudioShellScreen(
                         }
                     }
 
-                    // 6. Pinned Context-Aware Bottom Tab Bar (adapts dynamically to selected asset!)
-                    StudioContextualBottomBar(
-                        tools = contextualTools,
-                        activeTool = activeTool,
-                        selectedTrackType = selectedTrackType,
-                        forceGlobalTools = forceGlobalTools,
-                        hapticsEnabled = hapticsEnabled,
-                        onToggleGlobalTools = {
-                            forceGlobalTools = !forceGlobalTools
-                            activeTool = null
-                        },
-                        onSelectTool = { tool ->
-                            when (tool) {
-                                StudioToolOption.ADD_MEDIA -> {
-                                    player?.pause()
-                                    activeTool = null
-                                    showMediaLibraryDrawer = true
-                                }
-                                StudioToolOption.STICKERS -> {
-                                    player?.pause()
-                                    activeTool = null
-                                    showAssetsPickerDrawer = true
-                                }
-                                StudioToolOption.VOICEOVER -> {
-                                    player?.pause()
-                                    activeTool = null
-                                    audioDrawerInitialTab = AudioStudioTab.RECORD_MIC
-                                    showAudioVoiceoverDrawer = true
-                                }
-                                StudioToolOption.DELETE -> {
-                                    activeTool = null
-                                    if (selectedClip != null) {
-                                        showDeleteClipConfirm = true
+                    // 6. Pinned Context-Aware Bottom Tab Bar (swaps cleanly to Slim Voiceover Record Bar when recording!)
+                    if (!showVoiceoverRecordBar) {
+                        StudioContextualBottomBar(
+                            tools = contextualTools,
+                            activeTool = activeTool,
+                            selectedTrackType = selectedTrackType,
+                            forceGlobalTools = forceGlobalTools,
+                            hapticsEnabled = hapticsEnabled,
+                            onToggleGlobalTools = {
+                                forceGlobalTools = !forceGlobalTools
+                                activeTool = null
+                            },
+                            onSelectTool = { tool ->
+                                when (tool) {
+                                    StudioToolOption.ADD_MEDIA -> {
+                                        player?.pause()
+                                        activeTool = null
+                                        showMediaLibraryDrawer = true
+                                    }
+                                    StudioToolOption.STICKERS -> {
+                                        player?.pause()
+                                        activeTool = null
+                                        showAssetsPickerDrawer = true
+                                    }
+                                    StudioToolOption.EXTRACT_AUDIO -> {
+                                        player?.pause()
+                                        activeTool = null
+                                        onExtractAudioFromVideo()
+                                    }
+                                    StudioToolOption.VOICEOVER -> {
+                                        player?.pause()
+                                        activeTool = null
+                                        showVoiceoverRecordBar = true
+                                    }
+                                    StudioToolOption.DELETE -> {
+                                        activeTool = null
+                                        if (selectedClip != null) {
+                                            showDeleteClipConfirm = true
+                                        }
+                                    }
+                                    else -> {
+                                        activeTool = if (activeTool == tool) null else tool
                                     }
                                 }
-                                else -> {
-                                    activeTool = if (activeTool == tool) null else tool
-                                }
-                            }
+                            },
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .widthIn(max = 820.dp)
+                        )
+                    }
+
+                    // 6b. Slim Translucent Bottom Voiceover Recording Bar (keeps preview video unobstructed!)
+                    StudioVoiceoverRecordBar(
+                        visible = showVoiceoverRecordBar,
+                        recordingState = voiceoverRecordingState,
+                        audioSpec = activeAudioSpec,
+                        teleprompterVisible = showEditorTeleprompter,
+                        monitorVideoWhileRecording = monitorVideoWhileRecording,
+                        hapticsEnabled = hapticsEnabled,
+                        onToggleTeleprompter = { showEditorTeleprompter = !showEditorTeleprompter },
+                        onToggleMonitorVideo = { monitorVideoWhileRecording = !monitorVideoWhileRecording },
+                        onStartRecording = onStartVoiceoverRecord,
+                        onPauseRecording = onPauseVoiceoverRecord,
+                        onResumeRecording = onResumeVoiceoverRecord,
+                        onStopRecording = onStopVoiceoverRecord,
+                        onTogglePreview = onToggleVoiceoverRecordPreview,
+                        onDiscardRecording = onDiscardVoiceoverRecord,
+                        onSaveToTimeline = { autoDuck, spec ->
+                            onSaveVoiceoverRecordingToTimeline(playheadUs, autoDuck, spec)
+                            showVoiceoverRecordBar = false
+                            showEditorTeleprompter = false
+                        },
+                        onOpenFullAudioMixer = {
+                            showVoiceoverRecordBar = false
+                            audioDrawerInitialTab = AudioStudioTab.DENOISE
+                            showAudioVoiceoverDrawer = true
+                        },
+                        onDismiss = {
+                            showVoiceoverRecordBar = false
+                            showEditorTeleprompter = false
                         },
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .widthIn(max = 820.dp)
+                    )
+
+                    // 6c. Floating Draggable Teleprompter Overlay for Edit Mode Voiceover Narration
+                    val editorTeleprompterSeed = remember(project.notes, project.subtitles) {
+                        project.notes.ifBlank {
+                            project.subtitles.sortedBy { it.startUs }.joinToString("\n") { it.originalText }
+                        }
+                    }
+                    StudioEditorTeleprompterOverlay(
+                        visible = showEditorTeleprompter,
+                        initialScript = editorTeleprompterSeed,
+                        isRecording = isLiveVoiceRecording,
+                        hapticsEnabled = hapticsEnabled,
+                        onDismiss = { showEditorTeleprompter = false },
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 64.dp)
                     )
 
                     // Fullscreen Cinema Preview Overlay with clean transport controls + direct Render MP4 action

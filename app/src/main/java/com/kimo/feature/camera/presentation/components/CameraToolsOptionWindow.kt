@@ -8,25 +8,25 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -46,7 +46,6 @@ import com.kimo.core.ui.icons.AudioIcons
 import com.kimo.core.ui.icons.CameraIcons
 import com.kimo.core.ui.icons.EditorIcons
 import com.kimo.design.tokens.KimoHaptics
-import com.kimo.design.tokens.KimoPalette
 import com.kimo.feature.camera.domain.model.CameraCaptureMode
 import com.kimo.feature.camera.domain.model.CameraColorMode
 import com.kimo.feature.camera.domain.model.CameraFlashMode
@@ -54,9 +53,24 @@ import com.kimo.feature.camera.domain.model.CameraQualityConfig
 import com.kimo.feature.camera.domain.model.CameraResolution
 import com.kimo.feature.camera.domain.model.TimerCountdownMode
 
+private val TOOLS_GRID_BG = Color(0xCC111317)
+private val TOOLS_GRID_DIVIDER = Color.White.copy(alpha = 0.09f)
+private val TOOLS_GRID_ACTIVE_ACCENT = Color(0xFFFF3B30)
+
+private data class CameraToolGridCell(
+    val icon: ImageVector,
+    val label: String,
+    val active: Boolean,
+    val enabled: Boolean = true,
+    val testTag: String,
+    val onClick: () -> Unit
+)
+
 /**
- * Single-source-of-truth frosted-glass iPhone-style Camera Tools Option Window
- * triggered by EITHER tapping the Camera Tools icon OR long-pressing the active mode pill.
+ * Sleek borderless 4-column translucent dark glass Camera Tools Grid modeled after Nothing/Leica Pro Camera:
+ * - Zero shadowElevation (no translucent halo glitch), hairline internal grid dividers, crisp white icons,
+ *   concise 1-word labels, and clean red active highlights.
+ * - Triggered by EITHER tapping the Camera Tools icon OR long-pressing the active mode pill.
  */
 @Composable
 fun CameraToolsOptionWindow(
@@ -94,189 +108,211 @@ fun CameraToolsOptionWindow(
             scaleOut(targetScale = 0.94f),
         modifier = modifier
     ) {
-        Surface(
-            shape = RoundedCornerShape(26.dp),
-            color = KimoPalette.CameraHudSurface.copy(alpha = 0.88f),
-            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
-            shadowElevation = 16.dp,
+        val resShort = when (quality.resolution) {
+            CameraResolution.UHD_8K -> "8K"
+            CameraResolution.UHD_4K -> "4K"
+            CameraResolution.QHD_1440P -> "2K"
+            CameraResolution.FHD_1080P -> "1080p"
+            CameraResolution.HD_720P -> "720p"
+        }
+
+        val flashCell = CameraToolGridCell(
+            icon = when (flashMode) {
+                CameraFlashMode.OFF -> CameraIcons.FlashOff
+                CameraFlashMode.AUTO -> CameraIcons.FlashAuto
+                CameraFlashMode.ON, CameraFlashMode.TORCH -> CameraIcons.FlashOn
+            },
+            label = if (flashMode == CameraFlashMode.OFF) "Flash" else flashMode.label,
+            active = flashMode != CameraFlashMode.OFF,
+            testTag = "camera_flash_button",
+            onClick = {
+                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                onCycleFlash()
+            }
+        )
+        val timerCell = CameraToolGridCell(
+            icon = if (timerMode != TimerCountdownMode.OFF) CameraIcons.TimerActive else CameraIcons.Timer,
+            label = if (timerMode == TimerCountdownMode.OFF) "Timer" else timerMode.label,
+            active = timerMode != TimerCountdownMode.OFF,
+            testTag = "camera_hold_opt_timer",
+            onClick = {
+                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                onCycleTimer()
+            }
+        )
+        val hLockCell = CameraToolGridCell(
+            icon = CameraIcons.HorizonLock,
+            label = "H-Lock",
+            active = quality.horizontalLockEnabled,
+            testTag = "camera_hold_opt_hlock",
+            onClick = {
+                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                onToggleHorizontalLock()
+            }
+        )
+        val gridCell = CameraToolGridCell(
+            icon = CameraIcons.Grid,
+            label = "Grid",
+            active = quality.showGrid,
+            testTag = "camera_tools_opt_grid",
+            onClick = {
+                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                onToggleGrid()
+            }
+        )
+        val levelCell = CameraToolGridCell(
+            icon = CameraIcons.Level,
+            label = "Level",
+            active = quality.showLevelIndicator,
+            testTag = "camera_tools_opt_level",
+            onClick = {
+                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                onToggleLevel()
+            }
+        )
+        val resCell = CameraToolGridCell(
+            icon = EditorIcons.AspectRatio,
+            label = resShort,
+            active = quality.resolution >= CameraResolution.UHD_4K,
+            enabled = supportedResolutions.size > 1,
+            testTag = "camera_hold_opt_resolution",
+            onClick = {
+                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                onCycleResolution()
+            }
+        )
+        val fpsCell = CameraToolGridCell(
+            icon = CameraIcons.Speed,
+            label = "${quality.fps} FPS",
+            active = quality.fps >= 60,
+            enabled = supportedFps.size > 1,
+            testTag = "camera_hold_opt_fps",
+            onClick = {
+                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                onCycleFps()
+            }
+        )
+        val hdrCell = CameraToolGridCell(
+            icon = AppIcons.Sparkle,
+            label = "HDR",
+            active = quality.colorMode == CameraColorMode.HDR,
+            testTag = "camera_tools_opt_hdr",
+            onClick = {
+                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                onToggleHdr()
+            }
+        )
+        val micCell = CameraToolGridCell(
+            icon = if (quality.recordAudio) AudioIcons.Microphone else AudioIcons.VolumeMute,
+            label = if (quality.recordAudio) "Mic" else "Muted",
+            active = !quality.recordAudio,
+            testTag = "camera_tools_opt_mic",
+            onClick = {
+                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                onToggleAudio()
+            }
+        )
+        val settingsCell = CameraToolGridCell(
+            icon = AppIcons.Settings,
+            label = "More",
+            active = false,
+            testTag = "camera_open_full_settings_btn",
+            onClick = {
+                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                onOpenFullSettings()
+            }
+        )
+        val closeCell = CameraToolGridCell(
+            icon = AppIcons.Close,
+            label = "Close",
+            active = false,
+            testTag = "camera_tools_close_button",
+            onClick = {
+                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                onDismiss()
+            }
+        )
+
+        val cells: List<CameraToolGridCell> = when (captureMode) {
+            CameraCaptureMode.PHOTO -> buildList {
+                add(flashCell)
+                add(timerCell)
+                if (supportsHdr) add(hdrCell)
+                add(gridCell)
+                add(levelCell)
+                add(settingsCell)
+                add(closeCell)
+            }
+            CameraCaptureMode.SLOW_MO -> listOf(
+                flashCell,
+                hLockCell,
+                timerCell,
+                resCell,
+                gridCell,
+                levelCell,
+                settingsCell,
+                closeCell
+            )
+            CameraCaptureMode.VIDEO -> buildList {
+                add(flashCell)
+                add(timerCell)
+                add(hLockCell)
+                if (supportsHdr) add(hdrCell) else add(micCell)
+                add(resCell)
+                add(fpsCell)
+                add(gridCell)
+                add(levelCell)
+                if (supportsHdr) add(micCell)
+                add(settingsCell)
+                add(closeCell)
+            }
+        }
+
+        val rows = cells.chunked(4)
+
+        Box(
             modifier = Modifier
-                .widthIn(max = 380.dp)
+                .widthIn(max = 396.dp)
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp)
+                .padding(horizontal = 12.dp)
+                .clip(RoundedCornerShape(22.dp))
+                .background(TOOLS_GRID_BG)
                 .testTag("camera_mode_hold_options")
         ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Spacer(modifier = Modifier.width(28.dp))
-                    Text(
-                        text = "${captureMode.label.uppercase()} TOOLS",
-                        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.2.sp),
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White.copy(alpha = 0.78f),
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                    Box(
-                        contentAlignment = Alignment.Center,
+            Column(modifier = Modifier.fillMaxWidth()) {
+                rows.forEachIndexed { rowIdx, rowCells ->
+                    if (rowIdx > 0) {
+                        HorizontalDivider(thickness = 0.5.dp, color = TOOLS_GRID_DIVIDER)
+                    }
+                    Row(
                         modifier = Modifier
-                            .size(28.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.12f))
-                            .clickable(onClick = onDismiss)
-                            .testTag("camera_tools_close_button")
+                            .fillMaxWidth()
+                            .height(IntrinsicSize.Min)
                     ) {
-                        Icon(
-                            imageVector = AppIcons.Close,
-                            contentDescription = "Close camera tools",
-                            tint = Color.White,
-                            modifier = Modifier.size(14.dp)
-                        )
+                        for (colIdx in 0 until 4) {
+                            if (colIdx > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(0.5.dp)
+                                        .fillMaxHeight()
+                                        .background(TOOLS_GRID_DIVIDER)
+                                )
+                            }
+                            val cell = rowCells.getOrNull(colIdx)
+                            if (cell != null) {
+                                ToolsGridTile(
+                                    cell = cell,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            } else {
+                                Spacer(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(74.dp)
+                                )
+                            }
+                        }
                     }
-                }
-
-                // Row 1: Flash, H-Lock, Timer
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly
-                ) {
-                    ToolsWindowCircularButton(
-                        icon = when (flashMode) {
-                            CameraFlashMode.OFF -> CameraIcons.FlashOff
-                            CameraFlashMode.AUTO -> CameraIcons.FlashAuto
-                            CameraFlashMode.ON, CameraFlashMode.TORCH -> CameraIcons.FlashOn
-                        },
-                        label = "FLASH • ${flashMode.label.uppercase()}",
-                        active = flashMode != CameraFlashMode.OFF,
-                        onClick = {
-                            KimoHaptics.performSnapTick(view, hapticsEnabled)
-                            onCycleFlash()
-                        },
-                        testTag = "camera_flash_button"
-                    )
-                    ToolsWindowCircularButton(
-                        icon = CameraIcons.HorizonLock,
-                        label = if (quality.horizontalLockEnabled) "H-LOCK ON" else "H-LOCK",
-                        active = quality.horizontalLockEnabled,
-                        onClick = {
-                            KimoHaptics.performSnapTick(view, hapticsEnabled)
-                            onToggleHorizontalLock()
-                        },
-                        testTag = "camera_hold_opt_hlock"
-                    )
-                    ToolsWindowCircularButton(
-                        icon = if (timerMode != TimerCountdownMode.OFF) CameraIcons.TimerActive else CameraIcons.Timer,
-                        label = if (timerMode == TimerCountdownMode.OFF) "TIMER" else "TIMER ${timerMode.label}",
-                        active = timerMode != TimerCountdownMode.OFF,
-                        onClick = {
-                            KimoHaptics.performSnapTick(view, hapticsEnabled)
-                            onCycleTimer()
-                        },
-                        testTag = "camera_hold_opt_timer"
-                    )
-                }
-
-                // Row 2: Resolution, FPS, Grid
-                val resShort = when (quality.resolution) {
-                    CameraResolution.UHD_8K -> "8K"
-                    CameraResolution.UHD_4K -> "4K"
-                    CameraResolution.QHD_1440P -> "2K"
-                    CameraResolution.FHD_1080P -> "1080P"
-                    CameraResolution.HD_720P -> "720P"
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly
-                ) {
-                    ToolsWindowCircularButton(
-                        icon = EditorIcons.AspectRatio,
-                        label = "RES • $resShort",
-                        active = quality.resolution >= CameraResolution.UHD_4K,
-                        enabled = supportedResolutions.size > 1,
-                        onClick = {
-                            KimoHaptics.performSnapTick(view, hapticsEnabled)
-                            onCycleResolution()
-                        },
-                        testTag = "camera_hold_opt_resolution"
-                    )
-                    ToolsWindowCircularButton(
-                        icon = CameraIcons.Speed,
-                        label = "${quality.fps} FPS",
-                        active = quality.fps >= 60,
-                        enabled = supportedFps.size > 1,
-                        onClick = {
-                            KimoHaptics.performSnapTick(view, hapticsEnabled)
-                            onCycleFps()
-                        },
-                        testTag = "camera_hold_opt_fps"
-                    )
-                    ToolsWindowCircularButton(
-                        icon = CameraIcons.Grid,
-                        label = "GRID",
-                        active = quality.showGrid,
-                        onClick = {
-                            KimoHaptics.performSnapTick(view, hapticsEnabled)
-                            onToggleGrid()
-                        },
-                        testTag = "camera_tools_opt_grid"
-                    )
-                }
-
-                // Row 3: Level, HDR / Audio, Full Settings
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly
-                ) {
-                    ToolsWindowCircularButton(
-                        icon = CameraIcons.Level,
-                        label = "LEVEL",
-                        active = quality.showLevelIndicator,
-                        onClick = {
-                            KimoHaptics.performSnapTick(view, hapticsEnabled)
-                            onToggleLevel()
-                        },
-                        testTag = "camera_tools_opt_level"
-                    )
-                    if (supportsHdr) {
-                        ToolsWindowCircularButton(
-                            icon = AppIcons.Sparkle,
-                            label = if (quality.colorMode == CameraColorMode.HDR) "HDR ON" else "HDR",
-                            active = quality.colorMode == CameraColorMode.HDR,
-                            onClick = {
-                                KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                onToggleHdr()
-                            },
-                            testTag = "camera_tools_opt_hdr"
-                        )
-                    } else {
-                        ToolsWindowCircularButton(
-                            icon = if (quality.recordAudio) AudioIcons.Microphone else AudioIcons.VolumeMute,
-                            label = if (quality.recordAudio) "MIC ON" else "MIC OFF",
-                            active = quality.recordAudio,
-                            onClick = {
-                                KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                onToggleAudio()
-                            },
-                            testTag = "camera_tools_opt_mic"
-                        )
-                    }
-                    ToolsWindowCircularButton(
-                        icon = AppIcons.Settings,
-                        label = "SETTINGS",
-                        active = false,
-                        onClick = {
-                            KimoHaptics.performSnapTick(view, hapticsEnabled)
-                            onOpenFullSettings()
-                        },
-                        testTag = "camera_open_full_settings_btn"
-                    )
                 }
             }
         }
@@ -284,61 +320,41 @@ fun CameraToolsOptionWindow(
 }
 
 @Composable
-private fun ToolsWindowCircularButton(
-    icon: ImageVector,
-    label: String,
-    active: Boolean,
-    enabled: Boolean = true,
-    onClick: () -> Unit,
-    testTag: String
+private fun ToolsGridTile(
+    cell: CameraToolGridCell,
+    modifier: Modifier = Modifier
 ) {
+    val contentColor = when {
+        !cell.enabled -> Color.White.copy(alpha = 0.34f)
+        cell.active -> TOOLS_GRID_ACTIVE_ACCENT
+        else -> Color.White.copy(alpha = 0.92f)
+    }
+
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(5.dp),
-        modifier = Modifier
-            .width(84.dp)
+        verticalArrangement = Arrangement.Center,
+        modifier = modifier
+            .height(74.dp)
             .minimumInteractiveComponentSize()
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(vertical = 2.dp)
-            .testTag(testTag)
+            .clickable(enabled = cell.enabled, onClick = cell.onClick)
+            .padding(horizontal = 4.dp, vertical = 8.dp)
+            .testTag(cell.testTag)
     ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .size(48.dp)
-                .clip(CircleShape)
-                .background(
-                    when {
-                        !enabled -> Color.White.copy(alpha = 0.06f)
-                        active -> KimoPalette.FocusGold
-                        else -> Color.White.copy(alpha = 0.14f)
-                    }
-                )
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = when {
-                    !enabled -> Color.White.copy(alpha = 0.35f)
-                    active -> KimoPalette.CameraTrayBackground
-                    else -> Color.White
-                },
-                modifier = Modifier.size(22.dp)
-            )
-        }
+        Icon(
+            imageVector = cell.icon,
+            contentDescription = cell.label,
+            tint = contentColor,
+            modifier = Modifier.size(22.dp)
+        )
+        Spacer(modifier = Modifier.height(6.dp))
         Text(
-            text = label,
+            text = cell.label,
             style = MaterialTheme.typography.labelSmall.copy(
-                fontSize = 10.sp,
-                letterSpacing = 0.3.sp
+                fontSize = 11.5.sp,
+                letterSpacing = 0.1.sp
             ),
-            fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
-            color = when {
-                !enabled -> Color.White.copy(alpha = 0.42f)
-                active -> KimoPalette.FocusGold
-                else -> Color.White.copy(alpha = 0.86f)
-            },
+            fontWeight = if (cell.active) FontWeight.SemiBold else FontWeight.Normal,
+            color = contentColor,
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis

@@ -118,16 +118,16 @@ app/src/main/java/com/kimo/
     - Mathematically aligned Big "D" semicircular zoom dial ticks (`zoomRatioToNormalized` / `buildAlignedZoomDialTicks`), max-Z (`zIndex(1000f)`) Teleprompter overlay, and 3:4 vertical (`72dp × 96dp`) single-ref onboarding cards across Filters, Effects, Motion, and Templates.
 - **Exit Gate:** `compile_applet` + `SplineAndBezierPhase8Test` unit tests verifying spline interpolation (`f(x_i) == y_i`), monotonicity, Bezier overshoot, 360° horizon crop math, and aligned zoom dial ticks.
 
-### Phase 9 — Reengineered Multi-Track Timeline & Edits Studio Workspace
+### Phase 9 — Reengineered Multi-Track Timeline, Stability, Pro Camera & Edits Studio Workspace ✅ COMPLETED
 - **Depends On:** Phases 3–4, 7–8
-- **Key Modules:** Decomposed `features/studio/` (`StudioShellScreen.kt` < 500 lines, `StudioTopBar.kt`, `StudioTimelineWorkspace.kt`, `StudioTimelineTracks.kt`, `StudioContextualDock.kt`, `StudioTransportBar.kt`)
+- **Key Modules:** `features/studio/StudioVoiceoverRecordBar.kt`, `features/studio/StudioTimelineSection.kt`, `features/studio/StudioContextualDock.kt`, `features/studio/StudioTextStylePanel.kt`, `features/studio/StudioInteractiveCanvas.kt`, `features/studio/StudioShellScreen.kt`, `features/MainViewModel.kt`, `core/asr/OnnxWhisperAsrRuntime.kt`, `core/assets/OpenSourceStickerClient.kt`, `feature/camera/`
 - **Deliverables:**
-  - Match `/public/assets/aistudio/image_8da8341f.png` hierarchy: compact top bar (`X`, project dropdown, resolution pill, `Export`), unobstructed rounded canvas, crisp transport row (`Play`, `00:00 / 00:53`, `Undo`/`Redo`).
-  - Single continuous draggable preview/timeline splitter replacing the transport collapse chevron (`ED-02`).
-  - Persistent high-contrast rounded-square inline `+` button on the video track (`ED-03`).
-  - Live visual trim handle scrubbing with magnetic snap haptics (`ED-04`).
-  - Clean two-mode bottom dock (`Global`: Audio/Text/Voice/Captions/Overlay/Sticker/Sound vs. `Selected Clip`: `<`/Split/Animate/Adjust/Duplicate/Replace/Delete) eliminating redundant floating selection bars (`UX-05`, `ED-06`).
-- **Exit Gate:** `compile_applet` + `StudioEditorUxUnitTest` expanded and passing; `StudioShellScreen.kt` modularized cleanly.
+  - **Upload & Reopen Crash Fix + Explicit Extract Audio:** Moved waveform/audio jobs off main thread with defensive `runCatching`, disabled automatic video-to-audio extraction on upload/reopen, and added dedicated 1-tap `Extract Audio` action on the Video contextual dock (`StudioContextualDock.kt`).
+  - **AI-First Prompt-to-Video Creation:** Prompt-created projects immediately synthesize styled 1080p storyboard scenes, Ken Burns keyframes, 2027 borderless editorial titles, and synchronized subtitle cues without forcing an upload gate.
+  - **Offline Subtitle & Open-Source Asset Fixes:** Upgraded `OnnxWhisperAsrRuntime` to support HuggingFace Optimum merged KV-cache decoders (`use_cache_branch` / `past_key_values.*` <-> `present.*` for Oriserve Hinglish Swift/Apex) with automatic installed ASR model discovery; upgraded `OpenSourceStickerClient` with mobile TLS timeouts, dual Iconify mirror failover, and clean keyword query normalization.
+  - **Pro Camera Studio Overhaul:** Portrait-locked camera activity with rotating icons/badges & Teleprompter (`sensorUiRotationDeg`); `0.5x` ultra-wide wheel stop with automatic physical ultra-wide rear lens switching; 360° unwrapped Horizon Lock + gyro micro-shake compensation; fixed Focus/EV vertical drag handle; MediaPipe `SelfieSegmenter` subject cutout matte for Green Screen; mathematically dead-centered 1:1 live-draggable `CameraModeCarousel`; strictly mode-aware controls (`PHOTO` / `VIDEO` / `SLOW_MO`) with zero duplicate chrome and synced on-screen Slow-Mo Speed + FPS bar; 2027 minimal borderless Opener viewfinder typography.
+  - **Phase 9 Studio Editor Upgrades:** Fixed single-finger horizontal drag-to-scroll on the multi-track timeline by converting pinch zoom to a 2-finger-only detector (`StudioTimelineSection.kt`); created slim translucent bottom `StudioVoiceoverRecordBar` with 1-tap floating draggable `StudioEditorTeleprompterOverlay` so creators can watch the video, read their script, and record voiceover simultaneously; updated default `TextOverlayStyleSpec` and quick presets to 2027 minimal borderless editorial typography.
+- **Exit Gate:** `compile_applet` + `Phase9StabilityCameraAndEditorUnitTest` and full JVM/Robolectric test suite passing.
 
 ### Phase 10 — Typography Engine (200+ Fonts) & Pro Captions System
 - **Depends On:** Phases 3, 9

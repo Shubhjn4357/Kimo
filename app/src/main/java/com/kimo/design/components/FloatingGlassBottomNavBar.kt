@@ -96,7 +96,6 @@ fun FloatingGlassBottomNavBar(
                 .height(54.dp)
                 .clip(CircleShape)
                 .background(capsuleBackground)
-                .border(1.dp, capsuleBorder, CircleShape)
                 .padding(4.dp)
                 .testTag("floating_glass_bottom_nav")
         ) {
