@@ -3,7 +3,7 @@ package com.kimo
 import android.content.Context
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.room.Room
@@ -34,8 +34,9 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 class Phase4NavigationAndIdeasHubTest {
 
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     @get:Rule
-    val composeRule = createComposeRule()
+    val composeRule = createComposeRule(kotlinx.coroutines.test.UnconfinedTestDispatcher())
 
     @Test
     fun creatorIdeaRepositoryPersistsStickyFieldsAndPinnedOrder() {

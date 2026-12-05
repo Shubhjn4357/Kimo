@@ -128,10 +128,16 @@ fun InsightsStudioScreen(
                         )
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        IconButton(onClick = onOpenAiModels) {
+                        IconButton(
+                            onClick = onOpenAiModels,
+                            modifier = Modifier.testTag("insights_ai_models_btn")
+                        ) {
                             Icon(NavigationIcons.AiModels, contentDescription = "AI Models", modifier = Modifier.size(AppIconSize.Md))
                         }
-                        IconButton(onClick = onOpenSettings) {
+                        IconButton(
+                            onClick = onOpenSettings,
+                            modifier = Modifier.testTag("insights_settings_btn")
+                        ) {
                             Icon(NavigationIcons.Settings, contentDescription = "Settings", modifier = Modifier.size(AppIconSize.Md))
                         }
                     }

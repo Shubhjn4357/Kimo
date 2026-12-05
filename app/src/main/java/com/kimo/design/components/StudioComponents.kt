@@ -740,7 +740,12 @@ fun StudioNotificationBanner(
                         )
                     }
                 }
-                IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .size(KimoSpacing.minTouchTarget)
+                        .testTag("studio_notification_dismiss")
+                ) {
                     Icon(
                         imageVector = AppIcons.Close,
                         contentDescription = "Dismiss notification",

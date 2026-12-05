@@ -6,7 +6,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -62,18 +61,16 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
-import com.kimo.R
 import com.kimo.core.color.ColorGradingEngine
 import com.kimo.core.model.ColorGradeSpec
 import com.kimo.core.model.ColorWheelOffset
 import com.kimo.core.ui.icons.AppIcons
+import com.kimo.design.tokens.KimoDesign
 import com.kimo.design.tokens.KimoHaptics
 import com.kimo.design.tokens.KimoPalette
 import com.kimo.feature.camera.domain.model.CameraEffectKind
@@ -180,25 +177,8 @@ fun colorMatrixForGradeSpec(spec: ColorGradeSpec): ColorMatrix {
 }
 
 /**
- * 4 bundled onboarding portrait/creator reference images used for lightweight 3:4 vertical
- * single-ref effect, filter, motion, and template preview cards (zero live camera polling overhead).
- */
-val KIMO_ONBOARDING_REF_DRAWABLES: List<Int> = listOf(
-    R.drawable.img_onboarding_hero,
-    R.drawable.img_onboarding_pose_camera,
-    R.drawable.img_onboarding_pose_effects,
-    R.drawable.ic_launcher_art
-)
-
-fun kimoOnboardingRefForKey(key: String): Int {
-    val idx = (key.hashCode() and 0x7fffffff) % KIMO_ONBOARDING_REF_DRAWABLES.size
-    return KIMO_ONBOARDING_REF_DRAWABLES[idx]
-}
-
-/**
- * Reusable 3:4 vertical single-ref preview card used identically in Camera Filters/Effects sheets
- * and Studio Video Editor Color/Looks panels. Renders a crisp bundled onboarding reference image
- * through the exact GPU ColorGradingEngine ColorFilter matrix, blur, vignette, and film grain.
+ * Reusable 3:4 vertical GPU preview card used identically in Camera Filters/Effects sheets
+ * and Studio Video Editor Color/Looks panels. Renders live frames through [KimoGpuFilteredPreviewFrame].
  */
 @Composable
 fun KimoLiveFilterTile(
@@ -209,7 +189,6 @@ fun KimoLiveFilterTile(
     modifier: Modifier = Modifier,
     previewModel: Any? = null,
     liveBitmap: ImageBitmap? = null,
-    refDrawableRes: Int? = null,
     blurRadius: Dp = 0.dp,
     grainAmount: Float = 0f,
     showFavoriteButton: Boolean = false,
@@ -342,7 +321,7 @@ fun KimoLiveFilterTile(
                             Icon(
                                 imageVector = AppIcons.Check,
                                 contentDescription = null,
-                                tint = Color(0xFF101318),
+                                tint = KimoDesign.colors.mediaStageBackground,
                                 modifier = Modifier.size(10.dp)
                             )
                         }

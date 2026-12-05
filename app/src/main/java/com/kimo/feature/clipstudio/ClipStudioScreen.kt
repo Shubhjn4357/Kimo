@@ -234,7 +234,9 @@ fun ClipStudioScreen(
                                     if (idx > 0) {
                                         IconButton(
                                             onClick = { viewModel.moveAsset(asset.id, -1) },
-                                            modifier = Modifier.size(40.dp)
+                                            modifier = Modifier
+                                                .size(KimoSpacing.minTouchTarget)
+                                                .testTag("clip_studio_move_up_${asset.id}")
                                         ) {
                                             Icon(AppIcons.ArrowUp, contentDescription = "Move up")
                                         }
@@ -242,14 +244,18 @@ fun ClipStudioScreen(
                                     if (idx < uiState.assets.lastIndex) {
                                         IconButton(
                                             onClick = { viewModel.moveAsset(asset.id, 1) },
-                                            modifier = Modifier.size(40.dp)
+                                            modifier = Modifier
+                                                .size(KimoSpacing.minTouchTarget)
+                                                .testTag("clip_studio_move_down_${asset.id}")
                                         ) {
                                             Icon(AppIcons.ArrowDown, contentDescription = "Move down")
                                         }
                                     }
                                     IconButton(
                                         onClick = { viewModel.removeAsset(asset.id) },
-                                        modifier = Modifier.size(40.dp)
+                                        modifier = Modifier
+                                            .size(KimoSpacing.minTouchTarget)
+                                            .testTag("clip_studio_remove_${asset.id}")
                                     ) {
                                         Icon(AppIcons.Delete, contentDescription = "Remove video")
                                     }
