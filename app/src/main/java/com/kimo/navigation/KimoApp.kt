@@ -824,6 +824,7 @@ fun KimoApp(viewModel: MainViewModel) {
                             onAddStudioAsset = viewModel::addStudioAssetToTimeline,
                             onResetClipEffects = viewModel::resetSelectedClipEffects,
                             onUpdateColorGrade = viewModel::updateSelectedClipColorGrade,
+                            onApplyColorGradeToAllClips = viewModel::applyColorGradeToAllClips,
                             onResetColorGrade = viewModel::resetSelectedClipColorGrade,
                             onSaveCustomColorPreset = viewModel::saveCustomColorPreset,
                             onImportCubeLut = viewModel::importCubeLutToSelectedClip,
@@ -910,6 +911,8 @@ fun KimoApp(viewModel: MainViewModel) {
                             },
                             onCaptureCoverAtPlayhead = viewModel::captureAndSetProjectCover,
                             onImportGalleryCover = viewModel::importGalleryImageAsProjectCover,
+                            onSaveCoverMeta = viewModel::updateProjectCoverMetadata,
+                            onSaveDoodleClip = viewModel::addOrUpdateDoodleClip,
                             onInsertFreezeFrameAtPlayhead = { playheadUs ->
                                 viewModel.insertFreezeFrameAtPlayhead(playheadUs)
                             },

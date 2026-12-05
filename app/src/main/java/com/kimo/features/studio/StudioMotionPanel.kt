@@ -878,7 +878,6 @@ private fun LiveMotionPresetPreviewTile(
     } else 1f
 
     val interactionSource = remember { MutableInteractionSource() }
-    val refRes = remember(preset.name) { kimoOnboardingRefForKey(preset.name) }
 
     Surface(
         onClick = onClick,
@@ -903,10 +902,10 @@ private fun LiveMotionPresetPreviewTile(
                     .background(KimoDesign.colors.mediaStageBackground),
                 contentAlignment = Alignment.Center
             ) {
-                Image(
-                    painter = painterResource(id = refRes),
+                com.kimo.design.components.KimoGpuFilteredPreviewFrame(
+                    gradeSpec = ColorGradeSpec(enabled = false),
                     contentDescription = preset.label,
-                    contentScale = ContentScale.Crop,
+                    previewModel = previewModel,
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
@@ -986,7 +985,7 @@ private fun LiveVisualEffectPreviewTile(
         label = preset.label,
         gradeSpec = gradeSpec,
         selected = selected,
-        previewModel = null,
+        previewModel = previewModel,
         tileWidth = 72.dp,
         previewHeight = 96.dp,
         blurRadius = if (preset == VisualEffectPresetId.SOFT_BLUR) 3.dp else 0.dp,

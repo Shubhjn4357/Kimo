@@ -45,6 +45,11 @@ class SubtitleBurnInOverlay(
         .filter { it.type == TrackType.TEXT && it.visible }
         .flatMap { it.clips }
 
+    private val doodleTrackClips = project.tracks
+        .filter { it.visible }
+        .flatMap { it.clips }
+        .filter { it.doodleSpec != null && it.doodleSpec.strokes.isNotEmpty() }
+
     private val subtitleTypeface: Typeface by lazy {
         runCatching {
             ResourcesCompat.getFont(
@@ -111,6 +116,10 @@ class SubtitleBurnInOverlay(
             val end = clip.timelineStartUs + TimelineEngine.clipDurationUs(clip)
             presentationTimeUs in clip.timelineStartUs until end
         }
+        val activeDoodles = doodleTrackClips.filter { clip ->
+            val end = clip.timelineStartUs + TimelineEngine.clipDurationUs(clip)
+            presentationTimeUs in clip.timelineStartUs until end
+        }
 
         // Quantize animation ticks to ~40ms buckets so static/steady frames skip redundant Canvas redraws
         val animBucket = presentationTimeUs / 40_000L
@@ -126,6 +135,8 @@ class SubtitleBurnInOverlay(
             append(':')
             append(if (activeTexts.isEmpty()) "notext" else "${activeTexts.size}_$animBucket")
             append(':')
+            append(if (activeDoodles.isEmpty()) "nodoodle" else "${activeDoodles.size}_$animBucket")
+            append(':')
             append(logoBitmap != null)
         }
 
@@ -136,6 +147,19 @@ class SubtitleBurnInOverlay(
 
         canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
         drawBrandWatermark()
+        activeDoodles.forEach { clip ->
+            val spec = clip.doodleSpec ?: return@forEach
+            val localUs = (presentationTimeUs - clip.timelineStartUs).coerceAtLeast(0L)
+            val clipDurUs = TimelineEngine.clipDurationUs(clip).coerceAtLeast(300_000L)
+            com.kimo.features.studio.StudioDoodleEngine.drawAnimatedDoodleToAndroidCanvas(
+                canvas = canvas,
+                width = targetWidth.toFloat(),
+                height = targetHeight.toFloat(),
+                spec = spec,
+                localUs = localUs,
+                clipDurationUs = clipDurUs
+            )
+        }
         drawActiveTextClips(activeTexts, presentationTimeUs)
         if (subFrame != null) {
             drawSubtitleFrame(subFrame)

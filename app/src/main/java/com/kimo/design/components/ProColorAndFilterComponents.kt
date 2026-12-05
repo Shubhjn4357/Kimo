@@ -224,13 +224,6 @@ fun KimoLiveFilterTile(
     val view = LocalView.current
     val scheme = MaterialTheme.colorScheme
     val interactionSource = remember { MutableInteractionSource() }
-    val colorFilter = remember(gradeSpec) {
-        com.kimo.core.rendering.HardwarePreviewBuffer.getOrBuildColorFilter(gradeSpec)
-    }
-    val resolvedRefRes = remember(label, refDrawableRes) {
-        refDrawableRes ?: kimoOnboardingRefForKey(label)
-    }
-    val vignetteAlpha = (gradeSpec.vignette * 0.65f).coerceIn(0f, 0.7f)
 
     val selectionScale by animateFloatAsState(
         targetValue = if (selected) 1.035f else 1f,
@@ -286,32 +279,16 @@ fun KimoLiveFilterTile(
                     .clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp))
                     .background(KimoPalette.CameraHudChip)
             ) {
-                val blurMod = if (blurRadius > 0.dp) Modifier.blur(blurRadius) else Modifier
-                Image(
-                    painter = painterResource(id = resolvedRefRes),
+                KimoGpuFilteredPreviewFrame(
+                    gradeSpec = gradeSpec,
                     contentDescription = label,
-                    contentScale = ContentScale.Crop,
-                    colorFilter = colorFilter,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .then(blurMod)
+                    liveBitmap = liveBitmap,
+                    previewModel = previewModel,
+                    accentHintColor = accentHintColor,
+                    blurRadius = blurRadius,
+                    grainAmount = grainAmount,
+                    modifier = Modifier.fillMaxSize()
                 )
-
-                // Optical matte vignette & fast cached film grain when active
-                if (vignetteAlpha > 0.04f || grainAmount > 0.02f) {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        if (vignetteAlpha > 0.04f) {
-                            val strokeW = size.minDimension * 0.28f
-                            drawRect(
-                                color = Color.Black.copy(alpha = vignetteAlpha * 0.55f),
-                                style = Stroke(width = strokeW)
-                            )
-                        }
-                        if (grainAmount > 0.02f) {
-                            drawFilmGrainOverlay(amount = grainAmount)
-                        }
-                    }
-                }
 
                 if (showFavoriteButton && onToggleFavorite != null) {
                     Box(

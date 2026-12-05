@@ -126,6 +126,7 @@ fun StudioMediaLibraryDrawer(
     onRemoveAssets: (assetIds: Set<String>, alsoRemoveClips: Boolean) -> Unit,
     onAddStickerGraphic: (String) -> Unit = {},
     onOpenAssetsPicker: () -> Unit = {},
+    onOpenDoodleStudio: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val view = LocalView.current
@@ -225,9 +226,69 @@ fun StudioMediaLibraryDrawer(
             EditsSearchPill(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
-                placeholder = "Search videos, photos, audio…",
+                placeholder = "Search project media…",
                 testTag = "media_library_search_input"
             )
+
+            // Reimagined Sleek Media Start Hub: one-tap minimal cards for starting/adding any media source
+            if (searchQuery.isBlank()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    MediaStartQuickTile(
+                        label = "Photos & Video",
+                        icon = MediaIcons.Gallery,
+                        highlighted = true,
+                        onClick = {
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            runCatching {
+                                visualPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                                )
+                            }.onFailure {
+                                runCatching {
+                                    filesPickerLauncher.launch(arrayOf("video/*", "image/*", "audio/*"))
+                                }
+                            }
+                        },
+                        testTag = "media_library_import_button"
+                    )
+                    MediaStartQuickTile(
+                        label = "Audio Files",
+                        icon = AudioIcons.AudioFile,
+                        onClick = {
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            runCatching {
+                                filesPickerLauncher.launch(arrayOf("audio/*", "video/*", "image/*"))
+                            }
+                        },
+                        testTag = "media_library_import_files_button"
+                    )
+                    MediaStartQuickTile(
+                        label = "Assets",
+                        icon = MediaIcons.Sticker,
+                        onClick = {
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            onDismiss()
+                            onOpenAssetsPicker()
+                        },
+                        testTag = "media_start_assets_tile"
+                    )
+                    MediaStartQuickTile(
+                        label = "Doodles",
+                        icon = EditorIcons.Doodle,
+                        onClick = {
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            onDismiss()
+                            onOpenDoodleStudio()
+                        },
+                        testTag = "media_start_doodles_tile"
+                    )
+                }
+            }
 
             EditsUnderlineTabRow(
                 items = MediaKindTab.entries,
@@ -238,42 +299,12 @@ fun StudioMediaLibraryDrawer(
                 testTagPrefix = "media_kind_tab"
             )
 
-            // Clean Import + Selection Actions row
+            // Compact selection controls row (only shown when project has assets)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                StudioPrimaryPillButton(
-                    text = "Import Media",
-                    leadingIcon = MediaIcons.Gallery,
-                    onClick = {
-                        KimoHaptics.performSnapTick(view, hapticsEnabled)
-                        runCatching {
-                            visualPickerLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
-                            )
-                        }.onFailure {
-                            runCatching {
-                                filesPickerLauncher.launch(arrayOf("video/*", "image/*", "audio/*"))
-                            }
-                        }
-                    },
-                    hapticsEnabled = hapticsEnabled,
-                    testTag = "media_library_import_button"
-                )
-                StudioBorderlessButton(
-                    text = "Files",
-                    leadingIcon = AudioIcons.AudioFile,
-                    onClick = {
-                        KimoHaptics.performSnapTick(view, hapticsEnabled)
-                        runCatching {
-                            filesPickerLauncher.launch(arrayOf("video/*", "image/*", "audio/*"))
-                        }
-                    },
-                    hapticsEnabled = hapticsEnabled,
-                    testTag = "media_library_import_files_button"
-                )
                 Spacer(modifier = Modifier.weight(1f))
                 if (mediaLibraryState.assets.isNotEmpty()) {
                     if (selectedIds.size < mediaLibraryState.assets.size) {
@@ -880,6 +911,46 @@ private fun IsolatedLibraryMediaPreviewDialog(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun MediaStartQuickTile(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    highlighted: Boolean = false,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(14.dp),
+        color = if (highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = if (highlighted) null else BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+        modifier = Modifier
+            .height(52.dp)
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = if (highlighted) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Medium,
+                color = if (highlighted) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                softWrap = false
+            )
         }
     }
 }

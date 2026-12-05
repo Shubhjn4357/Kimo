@@ -76,6 +76,7 @@ enum class StudioToolOption(
     VOICEOVER("Voice", AudioIcons.Voiceover, "dock_tool_voiceover"),
     EDIT_TEXT("Text", EditorIcons.Text, "dock_tool_text"),
     SUBTITLES("Captions", EditorIcons.Subtitles, "dock_tool_subtitles"),
+    DOODLES("Doodles", EditorIcons.Doodle, "dock_tool_doodles"),
     LAYERS("Layers", EditorIcons.Layers, "dock_tool_layers"),
     FORMAT("Canvas", EditorIcons.AspectRatio, "dock_tool_format"),
     DELETE("Delete", AppIcons.Delete, "dock_tool_delete", isDestructive = true)
@@ -89,16 +90,17 @@ object StudioContextualTools {
         if (selectedTrackType == null || forceGlobalTools) {
             return listOf(
                 StudioToolOption.ADD_MEDIA,
+                StudioToolOption.AUDIO,
+                StudioToolOption.EDIT_TEXT,
+                StudioToolOption.VOICEOVER,
+                StudioToolOption.SUBTITLES,
+                StudioToolOption.DOODLES,
+                StudioToolOption.COLOR,
+                StudioToolOption.LOOKS,
                 StudioToolOption.MUSIC,
                 StudioToolOption.SFX,
                 StudioToolOption.STICKERS,
-                StudioToolOption.VOICEOVER,
-                StudioToolOption.EDIT_TEXT,
-                StudioToolOption.SUBTITLES,
                 StudioToolOption.TRANSITIONS,
-                StudioToolOption.COLOR,
-                StudioToolOption.LOOKS,
-                StudioToolOption.AUDIO,
                 StudioToolOption.LAYERS,
                 StudioToolOption.FORMAT
             )
@@ -110,6 +112,7 @@ object StudioContextualTools {
                 StudioToolOption.COLOR,
                 StudioToolOption.LOOKS,
                 StudioToolOption.EXTRACT_AUDIO,
+                StudioToolOption.DOODLES,
                 StudioToolOption.TRANSFORM,
                 StudioToolOption.MOTION,
                 StudioToolOption.AUDIO,
@@ -117,6 +120,7 @@ object StudioContextualTools {
             )
             TrackType.IMAGE, TrackType.OVERLAY, TrackType.STICKER, TrackType.GRAPHIC, TrackType.EFFECT, TrackType.ADJUSTMENT -> listOf(
                 StudioToolOption.TRANSFORM,
+                StudioToolOption.DOODLES,
                 StudioToolOption.TRANSITIONS,
                 StudioToolOption.STICKERS,
                 StudioToolOption.MOTION,

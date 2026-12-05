@@ -316,7 +316,10 @@ enum class SubtitleAnimationStyle(val label: String) {
     NONE("Static"),
     FADE_POP("Pop"),
     KARAOKE_WORD("Karaoke"),
-    SLIDE_UP("Slide")
+    SLIDE_UP("Slide"),
+    WORD_BOUNCE("Bounce"),
+    TYPEWRITER("Typewriter"),
+    SCALE_SNAP("Snap")
 }
 
 @Serializable
@@ -435,6 +438,55 @@ data class ClipTransitionSpec(
 )
 
 @Serializable
+data class DoodlePoint(
+    val x: Float,
+    val y: Float
+)
+
+@Serializable
+enum class DoodleBrushStyle(val label: String) {
+    MARKER("Marker"),
+    NEON("Neon"),
+    HIGHLIGHTER("Highlight"),
+    DOTTED("Dotted"),
+    CALLIGRAPHY("Ink")
+}
+
+@Serializable
+enum class DoodleAnimationType(
+    val label: String,
+    val badge: String
+) {
+    DRAW_ON("Draw On", "Reveal"),
+    WIGGLE_BOIL("Wiggle Boil", "Indie"),
+    NEON_PULSE("Neon Pulse", "Glow"),
+    SPARKLE_TRAIL("Sparkle Tip", "Spark"),
+    BOUNCE_POP("Bounce Pop", "Pop"),
+    DASH_FLOW("Dash Flow", "Flow"),
+    DRAW_AND_ERASE("Draw & Erase", "Loop"),
+    RAINBOW_SHIFT("Rainbow", "Prism"),
+    STATIC("Static", "Still")
+}
+
+@Serializable
+data class DoodleStrokeSpec(
+    val id: String,
+    val points: List<DoodlePoint>,
+    val colorHex: Long = 0xFFFFFFFFL,
+    val strokeWidthNorm: Float = 0.016f,
+    val brushStyle: DoodleBrushStyle = DoodleBrushStyle.MARKER,
+    val opacity: Float = 1.0f
+)
+
+@Serializable
+data class DoodleLayerSpec(
+    val strokes: List<DoodleStrokeSpec> = emptyList(),
+    val animation: DoodleAnimationType = DoodleAnimationType.DRAW_ON,
+    val animationSpeed: Float = 1.0f,
+    val loopAnimation: Boolean = true
+)
+
+@Serializable
 data class EditorClip(
     val id: String,
     val assetId: String,
@@ -463,7 +515,9 @@ data class EditorClip(
     // Rich Text Overlay styling & Multi-Track Transitions
     val textStyle: TextOverlayStyleSpec = TextOverlayStyleSpec(),
     val inTransition: ClipTransitionSpec = ClipTransitionSpec(),
-    val outTransition: ClipTransitionSpec = ClipTransitionSpec()
+    val outTransition: ClipTransitionSpec = ClipTransitionSpec(),
+    // Phase 14 Animated Doodle Overlay
+    val doodleSpec: DoodleLayerSpec? = null
 )
 
 @Serializable
@@ -501,6 +555,10 @@ data class EditorProject(
     val status: ProjectStatus = ProjectStatus.DRAFT,
     val projectThumbnailPath: String? = null,
     val exportThumbnailPath: String? = null,
+    val coverTitle: String = "",
+    val coverStyleId: String = "minimal",
+    val coverAccentColorHex: Long = 0xFFFFFFFFL,
+    val coverFrameUs: Long = 0L,
     val durationUs: Long = 0L,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()

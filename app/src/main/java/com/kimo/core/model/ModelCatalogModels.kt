@@ -52,5 +52,13 @@ data class MotionTemplatePreset(
     val description: String,
     val defaultAspect: AspectRatioPreset,
     val defaultDurationSec: Int,
-    val tags: List<String>
+    val tags: List<String>,
+    val colorPresetId: String = "cinematic_teal_amber",
+    val motionPresetId: String = "KEN_BURNS",
+    val subtitleTemplateId: String = "hormozi",
+    val transitionType: String = "dissolve",
+    val accentHex: Long = 0xFF38BDF8L,
+    val secondaryHex: Long = 0xFFEF232CL,
+    val headlineSample: String = "KIMO STUDIO",
+    val captionSample: String = "Smooth creator motion"
 )

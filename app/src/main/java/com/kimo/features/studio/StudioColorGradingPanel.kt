@@ -78,11 +78,13 @@ fun StudioColorGradingPanel(
     onResetColorGrade: () -> Unit,
     onSaveCustomPreset: (String, ColorGradeSpec) -> Unit,
     onImportCubeLut: (Uri) -> Unit,
+    onApplyToAllClips: ((ColorGradeSpec) -> Unit)? = null,
     modifier: Modifier = Modifier,
     previewModel: Any? = null
 ) {
     var activeTab by rememberSaveable { mutableStateOf(ColorStudioTab.BASIC) }
     var selectedCategory by rememberSaveable { mutableStateOf(ColorGradeCategory.ALL) }
+    var selectedAdjustId by rememberSaveable { mutableStateOf("contrast") }
     var presetIntensity by rememberSaveable(colorGrade.presetId) { mutableFloatStateOf(colorGrade.intensity) }
     var showSaveDialog by remember { mutableStateOf(false) }
     var presetNameInput by rememberSaveable { mutableStateOf("") }
@@ -130,19 +132,34 @@ fun StudioColorGradingPanel(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Edits-style Top Action Row: Save adjustment + Compare
+        // Instagram Edits Top Action Row: Save adjustment + Apply All + Compare
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             StudioBorderlessButton(
-                text = "Save adjustment",
+                text = "Save preset",
                 leadingIcon = AppIcons.Save,
                 onClick = { showSaveDialog = true },
                 hapticsEnabled = hapticsEnabled,
                 testTag = "color_save_preset_button"
             )
+            if (onApplyToAllClips != null) {
+                StudioBorderlessButton(
+                    text = "Apply All",
+                    leadingIcon = AppIcons.Check,
+                    selected = colorGrade.enabled,
+                    onClick = {
+                        onBeginEdit()
+                        onApplyToAllClips(colorGrade)
+                    },
+                    hapticsEnabled = hapticsEnabled,
+                    testTag = "color_apply_all_clips_button"
+                )
+            }
             StudioBorderlessButton(
                 text = if (compareBefore) "Original" else "Compare",
                 leadingIcon = EditorIcons.Compare,
@@ -192,68 +209,81 @@ fun StudioColorGradingPanel(
                 }
 
                 val showCustom = selectedCategory == ColorGradeCategory.ALL || selectedCategory == ColorGradeCategory.CUSTOM
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    if (showCustom) {
-                        customPresets.forEach { custom ->
-                            val selected = colorGrade.enabled && colorGrade.presetId == custom.id
-                            val tileGrade = remember(custom.id, custom.grade, presetIntensity) {
-                                ColorGradingEngine.interpolateWithIntensity(
+                val proItems = remember(filteredBuiltIn, customPresets, showCustom, presetIntensity, colorGrade.presetId) {
+                    buildList {
+                        add(
+                            com.kimo.design.components.ProFilterItem(
+                                id = "none",
+                                name = "Original",
+                                monogram = "NO",
+                                gradeSpec = ColorGradeSpec(enabled = false),
+                                tintColor = Color(0xFF3A3D45),
+                                isNone = true
+                            )
+                        )
+                        if (showCustom) {
+                            customPresets.forEach { custom ->
+                                val tileGrade = ColorGradingEngine.interpolateWithIntensity(
                                     custom.grade.copy(presetId = custom.id),
-                                    presetIntensity
+                                    if (colorGrade.presetId == custom.id) presetIntensity else 1f
+                                )
+                                add(
+                                    com.kimo.design.components.ProFilterItem(
+                                        id = custom.id,
+                                        name = custom.name,
+                                        monogram = com.kimo.design.components.buildFilterMonogram(custom.name),
+                                        gradeSpec = tileGrade,
+                                        tintColor = Color(0xFF7B6C8D)
+                                    )
                                 )
                             }
-                            KimoLiveFilterTile(
-                                label = custom.name,
-                                gradeSpec = tileGrade,
-                                selected = selected,
-                                previewModel = null,
-                                tileWidth = 72.dp,
-                                previewHeight = 96.dp,
-                                hapticsEnabled = hapticsEnabled,
-                                onClick = {
-                                    onBeginEdit()
-                                    onUpdateColorGrade(tileGrade)
-                                },
-                                testTag = "editor_custom_preset_${custom.id}"
+                        }
+                        filteredBuiltIn.forEach { preset ->
+                            val tileGrade = ColorGradingEngine.interpolateWithIntensity(
+                                preset.grade,
+                                if (colorGrade.presetId == preset.id) presetIntensity else 1f
+                            )
+                            add(
+                                com.kimo.design.components.ProFilterItem(
+                                    id = preset.id,
+                                    name = preset.name,
+                                    monogram = com.kimo.design.components.buildFilterMonogram(preset.name),
+                                    gradeSpec = tileGrade,
+                                    tintColor = preset.swatchHexes.firstOrNull()?.let { Color(it) } ?: Color(0xFF4A6B82)
+                                )
                             )
                         }
                     }
-
-                    filteredBuiltIn.forEach { preset ->
-                        val selected = colorGrade.enabled && colorGrade.presetId == preset.id
-                        val tileGrade = remember(preset.id, presetIntensity) {
-                            ColorGradingEngine.interpolateWithIntensity(preset.grade, presetIntensity)
-                        }
-                        val swatchColor = preset.swatchHexes.firstOrNull()?.let { Color(it) }
-                        KimoLiveFilterTile(
-                            label = preset.name,
-                            gradeSpec = tileGrade,
-                            selected = selected,
-                            previewModel = null,
-                            accentHintColor = swatchColor,
-                            tileWidth = 72.dp,
-                            previewHeight = 96.dp,
-                            hapticsEnabled = hapticsEnabled,
-                            onClick = {
-                                onBeginEdit()
-                                onUpdateColorGrade(tileGrade)
-                            },
-                            testTag = "editor_preset_${preset.id}"
-                        )
-                    }
                 }
 
-                if (colorGrade.enabled && colorGrade.presetId != null) {
-                    ColorSliderRow(
-                        label = "Intensity",
-                        valueText = "${(presetIntensity * 100f).roundToInt()}%",
+                val activeSelectedId = if (!colorGrade.enabled || colorGrade.presetId == null) "none" else colorGrade.presetId
+                com.kimo.design.components.KimoProFilterStrip(
+                    items = proItems,
+                    selectedId = activeSelectedId,
+                    previewModel = previewModel,
+                    hapticsEnabled = hapticsEnabled,
+                    onSelect = { item ->
+                        onBeginEdit()
+                        if (item.isNone) {
+                            onResetColorGrade()
+                        } else {
+                            onUpdateColorGrade(item.gradeSpec)
+                        }
+                    },
+                    testTagPrefix = "editor_preset"
+                )
+
+                val activeItem = proItems.firstOrNull { it.id == activeSelectedId && !it.isNone }
+                if (activeItem != null) {
+                    com.kimo.design.components.KimoPrecisionRulerSlider(
+                        label = activeItem.name,
+                        valueText = "${(presetIntensity * 100f).roundToInt()}",
                         value = presetIntensity,
                         valueRange = 0f..1f,
+                        bipolar = false,
+                        accentFillColor = activeItem.tintColor,
+                        hapticsEnabled = hapticsEnabled,
+                        onBeginEdit = onBeginEdit,
                         onValueChange = { next ->
                             presetIntensity = next
                             val activePreset = ColorGradingEngine.builtInPresets
@@ -276,120 +306,69 @@ fun StudioColorGradingPanel(
             }
 
             ColorStudioTab.BASIC -> {
-                StudioSurfaceCard(modifier = Modifier.fillMaxWidth()) {
-                    ColorSliderRow(
-                        label = "Exposure",
-                        valueText = String.format(Locale.US, "%+.2f", colorGrade.exposure),
-                        value = colorGrade.exposure,
-                        valueRange = -2f..2f,
-                        onValueChange = { onUpdateColorGrade(colorGrade.copy(enabled = true, exposure = it)) },
-                        testTag = "color_exposure_slider"
-                    )
-                    ColorSliderRow(
-                        label = "Brightness",
-                        valueText = String.format(Locale.US, "%+.0f%%", colorGrade.brightness * 100f),
-                        value = colorGrade.brightness,
-                        valueRange = -0.5f..0.5f,
-                        onValueChange = { onUpdateColorGrade(colorGrade.copy(enabled = true, brightness = it)) },
-                        testTag = "color_brightness_slider"
-                    )
-                    ColorSliderRow(
-                        label = "Contrast",
-                        valueText = String.format(Locale.US, "%+.0f%%", colorGrade.contrast * 100f),
-                        value = colorGrade.contrast,
-                        valueRange = -0.5f..0.8f,
-                        onValueChange = { onUpdateColorGrade(colorGrade.copy(enabled = true, contrast = it)) },
-                        testTag = "color_contrast_slider"
-                    )
-                    ColorSliderRow(
-                        label = "Saturation",
-                        valueText = String.format(Locale.US, "%+.0f%%", colorGrade.saturation * 100f),
-                        value = colorGrade.saturation,
-                        valueRange = -1f..1f,
-                        onValueChange = { onUpdateColorGrade(colorGrade.copy(enabled = true, saturation = it)) },
-                        testTag = "color_saturation_slider"
-                    )
-                    ColorSliderRow(
-                        label = "Temp",
-                        valueText = String.format(Locale.US, "%+.0f", colorGrade.temperature * 100f),
-                        value = colorGrade.temperature,
-                        valueRange = -1f..1f,
-                        onValueChange = { onUpdateColorGrade(colorGrade.copy(enabled = true, temperature = it)) },
-                        testTag = "color_temperature_slider"
-                    )
-                    ColorSliderRow(
-                        label = "Tint",
-                        valueText = String.format(Locale.US, "%+.0f", colorGrade.tint * 100f),
-                        value = colorGrade.tint,
-                        valueRange = -1f..1f,
-                        onValueChange = { onUpdateColorGrade(colorGrade.copy(enabled = true, tint = it)) },
-                        testTag = "color_tint_slider"
-                    )
-                    ColorSliderRow(
-                        label = "Highlights",
-                        valueText = String.format(Locale.US, "%+.0f", colorGrade.highlights * 100f),
-                        value = colorGrade.highlights,
-                        valueRange = -1f..1f,
-                        onValueChange = { onUpdateColorGrade(colorGrade.copy(enabled = true, highlights = it)) },
-                        testTag = "color_highlights_slider"
-                    )
-                    ColorSliderRow(
-                        label = "Shadows",
-                        valueText = String.format(Locale.US, "%+.0f", colorGrade.shadows * 100f),
-                        value = colorGrade.shadows,
-                        valueRange = -1f..1f,
-                        onValueChange = { onUpdateColorGrade(colorGrade.copy(enabled = true, shadows = it)) },
-                        testTag = "color_shadows_slider"
-                    )
-                    ColorSliderRow(
-                        label = "Whites",
-                        valueText = String.format(Locale.US, "%+.0f", colorGrade.whites * 100f),
-                        value = colorGrade.whites,
-                        valueRange = -1f..1f,
-                        onValueChange = { onUpdateColorGrade(colorGrade.copy(enabled = true, whites = it)) },
-                        testTag = "color_whites_slider"
-                    )
-                    ColorSliderRow(
-                        label = "Blacks",
-                        valueText = String.format(Locale.US, "%+.0f", colorGrade.blacks * 100f),
-                        value = colorGrade.blacks,
-                        valueRange = -1f..1f,
-                        onValueChange = { onUpdateColorGrade(colorGrade.copy(enabled = true, blacks = it)) },
-                        testTag = "color_blacks_slider"
-                    )
-                    ColorSliderRow(
-                        label = "Vibrance",
-                        valueText = String.format(Locale.US, "%+.0f", colorGrade.vibrance * 100f),
-                        value = colorGrade.vibrance,
-                        valueRange = -1f..1f,
-                        onValueChange = { onUpdateColorGrade(colorGrade.copy(enabled = true, vibrance = it)) },
-                        testTag = "color_vibrance_slider"
-                    )
-                    ColorSliderRow(
-                        label = "Sharpness",
-                        valueText = "${(colorGrade.sharpness * 100f).roundToInt()}%",
-                        value = colorGrade.sharpness,
-                        valueRange = 0f..1f,
-                        onValueChange = { onUpdateColorGrade(colorGrade.copy(enabled = true, sharpness = it)) },
-                        testTag = "color_sharpness_slider"
-                    )
-                    ColorSliderRow(
-                        label = "Vignette",
-                        valueText = "${(colorGrade.vignette * 100f).roundToInt()}%",
-                        value = colorGrade.vignette,
-                        valueRange = 0f..1f,
-                        onValueChange = { onUpdateColorGrade(colorGrade.copy(enabled = true, vignette = it)) },
-                        testTag = "color_vignette_slider"
-                    )
-                    ColorSliderRow(
-                        label = "Fade",
-                        valueText = "${(colorGrade.fade * 100f).roundToInt()}%",
-                        value = colorGrade.fade,
-                        valueRange = 0f..1f,
-                        onValueChange = { onUpdateColorGrade(colorGrade.copy(enabled = true, fade = it)) },
-                        testTag = "color_fade_slider"
+                // Ref-3 Pro Adjustment Parameter Strip + Precision Crimson-Needle Ruler Slider
+                val adjustParams = remember(colorGrade) {
+                    listOf(
+                        com.kimo.design.components.ProAdjustParam("contrast", "Contrast", EditorIcons.AdjustContrast, colorGrade.contrast, -0.5f..0.8f, (colorGrade.contrast * 100f).roundToInt(), true),
+                        com.kimo.design.components.ProAdjustParam("exposure", "Exposure", EditorIcons.AdjustExposure, colorGrade.exposure, -2f..2f, (colorGrade.exposure * 50f).roundToInt(), true),
+                        com.kimo.design.components.ProAdjustParam("temperature", "Temp", EditorIcons.AdjustTemperature, colorGrade.temperature, -1f..1f, (colorGrade.temperature * 100f).roundToInt(), true),
+                        com.kimo.design.components.ProAdjustParam("saturation", "Saturation", EditorIcons.AdjustSaturation, colorGrade.saturation, -1f..1f, (colorGrade.saturation * 100f).roundToInt(), true),
+                        com.kimo.design.components.ProAdjustParam("sharpness", "Sharpen", EditorIcons.AdjustSharpen, colorGrade.sharpness, 0f..1f, (colorGrade.sharpness * 100f).roundToInt(), false),
+                        com.kimo.design.components.ProAdjustParam("fade", "Grain & Fade", EditorIcons.AdjustGrain, colorGrade.fade, 0f..1f, (colorGrade.fade * 100f).roundToInt(), false),
+                        com.kimo.design.components.ProAdjustParam("vignette", "Vignette", EditorIcons.AdjustVignette, colorGrade.vignette, 0f..1f, (colorGrade.vignette * 100f).roundToInt(), false),
+                        com.kimo.design.components.ProAdjustParam("brightness", "Brightness", EditorIcons.AdjustExposure, colorGrade.brightness, -0.5f..0.5f, (colorGrade.brightness * 100f).roundToInt(), true),
+                        com.kimo.design.components.ProAdjustParam("vibrance", "Vibrance", EditorIcons.AdjustSaturation, colorGrade.vibrance, -1f..1f, (colorGrade.vibrance * 100f).roundToInt(), true),
+                        com.kimo.design.components.ProAdjustParam("highlights", "Highlights", EditorIcons.AdjustContrast, colorGrade.highlights, -1f..1f, (colorGrade.highlights * 100f).roundToInt(), true),
+                        com.kimo.design.components.ProAdjustParam("shadows", "Shadows", EditorIcons.AdjustContrast, colorGrade.shadows, -1f..1f, (colorGrade.shadows * 100f).roundToInt(), true),
+                        com.kimo.design.components.ProAdjustParam("whites", "Whites", EditorIcons.AdjustExposure, colorGrade.whites, -1f..1f, (colorGrade.whites * 100f).roundToInt(), true),
+                        com.kimo.design.components.ProAdjustParam("blacks", "Blacks", EditorIcons.AdjustExposure, colorGrade.blacks, -1f..1f, (colorGrade.blacks * 100f).roundToInt(), true),
+                        com.kimo.design.components.ProAdjustParam("tint", "Tint", EditorIcons.AdjustTemperature, colorGrade.tint, -1f..1f, (colorGrade.tint * 100f).roundToInt(), true)
                     )
                 }
+                val activeParam = adjustParams.firstOrNull { it.id == selectedAdjustId } ?: adjustParams.first()
+
+                com.kimo.design.components.KimoProAdjustStrip(
+                    params = adjustParams,
+                    selectedParamId = activeParam.id,
+                    onSelectParam = { selectedAdjustId = it.id },
+                    onResetAll = {
+                        onBeginEdit()
+                        onResetColorGrade()
+                    },
+                    hapticsEnabled = hapticsEnabled,
+                    testTagPrefix = "color_adjust"
+                )
+
+                com.kimo.design.components.KimoPrecisionRulerSlider(
+                    label = activeParam.label,
+                    valueText = if (activeParam.displayInt > 0 && activeParam.bipolar) "+${activeParam.displayInt}" else "${activeParam.displayInt}",
+                    value = activeParam.value,
+                    valueRange = activeParam.range,
+                    bipolar = activeParam.bipolar,
+                    hapticsEnabled = hapticsEnabled,
+                    onBeginEdit = onBeginEdit,
+                    onValueChange = { v ->
+                        val next = when (activeParam.id) {
+                            "contrast" -> colorGrade.copy(enabled = true, contrast = v)
+                            "exposure" -> colorGrade.copy(enabled = true, exposure = v)
+                            "temperature" -> colorGrade.copy(enabled = true, temperature = v)
+                            "saturation" -> colorGrade.copy(enabled = true, saturation = v)
+                            "sharpness" -> colorGrade.copy(enabled = true, sharpness = v)
+                            "fade" -> colorGrade.copy(enabled = true, fade = v)
+                            "vignette" -> colorGrade.copy(enabled = true, vignette = v)
+                            "brightness" -> colorGrade.copy(enabled = true, brightness = v)
+                            "vibrance" -> colorGrade.copy(enabled = true, vibrance = v)
+                            "highlights" -> colorGrade.copy(enabled = true, highlights = v)
+                            "shadows" -> colorGrade.copy(enabled = true, shadows = v)
+                            "whites" -> colorGrade.copy(enabled = true, whites = v)
+                            "blacks" -> colorGrade.copy(enabled = true, blacks = v)
+                            "tint" -> colorGrade.copy(enabled = true, tint = v)
+                            else -> colorGrade
+                        }
+                        onUpdateColorGrade(next)
+                    },
+                    testTag = "color_${activeParam.id}_slider"
+                )
             }
 
             ColorStudioTab.RGB_HSL -> {

@@ -443,4 +443,109 @@ object EditorIcons {
             }
         }
     }
+
+    val Doodle: ImageVector by lazy {
+        build("Doodle") {
+            stroke(STROKE_BOLD) {
+                moveTo(3.6f, 15.6f)
+                curveTo(5.2f, 8.2f, 8.4f, 6.2f, 9.8f, 12.2f)
+                curveTo(11.1f, 17.8f, 13.8f, 17.6f, 15.2f, 11.4f)
+                curveTo(16.4f, 6.4f, 19.2f, 8.4f, 20.4f, 14.8f)
+            }
+        }
+    }
+
+    val AdjustContrast: ImageVector by lazy {
+        build("AdjustContrast") {
+            stroke { circle(12f, 12f, 8.2f) }
+            fill {
+                moveTo(12f, 3.8f)
+                arcTo(8.2f, 8.2f, 0f, false, true, 12f, 20.2f)
+                close()
+            }
+        }
+    }
+
+    val AdjustExposure: ImageVector by lazy {
+        build("AdjustExposure") {
+            stroke {
+                roundRect(4f, 4f, 20f, 20f, 3f)
+                moveTo(5.5f, 18.5f); lineTo(18.5f, 5.5f)
+                moveTo(7.2f, 9f); lineTo(10.8f, 9f)
+                moveTo(9f, 7.2f); lineTo(9f, 10.8f)
+                moveTo(13.4f, 15.5f); lineTo(17f, 15.5f)
+            }
+        }
+    }
+
+    val AdjustTemperature: ImageVector by lazy {
+        build("AdjustTemperature") {
+            stroke {
+                moveTo(10f, 5.5f); lineTo(10f, 13.4f)
+                moveTo(14f, 5.5f); lineTo(14f, 13.4f)
+                arcTo(2f, 2f, 0f, false, false, 10f, 5.5f)
+                circle(12f, 16.4f, 3.2f)
+                moveTo(12f, 10f); lineTo(12f, 16.4f)
+            }
+        }
+    }
+
+    val AdjustSaturation: ImageVector by lazy {
+        build("AdjustSaturation") {
+            stroke {
+                moveTo(12f, 4f)
+                curveTo(16.5f, 9.5f, 18.5f, 13f, 18.5f, 15.5f)
+                arcTo(6.5f, 6.5f, 0f, false, true, 5.5f, 15.5f)
+                curveTo(5.5f, 13f, 7.5f, 9.5f, 12f, 4f)
+                close()
+            }
+        }
+    }
+
+    val AdjustSharpen: ImageVector by lazy {
+        build("AdjustSharpen") {
+            fill {
+                moveTo(12f, 4.5f)
+                lineTo(19.5f, 18.5f)
+                lineTo(4.5f, 18.5f)
+                close()
+            }
+        }
+    }
+
+    val AdjustGrain: ImageVector by lazy {
+        build("AdjustGrain") {
+            stroke { circle(12f, 12f, 8.2f) }
+            fill {
+                circle(9.2f, 9.5f, 1.0f)
+                circle(12.2f, 8.2f, 1.0f)
+                circle(15.0f, 10.0f, 1.0f)
+                circle(10.0f, 13.2f, 1.0f)
+                circle(13.5f, 13.0f, 1.0f)
+                circle(11.6f, 16.0f, 1.0f)
+                circle(14.8f, 15.6f, 1.0f)
+            }
+        }
+    }
+
+    val AdjustVignette: ImageVector by lazy {
+        build("AdjustVignette") {
+            stroke {
+                roundRect(4f, 4f, 20f, 20f, 3.5f)
+                circle(12f, 12f, 5.2f)
+            }
+        }
+    }
+
+    val SafeZone: ImageVector by lazy {
+        build("SafeZone") {
+            stroke {
+                roundRect(4f, 3f, 20f, 21f, 2.5f)
+                moveTo(7.5f, 6.5f); lineTo(16.5f, 6.5f)
+                moveTo(7.5f, 16.5f); lineTo(16.5f, 16.5f)
+                moveTo(16.5f, 10f); lineTo(16.5f, 14f)
+            }
+        }
+    }
 }
+

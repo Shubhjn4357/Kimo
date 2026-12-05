@@ -38,6 +38,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -61,6 +65,7 @@ import androidx.compose.ui.unit.sp
 import com.kimo.core.model.BrandKitSpec
 import com.kimo.core.model.SubtitleCue
 import com.kimo.core.model.SubtitleStyleSpec
+import com.kimo.core.subtitles.CaptionStyleCategory
 import com.kimo.core.subtitles.SubtitleRenderFrame
 import com.kimo.core.subtitles.SubtitleStyleEngine
 import com.kimo.core.subtitles.SubtitleTemplatePreset
@@ -178,14 +183,28 @@ fun KimoAnimatedSubtitleOverlay(
         .clip(RoundedCornerShape(containerCorner))
         .background(containerColor)
         .then(
-            if (style.templateId == "brand_kit") {
-                Modifier.border(
+            when (style.templateId) {
+                "brand_kit" -> Modifier.border(
                     width = 1.dp,
                     color = accentColor.copy(alpha = 0.75f),
                     shape = RoundedCornerShape(containerCorner)
                 )
-            } else {
-                Modifier
+                "glass_pill", "lavender_soft" -> Modifier.border(
+                    width = 0.9.dp,
+                    color = Color.White.copy(alpha = 0.24f),
+                    shape = RoundedCornerShape(containerCorner)
+                )
+                "comic_burst", "newspaper_cutout" -> Modifier.border(
+                    width = 1.8.dp,
+                    color = Color(0xFF0A0B0E),
+                    shape = RoundedCornerShape(containerCorner)
+                )
+                "gold_luxe" -> Modifier.border(
+                    width = 1.dp,
+                    color = Color(0xFFFFD166).copy(alpha = 0.65f),
+                    shape = RoundedCornerShape(containerCorner)
+                )
+                else -> Modifier
             }
         )
         .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
@@ -228,7 +247,12 @@ fun KimoAnimatedSubtitleOverlay(
                         label = "sub_word_pill_$idx"
                     )
                     val resolvedWordColor by animateColorAsState(
-                        targetValue = if (isActive && wordBoxColorHex == null) accentColor else textColor,
+                        targetValue = when {
+                            isActive && wordBoxColorHex != null && (style.templateId == "newspaper_cutout" || style.templateId == "comic_burst") ->
+                                Color.White
+                            isActive && wordBoxColorHex == null -> accentColor
+                            else -> textColor
+                        },
                         animationSpec = tween(durationMillis = 120),
                         label = "sub_word_color_$idx"
                     )
@@ -383,75 +407,107 @@ fun AnimatedSubtitleTemplateCarousel(
     )
     val playheadUs = (tickerProgress * 2_200_000f).toLong().coerceIn(0L, 2_199_999L)
 
-    LazyRow(
-        modifier = modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(horizontal = 2.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        items(SubtitleTemplatePreset.entries, key = { it.id }) { preset ->
-            val selected = preset.id == selectedTemplateId
-            val spec = SubtitleStyleEngine.presetSpec(
-                preset = preset,
-                brandKit = brandKit,
-                preserveBurnIn = true
-            )
-            val frame = SubtitleStyleEngine.evaluateRenderFrame(
-                cue = demoCue,
-                playheadUs = playheadUs,
-                style = spec,
-                displayMode = SubtitleDisplayMode.ORIGINAL
-            )
-            val cardBorder = if (selected) {
-                BorderStroke(1.8.dp, MaterialTheme.colorScheme.primary)
-            } else {
-                BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
-            }
+    var selectedCategory by rememberSaveable { mutableStateOf(CaptionStyleCategory.ALL) }
+    val filteredPresets = remember(selectedCategory) {
+        SubtitleStyleEngine.presetsForCategory(selectedCategory)
+    }
 
-            Surface(
-                onClick = { onSelectPreset(preset) },
-                shape = RoundedCornerShape(16.dp),
-                color = if (selected) {
-                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.34f)
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        // Compact category filter row for browsing all 28+ caption styles smoothly
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            items(CaptionStyleCategory.entries, key = { it.name }) { cat ->
+                val active = cat == selectedCategory
+                val count = if (cat == CaptionStyleCategory.ALL) {
+                    SubtitleTemplatePreset.entries.size
                 } else {
-                    MaterialTheme.colorScheme.surfaceContainerHigh
-                },
-                border = cardBorder,
-                modifier = Modifier
-                    .width(152.dp)
-                    .testTag("subtitle_template_card_${preset.id}")
-            ) {
-                Column(
-                    modifier = Modifier.padding(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                    SubtitleStyleEngine.presetsForCategory(cat).size
+                }
+                Surface(
+                    onClick = { selectedCategory = cat },
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (active) Color.White else Color.White.copy(alpha = 0.08f),
+                    modifier = Modifier.testTag("subtitle_cat_${cat.name.lowercase()}")
                 ) {
-                    // Clean atmospheric studio mini-stage showing the real animated template style
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(66.dp)
-                            .clip(RoundedCornerShape(11.dp))
-                            .background(
-                                when (preset) {
-                                    SubtitleTemplatePreset.NEON -> Color(0xFF091938)
-                                    SubtitleTemplatePreset.HORMOZI -> Color(0xFF12211A)
-                                    SubtitleTemplatePreset.PODCAST -> Color(0xFF1B1E26)
-                                    else -> Color(0xFF151924)
-                                }
-                            )
-                            .border(
-                                width = 1.dp,
-                                color = Color.White.copy(alpha = 0.08f),
-                                shape = RoundedCornerShape(11.dp)
-                            ),
-                        contentAlignment = Alignment.Center
+                    Text(
+                        text = "${cat.label} ($count)",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                        color = if (active) Color(0xFF0A0B0E) else Color.White.copy(alpha = 0.78f),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
+            }
+        }
+
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            items(filteredPresets, key = { it.id }) { preset ->
+                val selected = preset.id == selectedTemplateId
+                val spec = SubtitleStyleEngine.presetSpec(
+                    preset = preset,
+                    brandKit = brandKit,
+                    preserveBurnIn = true
+                )
+                val frame = SubtitleStyleEngine.evaluateRenderFrame(
+                    cue = demoCue,
+                    playheadUs = playheadUs,
+                    style = spec,
+                    displayMode = SubtitleDisplayMode.ORIGINAL
+                )
+                val cardBorder = if (selected) {
+                    BorderStroke(1.8.dp, Color.White)
+                } else {
+                    BorderStroke(0.8.dp, Color.White.copy(alpha = 0.12f))
+                }
+
+                Surface(
+                    onClick = { onSelectPreset(preset) },
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (selected) {
+                        Color(0xFF202532)
+                    } else {
+                        Color(0xFF13161E)
+                    },
+                    border = cardBorder,
+                    modifier = Modifier
+                        .width(146.dp)
+                        .testTag("subtitle_template_card_${preset.id}")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(7.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        KimoAnimatedSubtitleOverlay(
-                            frame = frame,
-                            style = spec,
-                            fontScaleFactor = 0.62f,
-                            modifier = Modifier.padding(horizontal = 4.dp)
-                        )
-                    }
+                        // Clean atmospheric studio mini-stage showing the real animated template style
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(62.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color(preset.stageTintHex))
+                                .border(
+                                    width = 0.75.dp,
+                                    color = Color.White.copy(alpha = 0.08f),
+                                    shape = RoundedCornerShape(10.dp)
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            KimoAnimatedSubtitleOverlay(
+                                frame = frame,
+                                style = spec,
+                                fontScaleFactor = 0.60f,
+                                modifier = Modifier.padding(horizontal = 4.dp)
+                            )
+                        }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -499,6 +555,7 @@ fun AnimatedSubtitleTemplateCarousel(
                                         .size(13.dp)
                                 )
                             }
+                        }
                         }
                     }
                 }

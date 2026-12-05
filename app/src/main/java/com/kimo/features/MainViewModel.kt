@@ -1356,6 +1356,12 @@ class MainViewModel(
                     )
                 }
 
+                // Hydrate full MotionTemplatePreset recipe (color grade, motion keyframes, subtitle style, transition, title)
+                val matchedTemplatePreset = presetId?.let { pid -> templatePresets.firstOrNull { it.id == pid } }
+                if (matchedTemplatePreset != null) {
+                    updated = MotionPresetEngine.hydrateTemplateProject(updated, matchedTemplatePreset)
+                }
+
                 ensureActive()
                 stageLabel = "Saving editable timeline…"
                 detailLabel = "Opening Kimo Studio"
@@ -2909,6 +2915,31 @@ class MainViewModel(
         }
     }
 
+    fun applyColorGradeToAllClips(grade: com.kimo.core.model.ColorGradeSpec) {
+        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
+        var appliedCount = 0
+        val updated = current.copy(
+            tracks = current.tracks.map { track ->
+                if (track.type == TrackType.VIDEO || track.type == TrackType.IMAGE || track.type == TrackType.OVERLAY) {
+                    track.copy(
+                        clips = track.clips.map { clip ->
+                            appliedCount++
+                            clip.copy(colorGrade = grade)
+                        }
+                    )
+                } else {
+                    track
+                }
+            }
+        )
+        if (appliedCount == 0) return
+        commandStack.pushBeforeEdit(current)
+        syncUndoRedoFlags()
+        _activeProjectState.value = ProjectLoadState.Ready(updated)
+        persistProjectImmediately(updated)
+        showStudioNotification("Applied color grade to all $appliedCount clips.", StudioNotificationType.SUCCESS)
+    }
+
     fun resetSelectedClipColorGrade() {
         val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
         val (trackId, clipId) = resolveTargetVisualClip(current) ?: return
@@ -3311,6 +3342,103 @@ class MainViewModel(
             }
             showStudioNotification("Cover updated", StudioNotificationType.SUCCESS)
         }
+    }
+
+    fun updateProjectCoverMetadata(
+        title: String,
+        styleId: String,
+        accentColorHex: Long,
+        frameUs: Long
+    ) {
+        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
+        val updated = current.copy(
+            coverTitle = title.trim(),
+            coverStyleId = styleId.ifBlank { "minimal" },
+            coverAccentColorHex = accentColorHex,
+            coverFrameUs = frameUs.coerceAtLeast(0L),
+            updatedAt = System.currentTimeMillis()
+        )
+        _activeProjectState.value = ProjectLoadState.Ready(updated)
+        viewModelScope.launch {
+            container.projectRepository.saveProject(updated)
+        }
+    }
+
+    fun addOrUpdateDoodleClip(
+        doodleSpec: com.kimo.core.model.DoodleLayerSpec,
+        playheadUs: Long,
+        targetClipId: String? = null
+    ) {
+        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
+        if (doodleSpec.strokes.isEmpty()) return
+        commandStack.pushBeforeEdit(current, "Animated Doodle")
+        syncUndoRedoFlags()
+
+        val existingGraphicTrack = current.tracks.firstOrNull { it.type == TrackType.GRAPHIC }
+        val doodleTrackId = existingGraphicTrack?.id ?: "track_doodle_${UUID.randomUUID().toString().take(6)}"
+        val defaultDurationUs = 4_000_000L
+
+        val updatedTracks = if (targetClipId != null && current.tracks.any { t -> t.clips.any { it.id == targetClipId } }) {
+            current.tracks.map { track ->
+                track.copy(
+                    clips = track.clips.map { clip ->
+                        if (clip.id == targetClipId) {
+                            clip.copy(
+                                label = "Doodle • ${doodleSpec.animation.label}",
+                                doodleSpec = doodleSpec
+                            )
+                        } else clip
+                    }
+                )
+            }
+        } else {
+            val newClipId = "clip_doodle_${UUID.randomUUID().toString().take(8)}"
+            val newClip = EditorClip(
+                id = newClipId,
+                assetId = "doodle_inline_$newClipId",
+                label = "Doodle • ${doodleSpec.animation.label}",
+                timelineStartUs = playheadUs.coerceAtLeast(0L),
+                sourceStartUs = 0L,
+                sourceEndUs = defaultDurationUs,
+                doodleSpec = doodleSpec
+            )
+            if (existingGraphicTrack != null) {
+                current.tracks.map { track ->
+                    if (track.id == existingGraphicTrack.id) {
+                        track.copy(clips = (track.clips + newClip).sortedBy { it.timelineStartUs })
+                    } else track
+                }
+            } else {
+                current.tracks + EditorTrack(
+                    id = doodleTrackId,
+                    name = "Doodles",
+                    type = TrackType.GRAPHIC,
+                    clips = listOf(newClip)
+                )
+            }
+        }
+
+        val resolvedDurationUs = updatedTracks
+            .flatMap { it.clips }
+            .maxOfOrNull { it.timelineStartUs + TimelineEngine.clipDurationUs(it) }
+            ?.coerceAtLeast(current.durationUs) ?: current.durationUs
+
+        val updated = current.copy(
+            tracks = updatedTracks,
+            durationUs = resolvedDurationUs,
+            updatedAt = System.currentTimeMillis()
+        )
+        _activeProjectState.value = ProjectLoadState.Ready(updated)
+        val createdOrUpdatedClip = updated.tracks
+            .firstOrNull { it.id == doodleTrackId }
+            ?.clips?.lastOrNull()
+        if (createdOrUpdatedClip != null) {
+            selectClip(doodleTrackId, createdOrUpdatedClip.id)
+        }
+        viewModelScope.launch {
+            container.projectRepository.saveProject(updated)
+        }
+        showStudioNotification("Animated doodle added (${doodleSpec.animation.label})", StudioNotificationType.SUCCESS)
     }
 
     fun insertFreezeFrameAtPlayhead(playheadUs: Long, durationUs: Long = 2_500_000L) {

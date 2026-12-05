@@ -245,8 +245,8 @@ fun CameraScreen(
                 .background(Color.Black)
                 .onSizeChanged { previewContainerSize = it }
         ) {
-            // All filter/effect tiles render 3:4 single-ref onboarding cards (zero live camera bitmap polling overhead)
-            val shouldSampleLiveTiles = false
+            // Stream throttled (~10fps, 160px off-thread) live camera frame into GPU filter & effect preview tiles
+            val shouldSampleLiveTiles = state.activeTool == CameraTool.FILTERS || state.activeTool == CameraTool.EFFECTS
 
             CameraPreview(
                 state = state,

@@ -68,6 +68,8 @@ import com.kimo.core.model.AudioEnhancementSpec
 import com.kimo.core.model.NoiseCleanPreset
 import com.kimo.core.model.TrackType
 import com.kimo.core.model.VoiceCharacterPreset
+import com.kimo.design.components.EditsSheetHeader
+import com.kimo.design.components.EditsUnderlineTabRow
 import com.kimo.design.components.StudioBorderlessButton
 import com.kimo.design.components.StudioBottomDrawer
 import com.kimo.design.components.StudioExpressiveButtonGroup
@@ -183,39 +185,23 @@ fun StudioAudioVoiceoverDrawer(
                 .padding(bottom = KimoSpacing.lg),
             verticalArrangement = Arrangement.spacedBy(KimoSpacing.sm)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(
-                    imageVector = when (activeTab) {
-                        AudioStudioTab.DENOISE -> AudioIcons.Waveform
-                        AudioStudioTab.RECORD_MIC -> AudioIcons.Microphone
-                        AudioStudioTab.AI_VOICE -> AudioIcons.Voiceover
-                    },
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary
-                )
-                Text(
-                    text = stringResource(R.string.studio_audio_mixer_title),
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-            }
-
-            Text(
-                text = stringResource(R.string.studio_audio_mixer_subtitle),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+            EditsSheetHeader(
+                title = "Audio Studio",
+                subtitle = "Mix, clean & voiceover",
+                confirmIcon = AppIcons.Close,
+                confirmContentDescription = "Close audio studio",
+                onConfirmOrDismiss = onDismiss,
+                hapticsEnabled = hapticsEnabled,
+                confirmTestTag = "audio_drawer_close"
             )
 
-            StudioSegmentedCapsule(
+            EditsUnderlineTabRow(
                 items = AudioStudioTab.entries,
                 selectedItem = activeTab,
-                labelFor = { it.label },
+                labelProvider = { it.label },
                 onSelect = { activeTab = it },
                 hapticsEnabled = hapticsEnabled,
-                testTagFor = { "audio_drawer_tab_${it.name.lowercase()}" }
+                testTagPrefix = "audio_drawer_tab"
             )
 
             when (activeTab) {
@@ -330,7 +316,7 @@ private fun DenoiseStudioTab(
     val deviceTier = remember(context) { DeviceAudioTierDetector.detectTier(context) }
 
     StudioSettingSwitchRow(
-        title = "Enable Audio Denoise Studio",
+        title = "Noise Reduction",
         leadingIcon = AudioIcons.Waveform,
         leadingIconTint = KimoDesign.colors.trackAudio,
         checked = audioSpec.noiseCleanEnabled,
@@ -342,7 +328,7 @@ private fun DenoiseStudioTab(
     )
 
     StudioSettingSwitchRow(
-        title = "DeepFilterNet AI Noise & Echo Suppressor",
+        title = "AI Voice Clean",
         leadingIcon = AppIcons.Sparkle,
         leadingIconTint = KimoDesign.colors.info,
         checked = audioSpec.deepFilterEnabled,

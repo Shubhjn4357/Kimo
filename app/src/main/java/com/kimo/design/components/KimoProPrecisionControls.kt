@@ -1,0 +1,687 @@
+package com.kimo.design.components
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import com.kimo.core.color.ColorGradingEngine
+import com.kimo.core.model.ColorGradeSpec
+import com.kimo.core.rendering.HardwarePreviewBuffer
+import com.kimo.core.ui.icons.AppIcons
+import com.kimo.design.tokens.JetBrainsMonoFontFamily
+import com.kimo.design.tokens.KimoHaptics
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+private val PRO_CRIMSON_ACTIVE = Color(0xFFEF232C)
+private val PRO_TILE_FROSTED = Color(0xCC2C2E33)
+private val PRO_SLIDER_BG = Color(0xFF000000)
+
+/**
+ * Pure GPU-rendered preview frame that NEVER uses static onboarding images.
+ * Priority:
+ * 1) Live camera / video player `ImageBitmap` filtered on GPU via ColorFilter.colorMatrix
+ * 2) Active clip `previewModel` (File/Uri/ImageBitmap) filtered on GPU via ColorFilter.colorMatrix
+ * 3) Procedural GPU-evaluated studio color-checker & tonal landscape canvas
+ */
+@Composable
+fun KimoGpuFilteredPreviewFrame(
+    gradeSpec: ColorGradeSpec,
+    contentDescription: String,
+    modifier: Modifier = Modifier,
+    liveBitmap: ImageBitmap? = null,
+    previewModel: Any? = null,
+    accentHintColor: Color? = null,
+    blurRadius: Dp = 0.dp,
+    grainAmount: Float = 0f
+) {
+    val colorFilter = remember(gradeSpec) {
+        HardwarePreviewBuffer.getOrBuildColorFilter(gradeSpec)
+    }
+    val vignetteAlpha = (gradeSpec.vignette * 0.65f).coerceIn(0f, 0.7f)
+    val blurMod = if (blurRadius > 0.dp) Modifier.blur(blurRadius) else Modifier
+    val resolvedBitmap = liveBitmap ?: (previewModel as? ImageBitmap)
+    val resolvedAsyncModel = previewModel.takeUnless { it is ImageBitmap }
+
+    Box(modifier = modifier.background(Color(0xFF12141A))) {
+        when {
+            resolvedBitmap != null -> {
+                Image(
+                    bitmap = resolvedBitmap,
+                    contentDescription = contentDescription,
+                    contentScale = ContentScale.Crop,
+                    colorFilter = colorFilter,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(blurMod)
+                )
+            }
+            resolvedAsyncModel != null -> {
+                AsyncImage(
+                    model = resolvedAsyncModel,
+                    contentDescription = contentDescription,
+                    contentScale = ContentScale.Crop,
+                    colorFilter = colorFilter,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(blurMod)
+                )
+            }
+            else -> {
+                KimoGpuStudioReferenceCanvas(
+                    gradeSpec = gradeSpec,
+                    accentHintColor = accentHintColor,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(blurMod)
+                )
+            }
+        }
+
+        if (vignetteAlpha > 0.04f || grainAmount > 0.02f) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                if (vignetteAlpha > 0.04f) {
+                    val strokeW = size.minDimension * 0.28f
+                    drawRect(
+                        color = Color.Black.copy(alpha = vignetteAlpha * 0.55f),
+                        style = Stroke(width = strokeW)
+                    )
+                }
+                if (grainAmount > 0.02f) {
+                    val alpha = (grainAmount * 0.18f).coerceIn(0f, 0.22f)
+                    val light = Color.White.copy(alpha = alpha)
+                    val dark = Color.Black.copy(alpha = alpha)
+                    for (i in 0 until 64) {
+                        val nx = ((i * 73 + 19) % 100) / 100f
+                        val ny = ((i * 41 + 37) % 100) / 100f
+                        drawCircle(
+                            color = if (i % 2 == 0) light else dark,
+                            radius = 1.05f,
+                            center = Offset(nx * size.width, ny * size.height)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Pure GPU-evaluated tonal studio scene (sky, warm skin-tone sphere, sunlit ridge, shadow floor)
+ * driven directly by ColorGradingEngine.computeColorMatrixArray — zero raster placeholder assets.
+ */
+@Composable
+fun KimoGpuStudioReferenceCanvas(
+    gradeSpec: ColorGradeSpec,
+    accentHintColor: Color? = null,
+    modifier: Modifier = Modifier
+) {
+    val m = remember(gradeSpec) { ColorGradingEngine.computeColorMatrixArray(gradeSpec) }
+    fun gradeColor(base: Color): Color {
+        val r = (m[0] * base.red + m[1] * base.green + m[2] * base.blue + m[4] / 255f).coerceIn(0f, 1f)
+        val g = (m[5] * base.red + m[6] * base.green + m[7] * base.blue + m[9] / 255f).coerceIn(0f, 1f)
+        val b = (m[10] * base.red + m[11] * base.green + m[12] * base.blue + m[14] / 255f).coerceIn(0f, 1f)
+        return Color(r, g, b, base.alpha)
+    }
+
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val topSky = gradeColor(accentHintColor ?: Color(0xFF3F6584))
+        val midHorizon = gradeColor(Color(0xFFD9AE7E))
+        val skinKey = gradeColor(Color(0xFFE7B690))
+        val tealAccent = gradeColor(Color(0xFF2A7F8A))
+        val crimsonAccent = gradeColor(Color(0xFFC44D56))
+        val ridgeColor = gradeColor(Color(0xFF283440))
+        val deepShadow = gradeColor(Color(0xFF151C24))
+
+        drawRect(
+            brush = Brush.verticalGradient(
+                colors = listOf(topSky, midHorizon),
+                startY = 0f,
+                endY = h * 0.68f
+            ),
+            size = Size(w, h * 0.68f)
+        )
+        // Warm skin/sun calibration sphere
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(skinKey, midHorizon.copy(alpha = 0.0f)),
+                center = Offset(w * 0.68f, h * 0.34f),
+                radius = h * 0.28f
+            ),
+            radius = h * 0.28f,
+            center = Offset(w * 0.68f, h * 0.34f)
+        )
+        // Subtle color-checker swatches in mid-ground
+        drawRoundRect(
+            color = tealAccent.copy(alpha = 0.72f),
+            topLeft = Offset(w * 0.14f, h * 0.36f),
+            size = Size(w * 0.18f, h * 0.20f),
+            cornerRadius = CornerRadius(4f, 4f)
+        )
+        drawRoundRect(
+            color = crimsonAccent.copy(alpha = 0.75f),
+            topLeft = Offset(w * 0.36f, h * 0.42f),
+            size = Size(w * 0.16f, h * 0.16f),
+            cornerRadius = CornerRadius(4f, 4f)
+        )
+        // Mountain silhouette
+        val ridge = Path().apply {
+            moveTo(0f, h * 0.68f)
+            lineTo(w * 0.32f, h * 0.48f)
+            lineTo(w * 0.60f, h * 0.64f)
+            lineTo(w * 0.86f, h * 0.52f)
+            lineTo(w, h * 0.64f)
+            lineTo(w, h)
+            lineTo(0f, h)
+            close()
+        }
+        drawPath(path = ridge, color = ridgeColor)
+        drawRect(
+            color = deepShadow,
+            topLeft = Offset(0f, h * 0.74f),
+            size = Size(w, h * 0.26f)
+        )
+    }
+}
+
+/**
+ * Precision dark-chrome ruler slider modeled directly after reference screenshots (Refs 1 & 3):
+ * - Uppercase monospace label left, numeric readout centered
+ * - Shaded horizontal gradient bar with bottom hairline + crimson vertical needle
+ * - Supports both unipolar (0..100) and center-anchored bipolar (-100..+100) ranges
+ */
+@Composable
+fun KimoPrecisionRulerSlider(
+    label: String,
+    valueText: String,
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    onValueChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+    bipolar: Boolean = false,
+    accentFillColor: Color = Color(0xFF9C849A),
+    hapticsEnabled: Boolean = true,
+    onBeginEdit: (() -> Unit)? = null,
+    testTag: String = "precision_ruler_slider"
+) {
+    val view = LocalView.current
+    val latestOnChange by rememberUpdatedState(onValueChange)
+    val latestOnBegin by rememberUpdatedState(onBeginEdit)
+    val span = (valueRange.endInclusive - valueRange.start).coerceAtLeast(0.0001f)
+    val norm = ((value - valueRange.start) / span).coerceIn(0f, 1f)
+
+    fun mapPxToValue(xPx: Float, widthPx: Float): Float {
+        val f = (xPx / widthPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
+        val raw = valueRange.start + f * span
+        return if (bipolar && abs(raw) < span * 0.025f) 0f else raw
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(PRO_SLIDER_BG)
+            .padding(horizontal = 14.dp, vertical = 10.dp)
+            .testTag(testTag),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Text(
+                text = label.uppercase(Locale.US),
+                fontFamily = JetBrainsMonoFontFamily,
+                fontSize = 12.sp,
+                letterSpacing = 1.4.sp,
+                fontWeight = FontWeight.Medium,
+                color = Color.White.copy(alpha = 0.92f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.align(Alignment.CenterStart)
+            )
+            Text(
+                text = valueText,
+                fontFamily = JetBrainsMonoFontFamily,
+                fontSize = 13.sp,
+                letterSpacing = 0.6.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Color.White,
+                maxLines = 1,
+                modifier = Modifier.align(Alignment.Center)
+            )
+        }
+
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(26.dp)
+                .pointerInput(valueRange, bipolar) {
+                    var lastTickBucket = (norm * 20f).roundToInt()
+                    detectTapGestures { offset ->
+                        latestOnBegin?.invoke()
+                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                        latestOnChange(mapPxToValue(offset.x, size.width.toFloat()))
+                    }
+                }
+                .pointerInput(valueRange, bipolar) {
+                    var lastTickBucket = (norm * 20f).roundToInt()
+                    detectHorizontalDragGestures(
+                        onDragStart = { start ->
+                            latestOnBegin?.invoke()
+                            val next = mapPxToValue(start.x, size.width.toFloat())
+                            lastTickBucket = (((next - valueRange.start) / span) * 20f).roundToInt()
+                            latestOnChange(next)
+                        },
+                        onHorizontalDrag = { change, _ ->
+                            change.consume()
+                            val next = mapPxToValue(change.position.x, size.width.toFloat())
+                            val bucket = (((next - valueRange.start) / span) * 20f).roundToInt()
+                            if (bucket != lastTickBucket) {
+                                lastTickBucket = bucket
+                                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            }
+                            latestOnChange(next)
+                        }
+                    )
+                }
+        ) {
+            val w = size.width
+            val h = size.height
+            val barTop = h * 0.24f
+            val barH = h * 0.48f
+            val needleX = (norm * w).coerceIn(4f, w - 4f)
+
+            // Base subtle rail
+            drawRect(
+                brush = Brush.horizontalGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.04f),
+                        Color.White.copy(alpha = 0.16f),
+                        Color.White.copy(alpha = 0.04f)
+                    )
+                ),
+                topLeft = Offset(0f, barTop),
+                size = Size(w, barH)
+            )
+
+            // Active shaded gradient fill
+            if (bipolar) {
+                val centerX = w * 0.5f
+                val left = minOf(centerX, needleX)
+                val fillW = abs(needleX - centerX)
+                if (fillW > 1f) {
+                    drawRect(
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = 0.22f),
+                                Color.White.copy(alpha = 0.45f)
+                            ),
+                            startX = left,
+                            endX = left + fillW
+                        ),
+                        topLeft = Offset(left, barTop),
+                        size = Size(fillW, barH)
+                    )
+                }
+                // Center neutral notch
+                drawLine(
+                    color = Color.White.copy(alpha = 0.55f),
+                    start = Offset(centerX, barTop),
+                    end = Offset(centerX, barTop + barH),
+                    strokeWidth = 1.2.dp.toPx()
+                )
+            } else {
+                drawRect(
+                    brush = Brush.horizontalGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            accentFillColor.copy(alpha = 0.55f),
+                            accentFillColor.copy(alpha = 0.92f)
+                        ),
+                        startX = 0f,
+                        endX = needleX.coerceAtLeast(1f)
+                    ),
+                    topLeft = Offset(0f, barTop),
+                    size = Size(needleX, barH)
+                )
+            }
+
+            // Crisp bottom baseline hairline (signature Ref 1 & Ref 3 detail)
+            val baselineY = barTop + barH + 2.dp.toPx()
+            drawLine(
+                brush = Brush.horizontalGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.08f),
+                        Color.White.copy(alpha = 0.78f),
+                        Color.White.copy(alpha = 0.08f)
+                    )
+                ),
+                start = Offset(0f, baselineY),
+                end = Offset(w, baselineY),
+                strokeWidth = 1.dp.toPx()
+            )
+
+            // Signature crimson vertical needle indicator
+            drawLine(
+                color = PRO_CRIMSON_ACTIVE,
+                start = Offset(needleX, 2.dp.toPx()),
+                end = Offset(needleX, h - 2.dp.toPx()),
+                strokeWidth = 3.2.dp.toPx(),
+                cap = StrokeCap.Round
+            )
+        }
+    }
+}
+
+data class ProFilterItem(
+    val id: String,
+    val name: String,
+    val monogram: String,
+    val gradeSpec: ColorGradeSpec,
+    val tintColor: Color,
+    val isNone: Boolean = false,
+    val isFavorite: Boolean = false
+)
+
+/**
+ * Nothing/Leica-inspired live GPU Filter Strip modeled directly after Ref 1:
+ * - Leading translucent `\` None card
+ * - Rounded-square cards with live GPU-filtered camera/video frame on top + colored monogram band (`LE`, `DI`, `DV`, `ST`) + dot
+ * - Crisp white outer ring on the selected filter
+ */
+@Composable
+fun KimoProFilterStrip(
+    items: List<ProFilterItem>,
+    selectedId: String,
+    onSelect: (ProFilterItem) -> Unit,
+    modifier: Modifier = Modifier,
+    liveBitmap: ImageBitmap? = null,
+    previewModel: Any? = null,
+    onToggleFavorite: ((ProFilterItem) -> Unit)? = null,
+    hapticsEnabled: Boolean = true,
+    testTagPrefix: String = "pro_filter"
+) {
+    val view = LocalView.current
+
+    LazyRow(
+        modifier = modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = 2.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        items(items = items, key = { it.id }) { item ->
+            val selected = item.id == selectedId
+            val interactionSource = remember { MutableInteractionSource() }
+            val scale by animateFloatAsState(
+                targetValue = if (selected) 1.03f else 1f,
+                animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+                label = "pro_filter_scale"
+            )
+
+            Box(
+                modifier = Modifier
+                    .graphicsLayer {
+                        scaleX = scale
+                        scaleY = scale
+                    }
+                    .then(
+                        if (selected) {
+                            Modifier
+                                .border(2.dp, Color.White, RoundedCornerShape(16.dp))
+                                .padding(3.dp)
+                        } else {
+                            Modifier.padding(3.dp)
+                        }
+                    )
+                    .size(width = 72.dp, height = 84.dp)
+                    .kimoPressScale(interactionSource = interactionSource, pressedScale = 0.95f)
+                    .clip(RoundedCornerShape(13.dp))
+                    .background(if (item.isNone) Color(0x9935373C) else Color(0xFF1A1D24))
+                    .testTag("${testTagPrefix}_${item.id}")
+            ) {
+                Surface(
+                    onClick = {
+                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                        onSelect(item)
+                    },
+                    interactionSource = interactionSource,
+                    color = Color.Transparent,
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    if (item.isNone) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                            Canvas(modifier = Modifier.size(22.dp)) {
+                                drawLine(
+                                    color = Color.White.copy(alpha = 0.92f),
+                                    start = Offset(4f, 2f),
+                                    end = Offset(size.width - 4f, size.height - 2f),
+                                    strokeWidth = 2.dp.toPx(),
+                                    cap = StrokeCap.Round
+                                )
+                            }
+                        }
+                    } else {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            // Top live GPU-filtered frame (real camera frame, real clip frame, or GPU studio scene)
+                            KimoGpuFilteredPreviewFrame(
+                                gradeSpec = item.gradeSpec,
+                                contentDescription = item.name,
+                                liveBitmap = liveBitmap,
+                                previewModel = previewModel,
+                                accentHintColor = item.tintColor,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .fillMaxHeight(0.64f)
+                                    .align(Alignment.TopCenter)
+                            )
+
+                            // Signature bottom colored tint strip with 2-letter monogram + dot (Ref 1)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .fillMaxHeight(0.38f)
+                                    .align(Alignment.BottomCenter)
+                                    .background(item.tintColor.copy(alpha = 0.94f))
+                                    .padding(horizontal = 7.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = item.monogram.uppercase(Locale.US),
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                    maxLines = 1
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (item.isFavorite) PRO_CRIMSON_ACTIVE
+                                            else Color.White.copy(alpha = if (selected) 0.92f else 0.55f)
+                                        )
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data class ProAdjustParam(
+    val id: String,
+    val label: String,
+    val icon: ImageVector,
+    val value: Float,
+    val range: ClosedFloatingPointRange<Float>,
+    val displayInt: Int,
+    val bipolar: Boolean = true
+)
+
+/**
+ * Pro Adjustment Parameter Strip modeled directly after Ref 3:
+ * - Leading Reset (`↻`) tile
+ * - Frosted dark rounded square tiles with centered crisp icon + live integer readout
+ * - Active selected tile glows crimson (`#EF232C`)
+ */
+@Composable
+fun KimoProAdjustStrip(
+    params: List<ProAdjustParam>,
+    selectedParamId: String,
+    onSelectParam: (ProAdjustParam) -> Unit,
+    onResetAll: () -> Unit,
+    modifier: Modifier = Modifier,
+    hapticsEnabled: Boolean = true,
+    testTagPrefix: String = "pro_adjust"
+) {
+    val view = LocalView.current
+
+    LazyRow(
+        modifier = modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        item(key = "adjust_reset_tile") {
+            Surface(
+                onClick = {
+                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                    onResetAll()
+                },
+                shape = RoundedCornerShape(14.dp),
+                color = PRO_TILE_FROSTED,
+                modifier = Modifier
+                    .size(width = 56.dp, height = 74.dp)
+                    .testTag("${testTagPrefix}_reset_tile")
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = AppIcons.Reset,
+                        contentDescription = "Reset adjustments",
+                        tint = Color.White.copy(alpha = 0.92f),
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+        }
+
+        items(items = params, key = { it.id }) { param ->
+            val selected = param.id == selectedParamId
+            val isModified = param.displayInt != 0
+            val tileColor by animateColorAsState(
+                targetValue = if (selected) PRO_CRIMSON_ACTIVE else PRO_TILE_FROSTED,
+                label = "adjust_tile_color"
+            )
+            val interactionSource = remember { MutableInteractionSource() }
+
+            Surface(
+                onClick = {
+                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                    onSelectParam(param)
+                },
+                interactionSource = interactionSource,
+                shape = RoundedCornerShape(14.dp),
+                color = tileColor,
+                border = if (!selected && isModified) BorderStroke(1.dp, Color.White.copy(alpha = 0.45f)) else null,
+                modifier = Modifier
+                    .size(width = 58.dp, height = 74.dp)
+                    .kimoPressScale(interactionSource = interactionSource, pressedScale = 0.94f)
+                    .testTag("${testTagPrefix}_${param.id}")
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(vertical = 10.dp, horizontal = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Icon(
+                        imageVector = param.icon,
+                        contentDescription = param.label,
+                        tint = Color.White,
+                        modifier = Modifier.size(23.dp)
+                    )
+                    Text(
+                        text = if (param.displayInt > 0) "+${param.displayInt}" else "${param.displayInt}",
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = 12.sp,
+                        fontWeight = if (selected || isModified) FontWeight.Bold else FontWeight.Medium,
+                        color = Color.White,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}
+
+fun buildFilterMonogram(name: String): String {
+    val words = name.trim().split(Regex("[\\s&\\-/]+")).filter { it.isNotBlank() }
+    return when {
+        words.size >= 2 -> "${words[0].first()}${words[1].first()}".uppercase(Locale.US)
+        words.size == 1 && words[0].length >= 2 -> words[0].take(2).uppercase(Locale.US)
+        words.size == 1 -> words[0].uppercase(Locale.US)
+        else -> "FX"
+    }
+}

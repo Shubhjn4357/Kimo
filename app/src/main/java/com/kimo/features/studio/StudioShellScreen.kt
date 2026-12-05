@@ -253,6 +253,7 @@ fun StudioShellScreen(
     onAddStudioAsset: (com.kimo.core.assets.StudioAssetItem, com.kimo.core.assets.AssetStyleCustomization, Long) -> Unit = { _, _, _ -> },
     onResetClipEffects: () -> Unit = {},
     onUpdateColorGrade: (com.kimo.core.model.ColorGradeSpec) -> Unit = {},
+    onApplyColorGradeToAllClips: (com.kimo.core.model.ColorGradeSpec) -> Unit = {},
     onResetColorGrade: () -> Unit = {},
     onSaveCustomColorPreset: (String, com.kimo.core.model.ColorGradeSpec) -> Unit = { _, _ -> },
     onImportCubeLut: (Uri) -> Unit = {},
@@ -311,6 +312,8 @@ fun StudioShellScreen(
     onOpenThumbnailStudio: (Long) -> Unit = {},
     onCaptureCoverAtPlayhead: (Long) -> Unit = {},
     onImportGalleryCover: (Uri) -> Unit = {},
+    onSaveCoverMeta: (title: String, styleId: String, accentColorHex: Long, frameUs: Long) -> Unit = { _, _, _, _ -> },
+    onSaveDoodleClip: (com.kimo.core.model.DoodleLayerSpec, Long, String?) -> Unit = { _, _, _ -> },
     onInsertFreezeFrameAtPlayhead: (Long) -> Unit = {},
     waveformsByKey: Map<String, List<Float>> = emptyMap(),
     onRelinkOrDetachAudio: () -> Unit = {},
@@ -404,6 +407,20 @@ fun StudioShellScreen(
     // Floating tool overlay state + asset-context toggle
     var activeTool by rememberSaveable { mutableStateOf<StudioToolOption?>(null) }
     var forceGlobalTools by rememberSaveable { mutableStateOf(false) }
+
+    // Live Animated Doodle Studio draft state
+    var doodleDraftStrokes by remember { mutableStateOf<List<com.kimo.core.model.DoodleStrokeSpec>>(emptyList()) }
+    var doodleActivePoints by remember { mutableStateOf<List<com.kimo.core.model.DoodlePoint>>(emptyList()) }
+    var doodleColorHex by rememberSaveable { mutableStateOf(0xFFFFFFFFL) }
+    var doodleStrokeWidthNorm by rememberSaveable { mutableStateOf(0.016f) }
+    var doodleBrushStyle by rememberSaveable { mutableStateOf(com.kimo.core.model.DoodleBrushStyle.MARKER) }
+    var doodleOpacity by rememberSaveable { mutableStateOf(1.0f) }
+    var doodleAnimation by rememberSaveable { mutableStateOf(com.kimo.core.model.DoodleAnimationType.DRAW_ON) }
+    var doodleAnimationSpeed by rememberSaveable { mutableStateOf(1.0f) }
+    var doodleLoopAnimation by rememberSaveable { mutableStateOf(true) }
+    var doodleEditClipId by remember { mutableStateOf<String?>(null) }
+    var doodleReplayEpoch by remember { mutableStateOf(0) }
+    var showSafeZoneOverlay by rememberSaveable { mutableStateOf(false) }
 
     // Whenever user selects a new clip, default back to that asset's contextual toolset
     LaunchedEffect(selectedClipId) {
@@ -1966,6 +1983,48 @@ fun StudioShellScreen(
                                         isPlaying = isPlaying,
                                         isPreviewCollapsed = isPreviewCollapsed,
                                         onTogglePreviewCollapsed = { isPreviewCollapsed = !isPreviewCollapsed },
+                                        isDoodleDrawMode = activeTool == StudioToolOption.DOODLES,
+                                        draftDoodleSpec = if (activeTool == StudioToolOption.DOODLES && doodleDraftStrokes.isNotEmpty()) {
+                                            com.kimo.core.model.DoodleLayerSpec(
+                                                strokes = doodleDraftStrokes,
+                                                animation = doodleAnimation,
+                                                animationSpeed = doodleAnimationSpeed,
+                                                loopAnimation = doodleLoopAnimation
+                                            )
+                                        } else null,
+                                        activeDraftStroke = if (activeTool == StudioToolOption.DOODLES && doodleActivePoints.size >= 2) {
+                                            com.kimo.core.model.DoodleStrokeSpec(
+                                                id = "draft_live",
+                                                points = doodleActivePoints,
+                                                colorHex = doodleColorHex,
+                                                strokeWidthNorm = doodleStrokeWidthNorm,
+                                                brushStyle = doodleBrushStyle,
+                                                opacity = doodleOpacity
+                                            )
+                                        } else null,
+                                        onDoodleDragStart = { nx, ny ->
+                                            player?.pause()
+                                            doodleActivePoints = listOf(com.kimo.core.model.DoodlePoint(nx, ny))
+                                        },
+                                        onDoodleDragMove = { nx, ny ->
+                                            doodleActivePoints = doodleActivePoints + com.kimo.core.model.DoodlePoint(nx, ny)
+                                        },
+                                        onDoodleDragEnd = {
+                                            val simplified = StudioDoodleEngine.simplifyStroke(doodleActivePoints)
+                                            if (simplified.size >= 2) {
+                                                doodleDraftStrokes = doodleDraftStrokes + com.kimo.core.model.DoodleStrokeSpec(
+                                                    id = "st_${System.nanoTime()}",
+                                                    points = simplified,
+                                                    colorHex = doodleColorHex,
+                                                    strokeWidthNorm = doodleStrokeWidthNorm,
+                                                    brushStyle = doodleBrushStyle,
+                                                    opacity = doodleOpacity
+                                                )
+                                            }
+                                            doodleActivePoints = emptyList()
+                                        },
+                                        doodleReplayEpoch = doodleReplayEpoch,
+                                        showSafeZoneOverlay = showSafeZoneOverlay,
                                         modifier = canvasModifier
                                     )
                                 }
@@ -2030,6 +2089,10 @@ fun StudioShellScreen(
                                         onOpenEditHistory = {
                                             player?.pause()
                                             showEditHistoryDialog = true
+                                        },
+                                        showSafeZoneOverlay = showSafeZoneOverlay,
+                                        onToggleSafeZoneOverlay = {
+                                            showSafeZoneOverlay = !showSafeZoneOverlay
                                         }
                                     )
                                 }
@@ -2119,6 +2182,7 @@ fun StudioShellScreen(
                                         selectedClipId = selectedClipId,
                                         timelineZoom = timelineZoom,
                                         thumbnailsByAssetId = thumbnailsByAssetId,
+                                        isPlaying = isPlaying,
                                         waveformsByKey = waveformsByKey,
                                         coverPreviewModel = coverPreviewModel,
                                         onOpenCoverOptions = {
@@ -2781,6 +2845,7 @@ fun StudioShellScreen(
                                         onCompareBeforeChange = { colorCompareBefore = it },
                                         onBeginEdit = onBeginTransformEdit,
                                         onUpdateColorGrade = onUpdateColorGrade,
+                                        onApplyToAllClips = onApplyColorGradeToAllClips,
                                         onResetColorGrade = onResetColorGrade,
                                         onSaveCustomPreset = onSaveCustomColorPreset,
                                         onImportCubeLut = onImportCubeLut
@@ -3327,6 +3392,76 @@ fun StudioShellScreen(
                                 )
                             }
 
+                            StudioToolOption.DOODLES -> {
+                                StudioDoodlePanel(
+                                    strokeCount = doodleDraftStrokes.size,
+                                    colorHex = doodleColorHex,
+                                    strokeWidthNorm = doodleStrokeWidthNorm,
+                                    brushStyle = doodleBrushStyle,
+                                    opacity = doodleOpacity,
+                                    animation = doodleAnimation,
+                                    animationSpeed = doodleAnimationSpeed,
+                                    loopAnimation = doodleLoopAnimation,
+                                    hapticsEnabled = hapticsEnabled,
+                                    onColorChange = { doodleColorHex = it },
+                                    onStrokeWidthChange = { doodleStrokeWidthNorm = it },
+                                    onBrushStyleChange = { doodleBrushStyle = it },
+                                    onOpacityChange = { doodleOpacity = it },
+                                    onAnimationChange = {
+                                        doodleAnimation = it
+                                        doodleReplayEpoch++
+                                    },
+                                    onAnimationSpeedChange = { doodleAnimationSpeed = it },
+                                    onLoopChange = { doodleLoopAnimation = it },
+                                    onInsertStamp = { stamp ->
+                                        val offsetStep = (doodleDraftStrokes.size % 5) * 0.045f - 0.09f
+                                        val stampPts = StudioDoodleEngine.generateStampPoints(
+                                            stamp = stamp,
+                                            centerX = (0.5f + offsetStep).coerceIn(0.24f, 0.76f),
+                                            centerY = (0.48f + offsetStep * 0.6f).coerceIn(0.24f, 0.76f),
+                                            radius = 0.18f
+                                        )
+                                        doodleDraftStrokes = doodleDraftStrokes + com.kimo.core.model.DoodleStrokeSpec(
+                                            id = "stamp_${stamp.name}_${System.nanoTime()}",
+                                            points = stampPts,
+                                            colorHex = doodleColorHex,
+                                            strokeWidthNorm = doodleStrokeWidthNorm,
+                                            brushStyle = doodleBrushStyle,
+                                            opacity = doodleOpacity
+                                        )
+                                        doodleReplayEpoch++
+                                    },
+                                    onReplayPreview = { doodleReplayEpoch++ },
+                                    onUndoStroke = {
+                                        if (doodleDraftStrokes.isNotEmpty()) {
+                                            doodleDraftStrokes = doodleDraftStrokes.dropLast(1)
+                                        }
+                                    },
+                                    onClearAll = {
+                                        doodleDraftStrokes = emptyList()
+                                        doodleActivePoints = emptyList()
+                                    },
+                                    onCommitDoodle = {
+                                        if (doodleDraftStrokes.isNotEmpty()) {
+                                            onSaveDoodleClip(
+                                                com.kimo.core.model.DoodleLayerSpec(
+                                                    strokes = doodleDraftStrokes,
+                                                    animation = doodleAnimation,
+                                                    animationSpeed = doodleAnimationSpeed,
+                                                    loopAnimation = doodleLoopAnimation
+                                                ),
+                                                playheadUs,
+                                                doodleEditClipId
+                                            )
+                                            doodleDraftStrokes = emptyList()
+                                            doodleActivePoints = emptyList()
+                                            doodleEditClipId = null
+                                            activeTool = null
+                                        }
+                                    }
+                                )
+                            }
+
                             else -> Unit
                         }
                     }
@@ -3385,6 +3520,29 @@ fun StudioShellScreen(
                                         activeTool = null
                                         if (selectedClip != null) {
                                             showDeleteClipConfirm = true
+                                        }
+                                    }
+                                    StudioToolOption.DOODLES -> {
+                                        player?.pause()
+                                        if (activeTool == StudioToolOption.DOODLES) {
+                                            activeTool = null
+                                            doodleDraftStrokes = emptyList()
+                                            doodleActivePoints = emptyList()
+                                            doodleEditClipId = null
+                                        } else {
+                                            val existingDoodle = selectedClip?.doodleSpec
+                                            if (existingDoodle != null && existingDoodle.strokes.isNotEmpty()) {
+                                                doodleEditClipId = selectedClip?.id
+                                                doodleDraftStrokes = existingDoodle.strokes
+                                                doodleAnimation = existingDoodle.animation
+                                                doodleAnimationSpeed = existingDoodle.animationSpeed
+                                                doodleLoopAnimation = existingDoodle.loopAnimation
+                                            } else {
+                                                doodleEditClipId = null
+                                                doodleDraftStrokes = emptyList()
+                                            }
+                                            doodleActivePoints = emptyList()
+                                            activeTool = StudioToolOption.DOODLES
                                         }
                                     }
                                     else -> {
@@ -3696,13 +3854,25 @@ fun StudioShellScreen(
                 }
 
                 if (showCoverOptionsSheet) {
-                    StudioCoverOptionsSheet(
+                    val allFilmstripThumbs = remember(project.tracks, thumbnailsByAssetId) {
+                        project.tracks
+                            .filter { it.type == TrackType.VIDEO }
+                            .flatMap { it.clips }
+                            .flatMap { clip -> thumbnailsByAssetId[clip.assetId].orEmpty() }
+                    }
+                    StudioCoverStudioDrawer(
                         coverPreviewModel = coverPreviewModel,
                         aspectRatio = project.aspectRatio,
+                        totalDurationUs = timelineSnapshot.totalDurationUs,
+                        currentPlayheadUs = playheadUs,
+                        initialCoverTitle = project.coverTitle,
+                        initialCoverStyleId = project.coverStyleId,
+                        initialAccentColorHex = project.coverAccentColorHex,
+                        initialCoverFrameUs = project.coverFrameUs,
+                        filmstripThumbPaths = allFilmstripThumbs,
                         hapticsEnabled = hapticsEnabled,
-                        onCapturePlayheadFrame = {
-                            showCoverOptionsSheet = false
-                            onCaptureCoverAtPlayhead(playheadUs)
+                        onCaptureFrameAtUs = { targetUs ->
+                            onCaptureCoverAtPlayhead(targetUs)
                         },
                         onPickGalleryPhoto = {
                             showCoverOptionsSheet = false
@@ -3716,6 +3886,7 @@ fun StudioShellScreen(
                             showCoverOptionsSheet = false
                             onOpenThumbnailStudio(playheadUs)
                         },
+                        onSaveCoverMeta = onSaveCoverMeta,
                         onDismiss = { showCoverOptionsSheet = false }
                     )
                 }
@@ -3918,6 +4089,12 @@ fun StudioShellScreen(
                         onRemoveAssets = onRemoveLibraryAssets,
                         onAddStickerGraphic = { specId -> onAddStickerGraphic(specId, playheadUs) },
                         onOpenAssetsPicker = { showAssetsPickerDrawer = true },
+                        onOpenDoodleStudio = {
+                            doodleEditClipId = null
+                            doodleDraftStrokes = emptyList()
+                            doodleActivePoints = emptyList()
+                            activeTool = StudioToolOption.DOODLES
+                        },
                         onDismiss = {
                             onPreviewLibraryAsset(null)
                             showMediaLibraryDrawer = false
@@ -3949,93 +4126,4 @@ private data class PreviewPlaybackSlice(
     val durationUs: Long,
     val mediaItem: MediaItem
 )
-
-@Composable
-private fun StudioCoverOptionsSheet(
-    coverPreviewModel: Any?,
-    aspectRatio: AspectRatioPreset,
-    hapticsEnabled: Boolean,
-    onCapturePlayheadFrame: () -> Unit,
-    onPickGalleryPhoto: () -> Unit,
-    onOpenCoverDesigner: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    com.kimo.design.components.StudioBottomDrawer(onDismiss = onDismiss) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = KimoSpacing.lg)
-                .testTag("studio_cover_options_sheet"),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text(
-                text = "Video Cover",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                softWrap = false
-            )
-
-            val previewAspect = (aspectRatio.width.toFloat() / aspectRatio.height.toFloat().coerceAtLeast(1f))
-                .coerceIn(0.56f, 1.78f)
-            Box(
-                modifier = Modifier
-                    .height(148.dp)
-                    .aspectRatio(previewAspect)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp)),
-                contentAlignment = Alignment.Center
-            ) {
-                if (coverPreviewModel != null) {
-                    AsyncImage(
-                        model = coverPreviewModel,
-                        contentDescription = "Project cover preview",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    Icon(
-                        imageVector = MediaIcons.Image,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(32.dp)
-                    )
-                }
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
-            ) {
-                StudioBorderlessButton(
-                    text = "Frame",
-                    leadingIcon = EditorIcons.Split,
-                    selected = true,
-                    onClick = onCapturePlayheadFrame,
-                    hapticsEnabled = hapticsEnabled,
-                    testTag = "cover_use_frame_btn"
-                )
-                StudioBorderlessButton(
-                    text = "Photo",
-                    leadingIcon = MediaIcons.Image,
-                    onClick = onPickGalleryPhoto,
-                    hapticsEnabled = hapticsEnabled,
-                    testTag = "cover_pick_gallery_btn"
-                )
-                StudioBorderlessButton(
-                    text = "Designer",
-                    leadingIcon = AppIcons.Sparkle,
-                    onClick = onOpenCoverDesigner,
-                    hapticsEnabled = hapticsEnabled,
-                    testTag = "cover_open_designer_btn"
-                )
-            }
-        }
-    }
-}
 

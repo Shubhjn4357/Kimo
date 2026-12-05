@@ -324,11 +324,11 @@ fun StudioCanvasFloatingToolbar(
     }
 
     Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+        shape = RoundedCornerShape(10.dp),
+        color = Color(0xFF171A22),
         tonalElevation = 0.dp,
         shadowElevation = 0.dp,
-        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.34f)),
+        border = BorderStroke(0.7.dp, Color.White.copy(alpha = 0.12f)),
         modifier = modifier
             .fillMaxWidth()
             .testTag("studio_canvas_floating_toolbar")
@@ -460,6 +460,8 @@ fun StudioTransportBar(
     onOpenBrandKit: () -> Unit,
     onOpenThumbnailStudio: () -> Unit = {},
     onOpenEditHistory: () -> Unit = {},
+    showSafeZoneOverlay: Boolean = false,
+    onToggleSafeZoneOverlay: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
@@ -504,6 +506,18 @@ fun StudioTransportBar(
                 tint = Color.White.copy(alpha = 0.88f),
                 hapticsEnabled = hapticsEnabled,
                 testTag = "timeline_add_stack_layer"
+            )
+            StudioIconButton(
+                icon = EditorIcons.SafeZone,
+                contentDescription = if (showSafeZoneOverlay) "Hide Reels safe zone guides" else "Show Reels safe zone guides",
+                onClick = {
+                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                    onToggleSafeZoneOverlay()
+                },
+                containerColor = Color.Transparent,
+                tint = if (showSafeZoneOverlay) Color(0xFFEF232C) else Color.White.copy(alpha = 0.76f),
+                hapticsEnabled = hapticsEnabled,
+                testTag = "studio_safe_zone_toggle"
             )
         }
 
@@ -572,6 +586,14 @@ fun StudioTransportBar(
                         onClick = {
                             onSetShowMoreMenu(false)
                             onToggleFullscreen()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(if (showSafeZoneOverlay) "Hide Reels Safe Zones" else "Show Reels Safe Zones") },
+                        leadingIcon = { Icon(EditorIcons.SafeZone, contentDescription = null) },
+                        onClick = {
+                            onSetShowMoreMenu(false)
+                            onToggleSafeZoneOverlay()
                         }
                     )
                     DropdownMenuItem(

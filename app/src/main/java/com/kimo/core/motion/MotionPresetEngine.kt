@@ -538,20 +538,30 @@ object MotionPresetEngine {
         val durUs = preset.defaultDurationSec * 1_000_000L
         val titleText = when (preset.id) {
             "preset_brand_reveal" -> project.brandKit.brandName.ifBlank { "KIMO STUDIO" }
-            "preset_ken_burns_story" -> "Story Chapter 01"
-            "preset_product_hero" -> "SPOTLIGHT EDITION"
-            "preset_bilingual_reel" -> "कहानी • Creator Reel"
-            "preset_kinetic_type" -> "CREATE WITH MOTION"
-            "preset_doc_interview" -> "Field Documentary"
-            else -> preset.name
+            else -> preset.headlineSample.ifBlank { preset.name }
         }
+        val resolvedMotionPreset = runCatching { MotionPresetId.valueOf(preset.motionPresetId) }
+            .getOrDefault(MotionPresetId.KEN_BURNS)
+        val resolvedColorGrade = com.kimo.core.color.ColorGradingEngine.builtInPresets
+            .firstOrNull { it.id == preset.colorPresetId }
+            ?.grade
+            ?: com.kimo.core.model.ColorGradeSpec()
+        val resolvedSubtitlePreset = com.kimo.core.subtitles.SubtitleStyleEngine.resolveTemplatePreset(preset.subtitleTemplateId)
+        val resolvedSubtitleStyle = com.kimo.core.subtitles.SubtitleStyleEngine.presetSpec(
+            preset = resolvedSubtitlePreset,
+            brandKit = project.brandKit,
+            preserveBurnIn = true
+        )
+        val templateTransition = com.kimo.core.model.ClipTransitionSpec(
+            type = preset.transitionType.ifBlank { "dissolve" },
+            durationMs = 450L
+        )
 
         val textClipId = "clip_${UUID.randomUUID().toString().take(8)}"
         val textKeyframes = generateKeyframesForPreset(
-            presetId = when (preset.id) {
-                "preset_brand_reveal", "preset_kinetic_type" -> MotionPresetId.SPRING_POP
-                "preset_product_hero" -> MotionPresetId.PULSE_SPOTLIGHT
-                else -> MotionPresetId.KEN_BURNS
+            presetId = when (resolvedMotionPreset) {
+                MotionPresetId.SPRING_POP, MotionPresetId.PULSE_SPOTLIGHT -> resolvedMotionPreset
+                else -> MotionPresetId.SPRING_POP
             },
             clipDurationUs = durUs.coerceAtMost(4_500_000L)
         )
@@ -562,28 +572,29 @@ object MotionPresetEngine {
             timelineStartUs = 0L,
             sourceStartUs = 0L,
             sourceEndUs = durUs.coerceAtMost(4_500_000L),
-            transform = TransformSpec(translateY = if (preset.id == "preset_doc_interview") 0.25f else 0f),
-            keyframes = textKeyframes
+            transform = TransformSpec(translateY = if (preset.category == "Documentary") 0.25f else 0f),
+            keyframes = textKeyframes,
+            textStyle = com.kimo.core.model.TextOverlayStyleSpec(
+                textColorHex = 0xFFFFFFFFL,
+                accentColorHex = preset.accentHex,
+                uppercase = titleText == titleText.uppercase()
+            )
         )
 
         val updatedTracks = project.tracks.map { track ->
             when (track.type) {
                 TrackType.TEXT -> track.copy(clips = listOf(textClip))
-                TrackType.VIDEO -> track.copy(
-                    clips = track.clips.map { clip ->
-                        val motionPreset = when (preset.id) {
-                            "preset_ken_burns_story" -> MotionPresetId.KEN_BURNS
-                            "preset_product_hero" -> MotionPresetId.ZOOM_IN_FOCUS
-                            "preset_brand_reveal" -> MotionPresetId.SPRING_POP
-                            else -> MotionPresetId.TILT_FLOAT
-                        }
-                        val noisePreset = if (preset.id == "preset_doc_interview") {
+                TrackType.VIDEO, TrackType.IMAGE -> track.copy(
+                    clips = track.clips.mapIndexed { idx, clip ->
+                        val noisePreset = if (preset.category == "Documentary") {
                             NoiseCleanPreset.MAX_CROWD_CUT
                         } else {
                             NoiseCleanPreset.STUDIO_SPEECH
                         }
                         clip.copy(
-                            keyframes = generateKeyframesForPreset(motionPreset, TimelineEngine.clipDurationUs(clip)),
+                            colorGrade = resolvedColorGrade,
+                            inTransition = if (idx > 0) templateTransition else clip.inTransition,
+                            keyframes = generateKeyframesForPreset(resolvedMotionPreset, TimelineEngine.clipDurationUs(clip)),
                             audioEnhancement = clip.audioEnhancement.copy(
                                 noiseCleanEnabled = true,
                                 preset = noisePreset,
@@ -599,6 +610,7 @@ object MotionPresetEngine {
 
         val next = project.copy(
             tracks = updatedTracks,
+            subtitleStyle = resolvedSubtitleStyle,
             appliedPresetId = preset.id
         )
         return next.copy(durationUs = TimelineEngine.computeProjectDurationUs(next).coerceAtLeast(durUs))

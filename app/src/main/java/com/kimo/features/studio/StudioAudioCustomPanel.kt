@@ -48,9 +48,9 @@ import com.kimo.core.model.EditorClip
 import com.kimo.core.model.KeyframeProperty
 import com.kimo.core.model.VoiceCharacterPreset
 import com.kimo.core.playback.StudioCompositionFactory
+import com.kimo.design.components.EditsUnderlineTabRow
 import com.kimo.design.components.StudioBorderlessButton
 import com.kimo.design.components.StudioExpressiveButtonGroup
-import com.kimo.design.components.StudioSegmentedCapsule
 import com.kimo.design.components.StudioSettingSwitchRow
 import com.kimo.design.components.StudioSlider
 import com.kimo.design.tokens.KimoDesign
@@ -61,9 +61,9 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 private enum class AudioCustomTab(val label: String) {
-    MIX_FADE("Mix & Fade"),
+    MIX_FADE("Mix"),
     EQ_FX("EQ & Space"),
-    DYNAMICS_TRIM("Dynamics & Trim")
+    DYNAMICS_TRIM("Clean & Trim")
 }
 
 @Composable
@@ -113,7 +113,7 @@ fun StudioAudioCustomPanel(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "Audio Studio • ${clip.label.ifBlank { "Clip" }}",
+                text = clip.label.ifBlank { "Audio Clip" },
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface
@@ -215,13 +215,13 @@ fun StudioAudioCustomPanel(
             }
         }
 
-        StudioSegmentedCapsule(
+        EditsUnderlineTabRow(
             items = AudioCustomTab.entries,
             selectedItem = activeTab,
-            labelFor = { it.label },
+            labelProvider = { it.label },
             onSelect = { activeTab = it },
             hapticsEnabled = hapticsEnabled,
-            modifier = Modifier.fillMaxWidth()
+            testTagPrefix = "audio_custom_tab"
         )
 
         when (activeTab) {
@@ -336,7 +336,7 @@ fun StudioAudioCustomPanel(
                 }
 
                 StudioSettingSwitchRow(
-                    title = "Auto-Duck Under Voiceover",
+                    title = "Auto-Duck Music",
                     checked = spec.autoDuckEnabled,
                     onCheckedChange = {
                         onBeginEdit()
@@ -346,7 +346,7 @@ fun StudioAudioCustomPanel(
                     testTag = "audio_custom_duck_switch"
                 )
                 StudioSettingSwitchRow(
-                    title = "Loop Audio Clip",
+                    title = "Loop Clip",
                     checked = spec.loopEnabled,
                     onCheckedChange = {
                         onBeginEdit()

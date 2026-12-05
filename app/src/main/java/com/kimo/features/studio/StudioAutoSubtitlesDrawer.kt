@@ -79,6 +79,8 @@ import com.kimo.core.translation.SubtitleDisplayMode
 import com.kimo.core.translation.TranslationEngineMode
 import com.kimo.core.translation.TranslationLanguage
 import com.kimo.core.translation.TranslationUiState
+import com.kimo.design.components.EditsSheetHeader
+import com.kimo.design.components.EditsUnderlineTabRow
 import com.kimo.design.components.StudioAlertDialog
 import com.kimo.design.components.StudioBorderlessButton
 import com.kimo.design.components.StudioBottomDrawer
@@ -243,31 +245,30 @@ fun StudioAutoSubtitlesDrawer(
                 .padding(bottom = KimoSpacing.lg),
             verticalArrangement = Arrangement.spacedBy(KimoSpacing.sm)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = when (activeTab) {
-                            SubtitlesDrawerTab.CAPTIONS -> EditorIcons.Subtitles
-                            SubtitlesDrawerTab.TRANSLATE -> EditorIcons.Translate
-                            SubtitlesDrawerTab.STYLE -> EditorIcons.ColorPalette
-                        },
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                    Text(
-                        text = stringResource(R.string.studio_subtitles_title),
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-            }
+            EditsSheetHeader(
+                title = "Captions",
+                subtitle = if (subtitles.isEmpty()) "Auto-transcribe or add captions" else "${subtitles.size} cues",
+                confirmIcon = AppIcons.Close,
+                confirmContentDescription = "Close captions",
+                onConfirmOrDismiss = onDismiss,
+                hapticsEnabled = hapticsEnabled,
+                confirmTestTag = "subtitles_drawer_close"
+            )
+
+            EditsUnderlineTabRow(
+                items = SubtitlesDrawerTab.entries,
+                selectedItem = activeTab,
+                labelProvider = { tab ->
+                    if (tab == SubtitlesDrawerTab.TRANSLATE && hasAnyTranslation) {
+                        "${tab.label} •"
+                    } else {
+                        tab.label
+                    }
+                },
+                onSelect = { activeTab = it },
+                hapticsEnabled = hapticsEnabled,
+                testTagPrefix = "subtitles_tab"
+            )
 
             Row(
                 modifier = Modifier
@@ -300,28 +301,6 @@ fun StudioAutoSubtitlesDrawer(
                     )
                 }
             }
-
-            Text(
-                text = stringResource(R.string.studio_subtitles_subtitle),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            // Reusable 3-Tab Switcher: Captions (M6) | Translate (M7) | Style (M8)
-            StudioSegmentedCapsule(
-                items = SubtitlesDrawerTab.entries,
-                selectedItem = activeTab,
-                labelFor = { tab ->
-                    if (tab == SubtitlesDrawerTab.TRANSLATE && hasAnyTranslation) {
-                        "${tab.label} •"
-                    } else {
-                        tab.label
-                    }
-                },
-                onSelect = { activeTab = it },
-                hapticsEnabled = hapticsEnabled,
-                testTagFor = { "subtitles_tab_${it.name.lowercase()}" }
-            )
 
             when (activeTab) {
                 SubtitlesDrawerTab.CAPTIONS -> {

@@ -7,9 +7,15 @@ import android.graphics.Shader
 import android.net.Uri
 import android.os.Build
 import androidx.annotation.OptIn
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -19,6 +25,7 @@ import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateRotation
 import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -146,6 +153,14 @@ fun StudioInteractiveCanvas(
     isPlaying: Boolean = false,
     isPreviewCollapsed: Boolean = false,
     onTogglePreviewCollapsed: (() -> Unit)? = null,
+    isDoodleDrawMode: Boolean = false,
+    draftDoodleSpec: com.kimo.core.model.DoodleLayerSpec? = null,
+    activeDraftStroke: com.kimo.core.model.DoodleStrokeSpec? = null,
+    onDoodleDragStart: ((Float, Float) -> Unit)? = null,
+    onDoodleDragMove: ((Float, Float) -> Unit)? = null,
+    onDoodleDragEnd: (() -> Unit)? = null,
+    doodleReplayEpoch: Int = 0,
+    showSafeZoneOverlay: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
@@ -175,10 +190,23 @@ fun StudioInteractiveCanvas(
             .filter { it.type.isOverlayVisualTrack && it.visible }
             .flatMap { track ->
                 track.clips.filter { clip ->
-                    val end = clip.timelineStartUs + TimelineEngine.clipDurationUs(clip)
-                    playheadUs in clip.timelineStartUs..end
+                    clip.doodleSpec == null &&
+                        playheadUs in clip.timelineStartUs..(clip.timelineStartUs + TimelineEngine.clipDurationUs(clip))
                 }.map { clip ->
                     CanvasLayerClip(track.id, track.type, clip, assetMap[clip.assetId])
+                }
+            }
+    }
+
+    val activeDoodleLayers = remember(sortedVisualTracksBottomToTop, playheadUs) {
+        sortedVisualTracksBottomToTop
+            .filter { it.visible }
+            .flatMap { track ->
+                track.clips.filter { clip ->
+                    clip.doodleSpec != null && clip.doodleSpec.strokes.isNotEmpty() &&
+                        playheadUs in clip.timelineStartUs..(clip.timelineStartUs + TimelineEngine.clipDurationUs(clip))
+                }.map { clip ->
+                    CanvasLayerClip(track.id, track.type, clip, null)
                 }
             }
     }
@@ -369,7 +397,8 @@ fun StudioInteractiveCanvas(
                     // Unified frameless screen-space gesture handler:
                     // 1-finger tap selects topmost hit layer, 1-finger drag moves it smoothly,
                     // 2-finger pinch zooms & twists to rotate anywhere on canvas with zero selection frame.
-                    .pointerInput(Unit) {
+                    .pointerInput(isDoodleDrawMode) {
+                        if (isDoodleDrawMode) return@pointerInput
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
                             val wPx = size.width.toFloat().coerceAtLeast(1f)
@@ -835,6 +864,198 @@ fun StudioInteractiveCanvas(
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .background(Color(overlayLayer.clip.blendTintHex).copy(alpha = 0.26f))
+                            )
+                        }
+                    }
+                }
+
+                // 2b. Animated Doodle Layers (synced to playhead during playback and crisp preview when paused)
+                if (activeDoodleLayers.isNotEmpty()) {
+                    activeDoodleLayers.forEachIndexed { idx, doodleLayer ->
+                        val spec = doodleLayer.clip.doodleSpec ?: return@forEachIndexed
+                        val t = effectiveTransformFor(doodleLayer)
+                        val doodleLocalUs = (playheadUs - doodleLayer.clip.timelineStartUs).coerceAtLeast(0L)
+                        val doodleDurUs = TimelineEngine.clipDurationUs(doodleLayer.clip).coerceAtLeast(300_000L)
+                        val isPausedAtStart = !isPlaying && doodleLocalUs < 80_000L
+                        androidx.compose.foundation.Canvas(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .zIndex(92f + idx)
+                                .graphicsLayer {
+                                    transformOrigin = TransformOrigin(t.anchorX, t.anchorY)
+                                    translationX = t.translateX * canvasWidthPx
+                                    translationY = t.translateY * canvasHeightPx
+                                    scaleX = t.scaleX * if (t.flipHorizontal) -1f else 1f
+                                    scaleY = t.scaleY * if (t.flipVertical) -1f else 1f
+                                    rotationZ = t.rotationDegrees
+                                    alpha = t.opacity.coerceIn(0f, 1f)
+                                }
+                                .testTag("canvas_doodle_${doodleLayer.clip.id}")
+                        ) {
+                            with(StudioDoodleEngine) {
+                                drawAnimatedDoodleLayer(
+                                    spec = spec,
+                                    localUs = doodleLocalUs,
+                                    clipDurationUs = doodleDurUs,
+                                    isPausedAtZero = isPausedAtStart
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 2c. Live Interactive Finger-Drawing Overlay when Doodle Studio is open
+                if (isDoodleDrawMode) {
+                    val liveAnimSec = remember(doodleReplayEpoch, draftDoodleSpec?.animation) {
+                        androidx.compose.animation.core.Animatable(0f)
+                    }
+                    LaunchedEffect(doodleReplayEpoch, draftDoodleSpec?.animation, draftDoodleSpec?.strokes?.size) {
+                        liveAnimSec.snapTo(0f)
+                        while (true) {
+                            liveAnimSec.animateTo(
+                                targetValue = 6f,
+                                animationSpec = tween(durationMillis = 6000, easing = LinearEasing)
+                            )
+                            liveAnimSec.snapTo(0f)
+                        }
+                    }
+                    val latestOnStart by rememberUpdatedState(onDoodleDragStart)
+                    val latestOnMove by rememberUpdatedState(onDoodleDragMove)
+                    val latestOnEnd by rememberUpdatedState(onDoodleDragEnd)
+
+                    androidx.compose.foundation.Canvas(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .zIndex(190f)
+                            .pointerInput(isDoodleDrawMode, canvasWidthPx, canvasHeightPx) {
+                                detectDragGestures(
+                                    onDragStart = { offset ->
+                                        latestOnStart?.invoke(
+                                            (offset.x / canvasWidthPx).coerceIn(0f, 1f),
+                                            (offset.y / canvasHeightPx).coerceIn(0f, 1f)
+                                        )
+                                    },
+                                    onDrag = { change, _ ->
+                                        change.consume()
+                                        val pos = change.position
+                                        latestOnMove?.invoke(
+                                            (pos.x / canvasWidthPx).coerceIn(0f, 1f),
+                                            (pos.y / canvasHeightPx).coerceIn(0f, 1f)
+                                        )
+                                    },
+                                    onDragEnd = { latestOnEnd?.invoke() },
+                                    onDragCancel = { latestOnEnd?.invoke() }
+                                )
+                            }
+                            .testTag("studio_doodle_draw_canvas")
+                    ) {
+                        val committed = draftDoodleSpec
+                        if (committed != null && committed.strokes.isNotEmpty()) {
+                            with(StudioDoodleEngine) {
+                                drawAnimatedDoodleLayer(
+                                    spec = committed,
+                                    localUs = (liveAnimSec.value * 1_000_000f).toLong(),
+                                    clipDurationUs = 3_000_000L,
+                                    isPausedAtZero = false
+                                )
+                            }
+                        }
+                        val active = activeDraftStroke
+                        if (active != null && active.points.size >= 2) {
+                            with(StudioDoodleEngine) {
+                                drawAnimatedDoodleLayer(
+                                    spec = com.kimo.core.model.DoodleLayerSpec(
+                                        strokes = listOf(active),
+                                        animation = com.kimo.core.model.DoodleAnimationType.STATIC
+                                    ),
+                                    localUs = 0L,
+                                    clipDurationUs = 1_000_000L,
+                                    isPausedAtZero = true
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 2d. Non-destructive Instagram Reels / Shorts Safe Zone Overlay
+                if (showSafeZoneOverlay) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .zIndex(195f)
+                            .testTag("studio_reels_safe_zone_overlay")
+                    ) {
+                        androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
+                            val topBandH = size.height * 0.13f
+                            val bottomBandH = size.height * 0.24f
+                            val rightRailW = size.width * 0.17f
+                            val dangerTint = Color(0xFFEF232C).copy(alpha = 0.20f)
+                            val guideStroke = Color(0xFF38BDF8).copy(alpha = 0.85f)
+                            val dash = androidx.compose.ui.graphics.PathEffect.dashPathEffect(
+                                floatArrayOf(10f, 8f),
+                                0f
+                            )
+
+                            // Top Reels header / camera occlusion margin
+                            drawRect(
+                                color = dangerTint,
+                                topLeft = Offset.Zero,
+                                size = androidx.compose.ui.geometry.Size(size.width, topBandH)
+                            )
+                            // Bottom handle, caption & audio ticker occlusion margin
+                            drawRect(
+                                color = dangerTint,
+                                topLeft = Offset(0f, size.height - bottomBandH),
+                                size = androidx.compose.ui.geometry.Size(size.width, bottomBandH)
+                            )
+                            // Right interaction column (Like / Comment / Share / Audio)
+                            drawRect(
+                                color = dangerTint,
+                                topLeft = Offset(size.width - rightRailW, topBandH),
+                                size = androidx.compose.ui.geometry.Size(
+                                    rightRailW,
+                                    (size.height - topBandH - bottomBandH).coerceAtLeast(0f)
+                                )
+                            )
+                            // Safe content box outline
+                            val safeLeft = size.width * 0.04f
+                            val safeWidth = (size.width - rightRailW - safeLeft).coerceAtLeast(0f)
+                            val safeHeight = (size.height - topBandH - bottomBandH).coerceAtLeast(0f)
+                            drawRect(
+                                color = guideStroke,
+                                topLeft = Offset(safeLeft, topBandH),
+                                size = androidx.compose.ui.geometry.Size(safeWidth, safeHeight),
+                                style = androidx.compose.ui.graphics.drawscope.Stroke(
+                                    width = 1.6f,
+                                    pathEffect = dash
+                                )
+                            )
+                            // Simulated Reels right-rail interaction circles
+                            val railCx = size.width - rightRailW * 0.5f
+                            val iconStartY = size.height - bottomBandH - size.height * 0.28f
+                            val iconGap = size.height * 0.068f
+                            repeat(4) { idx ->
+                                drawCircle(
+                                    color = Color.White.copy(alpha = 0.34f),
+                                    radius = (rightRailW * 0.23f).coerceAtLeast(6f),
+                                    center = Offset(railCx, iconStartY + idx * iconGap)
+                                )
+                            }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = Color(0xCC0A0B0E),
+                            border = BorderStroke(0.75.dp, Color(0xFF38BDF8).copy(alpha = 0.65f)),
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(top = 6.dp)
+                        ) {
+                            Text(
+                                text = "REELS SAFE ZONE",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFF38BDF8),
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                             )
                         }
                     }

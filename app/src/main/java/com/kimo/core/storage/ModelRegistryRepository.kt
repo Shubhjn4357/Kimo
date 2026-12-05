@@ -281,62 +281,8 @@ class ModelRegistryRepository(
         )
     )
 
-    val templatePresets: List<MotionTemplatePreset> = listOf(
-        MotionTemplatePreset(
-            id = "preset_brand_reveal",
-            name = "Kimo Brand Reveal",
-            category = "Brand",
-            description = "Spring-eased logo push-in with clean lower-third title card and subtle bloom.",
-            defaultAspect = AspectRatioPreset.PORTRAIT_9_16,
-            defaultDurationSec = 8,
-            tags = listOf("Spring", "Brand Kit", "Lower Third")
-        ),
-        MotionTemplatePreset(
-            id = "preset_ken_burns_story",
-            name = "Cinematic Ken Burns",
-            category = "Cinematic",
-            description = "Slow zoom-in and diagonal pan with warm film grain and soft vignette.",
-            defaultAspect = AspectRatioPreset.LANDSCAPE_16_9,
-            defaultDurationSec = 10,
-            tags = listOf("Image-to-Motion", "Film Grain", "24fps")
-        ),
-        MotionTemplatePreset(
-            id = "preset_product_hero",
-            name = "Product Spotlight",
-            category = "Product Ad",
-            description = "Subject-isolated parallax motion with crisp highlight sweep and callout text.",
-            defaultAspect = AspectRatioPreset.PORTRAIT_3_4,
-            defaultDurationSec = 6,
-            tags = listOf("Parallax", "MediaPipe Ready", "Ads")
-        ),
-        MotionTemplatePreset(
-            id = "preset_bilingual_reel",
-            name = "Hindi + English Creator Reel",
-            category = "Social",
-            description = "Auto Noise Clean speech preset with animated Devanagari + English subtitle styling.",
-            defaultAspect = AspectRatioPreset.PORTRAIT_9_16,
-            defaultDurationSec = 15,
-            tags = listOf("Noise Clean", "Bilingual", "Whisper ONNX")
-        ),
-        MotionTemplatePreset(
-            id = "preset_kinetic_type",
-            name = "Kinetic Typography",
-            category = "Typography",
-            description = "Snappy bezier word reveals synced to beat markers on charcoal studio canvas.",
-            defaultAspect = AspectRatioPreset.SQUARE_1_1,
-            defaultDurationSec = 8,
-            tags = listOf("Bezier", "Kinetic", "Beat Sync")
-        ),
-        MotionTemplatePreset(
-            id = "preset_doc_interview",
-            name = "Clean Field Interview",
-            category = "Documentary",
-            description = "Max crowd-voice suppression + studio vocal clarity EQ with editorial lower-thirds.",
-            defaultAspect = AspectRatioPreset.LANDSCAPE_16_9,
-            defaultDurationSec = 20,
-            tags = listOf("Voice Isolation", "Editorial", "Clean Audio")
-        )
-    )
+    val templatePresets: List<MotionTemplatePreset> =
+        com.kimo.core.motion.MotionTemplateCatalog.allTemplates
 
     fun observeInstalledStates(): Flow<List<ModelRegistryEntity>> = modelRegistryDao.observeAllModels()
 

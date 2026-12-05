@@ -562,6 +562,7 @@ fun CameraActiveToolSheet(
                 )
                 CameraTool.EFFECTS -> EffectsToolContent(
                     state = state,
+                    liveTileBitmap = liveTileBitmap,
                     onSelect = onSelectEffect,
                     onSelectOpener = onSelectOpener,
                     onOpenOpenerEditDrawer = onOpenOpenerEditDrawer,
@@ -859,47 +860,63 @@ private fun FiltersToolContent(
         else CameraFilterCatalog.presets.filter { it.category == selectedCategory || it.id == CameraFilterCatalog.NONE.id }
     }
 
-    LazyRow(
-        modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        items(items = visible, key = { it.id }) { preset ->
+    val proItems = remember(visible, activeId, intensity, favorites) {
+        visible.map { preset ->
             val selected = preset.id == activeId
-            val isFav = preset.id in favorites
             val effectiveIntensity = if (selected) intensity else 1f
-            val tileGrade = remember(preset.id, effectiveIntensity) {
-                cameraFilterToColorGradeSpec(
-                    preset = preset,
-                    intensity = effectiveIntensity
-                )
-            }
-            KimoLiveFilterTile(
-                label = preset.name,
-                gradeSpec = tileGrade,
-                liveBitmap = null,
-                selected = selected,
-                showFavoriteButton = preset.id != CameraFilterCatalog.NONE.id,
-                isFavorite = isFav,
-                onToggleFavorite = { onToggleFavorite(preset.id) },
-                accentHintColor = Color(preset.previewSwatchHex),
-                darkChrome = true,
-                tileWidth = 72.dp,
-                previewHeight = 96.dp,
-                onClick = { onSelect(preset.id) },
-                testTag = "camera_filter_${preset.id}"
+            com.kimo.design.components.ProFilterItem(
+                id = preset.id,
+                name = preset.name,
+                monogram = com.kimo.design.components.buildFilterMonogram(preset.name),
+                gradeSpec = cameraFilterToColorGradeSpec(preset = preset, intensity = effectiveIntensity),
+                tintColor = Color(preset.previewSwatchHex),
+                isNone = preset.id == CameraFilterCatalog.NONE.id,
+                isFavorite = preset.id in favorites
             )
         }
     }
 
-    if (activeId != CameraFilterCatalog.NONE.id) {
-        DarkSlider("Intensity", "${(intensity * 100).roundToInt()}%", intensity, 0f..1f, onIntensity)
-        CameraCompactActionPill(
-            label = "Reset",
-            icon = AppIcons.Reset,
-            onClick = onReset,
-            testTag = "camera_filter_reset"
+    // Ref-1 Live GPU Filter Strip (real live camera frame filtered via GPU ColorMatrix, zero onboarding placeholders)
+    com.kimo.design.components.KimoProFilterStrip(
+        items = proItems,
+        selectedId = activeId,
+        liveBitmap = liveTileBitmap,
+        onSelect = { item -> onSelect(item.id) },
+        onToggleFavorite = { item -> if (!item.isNone) onToggleFavorite(item.id) },
+        testTagPrefix = "camera_filter"
+    )
+
+    val activePreset = remember(activeId) {
+        CameraFilterCatalog.presets.firstOrNull { it.id == activeId }
+    }
+    if (activePreset != null && activePreset.id != CameraFilterCatalog.NONE.id) {
+        com.kimo.design.components.KimoPrecisionRulerSlider(
+            label = activePreset.name,
+            valueText = "${(intensity * 100f).roundToInt()}",
+            value = intensity,
+            valueRange = 0f..1f,
+            bipolar = false,
+            accentFillColor = Color(activePreset.previewSwatchHex),
+            onValueChange = onIntensity,
+            testTag = "camera_filter_precision_slider"
         )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            CameraCompactActionPill(
+                label = if (activePreset.id in favorites) "Saved" else "Favorite",
+                icon = if (activePreset.id in favorites) AppIcons.HeartFilled else AppIcons.Heart,
+                onClick = { onToggleFavorite(activePreset.id) },
+                testTag = "camera_filter_favorite"
+            )
+            CameraCompactActionPill(
+                label = "Reset",
+                icon = AppIcons.Reset,
+                onClick = onReset,
+                testTag = "camera_filter_reset"
+            )
+        }
     }
 }
 
@@ -909,61 +926,92 @@ private fun RetouchToolContent(
     onUpdate: ((RetouchConfig) -> RetouchConfig) -> Unit,
     onReset: () -> Unit
 ) {
-    var showFineTune by remember { mutableStateOf(false) }
-
-    DarkToggle("Natural Retouch", retouch.enabled) { v -> onUpdate { it.copy(enabled = v) } }
-    DarkSlider("Glow & Smooth", "${(retouch.skinSmoothing * 100).roundToInt()}%", retouch.skinSmoothing, 0f..1f) { v ->
-        onUpdate { it.copy(enabled = true, skinSmoothing = v) }
-    }
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .clickable { showFineTune = !showFineTune }
-            .padding(vertical = 4.dp)
-            .testTag("camera_retouch_finetune_toggle"),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = if (showFineTune) "Hide fine-tune" else "Fine-tune tone & warmth",
-            style = MaterialTheme.typography.labelMedium,
-            color = Color.White.copy(alpha = 0.78f)
+    var selectedParamId by remember { mutableStateOf("smooth") }
+    val params = remember(retouch) {
+        listOf(
+            com.kimo.design.components.ProAdjustParam(
+                id = "smooth",
+                label = "Glow",
+                icon = AppIcons.Sparkle,
+                value = retouch.skinSmoothing,
+                range = 0f..1f,
+                displayInt = (retouch.skinSmoothing * 100f).roundToInt(),
+                bipolar = false
+            ),
+            com.kimo.design.components.ProAdjustParam(
+                id = "contrast",
+                label = "Contrast",
+                icon = EditorIcons.AdjustContrast,
+                value = retouch.contrast,
+                range = -0.30f..0.30f,
+                displayInt = (retouch.contrast / 0.30f * 100f).roundToInt(),
+                bipolar = true
+            ),
+            com.kimo.design.components.ProAdjustParam(
+                id = "exposure",
+                label = "Exposure",
+                icon = EditorIcons.AdjustExposure,
+                value = retouch.exposure,
+                range = -0.35f..0.35f,
+                displayInt = (retouch.exposure / 0.35f * 100f).roundToInt(),
+                bipolar = true
+            ),
+            com.kimo.design.components.ProAdjustParam(
+                id = "warmth",
+                label = "Warmth",
+                icon = EditorIcons.AdjustTemperature,
+                value = retouch.colorBalance,
+                range = -0.40f..0.40f,
+                displayInt = (retouch.colorBalance / 0.40f * 100f).roundToInt(),
+                bipolar = true
+            ),
+            com.kimo.design.components.ProAdjustParam(
+                id = "brightness",
+                label = "Bright",
+                icon = EditorIcons.AdjustSaturation,
+                value = retouch.brightness,
+                range = -0.35f..0.35f,
+                displayInt = (retouch.brightness / 0.35f * 100f).roundToInt(),
+                bipolar = true
+            )
         )
-        Icon(
-            imageVector = if (showFineTune) AppIcons.ExpandLess else AppIcons.ExpandMore,
-            contentDescription = if (showFineTune) "Collapse retouch fine tune" else "Expand retouch fine tune",
-            tint = Color.White.copy(alpha = 0.72f),
-            modifier = Modifier.size(16.dp)
-        )
     }
+    val activeParam = params.firstOrNull { it.id == selectedParamId } ?: params.first()
 
-    if (showFineTune) {
-        DarkSlider("Brightness", String.format("%+.0f%%", retouch.brightness * 100), retouch.brightness, -0.35f..0.35f) { v ->
-            onUpdate { it.copy(enabled = true, brightness = v) }
-        }
-        DarkSlider("Exposure", String.format("%+.0f%%", retouch.exposure * 100), retouch.exposure, -0.35f..0.35f) { v ->
-            onUpdate { it.copy(enabled = true, exposure = v) }
-        }
-        DarkSlider("Contrast", String.format("%+.0f%%", retouch.contrast * 100), retouch.contrast, -0.30f..0.30f) { v ->
-            onUpdate { it.copy(enabled = true, contrast = v) }
-        }
-        DarkSlider("Warmth", String.format("%+.0f%%", retouch.colorBalance * 100), retouch.colorBalance, -0.40f..0.40f) { v ->
-            onUpdate { it.copy(enabled = true, colorBalance = v) }
-        }
-    }
-    CameraCompactActionPill(
-        label = "Reset",
-        icon = AppIcons.Reset,
-        onClick = onReset,
-        testTag = "camera_retouch_reset"
+    com.kimo.design.components.KimoProAdjustStrip(
+        params = params,
+        selectedParamId = activeParam.id,
+        onSelectParam = { selectedParamId = it.id },
+        onResetAll = onReset,
+        testTagPrefix = "camera_retouch"
+    )
+
+    com.kimo.design.components.KimoPrecisionRulerSlider(
+        label = activeParam.label,
+        valueText = if (activeParam.displayInt > 0 && activeParam.bipolar) "+${activeParam.displayInt}" else "${activeParam.displayInt}",
+        value = activeParam.value,
+        valueRange = activeParam.range,
+        bipolar = activeParam.bipolar,
+        onValueChange = { v ->
+            onUpdate { cur ->
+                when (activeParam.id) {
+                    "smooth" -> cur.copy(enabled = true, skinSmoothing = v)
+                    "contrast" -> cur.copy(enabled = true, contrast = v)
+                    "exposure" -> cur.copy(enabled = true, exposure = v)
+                    "warmth" -> cur.copy(enabled = true, colorBalance = v)
+                    "brightness" -> cur.copy(enabled = true, brightness = v)
+                    else -> cur
+                }
+            }
+        },
+        testTag = "camera_retouch_precision_slider"
     )
 }
 
 @Composable
 private fun EffectsToolContent(
     state: CameraUiState,
+    liveTileBitmap: ImageBitmap?,
     onSelect: (CameraEffectKind) -> Unit,
     onSelectOpener: (String?) -> Unit,
     onOpenOpenerEditDrawer: (Boolean) -> Unit,
@@ -1002,7 +1050,7 @@ private fun EffectsToolContent(
                 KimoLiveFilterTile(
                     label = if (unavailableAi) "Get Blur" else kind.label,
                     gradeSpec = gradeSpec,
-                    liveBitmap = null,
+                    liveBitmap = liveTileBitmap,
                     selected = selected,
                     blurRadius = if (kind == CameraEffectKind.BG_BLUR) 2.5.dp else 0.dp,
                     grainAmount = if (kind == CameraEffectKind.SUBTLE_GRAIN) 0.55f else 0f,
@@ -1017,12 +1065,14 @@ private fun EffectsToolContent(
             }
         }
         if (state.activeEffect.enabled && state.activeEffect.kind != CameraEffectKind.NONE) {
-            DarkSlider(
-                label = "Intensity",
-                valueText = "${(state.activeEffect.intensity * 100).roundToInt()}%",
+            com.kimo.design.components.KimoPrecisionRulerSlider(
+                label = state.activeEffect.kind.label,
+                valueText = "${(state.activeEffect.intensity * 100).roundToInt()}",
                 value = state.activeEffect.intensity,
-                range = 0f..1f,
-                onChange = onIntensity
+                valueRange = 0f..1f,
+                bipolar = false,
+                onValueChange = onIntensity,
+                testTag = "camera_effect_precision_slider"
             )
             CameraCompactActionPill(
                 label = "Reset",
