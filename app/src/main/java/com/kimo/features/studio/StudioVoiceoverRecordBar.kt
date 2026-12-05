@@ -160,7 +160,7 @@ fun StudioVoiceoverRecordBar(
         )
 
         Surface(
-            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
             shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
             modifier = Modifier
                 .fillMaxWidth()
@@ -170,8 +170,8 @@ fun StudioVoiceoverRecordBar(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 // Row 1: Compact live waveform + timer + Teleprompter & Mixer toggles + Close
                 Row(
@@ -190,7 +190,7 @@ fun StudioVoiceoverRecordBar(
                                 .clip(CircleShape)
                                 .background(
                                     if (isRecording) MaterialTheme.colorScheme.error
-                                    else MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+                                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
                                 )
                         )
                         Text(
@@ -204,7 +204,7 @@ fun StudioVoiceoverRecordBar(
                     }
 
                     // Slim live mic waveform meter
-                    val activeBarColor = if (isRecording) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                    val activeBarColor = if (isRecording) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
                     val idleBarColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.24f)
                     Canvas(
                         modifier = Modifier
@@ -231,31 +231,31 @@ fun StudioVoiceoverRecordBar(
                         }
                     }
 
-                    // 1-tap Teleprompter toggle right on the bar
+                    // 1-tap crisp rounded-square Teleprompter toggle matching Edits style
                     Surface(
                         onClick = {
                             KimoHaptics.performSegmentSelect(view, hapticsEnabled)
                             onToggleTeleprompter()
                         },
-                        shape = CircleShape,
+                        shape = RoundedCornerShape(12.dp),
                         color = if (teleprompterVisible) {
-                            MaterialTheme.colorScheme.primary
+                            MaterialTheme.colorScheme.onSurface
                         } else {
-                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
                         },
                         modifier = Modifier
-                            .defaultMinSize(minHeight = 40.dp)
+                            .defaultMinSize(minWidth = 48.dp, minHeight = 40.dp)
                             .testTag("vo_bar_teleprompter_toggle")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Icon(
                                 imageVector = CameraIcons.Teleprompter,
                                 contentDescription = "Toggle Teleprompter",
-                                tint = if (teleprompterVisible) MaterialTheme.colorScheme.onPrimary
+                                tint = if (teleprompterVisible) MaterialTheme.colorScheme.surface
                                 else MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.size(16.dp)
                             )
@@ -263,7 +263,7 @@ fun StudioVoiceoverRecordBar(
                                 text = "Script",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
-                                color = if (teleprompterVisible) MaterialTheme.colorScheme.onPrimary
+                                color = if (teleprompterVisible) MaterialTheme.colorScheme.surface
                                 else MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 softWrap = false
@@ -275,7 +275,7 @@ fun StudioVoiceoverRecordBar(
                         icon = EditorIcons.Tune,
                         contentDescription = "Open Audio Mixer",
                         onClick = onOpenFullAudioMixer,
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
                         hapticsEnabled = hapticsEnabled,
                         testTag = "vo_bar_open_mixer"
                     )
@@ -289,7 +289,7 @@ fun StudioVoiceoverRecordBar(
                             }
                             onDismiss()
                         },
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
                         hapticsEnabled = hapticsEnabled,
                         testTag = "vo_bar_close"
                     )
@@ -303,7 +303,7 @@ fun StudioVoiceoverRecordBar(
                     )
                 }
 
-                // Row 2: Clean centered transport & record controls
+                // Row 2: Clean centered Edits-style circular crimson Record transport + Sync toggle
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -315,37 +315,38 @@ fun StudioVoiceoverRecordBar(
                             KimoHaptics.performSegmentSelect(view, hapticsEnabled)
                             onToggleMonitorVideo()
                         },
-                        shape = CircleShape,
+                        shape = RoundedCornerShape(12.dp),
                         color = if (monitorVideoWhileRecording) {
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                            MaterialTheme.colorScheme.surfaceVariant
                         } else {
                             Color.Transparent
                         },
                         border = BorderStroke(
                             1.dp,
-                            if (monitorVideoWhileRecording) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
-                            else MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
+                            if (monitorVideoWhileRecording) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
+                            else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
                         ),
                         modifier = Modifier
-                            .defaultMinSize(minHeight = 40.dp)
+                            .defaultMinSize(minWidth = 48.dp, minHeight = 40.dp)
                             .testTag("vo_bar_monitor_video_toggle")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Icon(
                                 imageVector = EditorIcons.Play,
                                 contentDescription = "Watch video while recording",
-                                tint = if (monitorVideoWhileRecording) MaterialTheme.colorScheme.primary
+                                tint = if (monitorVideoWhileRecording) MaterialTheme.colorScheme.onSurface
                                 else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(14.dp)
                             )
                             Text(
-                                text = "Sync Video",
+                                text = "Sync",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (monitorVideoWhileRecording) MaterialTheme.colorScheme.primary
+                                fontWeight = FontWeight.Medium,
+                                color = if (monitorVideoWhileRecording) MaterialTheme.colorScheme.onSurface
                                 else MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 softWrap = false
@@ -356,37 +357,38 @@ fun StudioVoiceoverRecordBar(
                     // Primary Record / Pause / Stop / Save controls
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         when (recordingState.status) {
                             VoiceoverRecordStatus.IDLE -> {
+                                // Prominent Edits-style crimson circular record button with crisp white outer ring
                                 Surface(
                                     onClick = { requestOrStartRecord() },
                                     shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.error,
+                                    color = Color.Transparent,
+                                    border = BorderStroke(2.5.dp, Color.White),
                                     modifier = Modifier
-                                        .defaultMinSize(minHeight = 48.dp)
+                                        .size(62.dp)
                                         .testTag("vo_bar_record_button")
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    Box(
+                                        modifier = Modifier.padding(5.dp),
+                                        contentAlignment = Alignment.Center
                                     ) {
-                                        Icon(
-                                            imageVector = AudioIcons.Microphone,
-                                            contentDescription = "Start Recording",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Text(
-                                            text = "Record",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Color.White,
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .size(50.dp)
+                                                .clip(CircleShape)
+                                                .background(MaterialTheme.colorScheme.error),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = AudioIcons.Microphone,
+                                                contentDescription = "Start Recording",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -406,31 +408,22 @@ fun StudioVoiceoverRecordBar(
                                         onStopRecording()
                                     },
                                     shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.error,
+                                    color = Color.Transparent,
+                                    border = BorderStroke(2.5.dp, Color.White),
                                     modifier = Modifier
                                         .graphicsLayer {
                                             scaleX = recordPulseScale
                                             scaleY = recordPulseScale
                                         }
-                                        .defaultMinSize(minHeight = 48.dp)
+                                        .size(62.dp)
                                         .testTag("vo_bar_stop_button")
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = EditorIcons.Stop,
-                                            contentDescription = "Stop Recording",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Text(
-                                            text = "Stop",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Color.White
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(24.dp)
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(MaterialTheme.colorScheme.error)
                                         )
                                     }
                                 }
@@ -440,28 +433,30 @@ fun StudioVoiceoverRecordBar(
                                 Surface(
                                     onClick = onResumeRecording,
                                     shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.error,
+                                    color = Color.Transparent,
+                                    border = BorderStroke(2.5.dp, Color.White),
                                     modifier = Modifier
-                                        .defaultMinSize(minHeight = 48.dp)
+                                        .size(62.dp)
                                         .testTag("vo_bar_resume_button")
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    Box(
+                                        modifier = Modifier.padding(5.dp),
+                                        contentAlignment = Alignment.Center
                                     ) {
-                                        Icon(
-                                            imageVector = AudioIcons.Microphone,
-                                            contentDescription = "Resume",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Text(
-                                            text = "Resume",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Color.White
-                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .size(50.dp)
+                                                .clip(CircleShape)
+                                                .background(MaterialTheme.colorScheme.error),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = AudioIcons.Microphone,
+                                                contentDescription = "Resume Recording",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
                                     }
                                 }
                                 StudioIconButton(
@@ -498,27 +493,27 @@ fun StudioVoiceoverRecordBar(
                                         onSaveToTimeline(true, audioSpec)
                                     },
                                     shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.primary,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier
                                         .defaultMinSize(minHeight = 48.dp)
                                         .testTag("vo_bar_save_button")
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                                     ) {
                                         Icon(
                                             imageVector = AppIcons.Check,
                                             contentDescription = "Add to Timeline",
-                                            tint = MaterialTheme.colorScheme.onPrimary,
+                                            tint = MaterialTheme.colorScheme.surface,
                                             modifier = Modifier.size(18.dp)
                                         )
                                         Text(
                                             text = "Add",
                                             style = MaterialTheme.typography.labelLarge,
                                             fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onPrimary
+                                            color = MaterialTheme.colorScheme.surface
                                         )
                                     }
                                 }
@@ -526,8 +521,19 @@ fun StudioVoiceoverRecordBar(
                         }
                     }
 
-                    // Spacer balancing right side
-                    Spacer(modifier = Modifier.width(6.dp))
+                    // Subtle status label balancing the right side
+                    Text(
+                        text = when (recordingState.status) {
+                            VoiceoverRecordStatus.IDLE -> "Tap to rec"
+                            VoiceoverRecordStatus.RECORDING -> "Live"
+                            VoiceoverRecordStatus.PAUSED -> "Paused"
+                            VoiceoverRecordStatus.STOPPED_READY -> "Ready"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        modifier = Modifier.widthIn(min = 54.dp)
+                    )
                 }
             }
         }

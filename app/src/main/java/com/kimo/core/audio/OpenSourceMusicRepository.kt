@@ -3,14 +3,16 @@ package com.kimo.core.audio
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
-import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 
 enum class MusicSourceFilter(val label: String) {
@@ -54,7 +56,16 @@ data class StudioMusicTrack(
  */
 class OpenSourceMusicRepository(private val appContext: Context) {
 
-    private val userAgent = "KimoCreatorStudio/1.0 (Android; OpenSourceAudioBrowser)"
+    private val userAgent = "Mozilla/5.0 (Linux; Android 14) KimoCreatorStudio/1.0"
+    private val httpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(12, TimeUnit.SECONDS)
+            .callTimeout(18, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .followRedirects(true)
+            .build()
+    }
     private val cacheDir: File by lazy {
         File(appContext.filesDir, "music_cache").apply { mkdirs() }
     }
@@ -125,23 +136,20 @@ class OpenSourceMusicRepository(private val appContext: Context) {
 
         val temp = File(cacheDir, "$safeName.$ext.tmp")
         val ok = runCatching {
-            val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 9_000
-                readTimeout = 20_000
-                instanceFollowRedirects = true
-                setRequestProperty("User-Agent", userAgent)
-                setRequestProperty("Accept", "audio/*,*/*")
-            }
-            try {
-                if (conn.responseCode !in 200..299) return@runCatching false
-                conn.inputStream.use { input ->
+            val req = Request.Builder()
+                .url(urlStr)
+                .header("User-Agent", userAgent)
+                .header("Accept", "audio/*,*/*")
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use false
+                val body = resp.body ?: return@use false
+                body.byteStream().use { input ->
                     FileOutputStream(temp).use { output ->
                         input.copyTo(output, bufferSize = 16 * 1024)
                     }
                 }
                 temp.length() > 1024L
-            } finally {
-                conn.disconnect()
             }
         }.getOrDefault(false)
 
@@ -161,7 +169,7 @@ class OpenSourceMusicRepository(private val appContext: Context) {
                 item.name.contains(query, ignoreCase = true) ||
                 item.category.label.contains(query, ignoreCase = true)
             val matchesMood = when (mood) {
-                MusicMoodFilter.FEATURED -> true
+                MusicMoodFilter.FEATURED -> item.category.defaultTrackType == com.kimo.core.model.TrackType.MUSIC || item.category == SoundCategory.CINEMATIC
                 MusicMoodFilter.CINEMATIC -> item.category == SoundCategory.CINEMATIC || item.category == SoundCategory.IMPACTS
                 MusicMoodFilter.LOFI -> item.category == SoundCategory.MUSIC || item.category == SoundCategory.ATMOSPHERE
                 MusicMoodFilter.UPBEAT -> item.category == SoundCategory.MUSIC || item.category == SoundCategory.TRANSITIONS
@@ -176,14 +184,14 @@ class OpenSourceMusicRepository(private val appContext: Context) {
             StudioMusicTrack(
                 id = "offline_${item.id}",
                 title = item.name,
-                artist = "Kimo Offline Studio",
+                artist = "Kimo Studio Original",
                 source = MusicSourceFilter.OFFLINE,
                 categoryLabel = item.category.label,
                 durationMs = item.durationMs.coerceAtLeast(1_000L),
                 previewUrl = null,
                 downloadUrl = null,
                 localPath = item.localPath,
-                licenseLabel = "CC0 Offline Ready",
+                licenseLabel = "CC0 Royalty-Free",
                 accentColorHex = paletteAccentForKey(item.id),
                 waveformBars = item.waveformBars.ifEmpty { deterministicWaveform(item.id) },
                 offlineItem = item
@@ -193,8 +201,10 @@ class OpenSourceMusicRepository(private val appContext: Context) {
 
     private fun fetchOpenverseTracks(query: String, categoryLabel: String): List<StudioMusicTrack> {
         val encoded = URLEncoder.encode(query, "UTF-8")
-        val endpoint = "https://api.openverse.org/v1/audio/?q=$encoded&license_type=commercial&page_size=14"
-        val body = httpGetJson(endpoint) ?: return emptyList()
+        // Try standard Openverse search first (without overly restrictive license_type that can yield 0/401)
+        val body = httpGetJson("https://api.openverse.org/v1/audio/?q=$encoded&page_size=14")
+            ?: httpGetJson("https://api.openverse.org/v1/audio/?q=${URLEncoder.encode(query.split(" ").firstOrNull() ?: "music", "UTF-8")}&page_size=12")
+            ?: return emptyList()
         val root = JSONObject(body)
         val results = root.optJSONArray("results") ?: return emptyList()
         val list = mutableListOf<StudioMusicTrack>()
@@ -230,84 +240,82 @@ class OpenSourceMusicRepository(private val appContext: Context) {
         return list
     }
 
-    private fun fetchInternetArchiveTracks(query: String, categoryLabel: String): List<StudioMusicTrack> {
+    private suspend fun fetchInternetArchiveTracks(query: String, categoryLabel: String): List<StudioMusicTrack> = coroutineScope {
         val cleanQ = query.replace("\"", "").trim().ifBlank { "music" }
         val lucene = "($cleanQ) AND mediatype:(audio) AND (collection:(opensource_audio) OR collection:(netlabels))"
         val encodedQ = URLEncoder.encode(lucene, "UTF-8")
-        val searchUrl = "https://archive.org/advancedsearch.php?q=$encodedQ&fl[]=identifier&fl[]=title&fl[]=creator&rows=8&page=1&output=json"
-        val body = httpGetJson(searchUrl) ?: return emptyList()
-        val docs = JSONObject(body).optJSONObject("response")?.optJSONArray("docs") ?: return emptyList()
+        val searchUrl = "https://archive.org/advancedsearch.php?q=$encodedQ&fl[]=identifier&fl[]=title&fl[]=creator&rows=6&page=1&output=json"
+        val body = httpGetJson(searchUrl) ?: return@coroutineScope emptyList()
+        val docs = JSONObject(body).optJSONObject("response")?.optJSONArray("docs") ?: return@coroutineScope emptyList()
 
-        val tracks = mutableListOf<StudioMusicTrack>()
-        for (i in 0 until minOf(docs.length(), 6)) {
-            val doc = docs.optJSONObject(i) ?: continue
-            val identifier = doc.optString("identifier").takeIf { it.isNotBlank() } ?: continue
-            val itemTitle = doc.optString("title").trim().ifBlank { identifier }.take(60)
-            val creator = doc.optString("creator").trim().ifBlank { "Internet Archive" }.take(40)
+        val candidates = (0 until minOf(docs.length(), 4)).mapNotNull { i ->
+            val doc = docs.optJSONObject(i) ?: return@mapNotNull null
+            val identifier = doc.optString("identifier").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            Triple(
+                identifier,
+                doc.optString("title").trim().ifBlank { identifier }.take(60),
+                doc.optString("creator").trim().ifBlank { "Internet Archive" }.take(40)
+            )
+        }
 
-            val metaBody = httpGetJson("https://archive.org/metadata/$identifier/files") ?: continue
-            val files = JSONObject(metaBody).optJSONArray("result") ?: continue
-            var mp3Name: String? = null
-            var durationSec = 60.0
-            for (fIdx in 0 until files.length()) {
-                val fObj = files.optJSONObject(fIdx) ?: continue
-                val name = fObj.optString("name")
-                if (name.endsWith(".mp3", ignoreCase = true) && !name.contains("_64kb", ignoreCase = true)) {
-                    mp3Name = name
-                    durationSec = fObj.optString("length").toDoubleOrNull() ?: 60.0
-                    break
-                }
-            }
-            if (mp3Name == null) {
+        candidates.map { (identifier, itemTitle, creator) ->
+            async(Dispatchers.IO) {
+                val metaBody = httpGetJson("https://archive.org/metadata/$identifier/files") ?: return@async null
+                val files = JSONObject(metaBody).optJSONArray("result") ?: return@async null
+                var mp3Name: String? = null
+                var durationSec = 60.0
                 for (fIdx in 0 until files.length()) {
                     val fObj = files.optJSONObject(fIdx) ?: continue
                     val name = fObj.optString("name")
-                    if (name.endsWith(".mp3", ignoreCase = true) || name.endsWith(".ogg", ignoreCase = true)) {
+                    if (name.endsWith(".mp3", ignoreCase = true) && !name.contains("_64kb", ignoreCase = true)) {
                         mp3Name = name
                         durationSec = fObj.optString("length").toDoubleOrNull() ?: 60.0
                         break
                     }
                 }
+                if (mp3Name == null) {
+                    for (fIdx in 0 until files.length()) {
+                        val fObj = files.optJSONObject(fIdx) ?: continue
+                        val name = fObj.optString("name")
+                        if (name.endsWith(".mp3", ignoreCase = true) || name.endsWith(".ogg", ignoreCase = true)) {
+                            mp3Name = name
+                            durationSec = fObj.optString("length").toDoubleOrNull() ?: 60.0
+                            break
+                        }
+                    }
+                }
+                mp3Name?.let { fileName ->
+                    val encodedFile = URLEncoder.encode(fileName, "UTF-8").replace("+", "%20")
+                    val directUrl = "https://archive.org/download/$identifier/$encodedFile"
+                    StudioMusicTrack(
+                        id = "ia_${identifier}_${abs(fileName.hashCode())}",
+                        title = itemTitle,
+                        artist = creator,
+                        source = MusicSourceFilter.ARCHIVE,
+                        categoryLabel = categoryLabel,
+                        durationMs = (durationSec * 1000.0).toLong().coerceIn(5_000L, 600_000L),
+                        previewUrl = directUrl,
+                        downloadUrl = directUrl,
+                        licenseLabel = "Archive Open Audio",
+                        accentColorHex = paletteAccentForKey(identifier),
+                        waveformBars = deterministicWaveform(identifier)
+                    )
+                }
             }
-            if (mp3Name != null) {
-                val encodedFile = URLEncoder.encode(mp3Name, "UTF-8").replace("+", "%20")
-                val directUrl = "https://archive.org/download/$identifier/$encodedFile"
-                tracks += StudioMusicTrack(
-                    id = "ia_${identifier}_${abs(mp3Name.hashCode())}",
-                    title = itemTitle,
-                    artist = creator,
-                    source = MusicSourceFilter.ARCHIVE,
-                    categoryLabel = categoryLabel,
-                    durationMs = (durationSec * 1000.0).toLong().coerceIn(5_000L, 600_000L),
-                    previewUrl = directUrl,
-                    downloadUrl = directUrl,
-                    licenseLabel = "Archive Open Audio",
-                    accentColorHex = paletteAccentForKey(identifier),
-                    waveformBars = deterministicWaveform(identifier)
-                )
-            }
-        }
-        return tracks
+        }.awaitAll().filterNotNull()
     }
 
     private fun httpGetJson(urlString: String): String? {
-        val conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 6_500
-            readTimeout = 8_500
-            requestMethod = "GET"
-            instanceFollowRedirects = true
-            setRequestProperty("User-Agent", userAgent)
-            setRequestProperty("Accept", "application/json")
-        }
-        return try {
-            if (conn.responseCode in 200..299) {
-                conn.inputStream.bufferedReader().use { it.readText() }
-            } else null
-        } catch (_: Throwable) {
-            null
-        } finally {
-            conn.disconnect()
-        }
+        return runCatching {
+            val req = Request.Builder()
+                .url(urlString)
+                .header("User-Agent", userAgent)
+                .header("Accept", "application/json")
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) resp.body?.string()?.takeIf { it.isNotBlank() } else null
+            }
+        }.getOrNull()
     }
 
     private fun paletteAccentForKey(key: String): Long {

@@ -89,8 +89,17 @@ import com.kimo.features.SelectedMediaState
 import java.io.File
 import kotlinx.coroutines.delay
 
-import com.kimo.core.media.LocalStickerGraphicPack
+import com.kimo.design.components.EditsSearchPill
+import com.kimo.design.components.EditsSheetHeader
+import com.kimo.design.components.EditsUnderlineTabRow
 import com.kimo.design.components.StudioExpressiveButtonGroup
+
+private enum class MediaKindTab(val label: String) {
+    ALL("All"),
+    VIDEO("Videos"),
+    PHOTOS("Photos"),
+    AUDIO("Audio")
+}
 
 private enum class MediaSortMode(val label: String) {
     RECENT("Recent"),
@@ -126,17 +135,23 @@ fun StudioMediaLibraryDrawer(
     }
     var pendingLinkedDeleteIds by remember { mutableStateOf<Set<String>?>(null) }
     var searchQuery by remember { mutableStateOf("") }
+    var selectedKindTab by remember { mutableStateOf(MediaKindTab.ALL) }
     var sortMode by remember { mutableStateOf(MediaSortMode.RECENT) }
     var isGridView by remember { mutableStateOf(true) }
 
-    val filteredAssets = remember(mediaLibraryState.assets, searchQuery, sortMode) {
+    val filteredAssets = remember(mediaLibraryState.assets, searchQuery, selectedKindTab, sortMode) {
         val q = searchQuery.trim().lowercase()
-        val matched = if (q.isEmpty()) {
-            mediaLibraryState.assets
-        } else {
-            mediaLibraryState.assets.filter {
-                it.displayName.lowercase().contains(q) || it.mediaType.name.lowercase().contains(q)
+        val matched = mediaLibraryState.assets.filter { asset ->
+            val kindOk = when (selectedKindTab) {
+                MediaKindTab.ALL -> true
+                MediaKindTab.VIDEO -> asset.mediaType == MediaType.VIDEO
+                MediaKindTab.PHOTOS -> asset.mediaType == MediaType.IMAGE
+                MediaKindTab.AUDIO -> asset.mediaType == MediaType.AUDIO
             }
+            val queryOk = q.isEmpty() ||
+                asset.displayName.lowercase().contains(q) ||
+                asset.mediaType.name.lowercase().contains(q)
+            kindOk && queryOk
         }
         when (sortMode) {
             MediaSortMode.RECENT -> matched.reversed()
@@ -165,56 +180,65 @@ fun StudioMediaLibraryDrawer(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 640.dp)
+                .heightIn(max = 640.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Project Media (${mediaLibraryState.assets.size})",
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = if (selectedIds.isEmpty()) {
-                            "Tap media to select, preview, or place onto your timeline."
-                        } else {
-                            "${selectedIds.size} selected • Choose Preview, Add, or Replace"
+            EditsSheetHeader(
+                title = "Project Media (${mediaLibraryState.assets.size})",
+                subtitle = if (selectedIds.isEmpty()) {
+                    "Select clips to preview, add, or replace"
+                } else {
+                    "${selectedIds.size} selected"
+                },
+                trailingContent = {
+                    if (mediaLibraryState.isImporting) {
+                        CircularProgressIndicator(
+                            modifier = Modifier
+                                .padding(end = 4.dp)
+                                .size(20.dp),
+                            strokeWidth = 2.dp
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            isGridView = !isGridView
                         },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                if (mediaLibraryState.isImporting) {
-                    CircularProgressIndicator(
                         modifier = Modifier
-                            .padding(end = 8.dp)
-                            .size(22.dp),
-                        strokeWidth = 2.dp
-                    )
-                }
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("media_library_close")
-                ) {
-                    Icon(
-                        imageVector = AppIcons.Close,
-                        contentDescription = "Close media library",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
+                            .minimumInteractiveComponentSize()
+                            .testTag("media_library_view_toggle")
+                    ) {
+                        Icon(
+                            imageVector = if (isGridView) AppIcons.ListView else AppIcons.Grid,
+                            contentDescription = if (isGridView) "Switch to list view" else "Switch to grid view",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                },
+                confirmIcon = AppIcons.Close,
+                confirmContentDescription = "Close media library",
+                onConfirmOrDismiss = onDismiss,
+                hapticsEnabled = hapticsEnabled,
+                confirmTestTag = "media_library_close"
+            )
 
-            Spacer(modifier = Modifier.height(KimoSpacing.sm))
+            EditsSearchPill(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = "Search videos, photos, audio…",
+                testTag = "media_library_search_input"
+            )
 
-            // Top action bar: Import to Library + Select All + Clear
+            EditsUnderlineTabRow(
+                items = MediaKindTab.entries,
+                selectedItem = selectedKindTab,
+                labelProvider = { it.label },
+                onSelect = { selectedKindTab = it },
+                hapticsEnabled = hapticsEnabled,
+                testTagPrefix = "media_kind_tab"
+            )
+
+            // Clean Import + Selection Actions row
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -271,94 +295,6 @@ fun StudioMediaLibraryDrawer(
                     }
                 }
             }
-
-            Spacer(modifier = Modifier.height(KimoSpacing.sm))
-
-            // Search + Sort + Grid/List Controls
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                placeholder = { Text("Search videos, images, audio…") },
-                leadingIcon = { Icon(AppIcons.Search, contentDescription = null) },
-                trailingIcon = {
-                    if (searchQuery.isNotEmpty()) {
-                        IconButton(onClick = { searchQuery = "" }) {
-                            Icon(AppIcons.Close, contentDescription = "Clear search")
-                        }
-                    }
-                },
-                singleLine = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("media_library_search_input")
-            )
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                StudioExpressiveButtonGroup(
-                    items = MediaSortMode.entries,
-                    selectedItem = sortMode,
-                    labelFor = { it.label },
-                    onSelect = { sortMode = it },
-                    hapticsEnabled = hapticsEnabled,
-                    testTagPrefix = "media_library_sort",
-                    modifier = Modifier.weight(1f)
-                )
-                IconButton(
-                    onClick = {
-                        KimoHaptics.performSnapTick(view, hapticsEnabled)
-                        isGridView = !isGridView
-                    },
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("media_library_view_toggle")
-                ) {
-                    Icon(
-                        imageVector = if (isGridView) AppIcons.ListView else AppIcons.Grid,
-                        contentDescription = if (isGridView) "Switch to list view" else "Switch to grid view",
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                }
-            }
-
-            // Quick Offline Graphics / Stickers Strip + Full Assets & Sticker Picker launcher
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                StudioBorderlessButton(
-                    text = "Assets & Stickers",
-                    leadingIcon = MediaIcons.Sticker,
-                    selected = true,
-                    onClick = {
-                        onDismiss()
-                        onOpenAssetsPicker()
-                    },
-                    hapticsEnabled = hapticsEnabled,
-                    testTag = "media_library_open_assets_picker"
-                )
-                LocalStickerGraphicPack.builtInGraphics.forEach { gfx ->
-                    StudioBorderlessButton(
-                        text = "+ ${gfx.title}",
-                        onClick = {
-                            onAddStickerGraphic(gfx.id)
-                            onDismiss()
-                        },
-                        hapticsEnabled = hapticsEnabled,
-                        testTag = "media_library_graphic_${gfx.id}"
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(4.dp))
 
             if (filteredAssets.isEmpty()) {
                 Surface(

@@ -175,17 +175,22 @@ class ModelDownloadWorker(
                 )
             }
 
-            // Version migration: remove stale version weights inside packDir before atomic install
+            // Version migration: keep companion files intact when installing multi-file packs
             container.modelMarketplaceRepository.updateModelState(spec.id, ModelLifecycleState.INSTALLING)
-            packDir.listFiles()?.forEach { existing ->
-                if (existing.name != partFile.name && existing.name != targetFile.name) {
-                    existing.deleteRecursively()
-                }
-            }
             if (targetFile.exists()) targetFile.delete()
             if (!partFile.renameTo(targetFile)) {
                 partFile.copyTo(targetFile, overwrite = true)
                 partFile.delete()
+            }
+
+            // If this model belongs to a multi-file ONNX pack (e.g. encoder + decoder + tokens.txt),
+            // automatically download any missing companion files into the same packDir so ASR recognizes it!
+            val registrySpec = container.modelRegistryRepository.catalog.firstOrNull { it.id == spec.id }
+            if (registrySpec != null && registrySpec.companionFiles.isNotEmpty()) {
+                runCatching {
+                    setForeground(createForegroundInfo(spec.name, 95, "Downloading companion decoder & vocab…"))
+                }
+                container.modelDownloadManager.ensureMissingCompanionsInstalled(registrySpec)
             }
 
             updateOfflineManifest(

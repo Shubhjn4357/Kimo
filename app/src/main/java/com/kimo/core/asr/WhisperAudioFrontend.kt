@@ -21,6 +21,7 @@ object WhisperAudioFrontend {
     const val N_BINS = N_FFT / 2 + 1 // 201
     const val HOP_LENGTH = 160
     const val N_MELS = 80
+    const val N_MELS_V3 = 128
     const val N_FRAMES = 3_000
     const val CHUNK_SAMPLES = N_FRAMES * HOP_LENGTH // 480,000 samples = 30 seconds
 
@@ -30,8 +31,15 @@ object WhisperAudioFrontend {
         }
     }
 
-    // Flat [N_MELS * N_BINS] Slaney-normalized Mel filterbank
-    private val melFilters: FloatArray by lazy { buildSlaneyMelFilterbank() }
+    // Flat [nMels * N_BINS] Slaney-normalized Mel filterbanks (cached for 80-bin & 128-bin Whisper v3/Apex)
+    private val melFilters80: FloatArray by lazy { buildSlaneyMelFilterbank(N_MELS) }
+    private val melFilters128: FloatArray by lazy { buildSlaneyMelFilterbank(N_MELS_V3) }
+
+    private fun getMelFilterbank(nMels: Int): FloatArray = when (nMels) {
+        N_MELS -> melFilters80
+        N_MELS_V3 -> melFilters128
+        else -> buildSlaneyMelFilterbank(nMels)
+    }
 
     // Precomputed twiddle tables for exact 400 = 16 x 25 mixed-radix FFT
     private val cos25 = DoubleArray(25 * 25) { idx ->
@@ -56,18 +64,19 @@ object WhisperAudioFrontend {
     }
 
     /**
-     * Converts 16 kHz mono 16-bit PCM into a Whisper input tensor of shape [1, 80, 3000]
-     * stored in flat row-major FloatArray(80 * 3000).
+     * Converts 16 kHz mono 16-bit PCM into a Whisper input tensor of shape [1, nMels, 3000]
+     * stored in flat row-major FloatArray(nMels * 3000). Supports 80 (Whisper v1/v2) and 128 (Whisper v3/Apex).
      */
-    fun computeLogMelSpectrogram(pcm16: ShortArray): FloatArray {
+    fun computeLogMelSpectrogram(pcm16: ShortArray, nMels: Int = N_MELS): FloatArray {
         val samples = FloatArray(pcm16.size) { i -> pcm16[i] / 32768.0f }
-        return computeLogMelSpectrogram(samples)
+        return computeLogMelSpectrogram(samples, nMels)
     }
 
     /**
-     * Converts normalized float PCM [-1, 1] (16 kHz mono) into Whisper [1, 80, 3000] features.
+     * Converts normalized float PCM [-1, 1] (16 kHz mono) into Whisper [1, nMels, 3000] features.
      */
-    fun computeLogMelSpectrogram(samples: FloatArray): FloatArray {
+    fun computeLogMelSpectrogram(samples: FloatArray, nMels: Int = N_MELS): FloatArray {
+        val resolvedMels = nMels.coerceIn(40, 256)
         val pad = N_FFT / 2 // 200
         val padded = FloatArray(CHUNK_SAMPLES + 2 * pad)
         val copyLen = minOf(samples.size, CHUNK_SAMPLES)
@@ -87,12 +96,12 @@ object WhisperAudioFrontend {
             }
         }
 
-        val melSpec = FloatArray(N_MELS * N_FRAMES)
+        val melSpec = FloatArray(resolvedMels * N_FRAMES)
         val frame = DoubleArray(N_FFT)
         val power = FloatArray(N_BINS)
         val fftRe = DoubleArray(N_FFT)
         val fftIm = DoubleArray(N_FFT)
-        val filters = melFilters
+        val filters = getMelFilterbank(resolvedMels)
         val window = hannWindow
 
         var globalMaxLog = Float.NEGATIVE_INFINITY
@@ -114,7 +123,7 @@ object WhisperAudioFrontend {
                 val im = fftIm[k]
                 power[k] = (re * re + im * im).toFloat()
             }
-            for (m in 0 until N_MELS) {
+            for (m in 0 until resolvedMels) {
                 val rowOffset = m * N_BINS
                 var energy = 0f
                 for (k in 0 until N_BINS) {
@@ -132,7 +141,7 @@ object WhisperAudioFrontend {
         if (activeFrames < N_FRAMES) {
             val floorLog = -10.0f
             if (floorLog > globalMaxLog) globalMaxLog = floorLog
-            for (m in 0 until N_MELS) {
+            for (m in 0 until resolvedMels) {
                 val row = m * N_FRAMES
                 for (t in activeFrames until N_FRAMES) {
                     melSpec[row + t] = floorLog
@@ -223,19 +232,19 @@ object WhisperAudioFrontend {
         0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15
     )
 
-    private fun buildSlaneyMelFilterbank(): FloatArray {
+    private fun buildSlaneyMelFilterbank(nMels: Int = N_MELS): FloatArray {
         val fMin = 0.0
         val fMax = SAMPLE_RATE / 2.0
         val melMin = hzToSlaneyMel(fMin)
         val melMax = hzToSlaneyMel(fMax)
-        val melPoints = DoubleArray(N_MELS + 2) { i ->
-            melMin + (melMax - melMin) * i / (N_MELS + 1)
+        val melPoints = DoubleArray(nMels + 2) { i ->
+            melMin + (melMax - melMin) * i / (nMels + 1)
         }
-        val hzPoints = DoubleArray(N_MELS + 2) { i -> slaneyMelToHz(melPoints[i]) }
+        val hzPoints = DoubleArray(nMels + 2) { i -> slaneyMelToHz(melPoints[i]) }
         val fftFreqs = DoubleArray(N_BINS) { k -> k * fMax / (N_BINS - 1) }
 
-        val bank = FloatArray(N_MELS * N_BINS)
-        for (m in 0 until N_MELS) {
+        val bank = FloatArray(nMels * N_BINS)
+        for (m in 0 until nMels) {
             val left = hzPoints[m]
             val center = hzPoints[m + 1]
             val right = hzPoints[m + 2]

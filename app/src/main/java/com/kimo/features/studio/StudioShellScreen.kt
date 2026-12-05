@@ -231,6 +231,8 @@ fun StudioShellScreen(
     onAddTextOverlay: (String, Long) -> Unit,
     onUpdateSelectedClipTextStyle: (com.kimo.core.model.TextOverlayStyleSpec) -> Unit = {},
     onUpdateSelectedClipTransitions: (com.kimo.core.model.ClipTransitionSpec, com.kimo.core.model.ClipTransitionSpec) -> Unit = { _, _ -> },
+    onApplyTransitionToAllCuts: (String, Long) -> Unit = { _, _ -> },
+    onUpdateProjectVideoFormat: (com.kimo.core.model.ExportResolution?, Int?) -> Unit = { _, _ -> },
     onExtractAudioFromVideo: () -> Unit = {},
     onBeginTransformEdit: () -> Unit,
     onUpdateSelectedTransform: (TransformSpec, Boolean) -> Unit,
@@ -370,6 +372,10 @@ fun StudioShellScreen(
     var showSubtitlesDrawer by remember { mutableStateOf(false) }
     var showFillerRemovalDrawer by remember { mutableStateOf(false) }
     var showSoundLibraryDrawer by remember { mutableStateOf(false) }
+    var showMusicLibraryDrawer by remember { mutableStateOf(false) }
+    var showTransitionsDrawer by remember { mutableStateOf(false) }
+    var showProjectDropdown by remember { mutableStateOf(false) }
+    var showFormatPopover by remember { mutableStateOf(false) }
     var soundReplaceTargetClipId by remember { mutableStateOf<String?>(null) }
     var showAudioVoiceoverDrawer by remember { mutableStateOf(false) }
     var audioDrawerInitialTab by rememberSaveable { mutableStateOf(AudioStudioTab.DENOISE) }
@@ -1506,7 +1512,7 @@ fun StudioShellScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(44.dp),
+                                    .height(46.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -1516,64 +1522,272 @@ fun StudioShellScreen(
                                     modifier = Modifier.weight(1f)
                                 ) {
                                     StudioIconButton(
-                                        icon = AppIcons.Back,
+                                        icon = AppIcons.Close,
                                         contentDescription = stringResource(R.string.cd_back),
                                         onClick = onBack,
                                         containerColor = Color.Transparent,
                                         hapticsEnabled = hapticsEnabled,
                                         testTag = "studio_back_button"
                                     )
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier
-                                            .weight(1f, fill = false)
-                                            .clip(MaterialTheme.shapes.small)
-                                            .clickable {
-                                                renameInput = project.name
-                                                showRenameDialog = true
-                                            }
-                                            .padding(horizontal = 4.dp, vertical = 4.dp)
-                                            .testTag("studio_rename_title_trigger")
-                                    ) {
-                                        Text(
-                                            text = project.name,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.onBackground,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                                    Box(modifier = Modifier.weight(1f, fill = false)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .clickable { showProjectDropdown = true }
+                                                .padding(horizontal = 6.dp, vertical = 6.dp)
+                                                .testTag("studio_rename_title_trigger")
+                                        ) {
+                                            Text(
+                                                text = project.name,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onBackground,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false)
+                                            )
+                                            Icon(
+                                                imageVector = AppIcons.ExpandMore,
+                                                contentDescription = "Project menu",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                        androidx.compose.material3.DropdownMenu(
+                                            expanded = showProjectDropdown,
+                                            onDismissRequest = { showProjectDropdown = false },
+                                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                            shape = RoundedCornerShape(16.dp)
+                                        ) {
+                                            androidx.compose.material3.DropdownMenuItem(
+                                                text = { Text("Rename project") },
+                                                leadingIcon = { Icon(AppIcons.Edit, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                                onClick = {
+                                                    showProjectDropdown = false
+                                                    renameInput = project.name
+                                                    showRenameDialog = true
+                                                }
+                                            )
+                                            androidx.compose.material3.DropdownMenuItem(
+                                                text = { Text("Brand Kit") },
+                                                leadingIcon = { Icon(EditorIcons.ColorPalette, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                                onClick = {
+                                                    showProjectDropdown = false
+                                                    showBrandKitDrawer = true
+                                                }
+                                            )
+                                            androidx.compose.material3.DropdownMenuItem(
+                                                text = { Text("Edit history") },
+                                                leadingIcon = { Icon(AppIcons.History, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                                onClick = {
+                                                    showProjectDropdown = false
+                                                    showEditHistoryDialog = true
+                                                }
+                                            )
+                                            androidx.compose.material3.DropdownMenuItem(
+                                                text = { Text("Cover frame") },
+                                                leadingIcon = { Icon(MediaIcons.Gallery, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                                onClick = {
+                                                    showProjectDropdown = false
+                                                    showCoverOptionsSheet = true
+                                                }
+                                            )
+                                        }
                                     }
                                 }
 
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
-                                    ) {
-                                        Text(
-                                            text = project.targetResolution.label,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
-                                            maxLines = 1
-                                        )
+                                    // Resolution / FPS / Aspect Ratio Popover Trigger (FHD badge)
+                                    Box {
+                                        val resShortLabel = when (project.targetResolution) {
+                                            com.kimo.core.model.ExportResolution.HD_720P -> "HD"
+                                            com.kimo.core.model.ExportResolution.FHD_1080P -> "FHD"
+                                            com.kimo.core.model.ExportResolution.UHD_4K -> "4K"
+                                        }
+                                        Surface(
+                                            onClick = { showFormatPopover = true },
+                                            shape = RoundedCornerShape(9.dp),
+                                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+                                            modifier = Modifier.testTag("studio_format_popover_trigger")
+                                        ) {
+                                            Text(
+                                                text = resShortLabel,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                                                maxLines = 1
+                                            )
+                                        }
+
+                                        androidx.compose.material3.DropdownMenu(
+                                            expanded = showFormatPopover,
+                                            onDismissRequest = { showFormatPopover = false },
+                                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                            shape = RoundedCornerShape(18.dp),
+                                            modifier = Modifier.width(268.dp)
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                                            ) {
+                                                // Resolution row
+                                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                    Text(
+                                                        text = "Resolution",
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = MaterialTheme.colorScheme.onSurface
+                                                    )
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                    ) {
+                                                        listOf(
+                                                            com.kimo.core.model.ExportResolution.HD_720P to "HD",
+                                                            com.kimo.core.model.ExportResolution.FHD_1080P to "FHD",
+                                                            com.kimo.core.model.ExportResolution.UHD_4K to "4K"
+                                                        ).forEach { (res, badge) ->
+                                                            val sel = project.targetResolution == res
+                                                            Surface(
+                                                                onClick = { onUpdateProjectVideoFormat(res, null) },
+                                                                shape = RoundedCornerShape(10.dp),
+                                                                color = if (sel) Color.White else MaterialTheme.colorScheme.surfaceVariant,
+                                                                modifier = Modifier.weight(1f)
+                                                            ) {
+                                                                Box(
+                                                                    contentAlignment = Alignment.Center,
+                                                                    modifier = Modifier.padding(vertical = 8.dp)
+                                                                ) {
+                                                                    Text(
+                                                                        text = badge,
+                                                                        style = MaterialTheme.typography.labelMedium,
+                                                                        fontWeight = FontWeight.Bold,
+                                                                        color = if (sel) Color(0xFF101318) else MaterialTheme.colorScheme.onSurface
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+
+                                                // Frame rate row
+                                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                    Text(
+                                                        text = "Frame rate",
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = MaterialTheme.colorScheme.onSurface
+                                                    )
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                    ) {
+                                                        listOf(24, 30, 60).forEach { fps ->
+                                                            val sel = project.frameRateNumerator == fps
+                                                            Surface(
+                                                                onClick = { onUpdateProjectVideoFormat(null, fps) },
+                                                                shape = RoundedCornerShape(10.dp),
+                                                                color = if (sel) Color.White else MaterialTheme.colorScheme.surfaceVariant,
+                                                                modifier = Modifier.weight(1f)
+                                                            ) {
+                                                                Box(
+                                                                    contentAlignment = Alignment.Center,
+                                                                    modifier = Modifier.padding(vertical = 8.dp)
+                                                                ) {
+                                                                    Text(
+                                                                        text = "$fps",
+                                                                        style = MaterialTheme.typography.labelMedium,
+                                                                        fontWeight = FontWeight.Bold,
+                                                                        color = if (sel) Color(0xFF101318) else MaterialTheme.colorScheme.onSurface
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+
+                                                // Aspect ratio visual cards
+                                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                    Text(
+                                                        text = "Aspect ratio",
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = MaterialTheme.colorScheme.onSurface
+                                                    )
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                    ) {
+                                                        listOf(
+                                                            AspectRatioPreset.PORTRAIT_9_16,
+                                                            AspectRatioPreset.PORTRAIT_3_4,
+                                                            AspectRatioPreset.SQUARE_1_1,
+                                                            AspectRatioPreset.LANDSCAPE_16_9
+                                                        ).forEach { ratio ->
+                                                            val sel = project.aspectRatio == ratio
+                                                            com.kimo.design.components.EditsPreviewTileCard(
+                                                                selected = sel,
+                                                                onClick = { onUpdateAspect(ratio) },
+                                                                cornerRadius = 10.dp,
+                                                                hapticsEnabled = hapticsEnabled,
+                                                                testTag = "popover_aspect_${ratio.name.lowercase()}",
+                                                                modifier = Modifier
+                                                                    .weight(1f)
+                                                                    .height(50.dp)
+                                                            ) {
+                                                                Text(
+                                                                    text = ratio.label,
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    fontWeight = FontWeight.SemiBold,
+                                                                    color = MaterialTheme.colorScheme.onSurface
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
-                                    StudioPrimaryPillButton(
-                                        text = stringResource(R.string.studio_export),
+
+                                    // Crisp white Next / Export pill matching Instagram Edits
+                                    Surface(
                                         onClick = {
                                             player?.pause()
                                             onResetExportState()
                                             showExportDrawer = true
                                         },
-                                        hapticsEnabled = hapticsEnabled,
-                                        modifier = Modifier.defaultMinSize(minHeight = 36.dp),
-                                        testTag = "studio_export_button"
-                                    )
+                                        shape = CircleShape,
+                                        color = Color.White,
+                                        modifier = Modifier
+                                            .defaultMinSize(minHeight = 36.dp)
+                                            .testTag("studio_export_button")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.studio_export),
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color(0xFF101318),
+                                                maxLines = 1
+                                            )
+                                            Icon(
+                                                imageVector = AppIcons.ChevronRight,
+                                                contentDescription = null,
+                                                tint = Color(0xFF101318),
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
                                 }
                             }
 
@@ -1860,6 +2074,12 @@ fun StudioShellScreen(
                                         onOpenCoverOptions = {
                                             player?.pause()
                                             showCoverOptionsSheet = true
+                                        },
+                                        onOpenTransitionForClip = { trackId, clipId ->
+                                            player?.pause()
+                                            activeTool = null
+                                            onSelectClip(trackId, clipId)
+                                            showTransitionsDrawer = true
                                         },
                                         hapticsEnabled = hapticsEnabled,
                                         onZoomChange = onTimelineZoomChange,
@@ -3136,10 +3356,26 @@ fun StudioShellScreen(
                                         activeTool = null
                                         showMediaLibraryDrawer = true
                                     }
+                                    StudioToolOption.MUSIC -> {
+                                        player?.pause()
+                                        activeTool = null
+                                        showMusicLibraryDrawer = true
+                                    }
+                                    StudioToolOption.SFX -> {
+                                        player?.pause()
+                                        activeTool = null
+                                        soundReplaceTargetClipId = null
+                                        showSoundLibraryDrawer = true
+                                    }
                                     StudioToolOption.STICKERS -> {
                                         player?.pause()
                                         activeTool = null
                                         showAssetsPickerDrawer = true
+                                    }
+                                    StudioToolOption.TRANSITIONS -> {
+                                        player?.pause()
+                                        activeTool = null
+                                        showTransitionsDrawer = true
                                     }
                                     StudioToolOption.EXTRACT_AUDIO -> {
                                         player?.pause()
@@ -3568,8 +3804,8 @@ fun StudioShellScreen(
                         playheadUs = playheadUs,
                         replaceTargetLabel = replaceClip?.label,
                         hapticsEnabled = hapticsEnabled,
-                        onAddSoundToTimeline = { item, startUs ->
-                            onAddSoundLibraryItem(item, startUs, soundReplaceTargetClipId)
+                        onAddSoundToTimeline = { item, _ ->
+                            onAddSoundLibraryItem(item, playheadUs, soundReplaceTargetClipId)
                             soundReplaceTargetClipId = null
                             showSoundLibraryDrawer = false
                         },
@@ -3577,6 +3813,43 @@ fun StudioShellScreen(
                             soundReplaceTargetClipId = null
                             showSoundLibraryDrawer = false
                         }
+                    )
+                }
+
+                if (showMusicLibraryDrawer) {
+                    StudioMusicLibraryDrawer(
+                        hapticsEnabled = hapticsEnabled,
+                        onAddMusicToTimeline = { item, _ ->
+                            onAddSoundLibraryItem(item, playheadUs, null)
+                            showMusicLibraryDrawer = false
+                        },
+                        onDismiss = { showMusicLibraryDrawer = false }
+                    )
+                }
+
+                if (showTransitionsDrawer) {
+                    val transitionClip = selectedClip
+                        ?: project.tracks.firstOrNull { it.type == TrackType.VIDEO }?.clips?.getOrNull(1)
+                        ?: project.tracks.firstOrNull { it.type == TrackType.VIDEO }?.clips?.firstOrNull()
+                    val previewModelForTransition = transitionClip?.let { tc ->
+                        thumbnailsByAssetId[tc.assetId]?.firstOrNull()?.let { File(it) }?.takeIf { it.exists() }
+                            ?: assetMap[tc.assetId]?.localPath?.let { File(it) }?.takeIf { it.exists() }
+                    }
+                    StudioTransitionsDrawer(
+                        currentTransition = transitionClip?.inTransition ?: com.kimo.core.model.ClipTransitionSpec(),
+                        targetClipLabel = transitionClip?.label,
+                        liveBitmap = null,
+                        previewModel = previewModelForTransition,
+                        hapticsEnabled = hapticsEnabled,
+                        onSelectTransition = { typeId, durationMs ->
+                            val outSpec = transitionClip?.outTransition ?: com.kimo.core.model.ClipTransitionSpec()
+                            onUpdateSelectedClipTransitions(
+                                com.kimo.core.model.ClipTransitionSpec(type = typeId, durationMs = durationMs),
+                                outSpec
+                            )
+                        },
+                        onApplyToAllCuts = onApplyTransitionToAllCuts,
+                        onDismiss = { showTransitionsDrawer = false }
                     )
                 }
 

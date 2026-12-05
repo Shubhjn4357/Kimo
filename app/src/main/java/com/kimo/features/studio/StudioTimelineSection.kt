@@ -175,6 +175,7 @@ fun StudioTimelineSection(
     waveformsByKey: Map<String, List<Float>> = emptyMap(),
     coverPreviewModel: Any? = null,
     onOpenCoverOptions: () -> Unit = {},
+    onOpenTransitionForClip: ((trackId: String, clipId: String) -> Unit)? = null,
     onClearSelection: () -> Unit = {},
     selectionActionBar: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier
@@ -671,6 +672,7 @@ fun StudioTimelineSection(
                                         coverPreviewModel = if (track.type == TrackType.VIDEO) coverPreviewModel else null,
                                         showCoverSlot = track.type == TrackType.VIDEO,
                                         onOpenCoverOptions = onOpenCoverOptions,
+                                        onOpenTransitionForClip = onOpenTransitionForClip,
                                         pxPerSecDp = pxPerSecDp,
                                         pxPerSecPx = pxPerSecPx,
                                         playheadUs = playheadUs,
@@ -1165,6 +1167,7 @@ private fun TimelineTrackRow(
     coverPreviewModel: Any?,
     showCoverSlot: Boolean,
     onOpenCoverOptions: () -> Unit,
+    onOpenTransitionForClip: ((trackId: String, clipId: String) -> Unit)?,
     playheadUs: Long,
     selectedClipId: String?,
     isDropHighlighted: Boolean,
@@ -1318,27 +1321,65 @@ private fun TimelineTrackRow(
                 }
             }
 
+            // Crisp Edits-style transition junction pills ([|]) between adjacent video clips
+            if (track.type == TrackType.VIDEO && !track.locked && onOpenTransitionForClip != null && track.clips.size > 1) {
+                track.clips.forEachIndexed { index, clip ->
+                    if (index > 0) {
+                        val junctionDp = leadOffsetDp + pxPerSecDp * (clip.timelineStartUs / 1_000_000f)
+                        val hasTransition = clip.inTransition.type != "none"
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterStart)
+                                .offset(x = (junctionDp - 22.dp).coerceAtLeast(0.dp))
+                                .size(44.dp)
+                                .clickable {
+                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                    onOpenTransitionForClip(track.id, clip.id)
+                                }
+                                .testTag("timeline_transition_pill_${clip.id}"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(7.dp),
+                                color = if (hasTransition) MaterialTheme.colorScheme.primary else Color.White,
+                                modifier = Modifier.size(22.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = if (hasTransition) AppIcons.Sparkle else AppIcons.Swap,
+                                        contentDescription = "Edit transition before ${clip.label}",
+                                        tint = if (hasTransition) MaterialTheme.colorScheme.onPrimary else Color(0xFF101318),
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // Inline (+) Button at the end of the row so user can append media/clips inline on this exact row!
             if (!track.locked && track.type != TrackType.SUBTITLE) {
+                val isPrimaryVideo = track.type == TrackType.VIDEO
                 Surface(
                     onClick = {
                         KimoHaptics.performSnapTick(view, hapticsEnabled)
                         onAddInlineClick()
                     },
                     shape = RoundedCornerShape(10.dp),
-                    color = laneAccent.copy(alpha = 0.16f),
-                    border = BorderStroke(1.dp, laneAccent.copy(alpha = 0.45f)),
+                    color = if (isPrimaryVideo) Color.White else laneAccent.copy(alpha = 0.16f),
+                    border = if (isPrimaryVideo) null else BorderStroke(1.dp, laneAccent.copy(alpha = 0.45f)),
                     modifier = Modifier
                         .align(Alignment.CenterStart)
                         .offset(x = inlineAddOffsetDp)
-                        .size(width = 40.dp, height = if (isExpanded) 52.dp else 40.dp)
+                        .size(width = if (isPrimaryVideo) 36.dp else 40.dp, height = if (isPrimaryVideo) 36.dp else if (isExpanded) 52.dp else 40.dp)
                         .testTag("timeline_add_inline_${track.id}")
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = AppIcons.Add,
                             contentDescription = "Add inline to ${track.name}",
-                            tint = laneAccent,
+                            tint = if (isPrimaryVideo) Color(0xFF101318) else laneAccent,
                             modifier = Modifier.size(20.dp)
                         )
                     }

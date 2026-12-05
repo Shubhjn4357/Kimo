@@ -41,6 +41,16 @@ import kotlin.math.exp
 import kotlin.math.pow
 import kotlin.math.sin
 
+enum class TransitionCategory(val label: String) {
+    ALL("All"),
+    BASIC("Basic"),
+    MOVEMENT("Movement"),
+    ZOOM("Zoom"),
+    LIGHT("Light"),
+    GLITCH("Glitch"),
+    SPIN("Spin")
+}
+
 /**
  * Custom high-frame-rate transition animation library for Kimo's multi-track timeline.
  * Evaluates smooth GPU transform, opacity, blur, and flash states for clip entrances,
@@ -49,23 +59,47 @@ import kotlin.math.sin
 enum class TimelineTransitionType(
     val id: String,
     val label: String,
-    val subtitle: String
+    val subtitle: String,
+    val category: TransitionCategory
 ) {
-    NONE("none", "Cut", "Instant"),
-    CROSS_DISSOLVE("cross_dissolve", "Dissolve", "Silky fade"),
-    SLIDE_LEFT("slide_left", "Slide L", "Crisp sweep"),
-    SLIDE_UP("slide_up", "Slide Up", "Lift in"),
-    ZOOM_IN_BURST("zoom_in", "Zoom In", "Expo punch"),
-    ZOOM_OUT_PUNCH("zoom_out", "Zoom Out", "Pull reveal"),
-    WHIP_PAN("whip_pan", "Whip Pan", "Motion blur"),
-    BLUR_DISSOLVE("blur_dissolve", "Dream", "Focus pull"),
-    SPRING_POP("spring_pop", "Spring", "Elastic pop"),
-    SPIN_IN("spin_in", "Swirl", "Smooth spin"),
-    GLITCH_FLASH("flash", "Flash", "Light sweep");
+    NONE("none", "None", "Hard cut", TransitionCategory.BASIC),
+    CROSS_DISSOLVE("cross_dissolve", "Dissolve", "Silky fade", TransitionCategory.BASIC),
+    BLUR_DISSOLVE("blur_dissolve", "Blur Fade", "Focus pull", TransitionCategory.BASIC),
+    DIP_TO_BLACK("dip_black", "Fade Black", "Cinematic dip", TransitionCategory.BASIC),
+    DIP_TO_WHITE("dip_white", "Fade White", "Bright wash", TransitionCategory.BASIC),
+    SPLIT_REVEAL("split_reveal", "Reveal", "Center open", TransitionCategory.BASIC),
+
+    SLIDE_LEFT("slide_left", "Slide Left", "Crisp sweep", TransitionCategory.MOVEMENT),
+    SLIDE_RIGHT("slide_right", "Slide Right", "Reverse sweep", TransitionCategory.MOVEMENT),
+    SLIDE_UP("slide_up", "Slide Up", "Lift in", TransitionCategory.MOVEMENT),
+    SLIDE_DOWN("slide_down", "Slide Down", "Drop in", TransitionCategory.MOVEMENT),
+    PUSH_LEFT("push_left", "Push", "Full carry", TransitionCategory.MOVEMENT),
+    WHIP_PAN("whip_pan", "Whip Pan", "Horizontal blur", TransitionCategory.MOVEMENT),
+    WHIP_UP("whip_up", "Whip Up", "Vertical blur", TransitionCategory.MOVEMENT),
+    WHIP_DOWN("whip_down", "Whip Down", "Fast drop", TransitionCategory.MOVEMENT),
+
+    ZOOM_IN_BURST("zoom_in", "Zoom In", "Expo punch", TransitionCategory.ZOOM),
+    ZOOM_OUT_PUNCH("zoom_out", "Zoom Out", "Pull reveal", TransitionCategory.ZOOM),
+    SPRING_POP("spring_pop", "Spring Pop", "Elastic bounce", TransitionCategory.ZOOM),
+    ZOOM_ROTATE("zoom_rotate", "Hyper Zoom", "Tilt punch", TransitionCategory.ZOOM),
+
+    GLITCH_FLASH("flash", "Flash", "Light sweep", TransitionCategory.LIGHT),
+    LIGHT_LEAK("light_leak", "Light Leak", "Warm flare", TransitionCategory.LIGHT),
+    STROBE_CUT("strobe_cut", "Strobe", "Pulse beat", TransitionCategory.LIGHT),
+
+    RGB_GLITCH("rgb_glitch", "Glitch", "Jitter snap", TransitionCategory.GLITCH),
+
+    SPIN_IN("spin_in", "Swirl In", "Smooth spin", TransitionCategory.SPIN),
+    SPIN_OUT("spin_out", "Swirl Out", "Counter spin", TransitionCategory.SPIN);
 
     companion object {
         fun fromId(id: String?): TimelineTransitionType {
             return entries.firstOrNull { it.id == id } ?: NONE
+        }
+
+        fun byCategory(category: TransitionCategory): List<TimelineTransitionType> {
+            return if (category == TransitionCategory.ALL) entries
+            else entries.filter { it == NONE || it.category == category }
         }
     }
 }
@@ -162,6 +196,23 @@ object TimelineTransitionLibrary {
                 val e = easeInOutQuint(x)
                 TransitionFrameState(alpha = e)
             }
+            TimelineTransitionType.DIP_TO_BLACK -> {
+                val e = (x * x).coerceIn(0f, 1f)
+                TransitionFrameState(alpha = e, scaleX = 0.98f + 0.02f * e, scaleY = 0.98f + 0.02f * e)
+            }
+            TimelineTransitionType.DIP_TO_WHITE -> {
+                val e = easeInOutQuint(x)
+                val peak = sin(x * PI).toFloat().coerceIn(0f, 1f)
+                TransitionFrameState(alpha = (0.4f + 0.6f * e).coerceIn(0f, 1f), flashAlpha = peak * 0.92f)
+            }
+            TimelineTransitionType.SPLIT_REVEAL -> {
+                val e = easeOutExpo(x)
+                TransitionFrameState(
+                    alpha = (x * 1.8f).coerceIn(0f, 1f),
+                    scaleX = (0.15f + 0.85f * e).coerceIn(0.15f, 1f),
+                    scaleY = 1f
+                )
+            }
             TimelineTransitionType.SLIDE_LEFT -> {
                 val e = easeOutExpo(x)
                 TransitionFrameState(
@@ -169,11 +220,32 @@ object TimelineTransitionLibrary {
                     translateXFraction = (1f - e) * 0.45f * dir
                 )
             }
+            TimelineTransitionType.SLIDE_RIGHT -> {
+                val e = easeOutExpo(x)
+                TransitionFrameState(
+                    alpha = (x * 1.4f).coerceIn(0f, 1f),
+                    translateXFraction = -(1f - e) * 0.45f * dir
+                )
+            }
             TimelineTransitionType.SLIDE_UP -> {
                 val e = easeOutExpo(x)
                 TransitionFrameState(
                     alpha = (x * 1.35f).coerceIn(0f, 1f),
                     translateYFraction = (1f - e) * 0.38f * dir
+                )
+            }
+            TimelineTransitionType.SLIDE_DOWN -> {
+                val e = easeOutExpo(x)
+                TransitionFrameState(
+                    alpha = (x * 1.35f).coerceIn(0f, 1f),
+                    translateYFraction = -(1f - e) * 0.38f * dir
+                )
+            }
+            TimelineTransitionType.PUSH_LEFT -> {
+                val e = easeInOutQuint(x)
+                TransitionFrameState(
+                    alpha = 1f,
+                    translateXFraction = (1f - e) * 1.0f * dir
                 )
             }
             TimelineTransitionType.ZOOM_IN_BURST -> {
@@ -196,6 +268,17 @@ object TimelineTransitionLibrary {
                     blurDp = (1f - e) * 2.5f
                 )
             }
+            TimelineTransitionType.ZOOM_ROTATE -> {
+                val e = easeOutExpo(x)
+                val s = 0.52f + 0.48f * e
+                TransitionFrameState(
+                    alpha = (x * 1.7f).coerceIn(0f, 1f),
+                    scaleX = s,
+                    scaleY = s,
+                    rotationDegrees = (1f - e) * 16f * dir,
+                    blurDp = (1f - e) * 4.5f
+                )
+            }
             TimelineTransitionType.WHIP_PAN -> {
                 val e = easeInOutQuint(x)
                 val velocity = sin(x * PI).toFloat().coerceIn(0f, 1f)
@@ -203,6 +286,26 @@ object TimelineTransitionLibrary {
                     alpha = (x * 1.8f).coerceIn(0f, 1f),
                     translateXFraction = (1f - e) * 0.72f * dir,
                     scaleX = 1f + velocity * 0.14f,
+                    blurDp = velocity * 6.5f
+                )
+            }
+            TimelineTransitionType.WHIP_UP -> {
+                val e = easeInOutQuint(x)
+                val velocity = sin(x * PI).toFloat().coerceIn(0f, 1f)
+                TransitionFrameState(
+                    alpha = (x * 1.8f).coerceIn(0f, 1f),
+                    translateYFraction = (1f - e) * 0.72f * dir,
+                    scaleY = 1f + velocity * 0.14f,
+                    blurDp = velocity * 6.5f
+                )
+            }
+            TimelineTransitionType.WHIP_DOWN -> {
+                val e = easeInOutQuint(x)
+                val velocity = sin(x * PI).toFloat().coerceIn(0f, 1f)
+                TransitionFrameState(
+                    alpha = (x * 1.8f).coerceIn(0f, 1f),
+                    translateYFraction = -(1f - e) * 0.72f * dir,
+                    scaleY = 1f + velocity * 0.14f,
                     blurDp = velocity * 6.5f
                 )
             }
@@ -234,6 +337,17 @@ object TimelineTransitionLibrary {
                     blurDp = (1f - e) * 3.0f
                 )
             }
+            TimelineTransitionType.SPIN_OUT -> {
+                val e = easeOutExpo(x)
+                val s = 1.32f - 0.32f * e
+                TransitionFrameState(
+                    alpha = (x * 1.5f).coerceIn(0f, 1f),
+                    scaleX = s,
+                    scaleY = s,
+                    rotationDegrees = -(1f - e) * 32f * dir,
+                    blurDp = (1f - e) * 3.5f
+                )
+            }
             TimelineTransitionType.GLITCH_FLASH -> {
                 val e = easeOutExpo(x)
                 val peak = sin(x * PI).toFloat().coerceIn(0f, 1f)
@@ -242,6 +356,34 @@ object TimelineTransitionLibrary {
                     scaleX = 1f + peak * 0.08f,
                     scaleY = 1f + peak * 0.08f,
                     flashAlpha = peak * 0.78f
+                )
+            }
+            TimelineTransitionType.LIGHT_LEAK -> {
+                val e = easeInOutQuint(x)
+                val glow = sin(x * PI).toFloat().coerceIn(0f, 1f)
+                TransitionFrameState(
+                    alpha = (0.25f + 0.75f * e).coerceIn(0f, 1f),
+                    scaleX = 1f + glow * 0.04f,
+                    scaleY = 1f + glow * 0.04f,
+                    blurDp = glow * 4.0f,
+                    flashAlpha = glow * 0.62f
+                )
+            }
+            TimelineTransitionType.STROBE_CUT -> {
+                val pulse = if (((x * 6f).toInt() % 2) == 0) 0.52f else 1f
+                TransitionFrameState(
+                    alpha = (0.4f + 0.6f * x).coerceIn(0f, 1f),
+                    flashAlpha = if (x < 0.75f && pulse < 0.8f) 0.55f else 0f
+                )
+            }
+            TimelineTransitionType.RGB_GLITCH -> {
+                val e = easeOutExpo(x)
+                val jitter = sin(x * PI * 7.0).toFloat() * (1f - e)
+                TransitionFrameState(
+                    alpha = (0.5f + 0.5f * e).coerceIn(0f, 1f),
+                    translateXFraction = jitter * 0.12f,
+                    scaleX = 1f + kotlin.math.abs(jitter) * 0.09f,
+                    flashAlpha = kotlin.math.abs(jitter) * 0.35f
                 )
             }
         }

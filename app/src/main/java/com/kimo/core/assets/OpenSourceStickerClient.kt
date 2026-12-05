@@ -52,6 +52,7 @@ object OpenSourceStickerClient {
 
     internal val ICONIFY_HOSTS = listOf(
         "https://api.iconify.design",
+        "https://api.simplesvg.com",
         "https://api.unisvg.com"
     )
 
@@ -63,39 +64,54 @@ object OpenSourceStickerClient {
         return if (tokens.size <= 2) tokens.joinToString(" ") else tokens.first()
     }
 
+    internal fun buildSearchUrl(host: String, encodedQuery: String, limit: Int, offset: Int, includePrefixes: Boolean = true): String {
+        // Iconify /search requires limit in [32, 999]; values below 32 return HTTP 400 Bad Request!
+        val apiLimit = limit.coerceIn(32, 999)
+        val prefixParam = if (includePrefixes) "&prefixes=$DEFAULT_PREFIXES" else ""
+        return "$host/search?query=$encodedQuery$prefixParam&limit=$apiLimit&start=${offset.coerceAtLeast(0)}"
+    }
+
     suspend fun searchRemoteAssets(
         context: Context,
         query: String,
         offset: Int = 0,
-        limit: Int = 24
+        limit: Int = 32
     ): OpenSourceAssetPage = withContext(Dispatchers.IO) {
         val effectiveQuery = buildEffectiveSearchQuery(query)
         val encodedQuery = URLEncoder.encode(effectiveQuery, "UTF-8")
+        val apiLimit = limit.coerceIn(32, 999)
 
         val cacheDir = File(context.filesDir, "kimo_assets_cache/remote_search").apply { mkdirs() }
-        val cacheKey = "${effectiveQuery.replace(Regex("[^A-Za-z0-9]"), "_")}_${offset}_$limit.json"
+        val cacheKey = "${effectiveQuery.replace(Regex("[^A-Za-z0-9]"), "_")}_${offset}_$apiLimit.json"
         val cacheFile = File(cacheDir, cacheKey)
 
         var responseJson: String? = null
-        for (host in ICONIFY_HOSTS) {
-            val url = "$host/search?query=$encodedQuery&prefixes=$DEFAULT_PREFIXES&limit=$limit&start=$offset"
-            val fetched = runCatching {
-                val request = Request.Builder()
-                    .url(url)
-                    .header("User-Agent", "KimoCreatorStudio/1.0 (Android; OpenSourceAssets)")
-                    .header("Accept", "application/json")
-                    .build()
-                httpClient.newCall(request).execute().use { resp ->
-                    if (!resp.isSuccessful) null
-                    else resp.body?.string()?.takeIf { it.isNotBlank() }
-                }
-            }.getOrNull()
-            if (!fetched.isNullOrBlank()) {
-                val preview = parseIconifySearchResponse(fetched, offset, limit)
-                if (preview.items.isNotEmpty() || offset > 0) {
-                    runCatching { cacheFile.writeText(fetched) }
-                    responseJson = fetched
-                    break
+        var anyHostSucceeded = false
+
+        // Pass 1: curated open-source icon sets; Pass 2: broad Iconify search if curated set had 0 matches
+        for (usePrefixes in listOf(true, false)) {
+            if (responseJson != null) break
+            for (host in ICONIFY_HOSTS) {
+                val url = buildSearchUrl(host, encodedQuery, apiLimit, offset, includePrefixes = usePrefixes)
+                val fetched = runCatching {
+                    val request = Request.Builder()
+                        .url(url)
+                        .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) KimoStudio/1.0")
+                        .header("Accept", "application/json")
+                        .build()
+                    httpClient.newCall(request).execute().use { resp ->
+                        if (!resp.isSuccessful) null
+                        else resp.body?.string()?.takeIf { it.isNotBlank() }
+                    }
+                }.getOrNull()
+                if (!fetched.isNullOrBlank()) {
+                    anyHostSucceeded = true
+                    val preview = parseIconifySearchResponse(fetched, offset, apiLimit)
+                    if (preview.items.isNotEmpty() || offset > 0) {
+                        runCatching { cacheFile.writeText(fetched) }
+                        responseJson = fetched
+                        break
+                    }
                 }
             }
         }
@@ -106,25 +122,25 @@ object OpenSourceStickerClient {
         }
 
         if (responseJson != null) {
-            val parsed = parseIconifySearchResponse(responseJson, offset, limit)
+            val parsed = parseIconifySearchResponse(responseJson, offset, apiLimit)
             if (parsed.items.isNotEmpty() || offset > 0) {
-                return@withContext parsed
+                return@withContext parsed.copy(fromFallback = false)
             }
         }
 
-        // Graceful offline fallback using real inline CC0/ISC SVG definitions
+        // If online search succeeded but the specific query returned 0 icons, return clean empty/curated without falsely flagging offline error
         val fallbackAll = offlineFallbackItems(query)
         if (offset >= fallbackAll.size) {
-            OpenSourceAssetPage(emptyList(), fallbackAll.size, offset, hasMore = false, fromFallback = true)
+            OpenSourceAssetPage(emptyList(), fallbackAll.size, offset, hasMore = false, fromFallback = !anyHostSucceeded)
         } else {
-            val slice = fallbackAll.drop(offset).take(limit)
+            val slice = fallbackAll.drop(offset).take(limit.coerceAtLeast(12))
             val next = offset + slice.size
             OpenSourceAssetPage(
                 items = slice,
                 total = fallbackAll.size,
                 nextOffset = next,
                 hasMore = next < fallbackAll.size,
-                fromFallback = true
+                fromFallback = !anyHostSucceeded
             )
         }
     }

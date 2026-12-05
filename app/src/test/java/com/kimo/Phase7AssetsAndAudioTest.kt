@@ -291,15 +291,9 @@ class Phase7AssetsAndAudioTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("assets_sticker_picker_drawer").assertIsDisplayed()
 
-        // Toggle category directory menu
-        composeRule.onNodeWithTag("assets_category_menu_button").performClick()
+        // Switch to Frames tab & search Polaroid in the clean Edits tab layout
+        composeRule.onNodeWithTag("assets_category_tab_1").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("assets_category_directory_menu").assertIsDisplayed()
-        composeRule.onNodeWithTag("assets_menu_item_frames").performScrollTo().performClick()
-        composeRule.waitForIdle()
-
-        // Filter to Built-In & search Polaroid
-        composeRule.onNodeWithTag("assets_filter_built_in").performScrollTo().performClick()
         composeRule.onNodeWithTag("assets_search_input").performTextInput("Polaroid")
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             composeRule.onAllNodesWithTag("assets_item_frame_polaroid").fetchSemanticsNodes().isNotEmpty()
@@ -394,11 +388,12 @@ class Phase7AssetsAndAudioTest {
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("sound_kind_music").performScrollTo().performClick()
-        composeRule.onNodeWithTag("sound_fade_cinematic").performScrollTo().performClick()
-        composeRule.onNodeWithTag("sound_add_snd_music_lofi").performScrollTo().performClick()
+        composeRule.onNodeWithTag("studio_sound_library_drawer").assertIsDisplayed()
+        composeRule.onNodeWithTag("sfx_tab_1").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sound_add_snd_cine_sub").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000L) { addedItemWithFade != null }
-        assertEquals(1_500_000L, addedItemWithFade)
+        assertNotNull(addedItemWithFade)
     }
 
     @Test

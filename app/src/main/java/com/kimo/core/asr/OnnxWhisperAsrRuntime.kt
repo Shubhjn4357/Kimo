@@ -36,7 +36,8 @@ data class WhisperModelMetadata(
     val noTimestamps: Int,
     val isMultilingual: Boolean,
     val languageCodeToToken: Map<String, Int>,
-    val tokenToLanguageCode: Map<Int, String>
+    val tokenToLanguageCode: Map<Int, String>,
+    val nMels: Int = WhisperAudioFrontend.N_MELS
 )
 
 data class WhisperTranscriptionOutput(
@@ -137,7 +138,7 @@ class OnnxWhisperAsrRuntime : Closeable {
             val enc = env.createSession(files.encoderFile.absolutePath, opts)
             val dec = env.createSession(files.decoderFile.absolutePath, opts)
             val tok = WhisperTokenDecoder.fromFile(files.tokensFile)
-            val meta = parseModelMetadata(enc, tok, files.encoderFile.name)
+            val meta = parseModelMetadata(enc, tok, files.encoderFile.name, files.modelId)
 
             ortEnv = env
             encoderSession = enc
@@ -145,7 +146,7 @@ class OnnxWhisperAsrRuntime : Closeable {
             tokenDecoder = tok
             metadata = meta
             loadedKey = key
-            Log.i(WHISPER_TAG, "Loaded ONNX Whisper '${files.modelId}' (layers=${meta.nTextLayer}, state=${meta.nTextState}, multi=${meta.isMultilingual})")
+            Log.i(WHISPER_TAG, "Loaded ONNX Whisper '${files.modelId}' (mels=${meta.nMels}, layers=${meta.nTextLayer}, state=${meta.nTextState}, multi=${meta.isMultilingual})")
         }
     }
 
@@ -158,12 +159,12 @@ class OnnxWhisperAsrRuntime : Closeable {
         pcmSlice: ShortArray,
         requestedLanguage: String?
     ): Pair<String, String?> {
-        val mel = WhisperAudioFrontend.computeLogMelSpectrogram(pcmSlice)
+        val mel = WhisperAudioFrontend.computeLogMelSpectrogram(pcmSlice, meta.nMels)
         val encInputName = encoder.inputNames.firstOrNull() ?: "mel"
         val melTensor = OnnxTensor.createTensor(
             env,
             FloatBuffer.wrap(mel),
-            longArrayOf(1L, WhisperAudioFrontend.N_MELS.toLong(), WhisperAudioFrontend.N_FRAMES.toLong())
+            longArrayOf(1L, meta.nMels.toLong(), WhisperAudioFrontend.N_FRAMES.toLong())
         )
 
         var encoderResult: OrtSession.Result? = null
@@ -646,19 +647,36 @@ class OnnxWhisperAsrRuntime : Closeable {
         private const val MAX_WHISPER_CHUNK_US = 26_000_000L
 
         /**
-         * Resolves a complete installed Whisper ONNX model pack (encoder + decoder + tokens.txt)
-         * from a directory under `filesDir/models/<modelId>/`.
+         * Resolves a complete installed Whisper ONNX model pack (encoder + decoder + tokens/vocab)
+         * from a directory under `filesDir/models/<modelId>/` (including nested `onnx/` folders).
          */
         fun resolveModelFiles(modelId: String, displayName: String, packDir: File): WhisperModelFiles? {
             if (!packDir.exists() || !packDir.isDirectory) return null
-            val files = packDir.listFiles()?.filter { it.isFile && it.length() > 0L && !it.name.endsWith(".part") }
+            val files = packDir.walkTopDown()
+                .maxDepth(3)
+                .filter { it.isFile && it.length() > 0L && !it.name.endsWith(".part") }
+                .toList()
+            if (files.isEmpty()) return null
+
+            val onnxFiles = files.filter { it.name.endsWith(".onnx", ignoreCase = true) }
+            val encoder = onnxFiles.firstOrNull { it.name.contains("encoder", ignoreCase = true) }
                 ?: return null
-            val encoder = files.firstOrNull { it.name.contains("encoder", ignoreCase = true) && it.name.endsWith(".onnx", ignoreCase = true) }
-                ?: return null
-            val decoder = files.firstOrNull { it.name.contains("decoder", ignoreCase = true) && it.name.endsWith(".onnx", ignoreCase = true) }
-                ?: return null
-            val tokens = files.firstOrNull { it.name.contains("tokens", ignoreCase = true) && it.name.endsWith(".txt", ignoreCase = true) }
-                ?: return null
+            val decoder = onnxFiles.firstOrNull {
+                it.name.contains("decoder", ignoreCase = true) && it.name.contains("merged", ignoreCase = true)
+            } ?: onnxFiles.firstOrNull {
+                it.name.contains("decoder_with_past", ignoreCase = true)
+            } ?: onnxFiles.firstOrNull {
+                it.name.contains("decoder", ignoreCase = true)
+            } ?: return null
+
+            val tokens = files.firstOrNull {
+                it.name.contains("tokens", ignoreCase = true) && it.name.endsWith(".txt", ignoreCase = true)
+            } ?: files.firstOrNull {
+                it.name.equals("tokenizer.json", ignoreCase = true) ||
+                    it.name.equals("vocab.json", ignoreCase = true) ||
+                    (it.name.contains("vocab", ignoreCase = true) && it.name.endsWith(".json", ignoreCase = true))
+            } ?: return null
+
             return WhisperModelFiles(
                 modelId = modelId,
                 displayName = displayName,
@@ -668,20 +686,79 @@ class OnnxWhisperAsrRuntime : Closeable {
             )
         }
 
+        /**
+         * Returns true if a directory contains at least one Whisper encoder `.onnx` file
+         * but is missing companion decoder/tokenizer files (e.g. partial marketplace download).
+         */
+        fun hasPartialEncoderWithoutCompanions(packDir: File): Boolean {
+            if (!packDir.exists() || !packDir.isDirectory) return false
+            val files = packDir.walkTopDown()
+                .maxDepth(3)
+                .filter { it.isFile && it.length() > 0L && !it.name.endsWith(".part") }
+                .toList()
+            val hasEncoder = files.any {
+                it.name.contains("encoder", ignoreCase = true) && it.name.endsWith(".onnx", ignoreCase = true)
+            }
+            return hasEncoder && resolveModelFiles("check", "check", packDir) == null
+        }
+
+        internal fun resolveExpectedMelBins(
+            encoderShapeDim1: Long?,
+            modelId: String,
+            encoderFileName: String
+        ): Int {
+            if (encoderShapeDim1 != null && encoderShapeDim1 in 40L..256L) {
+                return encoderShapeDim1.toInt()
+            }
+            val combined = "$modelId $encoderFileName".lowercase()
+            return if (
+                combined.contains("apex") ||
+                combined.contains("large-v3") ||
+                combined.contains("large_v3") ||
+                combined.contains("turbo") ||
+                combined.contains("v3")
+            ) {
+                WhisperAudioFrontend.N_MELS_V3
+            } else {
+                WhisperAudioFrontend.N_MELS
+            }
+        }
+
         internal fun parseModelMetadata(
             encoder: OrtSession,
             tokenizer: WhisperTokenDecoder,
-            encoderFileName: String
+            encoderFileName: String,
+            modelId: String = ""
         ): WhisperModelMetadata {
             val map = runCatching { encoder.metadata.customMetadata }.getOrDefault(emptyMap())
-            val isSmall = encoderFileName.contains("small", ignoreCase = true)
+            val firstInputInfo = runCatching {
+                val encInputName = encoder.inputNames.firstOrNull()
+                val nodeInfo = encInputName?.let { encoder.inputInfo[it] }
+                (nodeInfo?.info as? ai.onnxruntime.TensorInfo)?.shape?.getOrNull(1)
+            }.getOrNull()
+            val nMels = map["n_mels"]?.toIntOrNull()
+                ?: resolveExpectedMelBins(firstInputInfo, modelId, encoderFileName)
+
+            val combinedName = "$modelId $encoderFileName".lowercase()
+            val isApexOrLarge = combinedName.contains("apex") || combinedName.contains("large") || nMels == WhisperAudioFrontend.N_MELS_V3
+            val isSmall = combinedName.contains("small") || combinedName.contains("swift")
             val isEnglishOnly = encoderFileName.contains(".en", ignoreCase = true) ||
                 map["is_multilingual"]?.equals("0") == true ||
                 map["is_multilingual"]?.equals("false", ignoreCase = true) == true
 
-            val nTextLayer = map["n_text_layer"]?.toIntOrNull() ?: if (isSmall) 12 else 4
+            val nTextLayer = map["n_text_layer"]?.toIntOrNull()
+                ?: when {
+                    isApexOrLarge -> 4 // Whisper Large-v3-Turbo / Apex distilled 4-layer decoder
+                    isSmall -> 12
+                    else -> 4
+                }
             val nTextCtx = map["n_text_ctx"]?.toIntOrNull() ?: 448
-            val nTextState = map["n_text_state"]?.toIntOrNull() ?: if (isSmall) 768 else 384
+            val nTextState = map["n_text_state"]?.toIntOrNull()
+                ?: when {
+                    isApexOrLarge -> 1280
+                    isSmall -> 768
+                    else -> 384
+                }
             val eot = map["eot"]?.toIntOrNull()
                 ?: tokenizer.findTokenId("<|endoftext|>")
                 ?: if (isEnglishOnly) 50256 else 50257
@@ -693,7 +770,7 @@ class OnnxWhisperAsrRuntime : Closeable {
                 ?: 50359
             val noTimestamps = map["no_timestamps"]?.toIntOrNull()
                 ?: tokenizer.findTokenId("<|notimestamps|>")
-                ?: if (isEnglishOnly) 50362 else 50363
+                ?: if (isEnglishOnly) 50362 else if (nMels == WhisperAudioFrontend.N_MELS_V3) 50364 else 50363
 
             val codeToTok = LinkedHashMap<String, Int>()
             val tokToCode = LinkedHashMap<Int, String>()
@@ -732,7 +809,8 @@ class OnnxWhisperAsrRuntime : Closeable {
                 noTimestamps = noTimestamps,
                 isMultilingual = !isEnglishOnly,
                 languageCodeToToken = codeToTok,
-                tokenToLanguageCode = tokToCode
+                tokenToLanguageCode = tokToCode,
+                nMels = nMels
             )
         }
 

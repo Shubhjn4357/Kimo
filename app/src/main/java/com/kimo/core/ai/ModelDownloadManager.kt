@@ -63,9 +63,15 @@ class ModelDownloadManager(
     val downloads: StateFlow<Map<String, ModelDownloadProgress>> = _downloads.asStateFlow()
 
     fun getInstalledModelDir(spec: LocalModelSpec): File? {
+        val packDir = File(modelsDir, spec.id)
+        if (!packDir.exists() || !packDir.isDirectory) return null
+        if (spec.category == ModelCategory.SPEECH_TO_TEXT && spec.downloadUrl.endsWith(".onnx", ignoreCase = true)) {
+            if (com.kimo.core.asr.OnnxWhisperAsrRuntime.resolveModelFiles(spec.id, spec.name, packDir) != null) {
+                return packDir
+            }
+        }
         val primary = resolveFinalFile(spec)
         if (!primary.exists() || primary.length() <= 0L) return null
-        val packDir = primary.parentFile ?: return null
         val allCompanionsPresent = spec.companionFiles.all { companion ->
             val f = File(packDir, companion.fileName)
             f.exists() && f.length() > 0L
@@ -75,22 +81,110 @@ class ModelDownloadManager(
 
     fun getInstalledModelFile(spec: LocalModelSpec): File? {
         val dir = getInstalledModelDir(spec) ?: return null
-        return File(dir, resolvePrimaryFileName(spec))
+        val exact = File(dir, resolvePrimaryFileName(spec))
+        if (exact.exists() && exact.length() > 0L) return exact
+        return dir.walkTopDown().maxDepth(3)
+            .firstOrNull { it.isFile && !it.name.endsWith(".part") && it.length() > 0L }
     }
 
     fun getInstalledModelFileById(modelId: String): File? {
         val dir = File(modelsDir, modelId)
         if (!dir.exists() || !dir.isDirectory) return null
-        return dir.listFiles()?.firstOrNull { it.isFile && !it.name.endsWith(".part") && it.length() > 0L }
+        return dir.walkTopDown().maxDepth(3)
+            .firstOrNull { it.isFile && !it.name.endsWith(".part") && it.length() > 0L }
     }
 
     fun getInstalledModelDirById(modelId: String): File? {
         val dir = File(modelsDir, modelId)
-        return if (dir.exists() && dir.isDirectory && (dir.listFiles()?.any { it.isFile && !it.name.endsWith(".part") && it.length() > 0L } == true)) {
+        return if (dir.exists() && dir.isDirectory &&
+            dir.walkTopDown().maxDepth(3).any { it.isFile && !it.name.endsWith(".part") && it.length() > 0L }
+        ) {
             dir
         } else {
             null
         }
+    }
+
+    /**
+     * Repairs a partially downloaded ONNX speech pack (e.g. encoder downloaded via Marketplace without
+     * companion decoder/tokenizer) by downloading only the missing companion files into packDir.
+     */
+    suspend fun ensureMissingCompanionsInstalled(spec: LocalModelSpec): Boolean = withContext(Dispatchers.IO) {
+        if (getInstalledModelDir(spec) != null) return@withContext true
+        val packDir = File(modelsDir, spec.id).apply { mkdirs() }
+        val existingOnnx = packDir.walkTopDown().maxDepth(3)
+            .any { it.isFile && it.name.endsWith(".onnx", ignoreCase = true) && it.length() > 0L }
+        if (!existingOnnx || spec.companionFiles.isEmpty()) return@withContext false
+
+        var allOk = true
+        for (companion in spec.companionFiles) {
+            val targetFile = File(packDir, companion.fileName)
+            if (targetFile.exists() && targetFile.length() > 0L) continue
+            val candidateUrls = candidateUrlsForFile(spec.id, companion.fileName, companion.downloadUrl)
+            var downloaded = false
+            for (url in candidateUrls) {
+                val partFile = File(packDir, "${companion.fileName}.part")
+                val ok = runCatching {
+                    val req = Request.Builder().url(url).build()
+                    httpClient.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) return@use false
+                        val body = resp.body ?: return@use false
+                        body.byteStream().use { input ->
+                            FileOutputStream(partFile, false).use { output ->
+                                input.copyTo(output, bufferSize = 16 * 1024)
+                                output.flush()
+                            }
+                        }
+                        if (targetFile.exists()) targetFile.delete()
+                        if (!partFile.renameTo(targetFile)) {
+                            partFile.copyTo(targetFile, overwrite = true)
+                            partFile.delete()
+                        }
+                        targetFile.exists() && targetFile.length() > 0L
+                    }
+                }.getOrDefault(false)
+                if (ok) {
+                    downloaded = true
+                    break
+                } else {
+                    partFile.delete()
+                }
+            }
+            if (!downloaded) allOk = false
+        }
+        if (allOk && getInstalledModelDir(spec) != null) {
+            val primary = getInstalledModelFile(spec)
+            updateRegistryStatus(spec, ModelInstallStatus.INSTALLED, primary?.absolutePath, null)
+            true
+        } else {
+            false
+        }
+    }
+
+    internal fun candidateUrlsForFile(modelId: String, fileName: String, primaryUrl: String): List<String> {
+        val baseDir = primaryUrl.substringBeforeLast('/')
+        return buildList {
+            add(primaryUrl)
+            if (modelId == "oriserve_hinglish_apex_onnx") {
+                if (fileName.contains("decoder", ignoreCase = true)) {
+                    add("$baseDir/decoder_model_merged_quantized.onnx")
+                    add("$baseDir/decoder_model_merged_q4.onnx")
+                    add("$baseDir/decoder_with_past_model_int8.onnx")
+                    add("$baseDir/decoder_with_past_model_quantized.onnx")
+                    add("$baseDir/decoder_model_quantized.onnx")
+                } else if (fileName.contains("encoder", ignoreCase = true)) {
+                    add("$baseDir/encoder_model_q4.onnx")
+                    add("$baseDir/encoder_model_quantized.onnx")
+                    add("$baseDir/encoder_model_int8.onnx")
+                }
+            } else if (modelId == "oriserve_hinglish_swift_onnx") {
+                if (fileName.contains("decoder", ignoreCase = true)) {
+                    add("$baseDir/decoder_model_merged_quantized.onnx")
+                    add("$baseDir/decoder_with_past_model_quantized.onnx")
+                    add("$baseDir/decoder_model.onnx")
+                }
+            }
+        }.distinct()
     }
 
     fun calculateUsedStorageBytes(): Long {
@@ -180,58 +274,87 @@ class ModelDownloadManager(
                         ))
                     }
 
-                    val requestBuilder = Request.Builder().url(fileSpec.url)
-                    if (existingBytes > 0L) {
-                        requestBuilder.addHeader("Range", "bytes=$existingBytes-")
-                    }
+                    val candidateUrls = candidateUrlsForFile(spec.id, fileSpec.fileName, fileSpec.url)
+                    var lastHttpFailure: Exception? = null
+                    var downloadedCurrentFile = false
 
-                    httpClient.newCall(requestBuilder.build()).execute().use { response ->
-                        if (!response.isSuccessful && response.code != 416) {
-                            if (response.code == 404 || response.code == 410) {
-                                partFile.delete()
-                                throw IllegalStateException("Pack file unavailable (HTTP ${response.code}: ${fileSpec.fileName}). Check your connection or try another pack.")
-                            }
-                            throw IllegalStateException("Download error HTTP ${response.code} for ${fileSpec.fileName}")
+                    for ((urlIdx, candidateUrl) in candidateUrls.withIndex()) {
+                        if (urlIdx > 0) {
+                            partFile.delete()
+                        }
+                        val resumeOffset = if (urlIdx == 0 && partFile.exists()) partFile.length() else 0L
+                        val requestBuilder = Request.Builder().url(candidateUrl)
+                        if (resumeOffset > 0L) {
+                            requestBuilder.addHeader("Range", "bytes=$resumeOffset-")
                         }
 
-                        val body = response.body ?: throw IllegalStateException("Empty download stream")
-                        val appendMode = response.code == 206 && existingBytes > 0L
-                        val baseOffset = if (appendMode) existingBytes else 0L
-                        val contentLength = body.contentLength()
-                        val currentFileTotal = if (contentLength > 0L) baseOffset + contentLength else approxTotal
-                        val combinedTotal = maxOf(approxTotal, completedBytesAcrossFiles + currentFileTotal)
+                        var shouldTryNextCandidate = false
+                        httpClient.newCall(requestBuilder.build()).execute().use { response ->
+                            if (!response.isSuccessful && response.code != 416) {
+                                if ((response.code == 404 || response.code == 410) && urlIdx < candidateUrls.lastIndex) {
+                                    partFile.delete()
+                                    shouldTryNextCandidate = true
+                                    return@use
+                                }
+                                if (response.code == 404 || response.code == 410) {
+                                    partFile.delete()
+                                    lastHttpFailure = IllegalStateException("Pack file unavailable (HTTP ${response.code}: ${fileSpec.fileName}). Check your connection or try another pack.")
+                                    return@use
+                                }
+                                lastHttpFailure = IllegalStateException("Download error HTTP ${response.code} for ${fileSpec.fileName}")
+                                return@use
+                            }
 
-                        body.byteStream().use { input ->
-                            FileOutputStream(partFile, appendMode).use { output ->
-                                val buffer = ByteArray(16 * 1024)
-                                var downloaded = baseOffset
-                                var lastEmitMs = 0L
-                                while (true) {
-                                    if (!isActive) throw CancellationException("Download cancelled")
-                                    val read = input.read(buffer)
-                                    if (read == -1) break
-                                    output.write(buffer, 0, read)
-                                    downloaded += read
-                                    val now = System.currentTimeMillis()
-                                    if (now - lastEmitMs >= 180L || downloaded >= currentFileTotal) {
-                                        lastEmitMs = now
-                                        val aggregateBytes = completedBytesAcrossFiles + downloaded
-                                        val fraction = (aggregateBytes.toFloat() / combinedTotal.coerceAtLeast(1L).toFloat())
-                                            .coerceIn(0f, 0.99f)
-                                        _downloads.update {
-                                            it + (spec.id to ModelDownloadProgress(
-                                                modelId = spec.id,
-                                                bytesDownloaded = aggregateBytes,
-                                                totalBytes = combinedTotal,
-                                                progressFraction = fraction,
-                                                statusText = "$stepPrefix${formatMb(aggregateBytes)} / ${formatMb(combinedTotal)}"
-                                            ))
+                            val body = response.body
+                            if (body == null) {
+                                lastHttpFailure = IllegalStateException("Empty download stream")
+                                return@use
+                            }
+                            val appendMode = response.code == 206 && resumeOffset > 0L
+                            val baseOffset = if (appendMode) resumeOffset else 0L
+                            val contentLength = body.contentLength()
+                            val currentFileTotal = if (contentLength > 0L) baseOffset + contentLength else approxTotal
+                            val combinedTotal = maxOf(approxTotal, completedBytesAcrossFiles + currentFileTotal)
+
+                            body.byteStream().use { input ->
+                                FileOutputStream(partFile, appendMode).use { output ->
+                                    val buffer = ByteArray(16 * 1024)
+                                    var downloaded = baseOffset
+                                    var lastEmitMs = 0L
+                                    while (true) {
+                                        if (!isActive) throw CancellationException("Download cancelled")
+                                        val read = input.read(buffer)
+                                        if (read == -1) break
+                                        output.write(buffer, 0, read)
+                                        downloaded += read
+                                        val now = System.currentTimeMillis()
+                                        if (now - lastEmitMs >= 180L || downloaded >= currentFileTotal) {
+                                            lastEmitMs = now
+                                            val aggregateBytes = completedBytesAcrossFiles + downloaded
+                                            val fraction = (aggregateBytes.toFloat() / combinedTotal.coerceAtLeast(1L).toFloat())
+                                                .coerceIn(0f, 0.99f)
+                                            _downloads.update {
+                                                it + (spec.id to ModelDownloadProgress(
+                                                    modelId = spec.id,
+                                                    bytesDownloaded = aggregateBytes,
+                                                    totalBytes = combinedTotal,
+                                                    progressFraction = fraction,
+                                                    statusText = "$stepPrefix${formatMb(aggregateBytes)} / ${formatMb(combinedTotal)}"
+                                                ))
+                                            }
                                         }
                                     }
+                                    output.flush()
                                 }
-                                output.flush()
                             }
+                            downloadedCurrentFile = true
                         }
+                        if (downloadedCurrentFile) break
+                        if (!shouldTryNextCandidate && lastHttpFailure != null) break
+                    }
+
+                    if (!downloadedCurrentFile) {
+                        throw lastHttpFailure ?: IllegalStateException("Failed to download ${fileSpec.fileName}")
                     }
 
                     updateRegistryStatus(spec, ModelInstallStatus.VERIFYING, null, null)

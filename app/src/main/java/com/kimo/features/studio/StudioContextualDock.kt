@@ -62,15 +62,18 @@ enum class StudioToolOption(
     val isDestructive: Boolean = false
 ) {
     ADD_MEDIA("Media", MediaIcons.Gallery, "dock_tool_media"),
+    MUSIC("Music", AudioIcons.MusicNote, "dock_tool_music"),
+    SFX("Sound FX", AudioIcons.Waveform, "dock_tool_sfx"),
     STICKERS("Assets", MediaIcons.Sticker, "dock_tool_stickers"),
+    TRANSITIONS("Transitions", AppIcons.Swap, "dock_tool_transitions"),
     CUT("Edit", EditorIcons.Split, "dock_tool_cut"),
     TRANSFORM("Transform", EditorIcons.Transform, "dock_tool_transform"),
     MOTION("Motion", AppIcons.Sparkle, "dock_tool_motion"),
-    COLOR("Color", EditorIcons.Tune, "dock_tool_color"),
+    COLOR("Adjust", EditorIcons.Tune, "dock_tool_color"),
     LOOKS("Filters", EditorIcons.ColorPalette, "dock_tool_looks"),
-    AUDIO("Audio", AudioIcons.VolumeOn, "dock_tool_audio"),
+    AUDIO("Mixer", AudioIcons.VolumeOn, "dock_tool_audio"),
     EXTRACT_AUDIO("Extract Audio", AudioIcons.Waveform, "dock_tool_extract_audio"),
-    VOICEOVER("Record", AudioIcons.Voiceover, "dock_tool_voiceover"),
+    VOICEOVER("Voice", AudioIcons.Voiceover, "dock_tool_voiceover"),
     EDIT_TEXT("Text", EditorIcons.Text, "dock_tool_text"),
     SUBTITLES("Captions", EditorIcons.Subtitles, "dock_tool_subtitles"),
     LAYERS("Layers", EditorIcons.Layers, "dock_tool_layers"),
@@ -86,30 +89,35 @@ object StudioContextualTools {
         if (selectedTrackType == null || forceGlobalTools) {
             return listOf(
                 StudioToolOption.ADD_MEDIA,
+                StudioToolOption.MUSIC,
+                StudioToolOption.SFX,
                 StudioToolOption.STICKERS,
-                StudioToolOption.AUDIO,
                 StudioToolOption.VOICEOVER,
                 StudioToolOption.EDIT_TEXT,
                 StudioToolOption.SUBTITLES,
-                StudioToolOption.LAYERS,
-                StudioToolOption.FORMAT,
+                StudioToolOption.TRANSITIONS,
                 StudioToolOption.COLOR,
-                StudioToolOption.LOOKS
+                StudioToolOption.LOOKS,
+                StudioToolOption.AUDIO,
+                StudioToolOption.LAYERS,
+                StudioToolOption.FORMAT
             )
         }
         return when (selectedTrackType) {
             TrackType.VIDEO -> listOf(
                 StudioToolOption.CUT,
+                StudioToolOption.TRANSITIONS,
+                StudioToolOption.COLOR,
+                StudioToolOption.LOOKS,
                 StudioToolOption.EXTRACT_AUDIO,
                 StudioToolOption.TRANSFORM,
                 StudioToolOption.MOTION,
-                StudioToolOption.COLOR,
-                StudioToolOption.LOOKS,
                 StudioToolOption.AUDIO,
                 StudioToolOption.DELETE
             )
             TrackType.IMAGE, TrackType.OVERLAY, TrackType.STICKER, TrackType.GRAPHIC, TrackType.EFFECT, TrackType.ADJUSTMENT -> listOf(
                 StudioToolOption.TRANSFORM,
+                StudioToolOption.TRANSITIONS,
                 StudioToolOption.STICKERS,
                 StudioToolOption.MOTION,
                 StudioToolOption.COLOR,
@@ -132,6 +140,8 @@ object StudioContextualTools {
             )
             TrackType.AUDIO, TrackType.MUSIC, TrackType.VOICEOVER, TrackType.SFX -> listOf(
                 StudioToolOption.AUDIO,
+                StudioToolOption.MUSIC,
+                StudioToolOption.SFX,
                 StudioToolOption.VOICEOVER,
                 StudioToolOption.CUT,
                 StudioToolOption.DELETE

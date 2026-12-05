@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -29,11 +28,10 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -69,28 +67,33 @@ import com.kimo.core.assets.BuiltInAssetsCatalog
 import com.kimo.core.assets.StudioAssetItem
 import com.kimo.core.ui.icons.AppIcons
 import com.kimo.core.ui.icons.EditorIcons
-import com.kimo.core.ui.icons.MediaIcons
+import com.kimo.design.components.EditsPreviewTileCard
+import com.kimo.design.components.EditsSearchPill
+import com.kimo.design.components.EditsSheetHeader
+import com.kimo.design.components.EditsSliderRow
+import com.kimo.design.components.EditsUnderlineTabRow
 import com.kimo.design.components.StudioBorderlessButton
 import com.kimo.design.components.StudioBottomDrawer
-import com.kimo.design.components.StudioIconButton
-import com.kimo.design.components.StudioIndeterminateProgressBar
-import com.kimo.design.components.StudioNotificationBanner
-import com.kimo.design.components.StudioNotificationType
-import com.kimo.design.components.StudioSelectableChip
-import com.kimo.design.components.StudioSlider
-import com.kimo.design.components.StudioSurfaceCard
-import com.kimo.design.tokens.KimoDesign
 import com.kimo.design.tokens.KimoHaptics
 import com.kimo.design.tokens.KimoSpacing
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
+private val STICKER_TINT_SWATCHES = listOf<Long?>(
+    null,
+    0xFFFFFFFFL,
+    0xFFFFB703L,
+    0xFF38BDF8L,
+    0xFFFB7185L,
+    0xFF34D399L,
+    0xFFA78BFAL,
+    0xFF111827L
+)
+
 /**
- * Dedicated Categorized Assets & Sticker Picker Drawer:
- * - Expandable Category Directory drawer/menu + horizontal category chips (`All`, `Frames`, `Stickers`, `Shapes`, `Callouts`, `Social`, `Open Library`)
- * - Source filters (`All`, `Built-In`, `Open Source`, `Favorites`, `Recent`)
- * - Real-time search input + collapsible Color/Stroke/Opacity style customizer
- * - Open-source Iconify SVG library integration with dynamic infinite-scroll pagination + offline fallback
+ * Clean Edits-style Stickers & Visual Assets Picker Drawer.
+ * Reuses EditsSheetHeader, EditsSearchPill, EditsUnderlineTabRow, and EditsPreviewTileCard
+ * with a clean 4-column visual preview grid and collapsible style customizer.
  */
 @Composable
 fun AssetsStickerPickerDrawer(
@@ -104,9 +107,8 @@ fun AssetsStickerPickerDrawer(
     val gridState = rememberLazyGridState()
 
     var selectedCategory by rememberSaveable { mutableStateOf(AssetCategory.ALL) }
-    var selectedFilter by rememberSaveable { mutableStateOf(AssetSourceFilter.ALL) }
+    var showFavoritesOnly by rememberSaveable { mutableStateOf(false) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
-    var showCategoryMenu by rememberSaveable { mutableStateOf(false) }
     var showStyleCustomizer by rememberSaveable { mutableStateOf(false) }
 
     var selectedTintHex by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -122,30 +124,40 @@ fun AssetsStickerPickerDrawer(
     }
 
     var prefs by remember { mutableStateOf(AssetLibraryRepository.loadPrefs(context)) }
-    var items by remember {
-        mutableStateOf<List<StudioAssetItem>>(BuiltInAssetsCatalog.items)
-    }
+    var items by remember { mutableStateOf<List<StudioAssetItem>>(BuiltInAssetsCatalog.items) }
     var isLoadingInitial by remember { mutableStateOf(false) }
     var isLoadingMore by remember { mutableStateOf(false) }
     var hasMoreRemote by remember { mutableStateOf(false) }
     var nextRemoteOffset by remember { mutableIntStateOf(0) }
-    var usedOfflineFallback by remember { mutableStateOf(false) }
     var reloadNonce by remember { mutableIntStateOf(0) }
 
-    // Load initial / filtered assets whenever category, source filter, search query, or retry changes
-    LaunchedEffect(selectedCategory, selectedFilter, searchQuery, reloadNonce) {
-        isLoadingInitial = true
+    val sourceFilter = if (showFavoritesOnly) AssetSourceFilter.FAVORITES else AssetSourceFilter.ALL
+
+    LaunchedEffect(selectedCategory, sourceFilter, searchQuery, reloadNonce) {
+        val q = searchQuery.trim().lowercase()
+        val immediateBuiltIns = BuiltInAssetsCatalog.items.filter { item ->
+            val catOk = selectedCategory == AssetCategory.ALL || item.category == selectedCategory
+            val favOk = !showFavoritesOnly || item.id in prefs.favoriteIds
+            val queryOk = q.isEmpty() ||
+                item.title.lowercase().contains(q) ||
+                item.subtitle.lowercase().contains(q) ||
+                item.category.label.lowercase().contains(q)
+            catOk && favOk && queryOk
+        }
+        if (immediateBuiltIns.isNotEmpty() || showFavoritesOnly) {
+            items = immediateBuiltIns
+        }
+        isLoadingInitial = immediateBuiltIns.isEmpty()
         val result = AssetLibraryRepository.loadAssets(
             context = context,
             category = selectedCategory,
-            sourceFilter = selectedFilter,
+            sourceFilter = sourceFilter,
             query = searchQuery,
             remoteOffset = 0
         )
         items = result.items
         hasMoreRemote = result.hasMoreRemote
         nextRemoteOffset = result.nextRemoteOffset
-        usedOfflineFallback = result.usedOfflineFallback
         isLoadingInitial = false
         gridState.scrollToItem(0)
     }
@@ -157,24 +169,22 @@ fun AssetsStickerPickerDrawer(
             val more = AssetLibraryRepository.loadAssets(
                 context = context,
                 category = selectedCategory,
-                sourceFilter = selectedFilter,
+                sourceFilter = sourceFilter,
                 query = searchQuery,
                 remoteOffset = nextRemoteOffset
             )
             items = (items + more.items).distinctBy { it.id }
             hasMoreRemote = more.hasMoreRemote
             nextRemoteOffset = more.nextRemoteOffset
-            usedOfflineFallback = usedOfflineFallback || more.usedOfflineFallback
             isLoadingMore = false
         }
     }
 
-    // Dynamic on-demand scroll load when approaching end of grid
     val shouldLoadMore by remember {
         derivedStateOf {
             val total = gridState.layoutInfo.totalItemsCount
             val lastVisible = gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
-            total > 0 && lastVisible >= total - 4
+            total > 0 && lastVisible >= total - 6
         }
     }
     LaunchedEffect(shouldLoadMore, hasMoreRemote, isLoadingMore, isLoadingInitial) {
@@ -187,284 +197,110 @@ fun AssetsStickerPickerDrawer(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 650.dp)
+                .heightIn(max = 620.dp)
                 .padding(bottom = KimoSpacing.md)
                 .testTag("assets_sticker_picker_drawer"),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Header
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(
-                        imageVector = MediaIcons.Sticker,
-                        contentDescription = "Assets & Stickers",
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(24.dp)
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Assets & Stickers",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = "Frames, shapes, callouts & open-source SVGs (${items.size})",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    StudioIconButton(
-                        icon = AppIcons.Category,
-                        contentDescription = if (showCategoryMenu) "Hide categories menu" else "Show categories menu",
-                        containerColor = if (showCategoryMenu) {
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
-                        } else {
-                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f)
+            EditsSheetHeader(
+                title = "Stickers & Assets",
+                trailingContent = {
+                    IconButton(
+                        onClick = {
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            showFavoritesOnly = !showFavoritesOnly
                         },
-                        tint = if (showCategoryMenu) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                        onClick = { showCategoryMenu = !showCategoryMenu },
-                        hapticsEnabled = hapticsEnabled,
-                        testTag = "assets_category_menu_button"
-                    )
-                    StudioIconButton(
-                        icon = AppIcons.Close,
-                        contentDescription = "Close assets picker",
-                        onClick = onDismiss,
-                        hapticsEnabled = hapticsEnabled,
-                        testTag = "assets_picker_close"
-                    )
-                }
-            }
-
-            // Expandable Category Directory Menu
-            AnimatedVisibility(visible = showCategoryMenu) {
-                StudioSurfaceCard(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("assets_category_directory_menu")
-                ) {
-                    Text(
-                        text = "Browse Asset Categories",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Column(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 200.dp)
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                            .minimumInteractiveComponentSize()
+                            .testTag("assets_favorites_toggle")
                     ) {
-                        AssetCategory.entries.forEach { cat ->
-                            val countLabel = when (cat) {
-                                AssetCategory.ALL -> "${BuiltInAssetsCatalog.items.size}+"
-                                AssetCategory.OPEN_LIBRARY -> "Live SVGs"
-                                else -> "${BuiltInAssetsCatalog.items.count { it.category == cat }}"
-                            }
-                            val isSelected = selectedCategory == cat
-                            Surface(
-                                onClick = {
-                                    KimoHaptics.performSegmentSelect(view, hapticsEnabled)
-                                    selectedCategory = cat
-                                    showCategoryMenu = false
-                                },
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (isSelected) {
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceContainerLow
-                                },
-                                border = BorderStroke(
-                                    width = if (isSelected) 1.5.dp else 1.dp,
-                                    color = if (isSelected) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-                                    }
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("assets_menu_item_${cat.name.lowercase()}")
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 9.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = cat.label,
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                                        )
-                                        Text(
-                                            text = categoryDescription(cat),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    Text(
-                                        text = countLabel,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                        }
+                        Icon(
+                            imageVector = if (showFavoritesOnly) AppIcons.HeartFilled else AppIcons.Heart,
+                            contentDescription = "Saved stickers",
+                            tint = if (showFavoritesOnly) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
-                }
-            }
-
-            // Horizontal Category Strip
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                AssetCategory.entries.forEach { cat ->
-                    StudioSelectableChip(
-                        label = cat.label,
-                        selected = selectedCategory == cat,
-                        onClick = { selectedCategory = cat },
-                        hapticsEnabled = hapticsEnabled,
-                        testTag = "assets_cat_${cat.name.lowercase()}"
-                    )
-                }
-            }
-
-            // Search Input
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                placeholder = { Text("Search stickers, frames, shapes, icons…") },
-                leadingIcon = { Icon(AppIcons.Search, contentDescription = null) },
-                trailingIcon = {
-                    if (searchQuery.isNotEmpty()) {
-                        IconButton(
-                            onClick = { searchQuery = "" },
-                            modifier = Modifier.testTag("assets_search_clear")
-                        ) {
-                            Icon(AppIcons.Close, contentDescription = "Clear search")
-                        }
+                    IconButton(
+                        onClick = {
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            showStyleCustomizer = !showStyleCustomizer
+                        },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("assets_style_toggle")
+                    ) {
+                        Icon(
+                            imageVector = EditorIcons.ColorPalette,
+                            contentDescription = "Customize sticker tint and opacity",
+                            tint = if (showStyleCustomizer) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
                 },
-                singleLine = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("assets_search_input")
+                confirmIcon = AppIcons.Close,
+                confirmContentDescription = "Close stickers drawer",
+                onConfirmOrDismiss = onDismiss,
+                hapticsEnabled = hapticsEnabled,
+                confirmTestTag = "assets_picker_close"
             )
 
-            // Source Filters + Style Customizer Toggle
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                AssetSourceFilter.entries.forEach { filter ->
-                    StudioSelectableChip(
-                        label = filter.label,
-                        selected = selectedFilter == filter,
-                        onClick = { selectedFilter = filter },
-                        hapticsEnabled = hapticsEnabled,
-                        testTag = "assets_filter_${filter.name.lowercase()}"
-                    )
-                }
-                StudioSelectableChip(
-                    label = "Style",
-                    leadingIcon = EditorIcons.ColorPalette,
-                    selected = showStyleCustomizer,
-                    onClick = { showStyleCustomizer = !showStyleCustomizer },
-                    hapticsEnabled = hapticsEnabled,
-                    testTag = "assets_style_toggle_button"
-                )
-            }
+            EditsSearchPill(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = "Search stickers, icons & frames…",
+                testTag = "assets_search_input"
+            )
 
-            // Collapsible Style Customizer
+            EditsUnderlineTabRow(
+                items = AssetCategory.entries,
+                selectedItem = selectedCategory,
+                labelProvider = { it.label },
+                onSelect = {
+                    showFavoritesOnly = false
+                    selectedCategory = it
+                },
+                hapticsEnabled = hapticsEnabled,
+                testTagPrefix = "assets_category_tab"
+            )
+
             AnimatedVisibility(visible = showStyleCustomizer) {
-                StudioSurfaceCard(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("assets_style_customizer_panel")
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(
-                        text = "Tint Color",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            border = BorderStroke(
-                                width = if (selectedTintHex == null) 2.dp else 1.dp,
-                                color = if (selectedTintHex == null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-                            ),
-                            modifier = Modifier
-                                .size(30.dp)
-                                .minimumInteractiveComponentSize()
-                                .clickable { selectedTintHex = null }
-                                .testTag("assets_swatch_reset")
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text(
-                                    text = "Auto",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                        }
-                        BuiltInAssetsCatalog.swatchHexOptions.forEachIndexed { idx, hex ->
-                            val isSel = selectedTintHex == hex
+                        STICKER_TINT_SWATCHES.forEach { hex ->
+                            val isSelected = selectedTintHex == hex
                             Surface(
+                                onClick = {
+                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                    selectedTintHex = hex
+                                },
                                 shape = CircleShape,
-                                color = Color(hex),
+                                color = hex?.let { Color(it) } ?: MaterialTheme.colorScheme.surfaceVariant,
                                 border = BorderStroke(
-                                    width = if (isSel) 2.5.dp else 1.dp,
-                                    color = if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                                    width = if (isSelected) 2.5.dp else 1.dp,
+                                    color = if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
                                 ),
-                                modifier = Modifier
-                                    .size(28.dp)
-                                    .minimumInteractiveComponentSize()
-                                    .clickable { selectedTintHex = hex }
-                                    .testTag("assets_swatch_$idx")
+                                modifier = Modifier.size(30.dp)
                             ) {
-                                if (isSel) {
+                                if (hex == null) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
-                                            imageVector = AppIcons.Check,
-                                            contentDescription = "Selected tint",
-                                            tint = if (hex == 0xFFFFFFFFL || hex == 0xFFFFB703L) Color.Black else Color.White,
+                                            imageVector = AppIcons.Reset,
+                                            contentDescription = "Original color",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                             modifier = Modifier.size(14.dp)
                                         )
                                     }
@@ -472,177 +308,103 @@ fun AssetsStickerPickerDrawer(
                             }
                         }
                     }
-
-                    Spacer(modifier = Modifier.height(6.dp))
-                    StudioSlider(
-                        label = "Stroke Weight",
-                        valueText = "${strokeWidthPx.roundToInt()} px",
-                        value = strokeWidthPx,
-                        onValueChange = { strokeWidthPx = it },
-                        valueRange = 4f..32f,
-                        compact = true,
-                        hapticsEnabled = hapticsEnabled,
-                        testTag = "assets_stroke_slider"
-                    )
-                    StudioSlider(
+                    EditsSliderRow(
                         label = "Opacity",
                         valueText = "${(assetOpacity * 100f).roundToInt()}%",
                         value = assetOpacity,
                         onValueChange = { assetOpacity = it },
-                        valueRange = 0.2f..1.0f,
-                        compact = true,
+                        valueRange = 0.2f..1f,
+                        onReset = { assetOpacity = 1f },
                         hapticsEnabled = hapticsEnabled,
                         testTag = "assets_opacity_slider"
+                    )
+                    EditsSliderRow(
+                        label = "Stroke",
+                        valueText = "${strokeWidthPx.roundToInt()}px",
+                        value = strokeWidthPx,
+                        onValueChange = { strokeWidthPx = it },
+                        valueRange = 6f..28f,
+                        onReset = { strokeWidthPx = 14f },
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "assets_stroke_slider"
                     )
                 }
             }
 
-            if (usedOfflineFallback) {
-                StudioNotificationBanner(
-                    visible = true,
-                    message = "Showing cached offline open-source SVGs. Tap Retry when online for full Iconify library.",
-                    type = StudioNotificationType.INFO,
-                    actionLabel = "Retry",
-                    onAction = { reloadNonce++ },
-                    onDismiss = { usedOfflineFallback = false },
-                    modifier = Modifier.testTag("assets_offline_fallback_banner")
-                )
-            }
-
-            // Content Area
             if (isLoadingInitial && items.isEmpty()) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(220.dp),
+                        .height(210.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(26.dp), strokeWidth = 2.5.dp)
+                }
+            } else if (items.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(180.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.padding(horizontal = 32.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        StudioIndeterminateProgressBar(
-                            modifier = Modifier.testTag("assets_initial_loading")
-                        )
                         Text(
-                            text = "Loading assets & open-source SVGs…",
-                            style = MaterialTheme.typography.bodySmall,
+                            text = if (showFavoritesOnly) "No saved stickers yet" else "No stickers found",
+                            style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                    }
-                }
-            } else if (items.isEmpty()) {
-                StudioSurfaceCard(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("assets_empty_state")
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 18.dp)
-                    ) {
-                        Icon(
-                            imageVector = MediaIcons.Sticker,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(32.dp)
-                        )
-                        Text(
-                            text = "No matching assets",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "Try a different keyword or reset your category & source filters.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        StudioBorderlessButton(
-                            text = "Reset Filters",
-                            leadingIcon = AppIcons.Reset,
-                            selected = true,
-                            onClick = {
-                                selectedCategory = AssetCategory.ALL
-                                selectedFilter = AssetSourceFilter.ALL
-                                searchQuery = ""
-                            },
-                            hapticsEnabled = hapticsEnabled,
-                            testTag = "assets_reset_filters_button"
-                        )
+                        if (!showFavoritesOnly) {
+                            StudioBorderlessButton(
+                                text = "Refresh",
+                                leadingIcon = AppIcons.Refresh,
+                                onClick = { reloadNonce++ },
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "assets_empty_refresh"
+                            )
+                        }
                     }
                 }
             } else {
                 LazyVerticalGrid(
+                    columns = GridCells.Fixed(4),
                     state = gridState,
-                    columns = GridCells.Fixed(3),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                     contentPadding = PaddingValues(bottom = 12.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f, fill = false)
-                        .heightIn(min = 180.dp, max = 360.dp)
-                        .testTag("assets_picker_grid")
+                        .testTag("assets_grid")
                 ) {
-                    items(
-                        items = items,
-                        key = { it.id }
-                    ) { item ->
+                    items(items, key = { it.id }) { item ->
                         val isFav = item.id in prefs.favoriteIds
-                        AssetPickerGridTile(
+                        StickerPreviewGridTile(
                             item = item,
                             customization = customization,
                             isFavorite = isFav,
                             hapticsEnabled = hapticsEnabled,
                             onToggleFavorite = {
-                                KimoHaptics.performSnapTick(view, hapticsEnabled)
                                 prefs = AssetLibraryRepository.toggleFavorite(context, item)
                             },
                             onSelect = {
-                                KimoHaptics.performConfirm(view, hapticsEnabled)
                                 prefs = AssetLibraryRepository.recordRecent(context, item)
                                 onInsertAsset(item, customization)
                                 onDismiss()
                             }
                         )
                     }
-
-                    if (isLoadingMore || hasMoreRemote) {
-                        item(span = { GridItemSpan(3) }) {
+                    if (isLoadingMore) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(vertical = 8.dp),
+                                    .padding(vertical = 10.dp),
                                 contentAlignment = Alignment.Center
                             ) {
-                                if (isLoadingMore) {
-                                    Column(
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                                        modifier = Modifier.padding(horizontal = 24.dp)
-                                    ) {
-                                        StudioIndeterminateProgressBar(
-                                            modifier = Modifier.testTag("assets_load_more_indicator")
-                                        )
-                                        Text(
-                                            text = "Fetching more open-source stickers…",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                } else {
-                                    StudioBorderlessButton(
-                                        text = "Load More Open-Source Stickers",
-                                        leadingIcon = AppIcons.Refresh,
-                                        onClick = { triggerLoadMore() },
-                                        hapticsEnabled = hapticsEnabled,
-                                        testTag = "assets_load_more_button"
-                                    )
-                                }
+                                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
                             }
                         }
                     }
@@ -653,7 +415,7 @@ fun AssetsStickerPickerDrawer(
 }
 
 @Composable
-private fun AssetPickerGridTile(
+private fun StickerPreviewGridTile(
     item: StudioAssetItem,
     customization: AssetStyleCustomization,
     isFavorite: Boolean,
@@ -670,105 +432,52 @@ private fun AssetPickerGridTile(
         value = AssetLibraryRepository.loadPreviewBitmap(context, item, customization)
     }
 
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+    EditsPreviewTileCard(
+        selected = isFavorite,
+        onClick = onSelect,
+        onLongClick = onToggleFavorite,
+        cornerRadius = 14.dp,
+        hapticsEnabled = hapticsEnabled,
+        testTag = "assets_item_${item.id}",
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onSelect)
-            .testTag("assets_item_${item.id}")
+            .aspectRatio(1f)
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
+        Box(modifier = Modifier.fillMaxSize()) {
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(1f)
-                    .background(KimoDesign.colors.mediaStageBackground)
+                    .fillMaxSize()
                     .padding(10.dp),
                 contentAlignment = Alignment.Center
             ) {
-                val bmp = previewBitmap
-                if (bmp != null) {
+                if (previewBitmap != null) {
                     Image(
-                        bitmap = bmp.asImageBitmap(),
+                        bitmap = previewBitmap!!.asImageBitmap(),
                         contentDescription = item.title,
                         contentScale = ContentScale.Fit,
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {
-                    Icon(
-                        imageVector = MediaIcons.Sticker,
-                        contentDescription = item.title,
-                        tint = Color(item.defaultAccentHex).copy(alpha = 0.7f),
-                        modifier = Modifier.size(28.dp)
-                    )
-                }
-
-                // Category/Open-Source badge bottom-start
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = Color.Black.copy(alpha = 0.56f),
-                    modifier = Modifier.align(Alignment.BottomStart)
-                ) {
                     Text(
-                        text = if (item.isOpenSource) "SVG" else item.category.label,
+                        text = item.title,
                         style = MaterialTheme.typography.labelSmall,
-                        color = Color.White,
-                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
-                    )
-                }
-
-                // Favorite button top-end (48dp touch area)
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .minimumInteractiveComponentSize()
-                        .clip(CircleShape)
-                        .clickable { onToggleFavorite() }
-                        .testTag("assets_fav_${item.id}")
-                ) {
-                    Icon(
-                        imageVector = if (isFavorite) AppIcons.StarFilled else AppIcons.Star,
-                        contentDescription = if (isFavorite) "Remove favorite ${item.title}" else "Favorite ${item.title}",
-                        tint = if (isFavorite) Color(0xFFFFB703) else Color.White.copy(alpha = 0.75f),
-                        modifier = Modifier.size(18.dp)
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 6.dp)
-            ) {
-                Text(
-                    text = item.title,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = item.subtitle,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+            if (isFavorite) {
+                Icon(
+                    imageVector = AppIcons.HeartFilled,
+                    contentDescription = "Saved ${item.title}",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(5.dp)
+                        .size(12.dp)
                 )
             }
         }
     }
-}
-
-private fun categoryDescription(category: AssetCategory): String = when (category) {
-    AssetCategory.ALL -> "Built-in packs + open-source SVG stickers"
-    AssetCategory.FRAMES -> "Polaroid mats, cinema HUDs, filmstrips & glow borders"
-    AssetCategory.STICKERS -> "Creator badges, sparkles, flames & verified seals"
-    AssetCategory.SHAPES -> "Geometric rings, badges, speech bubbles & blobs"
-    AssetCategory.CALLOUTS -> "Arrows, underline swooshes, follow CTAs & tap pings"
-    AssetCategory.SOCIAL -> "Hearts, @mention tags, sound waves & reactions"
-    AssetCategory.OPEN_LIBRARY -> "Dynamic open-source Iconify / OpenMoji / Lucide SVGs"
 }

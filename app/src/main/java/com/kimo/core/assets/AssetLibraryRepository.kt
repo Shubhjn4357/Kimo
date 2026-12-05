@@ -145,7 +145,7 @@ object AssetLibraryRepository {
                 context = context,
                 query = query,
                 offset = remoteOffset,
-                limit = 24
+                limit = 36
             )
         } else {
             OpenSourceAssetPage(emptyList(), 0, 0, hasMore = false)
@@ -161,7 +161,7 @@ object AssetLibraryRepository {
             items = combined,
             hasMoreRemote = remotePage.hasMore,
             nextRemoteOffset = remotePage.nextOffset,
-            usedOfflineFallback = remotePage.fromFallback
+            usedOfflineFallback = remotePage.fromFallback && (sourceFilter == AssetSourceFilter.OPEN_SOURCE || category == AssetCategory.OPEN_LIBRARY)
         )
     }
 

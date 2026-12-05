@@ -1,5 +1,10 @@
 package com.kimo.core.asr
 
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.charset.StandardCharsets
@@ -50,7 +55,82 @@ class WhisperTokenDecoder(
         const val DEFAULT_ENGLISH_SOT = 50257
 
         fun fromFile(tokensFile: File): WhisperTokenDecoder {
-            return fromText(tokensFile.readText(StandardCharsets.UTF_8))
+            val text = tokensFile.readText(StandardCharsets.UTF_8)
+            val name = tokensFile.name.lowercase()
+            return if (name.endsWith(".json") || text.trimStart().startsWith("{")) {
+                fromHuggingFaceJson(text)
+            } else {
+                fromText(text)
+            }
+        }
+
+        fun fromHuggingFaceJson(jsonContent: String): WhisperTokenDecoder {
+            val idToBytes = HashMap<Int, ByteArray>(52_000)
+            val textToId = HashMap<String, Int>(256)
+            val byteDecoder = buildGpt2CharToByteMap()
+            runCatching {
+                val root = Json.parseToJsonElement(jsonContent).jsonObject
+                val vocabObj = root["model"]?.jsonObject?.get("vocab")?.jsonObject ?: root
+                for ((tok, elem) in vocabObj) {
+                    val id = elem.jsonPrimitive.intOrNull ?: continue
+                    if (id < 0) continue
+                    if (tok.startsWith("<|") && tok.endsWith("|>")) {
+                        idToBytes[id] = tok.toByteArray(StandardCharsets.UTF_8)
+                        textToId[tok] = id
+                    } else {
+                        idToBytes[id] = decodeGpt2BpeToken(tok, byteDecoder)
+                    }
+                }
+                val added = root["added_tokens"]?.jsonArray
+                if (added != null) {
+                    for (item in added) {
+                        val entry = runCatching { item.jsonObject }.getOrNull() ?: continue
+                        val id = entry["id"]?.jsonPrimitive?.intOrNull ?: continue
+                        val content = entry["content"]?.jsonPrimitive?.content.orEmpty()
+                        if (id >= 0 && content.isNotEmpty()) {
+                            idToBytes[id] = content.toByteArray(StandardCharsets.UTF_8)
+                            if (content.startsWith("<|") && content.endsWith("|>")) {
+                                textToId[content] = id
+                            }
+                        }
+                    }
+                }
+            }
+            return WhisperTokenDecoder(idToBytes, textToId)
+        }
+
+        private fun buildGpt2CharToByteMap(): Map<Char, Byte> {
+            val bs = mutableListOf<Int>()
+            bs.addAll(33..126)
+            bs.addAll(161..172)
+            bs.addAll(174..255)
+            val cs = bs.toMutableList()
+            var n = 0
+            for (b in 0..255) {
+                if (b !in bs) {
+                    bs.add(b)
+                    cs.add(256 + n)
+                    n++
+                }
+            }
+            val map = HashMap<Char, Byte>(256)
+            for (i in bs.indices) {
+                map[cs[i].toChar()] = bs[i].toByte()
+            }
+            return map
+        }
+
+        private fun decodeGpt2BpeToken(token: String, charToByte: Map<Char, Byte>): ByteArray {
+            val out = ByteArrayOutputStream(token.length)
+            for (ch in token) {
+                val b = charToByte[ch]
+                if (b != null) {
+                    out.write(b.toInt() and 0xFF)
+                } else {
+                    out.write(ch.toString().toByteArray(StandardCharsets.UTF_8))
+                }
+            }
+            return out.toByteArray()
         }
 
         fun fromText(content: String): WhisperTokenDecoder {

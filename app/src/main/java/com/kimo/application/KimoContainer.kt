@@ -98,6 +98,22 @@ class KimoContainer(context: Context) {
             val resolved = OnnxWhisperAsrRuntime.resolveModelFiles(spec.id, spec.name, dir)
             if (resolved != null) return resolved
         }
+        // Also scan any model directory under modelsDir (handles custom or Marketplace-imported ONNX Whisper folders)
+        val modelsRoot = storageLayout.modelsDir
+        if (modelsRoot.exists() && modelsRoot.isDirectory) {
+            modelsRoot.listFiles()
+                ?.filter { it.isDirectory }
+                ?.sortedByDescending { it.lastModified() }
+                ?.forEach { subDir ->
+                    val matchedSpec = speechSpecs.firstOrNull { it.id == subDir.name }
+                    val resolved = OnnxWhisperAsrRuntime.resolveModelFiles(
+                        modelId = matchedSpec?.id ?: subDir.name,
+                        displayName = matchedSpec?.name ?: "Offline Whisper ONNX (${subDir.name})",
+                        packDir = subDir
+                    )
+                    if (resolved != null) return resolved
+                }
+        }
         return null
     }
     val localMediaAnalyzer: LocalMediaAnalyzer by lazy {

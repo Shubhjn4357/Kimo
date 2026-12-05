@@ -50,17 +50,18 @@ import com.kimo.core.model.CustomColorPreset
 import com.kimo.design.components.KimoColorWheelsBoard
 import com.kimo.design.components.KimoLiveFilterTile
 import com.kimo.features.studio.color.KimoToneCurveEditor
+import com.kimo.design.components.EditsFullWidthResetButton
+import com.kimo.design.components.EditsSliderRow
+import com.kimo.design.components.EditsUnderlineTabRow
 import com.kimo.design.components.StudioBorderlessButton
-import com.kimo.design.components.StudioSegmentedCapsule
 import com.kimo.design.components.StudioSelectableChip
-import com.kimo.design.components.StudioSlider
 import com.kimo.design.components.StudioSurfaceCard
 import java.util.Locale
 import kotlin.math.roundToInt
 
 private enum class ColorStudioTab(val label: String) {
-    PRESETS("Presets"),
-    BASIC("Basic"),
+    BASIC("Adjust"),
+    PRESETS("Style"),
     RGB_HSL("Curves"),
     WHEELS_LUT("Wheels")
 }
@@ -80,7 +81,7 @@ fun StudioColorGradingPanel(
     modifier: Modifier = Modifier,
     previewModel: Any? = null
 ) {
-    var activeTab by rememberSaveable { mutableStateOf(ColorStudioTab.PRESETS) }
+    var activeTab by rememberSaveable { mutableStateOf(ColorStudioTab.BASIC) }
     var selectedCategory by rememberSaveable { mutableStateOf(ColorGradeCategory.ALL) }
     var presetIntensity by rememberSaveable(colorGrade.presetId) { mutableFloatStateOf(colorGrade.intensity) }
     var showSaveDialog by remember { mutableStateOf(false) }
@@ -127,16 +128,21 @@ fun StudioColorGradingPanel(
 
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Quick Action Row: Compare, Save, Reset
+        // Edits-style Top Action Row: Save adjustment + Compare
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
+            StudioBorderlessButton(
+                text = "Save adjustment",
+                leadingIcon = AppIcons.Save,
+                onClick = { showSaveDialog = true },
+                hapticsEnabled = hapticsEnabled,
+                testTag = "color_save_preset_button"
+            )
             StudioBorderlessButton(
                 text = if (compareBefore) "Original" else "Compare",
                 leadingIcon = EditorIcons.Compare,
@@ -145,32 +151,15 @@ fun StudioColorGradingPanel(
                 hapticsEnabled = hapticsEnabled,
                 testTag = "color_before_after_button"
             )
-            StudioBorderlessButton(
-                text = "Save",
-                leadingIcon = AppIcons.Save,
-                onClick = { showSaveDialog = true },
-                hapticsEnabled = hapticsEnabled,
-                testTag = "color_save_preset_button"
-            )
-            StudioBorderlessButton(
-                text = "Reset",
-                leadingIcon = AppIcons.Reset,
-                onClick = {
-                    onBeginEdit()
-                    onResetColorGrade()
-                },
-                hapticsEnabled = hapticsEnabled,
-                testTag = "color_reset_button"
-            )
         }
 
-        StudioSegmentedCapsule(
+        EditsUnderlineTabRow(
             items = ColorStudioTab.entries,
             selectedItem = activeTab,
-            labelFor = { it.label },
+            labelProvider = { it.label },
             onSelect = { activeTab = it },
             hapticsEnabled = hapticsEnabled,
-            testTagFor = { "color_tab_${it.name.lowercase()}" }
+            testTagPrefix = "color_tab"
         )
 
         when (activeTab) {
@@ -500,6 +489,16 @@ fun StudioColorGradingPanel(
                 }
             }
         }
+
+        EditsFullWidthResetButton(
+            text = "Reset",
+            onClick = {
+                onBeginEdit()
+                onResetColorGrade()
+            },
+            hapticsEnabled = hapticsEnabled,
+            testTag = "color_reset_button"
+        )
     }
 }
 
@@ -512,13 +511,12 @@ private fun ColorSliderRow(
     onValueChange: (Float) -> Unit,
     testTag: String
 ) {
-    StudioSlider(
+    EditsSliderRow(
         label = label,
         valueText = valueText,
         value = value.coerceIn(valueRange.start, valueRange.endInclusive),
         onValueChange = onValueChange,
         valueRange = valueRange,
-        compact = true,
         testTag = testTag
     )
 }

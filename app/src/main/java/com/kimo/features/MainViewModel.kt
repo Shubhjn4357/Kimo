@@ -2275,6 +2275,57 @@ class MainViewModel(
         }
     }
 
+    fun applyTransitionToAllCuts(typeId: String, durationMs: Long) {
+        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
+        val spec = ClipTransitionSpec(type = typeId, durationMs = durationMs.coerceIn(150L, 2000L))
+        var changedCount = 0
+        val nextTracks = current.tracks.map { track ->
+            if (track.type != TrackType.VIDEO || track.clips.isEmpty()) {
+                track
+            } else {
+                val updatedClips = track.clips.mapIndexed { idx, clip ->
+                    if (idx == 0 && track.clips.size > 1) {
+                        clip
+                    } else {
+                        changedCount++
+                        clip.copy(inTransition = spec)
+                    }
+                }
+                track.copy(clips = updatedClips)
+            }
+        }
+        if (changedCount > 0) {
+            val updated = current.copy(tracks = nextTracks, updatedAt = System.currentTimeMillis())
+            commandStack.pushBeforeEdit(current, "Apply All Transitions")
+            syncUndoRedoFlags()
+            _activeProjectState.value = ProjectLoadState.Ready(updated)
+            persistProjectImmediately(updated)
+            val label = com.kimo.core.motion.TimelineTransitionType.fromId(typeId).label
+            showStudioNotification("Applied $label to $changedCount clip cut(s).", StudioNotificationType.SUCCESS)
+        }
+    }
+
+    fun updateProjectVideoFormat(
+        resolution: ExportResolution? = null,
+        frameRateFps: Int? = null
+    ) {
+        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
+        val nextRes = resolution ?: current.targetResolution
+        val nextFps = frameRateFps?.coerceIn(24, 60) ?: current.frameRateNumerator
+        if (nextRes == current.targetResolution && nextFps == current.frameRateNumerator) return
+        val updated = current.copy(
+            targetResolution = nextRes,
+            frameRateNumerator = nextFps,
+            frameRateDenominator = 1,
+            updatedAt = System.currentTimeMillis()
+        )
+        commandStack.pushBeforeEdit(current, "Video Format")
+        syncUndoRedoFlags()
+        _activeProjectState.value = ProjectLoadState.Ready(updated)
+        persistProjectImmediately(updated)
+        showStudioNotification("${nextRes.label} • ${nextFps} fps", StudioNotificationType.INFO)
+    }
+
     fun extractAudioFromSelectedVideoClip() {
         val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
         val selectedTrack = _selectedTrackId.value?.let { tid -> current.tracks.firstOrNull { it.id == tid } }
@@ -3380,6 +3431,11 @@ class MainViewModel(
             wifiOnly = settings.value.wifiOnlyDownloads,
             scope = viewModelScope
         ) { success, message ->
+            if (success && spec.category == ModelCategory.SPEECH_TO_TEXT) {
+                setSelectedAsrModelId(spec.id)
+            } else if (success && spec.category == ModelCategory.VISION && settings.value.selectedVisionModelId == null) {
+                setSelectedVisionModelId(spec.id)
+            }
             refreshModelStorageStats()
             showStudioNotification(
                 message = message,
@@ -3401,15 +3457,49 @@ class MainViewModel(
         }
     }
 
+    private fun isModelPresentOnDisk(modelId: String): Boolean {
+        val spec = modelCatalog.firstOrNull { it.id == modelId }
+        if (spec != null) {
+            if (container.modelDownloadManager.getInstalledModelDir(spec) != null) return true
+            val dir = java.io.File(container.storageLayout.modelsDir, spec.id)
+            if (spec.category == ModelCategory.SPEECH_TO_TEXT &&
+                com.kimo.core.asr.OnnxWhisperAsrRuntime.hasPartialEncoderWithoutCompanions(dir)
+            ) {
+                return true
+            }
+            return false
+        }
+        return container.modelDownloadManager.getInstalledModelDirById(modelId) != null
+    }
+
     fun isModelInstalled(modelId: String): Boolean {
-        return modelStates.value.any {
+        val installedInDb = modelStates.value.any {
             it.id == modelId && it.installStatus == ModelInstallStatus.INSTALLED.name
         }
+        return installedInDb || isModelPresentOnDisk(modelId)
     }
 
     fun selectedAsrModelSpec(): LocalModelSpec? {
-        val id = settings.value.selectedAsrModelId ?: return null
-        return modelCatalog.firstOrNull { it.id == id && it.category == ModelCategory.SPEECH_TO_TEXT }
+        val id = settings.value.selectedAsrModelId
+        if (!id.isNullOrBlank()) {
+            val explicitlySelected = modelCatalog.firstOrNull { it.id == id && it.category == ModelCategory.SPEECH_TO_TEXT }
+            if (explicitlySelected != null && isModelInstalled(explicitlySelected.id)) {
+                return explicitlySelected
+            }
+        }
+        val speechSpecs = modelCatalog.filter { it.category == ModelCategory.SPEECH_TO_TEXT }
+        val preferredOrder = listOf(
+            "oriserve_hinglish_apex_onnx",
+            "oriserve_hinglish_swift_onnx",
+            "whisper_small_multi_onnx",
+            "whisper_tiny_multi_onnx",
+            "whisper_tiny_en_onnx"
+        )
+        val ordered = preferredOrder.mapNotNull { pid -> speechSpecs.firstOrNull { it.id == pid } } +
+            speechSpecs.filter { it.id !in preferredOrder }
+        val installedFallback = ordered.firstOrNull { isModelInstalled(it.id) }
+        if (installedFallback != null) return installedFallback
+        return id?.let { selId -> speechSpecs.firstOrNull { it.id == selId } }
     }
 
     fun selectedVisionModelSpec(): LocalModelSpec? {
@@ -3418,8 +3508,9 @@ class MainViewModel(
     }
 
     fun isSelectedAsrModelInstalled(): Boolean {
-        val id = settings.value.selectedAsrModelId ?: return false
-        return isModelInstalled(id)
+        val resolved = selectedAsrModelSpec()
+        if (resolved != null && isModelInstalled(resolved.id)) return true
+        return container.resolveInstalledWhisperModelFiles(_asrLanguage.value, settings.value.selectedAsrModelId) != null
     }
 
     fun isSelectedVisionModelInstalled(): Boolean {
@@ -3428,6 +3519,7 @@ class MainViewModel(
     }
 
     fun hasAnyAsrModelInstalled(): Boolean {
+        if (isSelectedAsrModelInstalled()) return true
         val asrIds = modelCatalog.filter { it.category == ModelCategory.SPEECH_TO_TEXT }.map { it.id }.toSet()
         return modelStates.value.any {
             it.id in asrIds && it.installStatus == ModelInstallStatus.INSTALLED.name
@@ -3787,7 +3879,8 @@ class MainViewModel(
 
         val mode = _asrMode.value
         val language = _asrLanguage.value
-        val selectedAsrId = settings.value.selectedAsrModelId
+        val resolvedAsrSpec = selectedAsrModelSpec()
+        val selectedAsrId = resolvedAsrSpec?.id ?: settings.value.selectedAsrModelId
         val shrutiInstalled = isSelectedAsrModelInstalled()
         if (mode == AsrEngineMode.LOCAL_OFFLINE && !shrutiInstalled && current.notes.isBlank()) {
             val required = resolveAsrModelsForLanguage(language)
@@ -3813,7 +3906,20 @@ class MainViewModel(
             return
         }
 
+        if (resolvedAsrSpec != null && settings.value.selectedAsrModelId != resolvedAsrSpec.id && isModelInstalled(resolvedAsrSpec.id)) {
+            setSelectedAsrModelId(resolvedAsrSpec.id)
+        }
+
         viewModelScope.launch {
+            if (resolvedAsrSpec != null && resolvedAsrSpec.companionFiles.isNotEmpty()) {
+                val packDir = java.io.File(container.storageLayout.modelsDir, resolvedAsrSpec.id)
+                if (com.kimo.core.asr.OnnxWhisperAsrRuntime.hasPartialEncoderWithoutCompanions(packDir)) {
+                    _asrUiState.value = AsrUiState.Transcribing(
+                        "Completing ${resolvedAsrSpec.name} decoder & tokenizer files…"
+                    )
+                    container.modelDownloadManager.ensureMissingCompanionsInstalled(resolvedAsrSpec)
+                }
+            }
             _asrUiState.value = AsrUiState.Transcribing(
                 if (mode == AsrEngineMode.GEMINI_ASSIST_WITH_LOCAL_FALLBACK) {
                     "Transcribing ${resolvedSources.size} clip(s) from ${config.sourceTarget.label} with Gemini Assist…"

@@ -809,6 +809,8 @@ fun KimoApp(viewModel: MainViewModel) {
                             onAddTextOverlay = viewModel::addTextOverlay,
                             onUpdateSelectedClipTextStyle = viewModel::updateSelectedClipTextStyle,
                             onUpdateSelectedClipTransitions = viewModel::updateSelectedClipTransitions,
+                            onApplyTransitionToAllCuts = viewModel::applyTransitionToAllCuts,
+                            onUpdateProjectVideoFormat = viewModel::updateProjectVideoFormat,
                             onExtractAudioFromVideo = viewModel::extractAudioFromSelectedVideoClip,
                             onBeginTransformEdit = viewModel::pushTransformUndoSnapshot,
                             onUpdateSelectedTransform = viewModel::updateSelectedClipTransform,

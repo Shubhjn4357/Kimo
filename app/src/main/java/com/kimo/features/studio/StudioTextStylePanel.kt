@@ -56,10 +56,11 @@ import com.kimo.core.model.TextOverlayMotion
 import com.kimo.core.model.TextOverlayStyleSpec
 import com.kimo.core.ui.icons.AppIcons
 import com.kimo.core.ui.icons.EditorIcons
+import com.kimo.design.components.EditsPreviewTileCard
+import com.kimo.design.components.EditsUnderlineTabRow
 import com.kimo.design.components.StudioBorderlessButton
 import com.kimo.design.components.StudioExpressiveSwitch
 import com.kimo.design.components.StudioPrimaryPillButton
-import com.kimo.design.components.StudioSegmentedCapsule
 import com.kimo.design.components.StudioSlider
 import com.kimo.design.tokens.KimoDesign
 import com.kimo.design.tokens.KimoHaptics
@@ -123,13 +124,13 @@ fun StudioTextStylePanel(
             .testTag("studio_text_style_panel"),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        StudioSegmentedCapsule(
+        EditsUnderlineTabRow(
             items = TextCustomTab.entries,
             selectedItem = activeTab,
-            labelFor = { it.label },
+            labelProvider = { it.label },
             onSelect = { activeTab = it },
             hapticsEnabled = hapticsEnabled,
-            testTagFor = { "text_custom_tab_${it.name.lowercase()}" }
+            testTagPrefix = "text_custom_tab"
         )
 
         when (activeTab) {
@@ -160,7 +161,7 @@ fun StudioTextStylePanel(
                     )
                 }
 
-                // 2027 Minimal Borderless Editorial Presets (1-tap)
+                // Clean Edits-style 2-column visual typography preset preview cards
                 val editorialPresets = remember {
                     listOf(
                         "Editorial" to TextOverlayStyleSpec(
@@ -197,11 +198,13 @@ fun StudioTextStylePanel(
                             fontSizeSp = 30f,
                             bold = true,
                             uppercase = true,
-                            textColorHex = 0xFFFFFFFFL,
+                            textColorHex = 0xFFFFD54FL,
                             accentColorHex = 0xFF00E5FFL,
                             activeColorHex = 0xFFFFD54FL,
                             backgroundAlpha = 0f,
-                            outlineEnabled = false,
+                            outlineEnabled = true,
+                            outlineColorHex = 0xFF0B0E14L,
+                            outlineWidthDp = 1.8f,
                             shadowEnabled = true,
                             shadowColorHex = 0xCC000000L,
                             shadowBlurRadius = 12f,
@@ -223,27 +226,108 @@ fun StudioTextStylePanel(
                             shadowBlurRadius = 14f,
                             letterSpacingSp = 0.9f,
                             motion = TextOverlayMotion.NONE
+                        ),
+                        "Neon Glow" to TextOverlayStyleSpec(
+                            fontSizeSp = 26f,
+                            bold = true,
+                            uppercase = false,
+                            textColorHex = 0xFF00E5FFL,
+                            accentColorHex = 0xFFFF4081L,
+                            activeColorHex = 0xFF00E5FFL,
+                            backgroundAlpha = 0f,
+                            outlineEnabled = false,
+                            shadowEnabled = true,
+                            shadowColorHex = 0xFF00E5FFL,
+                            shadowBlurRadius = 18f,
+                            letterSpacingSp = 1.0f,
+                            motion = TextOverlayMotion.FADE_GLOW
+                        ),
+                        "Sunday" to TextOverlayStyleSpec(
+                            fontSizeSp = 24f,
+                            bold = true,
+                            uppercase = false,
+                            textColorHex = 0xFF0B0E14L,
+                            accentColorHex = 0xFFFFFFFFL,
+                            activeColorHex = 0xFFFFD54FL,
+                            backgroundColorHex = 0xFFFFFFFFL,
+                            backgroundAlpha = 0.92f,
+                            cornerRadiusDp = 14f,
+                            outlineEnabled = false,
+                            shadowEnabled = false,
+                            letterSpacingSp = 0.3f,
+                            motion = TextOverlayMotion.BOUNCE
                         )
                     )
                 }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    editorialPresets.forEach { (presetLabel, presetSpec) ->
-                        val isMatch = style.backgroundAlpha < 0.05f &&
-                            style.uppercase == presetSpec.uppercase &&
-                            style.italic == presetSpec.italic &&
-                            style.motion == presetSpec.motion
-                        StudioBorderlessButton(
-                            text = presetLabel,
-                            selected = isMatch,
-                            onClick = { onUpdateStyle(presetSpec.copy(alignment = style.alignment)) },
-                            hapticsEnabled = hapticsEnabled,
-                            testTag = "text_preset_${presetLabel.lowercase()}"
-                        )
+                    editorialPresets.chunked(2).forEach { pair ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            pair.forEach { (presetLabel, presetSpec) ->
+                                val isMatch = style.textColorHex == presetSpec.textColorHex &&
+                                    style.uppercase == presetSpec.uppercase &&
+                                    style.italic == presetSpec.italic &&
+                                    (style.backgroundAlpha > 0.2f) == (presetSpec.backgroundAlpha > 0.2f) &&
+                                    style.motion == presetSpec.motion
+                                EditsPreviewTileCard(
+                                    selected = isMatch,
+                                    onClick = { onUpdateStyle(presetSpec.copy(alignment = style.alignment)) },
+                                    hapticsEnabled = hapticsEnabled,
+                                    testTag = "text_preset_${presetLabel.lowercase().replace(' ', '_')}",
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(62.dp)
+                                ) {
+                                    val previewDisplay = if (presetSpec.uppercase) presetLabel.uppercase() else presetLabel
+                                    Box(
+                                        modifier = Modifier
+                                            .then(
+                                                if (presetSpec.backgroundAlpha > 0.1f) {
+                                                    Modifier
+                                                        .clip(RoundedCornerShape(8.dp))
+                                                        .background(
+                                                            Color(presetSpec.backgroundColorHex).copy(
+                                                                alpha = presetSpec.backgroundAlpha
+                                                            )
+                                                        )
+                                                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                                                } else {
+                                                    Modifier.padding(horizontal = 8.dp)
+                                                }
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = previewDisplay,
+                                            style = MaterialTheme.typography.titleMedium.copy(
+                                                fontSize = 16.sp,
+                                                fontWeight = if (presetSpec.bold) FontWeight.Bold else FontWeight.Medium,
+                                                fontStyle = if (presetSpec.italic) FontStyle.Italic else FontStyle.Normal,
+                                                letterSpacing = (presetSpec.letterSpacingSp * 0.7f).sp,
+                                                shadow = if (presetSpec.shadowEnabled) {
+                                                    Shadow(
+                                                        color = Color(presetSpec.shadowColorHex),
+                                                        offset = Offset(0f, 1.5f),
+                                                        blurRadius = presetSpec.shadowBlurRadius.coerceAtMost(14f)
+                                                    )
+                                                } else null
+                                            ),
+                                            color = Color(presetSpec.textColorHex),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                            if (pair.size == 1) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
                     }
                 }
 

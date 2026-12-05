@@ -151,8 +151,8 @@ class MediaImportAndTimelineCrashFixRobolectricTest {
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("sound_library_search_input").assertIsDisplayed()
-        composeRule.onNodeWithTag("sound_sort_0").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("sound_library_search").assertIsDisplayed()
+        composeRule.onNodeWithTag("sfx_tab_0").assertIsDisplayed()
     }
 
     @Test

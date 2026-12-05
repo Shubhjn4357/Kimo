@@ -57,8 +57,8 @@ class ModelRegistryRepository(
             isRecommendedStarter = false,
             companionFiles = listOf(
                 ModelCompanionFile(
-                    fileName = "decoder_with_past_model_quantized.onnx",
-                    downloadUrl = "https://huggingface.co/onnx-community/Whisper-Hindi2Hinglish-Apex-ONNX/resolve/main/onnx/decoder_with_past_model_quantized.onnx",
+                    fileName = "decoder_model_merged_quantized.onnx",
+                    downloadUrl = "https://huggingface.co/onnx-community/Whisper-Hindi2Hinglish-Apex-ONNX/resolve/main/onnx/decoder_model_merged_quantized.onnx",
                     approxSizeMb = 440.0
                 ),
                 ModelCompanionFile(
