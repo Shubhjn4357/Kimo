@@ -5,6 +5,7 @@ import com.kimo.core.ui.icons.EditorIcons
 import com.kimo.core.ui.icons.MediaIcons
 import com.kimo.core.ui.icons.NavigationIcons
 
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -74,6 +75,7 @@ import com.kimo.core.export.ExportRenderProfile
 import com.kimo.core.export.ExportState
 import com.kimo.core.export.ExportVideoCodec
 import com.kimo.core.media.AutoClipPipelineEngine
+import com.kimo.core.model.AspectRatioPreset
 import com.kimo.core.model.EditorProject
 import com.kimo.core.model.ExportResolution
 import com.kimo.core.model.TrackType
@@ -101,6 +103,9 @@ fun StudioExportDrawer(
     subtitleDisplayMode: SubtitleDisplayMode,
     leadPreviewModel: Any? = null,
     hapticsEnabled: Boolean,
+    missingAssetIds: Set<String> = emptySet(),
+    onPersistExportSettings: (ExportRenderProfile) -> Unit = {},
+    onSaveExportCopyToUri: (String, Uri) -> Unit = { _, _ -> },
     onToggleSubtitleBurnIn: (Boolean) -> Unit,
     onStartExport: (ExportRenderProfile) -> Unit,
     onCancelExport: () -> Unit,
@@ -119,26 +124,27 @@ fun StudioExportDrawer(
         }
     }
     var renderProfile by remember(project.id) {
-        mutableStateOf(
-            ExportRenderProfile(
-                codec = ExportVideoCodec.H264,
-                resolution = project.targetResolution,
-                fps = project.frameRateNumerator.coerceIn(24, 60),
-                bitrateTier = ExportBitrateTier.HIGH,
-                customVideoBitrateMbps = null,
-                audioBitrateKbps = 192,
-                burnInSubtitles = project.subtitleStyle.burnInOnExport,
-                includeCleanedAudio = true,
-                autoSaveToGallery = true
-            )
-        )
+        mutableStateOf(ExportRenderProfile.fromProject(project))
+    }
+    fun updateProfile(next: ExportRenderProfile) {
+        renderProfile = next
+        onPersistExportSettings(next)
     }
 
     val (safePreviewProfile, capabilityNotice) = remember(renderProfile, deviceCapabilities) {
         DeviceCodecProber.resolveSafeProfile(renderProfile, deviceCapabilities)
     }
-    val (exportW, exportH) = remember(project.width, project.height, safePreviewProfile.resolution) {
-        BasicMediaExporter.resolveExportDimensions(project, safePreviewProfile.resolution)
+    val (exportW, exportH) = remember(
+        project.width,
+        project.height,
+        safePreviewProfile.resolution,
+        safePreviewProfile.aspectRatioOverride
+    ) {
+        BasicMediaExporter.resolveExportDimensions(
+            project = project,
+            overrideResolution = safePreviewProfile.resolution,
+            overrideAspectRatio = safePreviewProfile.aspectRatioOverride
+        )
     }
     val effectiveVideoBitrateMbps = remember(exportW, exportH, safePreviewProfile) {
         DeviceCodecProber.computeTargetBitrateBps(
@@ -147,7 +153,8 @@ fun StudioExportDrawer(
             fps = safePreviewProfile.fps,
             codec = safePreviewProfile.codec,
             tier = safePreviewProfile.bitrateTier,
-            customBitrateMbps = safePreviewProfile.customVideoBitrateMbps
+            customBitrateMbps = safePreviewProfile.customVideoBitrateMbps,
+            hdrEnabled = safePreviewProfile.hdrEnabled
         ) / 1_000_000f
     }
     val estimatedBytes = remember(project.durationUs, exportW, exportH, safePreviewProfile) {
@@ -159,13 +166,25 @@ fun StudioExportDrawer(
             codec = safePreviewProfile.codec,
             tier = safePreviewProfile.bitrateTier,
             audioBitrateBps = safePreviewProfile.audioBitrateKbps * 1000,
-            customBitrateMbps = safePreviewProfile.customVideoBitrateMbps
+            customBitrateMbps = safePreviewProfile.customVideoBitrateMbps,
+            hdrEnabled = safePreviewProfile.hdrEnabled
         )
     }
     val activeVisualLayers = remember(project.tracks) {
         project.tracks.count {
             (it.type == TrackType.VIDEO || it.type == TrackType.OVERLAY || it.type == TrackType.IMAGE) &&
                 it.visible && it.clips.isNotEmpty()
+        }
+    }
+
+    var pendingSaveAsSourcePath by remember { mutableStateOf<String?>(null) }
+    val saveAsMp4Launcher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("video/mp4")
+    ) { uri ->
+        val src = pendingSaveAsSourcePath
+        pendingSaveAsSourcePath = null
+        if (uri != null && !src.isNullOrBlank()) {
+            onSaveExportCopyToUri(src, uri)
         }
     }
 
@@ -260,14 +279,16 @@ fun StudioExportDrawer(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 val estMb = estimatedBytes / (1024.0 * 1024.0)
+                                val hdrSuffix = if (safePreviewProfile.hdrEnabled) " • HDR10" else ""
                                 Text(
                                     text = String.format(
-                                        "%d×%d • %dfps • %.1f Mbps • %s • ~%.1f MB",
+                                        "%d×%d • %dfps • %.1f Mbps • %s%s • ~%.1f MB",
                                         exportW,
                                         exportH,
                                         safePreviewProfile.fps,
                                         effectiveVideoBitrateMbps,
                                         safePreviewProfile.codec.shortLabel,
+                                        hdrSuffix,
                                         estMb
                                     ),
                                     style = MaterialTheme.typography.labelSmall,
@@ -286,6 +307,36 @@ fun StudioExportDrawer(
                 }
             }
 
+            if (missingAssetIds.isNotEmpty() && !isExporting && exportState !is ExportState.Completed) {
+                Spacer(modifier = Modifier.height(KimoSpacing.sm))
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = KimoDesign.colors.warning.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, KimoDesign.colors.warning.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("export_missing_media_warning")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.Warning,
+                            contentDescription = null,
+                            tint = KimoDesign.colors.warning,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "${missingAssetIds.size} media file(s) missing or moved. Relink them in Media Library before exporting for complete visuals.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = KimoDesign.colors.warning
+                        )
+                    }
+                }
+            }
+
             // Clean Default Export Options + Collapsible Advanced Settings
             if (!isExporting && exportState !is ExportState.Completed) {
                 Spacer(modifier = Modifier.height(KimoSpacing.sm))
@@ -299,9 +350,11 @@ fun StudioExportDrawer(
                 StudioExpressiveButtonGroup(
                     items = ExportResolution.entries,
                     selectedItem = renderProfile.resolution,
-                    labelFor = { it.label },
+                    labelFor = { res ->
+                        if (deviceCapabilities.supportsResolutionAnyCodec(res)) res.label else "${res.label}*"
+                    },
                     onSelect = { chosen ->
-                        renderProfile = renderProfile.copy(resolution = chosen)
+                        updateProfile(renderProfile.copy(resolution = chosen))
                     },
                     hapticsEnabled = hapticsEnabled,
                     testTagPrefix = "export_resolution"
@@ -319,9 +372,11 @@ fun StudioExportDrawer(
                     selectedItem = renderProfile.bitrateTier,
                     labelFor = { it.label },
                     onSelect = { chosenTier ->
-                        renderProfile = renderProfile.copy(
-                            bitrateTier = chosenTier,
-                            customVideoBitrateMbps = null
+                        updateProfile(
+                            renderProfile.copy(
+                                bitrateTier = chosenTier,
+                                customVideoBitrateMbps = null
+                            )
                         )
                     },
                     hapticsEnabled = hapticsEnabled,
@@ -336,7 +391,7 @@ fun StudioExportDrawer(
                     leadingIconTint = KimoDesign.colors.trackAudio,
                     checked = renderProfile.includeCleanedAudio,
                     onCheckedChange = { enabled ->
-                        renderProfile = renderProfile.copy(includeCleanedAudio = enabled)
+                        updateProfile(renderProfile.copy(includeCleanedAudio = enabled))
                     },
                     hapticsEnabled = hapticsEnabled,
                     testTag = "export_drawer_noise_clean_switch"
@@ -350,7 +405,7 @@ fun StudioExportDrawer(
                         leadingIconTint = KimoDesign.colors.trackSubtitle,
                         checked = renderProfile.burnInSubtitles,
                         onCheckedChange = { enabled ->
-                            renderProfile = renderProfile.copy(burnInSubtitles = enabled)
+                            updateProfile(renderProfile.copy(burnInSubtitles = enabled))
                             onToggleSubtitleBurnIn(enabled)
                         },
                         hapticsEnabled = hapticsEnabled,
@@ -360,12 +415,12 @@ fun StudioExportDrawer(
                 }
 
                 StudioSettingSwitchRow(
-                    title = "Save to phone gallery automatically",
+                    title = "Save to gallery (Movies/Kimo Editor)",
                     leadingIcon = MediaIcons.Download,
                     leadingIconTint = KimoDesign.colors.success,
                     checked = renderProfile.autoSaveToGallery,
                     onCheckedChange = { enabled ->
-                        renderProfile = renderProfile.copy(autoSaveToGallery = enabled)
+                        updateProfile(renderProfile.copy(autoSaveToGallery = enabled))
                     },
                     hapticsEnabled = hapticsEnabled,
                     testTag = "export_drawer_auto_save_switch"
@@ -404,13 +459,13 @@ fun StudioExportDrawer(
                                 }
                             },
                             onSelect = { chosen ->
-                                renderProfile = renderProfile.copy(codec = chosen)
+                                updateProfile(renderProfile.copy(codec = chosen))
                             },
                             hapticsEnabled = hapticsEnabled,
                             testTagPrefix = "export_codec"
                         )
 
-                        val fpsOptions = listOf(24, 30, 60)
+                        val fpsOptions = listOf(24, 25, 30, 50, 60, 120)
                         Text(
                             text = "Smoothness (Frame Rate)",
                             style = MaterialTheme.typography.labelMedium,
@@ -419,12 +474,67 @@ fun StudioExportDrawer(
                         StudioExpressiveButtonGroup(
                             items = fpsOptions,
                             selectedItem = if (renderProfile.fps in fpsOptions) renderProfile.fps else 30,
-                            labelFor = { "${it}fps" },
+                            labelFor = { fps ->
+                                val maxAllowed = if (deviceCapabilities.supports120fps) {
+                                    maxOf(deviceCapabilities.maxSupportedFps, 120)
+                                } else {
+                                    deviceCapabilities.maxSupportedFps
+                                }
+                                if (fps > maxAllowed) "${fps}fps*" else "${fps}fps"
+                            },
                             onSelect = { chosenFps ->
-                                renderProfile = renderProfile.copy(fps = chosenFps)
+                                updateProfile(renderProfile.copy(fps = chosenFps))
                             },
                             hapticsEnabled = hapticsEnabled,
                             testTagPrefix = "export_fps"
+                        )
+
+                        StudioSettingSwitchRow(
+                            title = if (deviceCapabilities.supportsHdr10Hevc) {
+                                "10-bit HDR10 Color (HEVC)"
+                            } else {
+                                "10-bit HDR10 (Auto SDR fallback)"
+                            },
+                            leadingIcon = AppIcons.Sparkle,
+                            leadingIconTint = if (deviceCapabilities.supportsHdr10Hevc) {
+                                KimoDesign.colors.info
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            checked = renderProfile.hdrEnabled,
+                            onCheckedChange = { enabled ->
+                                val nextCodec = if (enabled && deviceCapabilities.supportsHevc) {
+                                    ExportVideoCodec.HEVC
+                                } else {
+                                    renderProfile.codec
+                                }
+                                updateProfile(renderProfile.copy(hdrEnabled = enabled, codec = nextCodec))
+                            },
+                            hapticsEnabled = hapticsEnabled,
+                            testTag = "export_hdr_switch"
+                        )
+
+                        val aspectChoices: List<AspectRatioPreset?> = listOf(
+                            null,
+                            AspectRatioPreset.PORTRAIT_9_16,
+                            AspectRatioPreset.SOCIAL_4_5,
+                            AspectRatioPreset.SQUARE_1_1,
+                            AspectRatioPreset.LANDSCAPE_16_9
+                        )
+                        Text(
+                            text = "Aspect Ratio",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        StudioExpressiveButtonGroup(
+                            items = aspectChoices,
+                            selectedItem = renderProfile.aspectRatioOverride,
+                            labelFor = { preset -> preset?.label ?: "Project (${project.aspectRatio.label})" },
+                            onSelect = { chosenAspect ->
+                                updateProfile(renderProfile.copy(aspectRatioOverride = chosenAspect))
+                            },
+                            hapticsEnabled = hapticsEnabled,
+                            testTagPrefix = "export_aspect"
                         )
 
                         StudioSurfaceCard(modifier = Modifier.fillMaxWidth()) {
@@ -457,7 +567,7 @@ fun StudioExportDrawer(
                                     StudioBorderlessButton(
                                         text = "Auto",
                                         onClick = {
-                                            renderProfile = renderProfile.copy(customVideoBitrateMbps = null)
+                                            updateProfile(renderProfile.copy(customVideoBitrateMbps = null))
                                         },
                                         hapticsEnabled = hapticsEnabled,
                                         testTag = "export_bitrate_reset_auto"
@@ -467,12 +577,12 @@ fun StudioExportDrawer(
                             StudioSlider(
                                 label = "",
                                 valueText = "",
-                                value = effectiveVideoBitrateMbps.coerceIn(2f, 40f),
+                                value = effectiveVideoBitrateMbps.coerceIn(2f, 80f),
                                 onValueChange = { mbps ->
                                     val snapped = (mbps * 2f).roundToInt() / 2f
-                                    renderProfile = renderProfile.copy(customVideoBitrateMbps = snapped)
+                                    updateProfile(renderProfile.copy(customVideoBitrateMbps = snapped))
                                 },
-                                valueRange = 2f..40f,
+                                valueRange = 2f..80f,
                                 compact = true,
                                 hapticsEnabled = hapticsEnabled,
                                 testTag = "export_custom_bitrate_slider"
@@ -495,7 +605,7 @@ fun StudioExportDrawer(
                                 },
                                 labelFor = { "${it} kbps" },
                                 onSelect = { kbps ->
-                                    renderProfile = renderProfile.copy(audioBitrateKbps = kbps)
+                                    updateProfile(renderProfile.copy(audioBitrateKbps = kbps))
                                 },
                                 hapticsEnabled = hapticsEnabled,
                                 testTagPrefix = "export_audio_bitrate"
@@ -620,6 +730,19 @@ fun StudioExportDrawer(
                             testTag = "export_share_button"
                         )
                     }
+                    Spacer(modifier = Modifier.height(KimoSpacing.xs))
+                    val safeFileName = project.name.replace(Regex("[^A-Za-z0-9_-]"), "_").ifBlank { "kimo_export" }
+                    StudioSecondaryButton(
+                        text = "Save to Custom Folder…",
+                        leadingIcon = MediaIcons.FolderOpen,
+                        onClick = {
+                            pendingSaveAsSourcePath = exportState.outputFilePath
+                            saveAsMp4Launcher.launch("${safeFileName}.mp4")
+                        },
+                        hapticsEnabled = hapticsEnabled,
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "export_save_as_folder_button"
+                    )
                     if (project.subtitles.isNotEmpty()) {
                         Spacer(modifier = Modifier.height(KimoSpacing.sm))
                         val baseName = project.name.replace(Regex("[^A-Za-z0-9_-]"), "_").ifBlank { "kimo_captions" }

@@ -7,6 +7,8 @@ import com.kimo.core.ui.icons.MediaIcons
 import com.kimo.core.ui.icons.NavigationIcons
 
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -122,6 +124,9 @@ fun ProjectsScreen(
     onRenameProject: (String, String) -> Unit,
     onDuplicateProject: (String) -> Unit,
     onDeleteProject: (String) -> Unit,
+    onSetProjectFolder: (String, String) -> Unit = { _, _ -> },
+    onBackupProjectToUri: (String, Uri) -> Unit = { _, _ -> },
+    onImportProjectBackupUri: (Uri) -> Unit = {},
     onRefresh: suspend () -> Unit = { delay(280L) },
     modifier: Modifier = Modifier
 ) {
@@ -130,17 +135,49 @@ fun ProjectsScreen(
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var sortMode by rememberSaveable { mutableStateOf(ProjectSortMode.RECENT) }
     var filterMode by rememberSaveable { mutableStateOf(ProjectFilterMode.ALL) }
+    var selectedFolder by rememberSaveable { mutableStateOf("") }
     var showFilters by rememberSaveable { mutableStateOf(false) }
     var fabMenuExpanded by remember { mutableStateOf(false) }
     var isRefreshing by remember { mutableStateOf(false) }
     var selectedProjectForActions by remember { mutableStateOf<ProjectEntity?>(null) }
     var renameTarget by remember { mutableStateOf<ProjectEntity?>(null) }
     var renameText by rememberSaveable { mutableStateOf("") }
+    var folderTarget by remember { mutableStateOf<ProjectEntity?>(null) }
+    var folderInputText by rememberSaveable { mutableStateOf("") }
     var deleteTarget by remember { mutableStateOf<ProjectEntity?>(null) }
+    var pendingBackupProjectId by remember { mutableStateOf<String?>(null) }
 
-    val filtered = remember(projects, searchQuery, sortMode, filterMode) {
+    val backupExportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        val projectId = pendingBackupProjectId
+        pendingBackupProjectId = null
+        if (uri != null && projectId != null) {
+            onBackupProjectToUri(projectId, uri)
+        }
+    }
+    val backupImportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            onImportProjectBackupUri(uri)
+        }
+    }
+
+    val presetFolders = remember { listOf("Reels", "Client Work", "Drafts") }
+    val availableFolders = remember(projects) {
+        val dynamic = projects.mapNotNull { it.folderName.trim().takeIf { f -> f.isNotEmpty() } }
+        (presetFolders + dynamic).distinct()
+    }
+
+    val filtered = remember(projects, searchQuery, sortMode, filterMode, selectedFolder) {
         val q = searchQuery.trim()
-        val matchingFilter = projects.filter { p ->
+        val matchingFolder = if (selectedFolder.isBlank()) {
+            projects
+        } else {
+            projects.filter { it.folderName.equals(selectedFolder, ignoreCase = true) }
+        }
+        val matchingFilter = matchingFolder.filter { p ->
             when (filterMode) {
                 ProjectFilterMode.ALL -> true
                 ProjectFilterMode.FAVORITES -> p.isFavorite
@@ -154,6 +191,7 @@ fun ProjectsScreen(
         } else {
             matchingFilter.filter {
                 it.name.contains(q, ignoreCase = true) ||
+                    it.folderName.contains(q, ignoreCase = true) ||
                     it.aspectRatioLabel.contains(q, ignoreCase = true) ||
                     it.creationMode.contains(q, ignoreCase = true) ||
                     it.status.contains(q, ignoreCase = true)
@@ -264,6 +302,33 @@ fun ProjectsScreen(
                                 testTag = "projects_ctx_duplicate"
                             )
                             StudioIconButton(
+                                icon = MediaIcons.Folder,
+                                contentDescription = "Move to folder",
+                                onClick = {
+                                    folderTarget = contextProject
+                                    folderInputText = contextProject.folderName
+                                    selectedProjectForActions = null
+                                },
+                                containerColor = Color.Transparent,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "projects_ctx_folder"
+                            )
+                            StudioIconButton(
+                                icon = MediaIcons.Download,
+                                contentDescription = "Backup project JSON",
+                                onClick = {
+                                    pendingBackupProjectId = contextProject.id
+                                    val safe = contextProject.name.replace(Regex("[^A-Za-z0-9_-]"), "_").ifBlank { "project" }
+                                    backupExportLauncher.launch("${safe}.kimo.json")
+                                    selectedProjectForActions = null
+                                },
+                                containerColor = Color.Transparent,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "projects_ctx_backup"
+                            )
+                            StudioIconButton(
                                 icon = AppIcons.Delete,
                                 contentDescription = "Delete project",
                                 onClick = {
@@ -290,11 +355,25 @@ fun ProjectsScreen(
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onBackground
                     )
-                    Text(
-                        text = "${filtered.size} saved",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        StudioBorderlessButton(
+                            text = "Import",
+                            leadingIcon = MediaIcons.Upload,
+                            onClick = {
+                                backupImportLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                            },
+                            hapticsEnabled = hapticsEnabled,
+                            testTag = "projects_import_backup_button"
+                        )
+                        Text(
+                            text = "${filtered.size} saved",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
 
@@ -375,6 +454,37 @@ fun ProjectsScreen(
                             testTag = "projects_sort_${sMode.name.lowercase()}"
                         )
                     }
+                }
+            }
+
+            // Project Folder Filter Strip
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp)
+                    .horizontalScroll(rememberScrollState())
+                    .testTag("projects_folder_strip"),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                StudioSelectableChip(
+                    label = "All Folders",
+                    selected = selectedFolder.isBlank(),
+                    onClick = { selectedFolder = "" },
+                    hapticsEnabled = hapticsEnabled,
+                    testTag = "projects_folder_all"
+                )
+                availableFolders.forEach { folder ->
+                    val count = projects.count { it.folderName.equals(folder, ignoreCase = true) }
+                    StudioSelectableChip(
+                        label = if (count > 0) "$folder ($count)" else folder,
+                        selected = selectedFolder.equals(folder, ignoreCase = true),
+                        onClick = {
+                            selectedFolder = if (selectedFolder.equals(folder, ignoreCase = true)) "" else folder
+                        },
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "projects_folder_${folder.lowercase(Locale.US).replace(' ', '_')}"
+                    )
                 }
             }
 
@@ -470,6 +580,15 @@ fun ProjectsScreen(
                                 onDuplicate = {
                                     KimoHaptics.performSnapTick(view, hapticsEnabled)
                                     onDuplicateProject(project.id)
+                                },
+                                onMoveToFolder = {
+                                    folderTarget = project
+                                    folderInputText = project.folderName
+                                },
+                                onBackup = {
+                                    pendingBackupProjectId = project.id
+                                    val safe = project.name.replace(Regex("[^A-Za-z0-9_-]"), "_").ifBlank { "project" }
+                                    backupExportLauncher.launch("${safe}.kimo.json")
                                 },
                                 onDelete = { deleteTarget = project }
                             )
@@ -618,6 +737,55 @@ fun ProjectsScreen(
         }
     }
 
+    val activeFolderTarget = folderTarget
+    if (activeFolderTarget != null) {
+        StudioAlertDialog(
+            title = "Move to Folder",
+            body = "Organize \"${activeFolderTarget.name}\" into a folder or leave blank to unassign.",
+            confirmLabel = stringResource(R.string.action_save),
+            dismissLabel = stringResource(R.string.action_cancel),
+            onConfirm = {
+                onSetProjectFolder(activeFolderTarget.id, folderInputText.trim())
+                folderTarget = null
+            },
+            onDismiss = { folderTarget = null },
+            hapticsEnabled = hapticsEnabled
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    StudioSelectableChip(
+                        label = "None",
+                        selected = folderInputText.isBlank(),
+                        onClick = { folderInputText = "" },
+                        hapticsEnabled = hapticsEnabled
+                    )
+                    availableFolders.forEach { preset ->
+                        StudioSelectableChip(
+                            label = preset,
+                            selected = folderInputText.equals(preset, ignoreCase = true),
+                            onClick = { folderInputText = preset },
+                            hapticsEnabled = hapticsEnabled
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = folderInputText,
+                    onValueChange = { folderInputText = it },
+                    placeholder = { Text("Custom folder name") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("project_folder_input")
+                )
+            }
+        }
+    }
+
     val activeDelete = deleteTarget
     if (activeDelete != null) {
         StudioAlertDialog(
@@ -648,6 +816,8 @@ private fun ProjectListCard(
     onToggleFavorite: () -> Unit,
     onRename: () -> Unit,
     onDuplicate: () -> Unit,
+    onMoveToFolder: () -> Unit = {},
+    onBackup: () -> Unit = {},
     onDelete: () -> Unit
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -805,6 +975,30 @@ private fun ProjectListCard(
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                 )
             }
+            if (project.folderName.isNotBlank()) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = MediaIcons.Folder,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(12.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = project.folderName,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
+                }
+            }
             if (project.noiseCleanEnabled) {
                 Surface(
                     shape = CircleShape,
@@ -870,6 +1064,18 @@ private fun ProjectListCard(
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                StudioIconButton(
+                    icon = MediaIcons.Folder,
+                    contentDescription = "Move to folder",
+                    onClick = onMoveToFolder,
+                    testTag = "project_folder_${project.id}"
+                )
+                StudioIconButton(
+                    icon = MediaIcons.Download,
+                    contentDescription = "Backup project",
+                    onClick = onBackup,
+                    testTag = "project_backup_${project.id}"
+                )
                 StudioIconButton(
                     icon = AppIcons.Edit,
                     contentDescription = stringResource(R.string.projects_action_rename),

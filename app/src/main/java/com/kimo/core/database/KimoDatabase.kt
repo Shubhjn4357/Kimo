@@ -24,7 +24,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         StoryboardSceneEntity::class,
         CreatorIdeaEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = false
 )
 abstract class KimoDatabase : RoomDatabase() {
@@ -280,6 +280,12 @@ abstract class KimoDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE projects ADD COLUMN folderName TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         fun getInstance(context: Context): KimoDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -292,7 +298,8 @@ abstract class KimoDatabase : RoomDatabase() {
                         MIGRATION_2_3,
                         MIGRATION_3_4,
                         MIGRATION_4_5,
-                        MIGRATION_5_6
+                        MIGRATION_5_6,
+                        MIGRATION_6_7
                     )
                     .build()
                     .also { INSTANCE = it }

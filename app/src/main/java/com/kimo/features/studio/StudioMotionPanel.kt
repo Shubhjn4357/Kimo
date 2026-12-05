@@ -80,7 +80,6 @@ import com.kimo.core.model.KeyframeButtonState
 import com.kimo.core.timeline.TimelineEngine
 import com.kimo.design.components.KimoLiveFilterTile
 import com.kimo.design.components.StudioIconButton
-import com.kimo.design.components.kimoOnboardingRefForKey
 import com.kimo.design.components.kimoPressScale
 import com.kimo.design.tokens.KimoDesign
 import com.kimo.design.tokens.KimoHaptics

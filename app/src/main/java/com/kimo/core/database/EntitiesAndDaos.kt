@@ -24,6 +24,7 @@ data class ProjectEntity(
     val isFavorite: Boolean = false,
     val status: String = "DRAFT",
     val frameRate: Int = 30,
+    val folderName: String = "",
     val schemaVersion: Int,
     val createdAt: Long,
     val updatedAt: Long
@@ -71,6 +72,9 @@ interface ProjectDao {
 
     @Query("UPDATE projects SET status = :status WHERE id = :id")
     suspend fun setStatus(id: String, status: String)
+
+    @Query("UPDATE projects SET folderName = :folderName, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun setFolder(id: String, folderName: String, updatedAt: Long)
 }
 
 @Dao

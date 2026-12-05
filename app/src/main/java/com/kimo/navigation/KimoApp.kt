@@ -158,6 +158,7 @@ fun KimoApp(viewModel: MainViewModel) {
     val canUndo by viewModel.canUndo.collectAsStateWithLifecycle()
     val canRedo by viewModel.canRedo.collectAsStateWithLifecycle()
     val editHistoryEntries by viewModel.editHistoryEntries.collectAsStateWithLifecycle()
+    val projectCheckpoints by viewModel.projectCheckpoints.collectAsStateWithLifecycle()
     val pendingRecoveryDraft by viewModel.pendingRecoveryDraft.collectAsStateWithLifecycle()
     val timelineZoom by viewModel.timelineZoom.collectAsStateWithLifecycle()
     val studioNotification by viewModel.studioNotification.collectAsStateWithLifecycle()
@@ -600,14 +601,34 @@ fun KimoApp(viewModel: MainViewModel) {
                             onRenameProject = viewModel::renameProject,
                             onDuplicateProject = viewModel::duplicateProject,
                             onDeleteProject = viewModel::deleteProject,
+                            onSetProjectFolder = viewModel::setProjectFolder,
+                            onBackupProjectToUri = viewModel::exportProjectBackupToUri,
+                            onImportProjectBackupUri = { uri ->
+                                viewModel.importProjectBackupFromUri(uri) { importedId ->
+                                    navController.navigate(StudioRoute(importedId))
+                                }
+                            },
                             modifier = Modifier.statusBarsPadding()
                         )
                     }
 
                     composable<TemplatesRoute> {
+                        val templatePreviewModel: Any? = remember(projects, stagedMedia) {
+                            val projectThumb = projects.firstOrNull { !it.thumbnailUri.isNullOrBlank() }?.thumbnailUri
+                            when {
+                                !projectThumb.isNullOrBlank() && projectThumb.startsWith("/") ->
+                                    java.io.File(projectThumb).takeIf { it.exists() }
+                                !projectThumb.isNullOrBlank() -> android.net.Uri.parse(projectThumb)
+                                else -> stagedMedia.firstOrNull()?.let { item ->
+                                    item.previewPath?.let { java.io.File(it).takeIf { f -> f.exists() } }
+                                        ?: android.net.Uri.parse(item.uriString)
+                                }
+                            }
+                        }
                         TemplatesScreen(
                             presets = viewModel.templatePresets,
                             hapticsEnabled = settings.hapticsEnabled,
+                            userPreviewModel = templatePreviewModel,
                             onUsePreset = { preset ->
                                 if (stagedMedia.isNotEmpty()) {
                                     viewModel.createProjectFromStagedMedia(
@@ -892,6 +913,12 @@ fun KimoApp(viewModel: MainViewModel) {
                             },
                             editHistoryEntries = editHistoryEntries,
                             onRestoreHistoryEntry = viewModel::restoreHistoryEntry,
+                            projectCheckpoints = projectCheckpoints,
+                            onSaveProjectCheckpoint = viewModel::saveProjectCheckpoint,
+                            onRestoreProjectCheckpoint = viewModel::restoreProjectCheckpoint,
+                            onDeleteProjectCheckpoint = viewModel::deleteProjectCheckpoint,
+                            onPersistExportSettings = viewModel::updateProjectExportSettings,
+                            onSaveExportCopyToUri = viewModel::saveExportCopyToSafUri,
                             pendingRecoveryDraft = pendingRecoveryDraft,
                             onRestoreRecoveryDraft = viewModel::restoreRecoveryDraft,
                             onDiscardRecoveryDraft = viewModel::discardRecoveryDraft,

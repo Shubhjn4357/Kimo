@@ -226,6 +226,9 @@ class MainViewModel(
     private val _pendingRecoveryDraft = MutableStateFlow<ProjectRecoveryDraft?>(null)
     val pendingRecoveryDraft: StateFlow<ProjectRecoveryDraft?> = _pendingRecoveryDraft.asStateFlow()
 
+    private val _projectCheckpoints = MutableStateFlow<List<com.kimo.core.storage.ProjectCheckpoint>>(emptyList())
+    val projectCheckpoints: StateFlow<List<com.kimo.core.storage.ProjectCheckpoint>> = _projectCheckpoints.asStateFlow()
+
     @Volatile
     private var lastContinuousEditLabel: String = ""
     @Volatile
@@ -483,6 +486,7 @@ class MainViewModel(
                     committedUpdatedAtMs = loaded.updatedAt
                 )
                 _pendingRecoveryDraft.value = recoveryDraft
+                _projectCheckpoints.value = container.projectRecoveryManager.listCheckpoints(loaded.id)
                 refreshAssetsAndThumbnails(loaded)
                 scheduleAudioExtractionAndWaveforms(loaded.id)
             } else {
@@ -525,6 +529,7 @@ class MainViewModel(
         commandStack.clear()
         syncUndoRedoFlags()
         _pendingRecoveryDraft.value = null
+        _projectCheckpoints.value = emptyList()
         _activeProjectState.value = ProjectLoadState.Ready(project)
         _selectedTrackId.value = null
         _selectedClipId.value = null
@@ -3198,14 +3203,38 @@ class MainViewModel(
 
     fun startMp4Export(profile: ExportRenderProfile = ExportRenderProfile()) {
         val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        persistProjectImmediately(current)
+        val updated = current.copy(
+            targetResolution = profile.resolution,
+            frameRateNumerator = profile.fps.coerceIn(24, 120),
+            exportSettings = profile.toProjectExportSettings()
+        )
+        _activeProjectState.value = ProjectLoadState.Ready(updated)
+        persistProjectImmediately(updated)
         container.basicMediaExporter.startExport(
-            project = current,
+            project = updated,
             missingAssetIds = _missingAssetIds.value,
             scope = viewModelScope,
             subtitleDisplayMode = _subtitleDisplayMode.value,
             profile = profile
         )
+    }
+
+    fun updateProjectExportSettings(profile: ExportRenderProfile) {
+        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
+        val updated = current.copy(exportSettings = profile.toProjectExportSettings())
+        _activeProjectState.value = ProjectLoadState.Ready(updated)
+        persistProjectImmediately(updated)
+    }
+
+    fun saveExportCopyToSafUri(filePath: String, destinationUri: Uri) {
+        viewModelScope.launch {
+            val ok = container.basicMediaExporter.copyExportToSafUri(filePath, destinationUri)
+            if (ok) {
+                showStudioNotification("Saved MP4 copy to chosen folder.", StudioNotificationType.SUCCESS)
+            } else {
+                showStudioNotification("Could not save MP4 to selected folder.", StudioNotificationType.WARNING)
+            }
+        }
     }
 
     fun cancelMp4Export() {
@@ -3582,6 +3611,98 @@ class MainViewModel(
                 _activeProjectState.value = ProjectLoadState.Idle
             }
             showStudioNotification("Project deleted and synced.", StudioNotificationType.INFO)
+        }
+    }
+
+    fun setProjectFolder(projectId: String, folderName: String) {
+        viewModelScope.launch {
+            container.projectRepository.setProjectFolder(projectId, folderName)
+            val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project
+            if (current != null && current.id == projectId) {
+                _activeProjectState.value = ProjectLoadState.Ready(current.copy(folderName = folderName.trim()))
+            }
+            val label = folderName.trim().ifBlank { "All Projects" }
+            showStudioNotification("Moved to $label.", StudioNotificationType.SUCCESS)
+        }
+    }
+
+    fun saveProjectCheckpoint(label: String) {
+        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
+        viewModelScope.launch {
+            val saved = container.projectRecoveryManager.saveCheckpoint(current, label)
+            _projectCheckpoints.value = container.projectRecoveryManager.listCheckpoints(current.id)
+            showStudioNotification("Saved checkpoint \"${saved.label}\".", StudioNotificationType.SUCCESS)
+        }
+    }
+
+    fun restoreProjectCheckpoint(checkpointId: String) {
+        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
+        viewModelScope.launch {
+            val checkpoint = container.projectRecoveryManager.restoreCheckpoint(current.id, checkpointId)
+                ?: return@launch
+            commandStack.pushBeforeEdit(current, "Before Restore: ${checkpoint.label}")
+            syncUndoRedoFlags()
+            val restored = container.projectRepository.migrateIfNeeded(checkpoint.project)
+            _activeProjectState.value = ProjectLoadState.Ready(restored)
+            pruneStaleTimelineSelection(restored)
+            refreshAssetsAndThumbnails(restored)
+            scheduleAudioExtractionAndWaveforms(restored.id)
+            persistProjectImmediately(restored)
+            showStudioNotification("Restored \"${checkpoint.label}\".", StudioNotificationType.SUCCESS)
+        }
+    }
+
+    fun deleteProjectCheckpoint(checkpointId: String) {
+        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
+        viewModelScope.launch {
+            container.projectRecoveryManager.deleteCheckpoint(current.id, checkpointId)
+            _projectCheckpoints.value = container.projectRecoveryManager.listCheckpoints(current.id)
+        }
+    }
+
+    fun exportProjectBackupToUri(projectId: String, destinationUri: Uri) {
+        viewModelScope.launch {
+            val backupJson = container.projectRepository.exportProjectBackupJson(projectId)
+            if (backupJson == null) {
+                showStudioNotification("Unable to read project for backup.", StudioNotificationType.WARNING)
+                return@launch
+            }
+            val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    container.appContext.contentResolver.openOutputStream(destinationUri)?.use { out ->
+                        out.write(backupJson.toByteArray(Charsets.UTF_8))
+                        true
+                    } ?: false
+                }.getOrDefault(false)
+            }
+            if (ok) {
+                showStudioNotification("Project backup saved (.kimo.json).", StudioNotificationType.SUCCESS)
+            } else {
+                showStudioNotification("Could not write project backup file.", StudioNotificationType.WARNING)
+            }
+        }
+    }
+
+    fun importProjectBackupFromUri(sourceUri: Uri, onImported: (String) -> Unit = {}) {
+        viewModelScope.launch {
+            val rawJson = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    container.appContext.contentResolver.openInputStream(sourceUri)?.bufferedReader()?.use {
+                        it.readText()
+                    }
+                }.getOrNull()
+            }
+            if (rawJson.isNullOrBlank()) {
+                showStudioNotification("Selected backup file could not be read.", StudioNotificationType.WARNING)
+                return@launch
+            }
+            val imported = container.projectRepository.importProjectBackupJson(rawJson)
+            if (imported != null) {
+                showStudioNotification("Imported \"${imported.name}\".", StudioNotificationType.SUCCESS)
+                onImported(imported.id)
+            } else {
+                showStudioNotification("Invalid or unsupported project backup file.", StudioNotificationType.WARNING)
+            }
         }
     }
 

@@ -36,15 +36,36 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import com.kimo.core.storage.ProjectCheckpoint
+import com.kimo.design.components.StudioIconButton
+import com.kimo.design.components.StudioSelectableChip
+
+private enum class HistoryDialogTab(val label: String) {
+    STEPS("Edit Steps"),
+    CHECKPOINTS("Save States")
+}
+
 @Composable
 fun StudioEditHistoryDialog(
     entries: List<EditHistoryEntry>,
     hapticsEnabled: Boolean,
     onJumpToIndex: (Int) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    checkpoints: List<ProjectCheckpoint> = emptyList(),
+    onSaveCheckpoint: (String) -> Unit = {},
+    onRestoreCheckpoint: (String) -> Unit = {},
+    onDeleteCheckpoint: (String) -> Unit = {}
 ) {
     val view = LocalView.current
-    val timeFormatter = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
+    val timeFormatter = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
+    val checkpointDateFormatter = remember { SimpleDateFormat("MMM d, HH:mm", Locale.getDefault()) }
+    var activeTab by remember { mutableStateOf(HistoryDialogTab.STEPS) }
+    var newCheckpointLabel by remember { mutableStateOf("") }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -57,85 +78,204 @@ fun StudioEditHistoryDialog(
         },
         title = {
             Text(
-                text = "Edit History",
+                text = "History & Save States",
                 style = MaterialTheme.typography.titleMedium
             )
         },
         text = {
-            if (entries.isEmpty()) {
-                Text(
-                    text = "No edit snapshots yet. Changes you make on the timeline, canvas, audio, or color panels appear here so you can jump back to any step.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            } else {
-                Column(
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(
-                        text = "${entries.size} saved checkpoints (tap any state to restore)",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 300.dp)
-                            .testTag("studio_edit_history_list"),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        items(entries.asReversed(), key = { "${it.index}_${it.timestampMs}" }) { entry ->
-                            Surface(
-                                shape = MaterialTheme.shapes.medium,
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    HistoryDialogTab.entries.forEach { tab ->
+                        val count = if (tab == HistoryDialogTab.STEPS) entries.size else checkpoints.size
+                        StudioSelectableChip(
+                            label = "${tab.label} ($count)",
+                            selected = activeTab == tab,
+                            onClick = { activeTab = tab },
+                            hapticsEnabled = hapticsEnabled,
+                            modifier = Modifier.weight(1f),
+                            testTag = "history_tab_${tab.name.lowercase()}"
+                        )
+                    }
+                }
+
+                when (activeTab) {
+                    HistoryDialogTab.STEPS -> {
+                        if (entries.isEmpty()) {
+                            Text(
+                                text = "No edit steps yet. Changes you make on the timeline, canvas, audio, or color panels appear here so you can jump back to any step.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            LazyColumn(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable {
-                                        KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                        onJumpToIndex(entry.index)
-                                    }
-                                    .testTag("history_entry_${entry.index}")
+                                    .heightIn(max = 280.dp)
+                                    .testTag("studio_edit_history_list"),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Row(
-                                        modifier = Modifier.weight(1f),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalAlignment = Alignment.CenterVertically
+                                items(entries.asReversed(), key = { "${it.index}_${it.timestampMs}" }) { entry ->
+                                    Surface(
+                                        shape = MaterialTheme.shapes.medium,
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                                onJumpToIndex(entry.index)
+                                            }
+                                            .testTag("history_entry_${entry.index}")
                                     ) {
-                                        Icon(
-                                            imageVector = AppIcons.Restore,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Column {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.weight(1f),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Icon(
+                                                    imageVector = AppIcons.Restore,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Column {
+                                                    Text(
+                                                        text = entry.label,
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        text = "Step #${entry.index + 1} • ${timeFormatter.format(Date(entry.timestampMs))}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                            }
                                             Text(
-                                                text = entry.label,
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                text = "Step #${entry.index + 1} • ${timeFormatter.format(Date(entry.timestampMs))}",
+                                                text = "Restore",
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                color = MaterialTheme.colorScheme.primary
                                             )
                                         }
                                     }
-                                    Text(
-                                        text = "Restore",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    HistoryDialogTab.CHECKPOINTS -> {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedTextField(
+                                value = newCheckpointLabel,
+                                onValueChange = { newCheckpointLabel = it },
+                                placeholder = { Text("Checkpoint name", maxLines = 1) },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("checkpoint_name_input")
+                            )
+                            StudioPrimaryPillButton(
+                                text = "Save",
+                                onClick = {
+                                    val label = newCheckpointLabel.trim().ifBlank {
+                                        "Save ${checkpoints.size + 1}"
+                                    }
+                                    onSaveCheckpoint(label)
+                                    newCheckpointLabel = ""
+                                },
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "checkpoint_save_button"
+                            )
+                        }
+
+                        if (checkpoints.isEmpty()) {
+                            Text(
+                                text = "Save named checkpoints before major edits so you can return to an exact cut anytime, even after reopening the app.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            LazyColumn(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 240.dp)
+                                    .testTag("studio_checkpoints_list"),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                items(checkpoints, key = { it.id }) { cp ->
+                                    Surface(
+                                        shape = MaterialTheme.shapes.medium,
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                                onRestoreCheckpoint(cp.id)
+                                            }
+                                            .testTag("checkpoint_item_${cp.id}")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = cp.label,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = checkpointDateFormatter.format(Date(cp.createdAtMs)),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Text(
+                                                    text = "Restore",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.padding(horizontal = 4.dp)
+                                                )
+                                                StudioIconButton(
+                                                    icon = AppIcons.Delete,
+                                                    contentDescription = "Delete save state",
+                                                    tint = MaterialTheme.colorScheme.error,
+                                                    onClick = { onDeleteCheckpoint(cp.id) },
+                                                    hapticsEnabled = hapticsEnabled,
+                                                    testTag = "checkpoint_delete_${cp.id}"
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }

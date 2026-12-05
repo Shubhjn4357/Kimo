@@ -217,6 +217,7 @@ fun TemplatesScreen(
     presets: List<MotionTemplatePreset>,
     hapticsEnabled: Boolean,
     onUsePreset: (MotionTemplatePreset) -> Unit,
+    userPreviewModel: Any? = null,
     onUseRecordingPreset: (RecordingPresetTemplate) -> Unit = {},
     onUseStoryboardPack: (StoryboardTemplatePack) -> Unit = {},
     onUseColorPreset: (String) -> Unit = {},
@@ -522,6 +523,7 @@ fun TemplatesScreen(
                                         com.kimo.design.components.KimoGpuFilteredPreviewFrame(
                                             gradeSpec = gradeSpec,
                                             contentDescription = look.name,
+                                            previewModel = userPreviewModel,
                                             accentHintColor = Color(look.previewSwatchHex),
                                             modifier = Modifier.fillMaxSize()
                                         )
@@ -652,10 +654,11 @@ fun TemplatesScreen(
                                     .testTag("template_card_${preset.id}")
                             ) {
                                 Column(modifier = Modifier.padding(10.dp)) {
-                        // 3:4 Vertical Single-Ref Onboarding Card showing applied template effect
+                        // Live GPU-rendered motion preview (uses user's media if available or animated motion stage)
                         AnimatedTemplatePreview(
                             preset = preset,
                             isLarge = false,
+                            previewModel = userPreviewModel,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .aspectRatio(0.75f)
@@ -818,6 +821,7 @@ fun TemplatesScreen(
                     AnimatedTemplatePreview(
                         preset = activePreset,
                         isLarge = true,
+                        previewModel = userPreviewModel,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(210.dp)
@@ -968,6 +972,7 @@ private fun templateVisualStyleFor(preset: MotionTemplatePreset): TemplateVisual
 private fun AnimatedTemplatePreview(
     preset: MotionTemplatePreset,
     isLarge: Boolean,
+    previewModel: Any? = null,
     modifier: Modifier = Modifier
 ) {
     val style = templateVisualStyleFor(preset)
@@ -977,37 +982,32 @@ private fun AnimatedTemplatePreview(
             ?.grade
             ?: com.kimo.core.model.ColorGradeSpec(enabled = true, contrast = 0.14f)
     }
-    // Live GPU motion preview driven on the GPU transform layer when inspecting large preview,
-    // and subtle deterministic resting composition on compact grid cards for silky 60fps scrolling.
-    val animPhase = if (isLarge) {
-        val infinite = rememberInfiniteTransition(label = "tpl_gpu_motion_${preset.id}")
-        infinite.animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 3200, easing = LinearEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "tpl_motion_phase"
-        ).value
-    } else {
-        0.35f
-    }
+    // Smooth GPU motion loop on both cards (subtle ambient motion) and full drawer inspection
+    val infinite = rememberInfiniteTransition(label = "tpl_gpu_motion_${preset.id}")
+    val animPhase by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = if (isLarge) 2800 else 3600, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "tpl_motion_phase"
+    )
 
     val motionScale = when (preset.motionPresetId) {
-        "ZOOM_IN_FOCUS" -> 1.0f + 0.16f * animPhase
-        "ZOOM_OUT_REVEAL" -> 1.18f - 0.16f * animPhase
-        "SPRING_POP" -> 0.94f + 0.10f * kotlin.math.sin(animPhase * kotlin.math.PI).toFloat()
-        "PULSE_SPOTLIGHT" -> 1.02f + 0.09f * kotlin.math.abs(kotlin.math.sin(animPhase * kotlin.math.PI * 2.0)).toFloat()
-        else -> 1.04f + 0.10f * animPhase
+        "ZOOM_IN_FOCUS" -> 1.0f + (if (isLarge) 0.18f else 0.11f) * animPhase
+        "ZOOM_OUT_REVEAL" -> (if (isLarge) 1.20f else 1.13f) - (if (isLarge) 0.18f else 0.11f) * animPhase
+        "SPRING_POP" -> 0.95f + 0.09f * sin(animPhase * PI).toFloat()
+        "PULSE_SPOTLIGHT" -> 1.01f + 0.08f * abs(sin(animPhase * PI * 2.0)).toFloat()
+        else -> 1.03f + (if (isLarge) 0.10f else 0.06f) * animPhase
     }
     val motionShiftX = when (preset.motionPresetId) {
-        "PAN_LEFT" -> (0.5f - animPhase) * 18f
-        "KEN_BURNS" -> (animPhase - 0.5f) * 10f
+        "PAN_LEFT" -> (0.5f - animPhase) * (if (isLarge) 20f else 10f)
+        "KEN_BURNS" -> (animPhase - 0.5f) * (if (isLarge) 12f else 6f)
         else -> 0f
     }
     val motionRotation = when (preset.motionPresetId) {
-        "TILT_FLOAT" -> (animPhase - 0.5f) * 3.5f
+        "TILT_FLOAT" -> (animPhase - 0.5f) * (if (isLarge) 4.0f else 2.2f)
         else -> 0f
     }
 
@@ -1017,10 +1017,11 @@ private fun AnimatedTemplatePreview(
             .background(KimoDesign.colors.mediaStageBackground)
             .border(1.dp, style.primary.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
     ) {
-        // Pure GPU-rendered color-graded animated studio scene (zero static onboarding images!)
+        // Real user media preview (when present) OR live GPU-graded studio scene — zero static onboarding placeholders
         com.kimo.design.components.KimoGpuFilteredPreviewFrame(
             gradeSpec = gradeSpec,
             contentDescription = preset.name,
+            previewModel = previewModel,
             accentHintColor = style.primary,
             modifier = Modifier
                 .fillMaxSize()
@@ -1032,7 +1033,31 @@ private fun AnimatedTemplatePreview(
                 }
         )
 
-        // Subtle studio bottom scrim for legible headline & style tag
+        // Subtle animated cinematic scrim + kinetic motion framing lines
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val pad = if (isLarge) 14.dp.toPx() else 8.dp.toPx()
+            val cornerLen = if (isLarge) 16.dp.toPx() else 10.dp.toPx()
+            val strokeW = 1.4.dp.toPx()
+            val bracketAlpha = 0.28f + 0.35f * animPhase
+            val bracketColor = Color.White.copy(alpha = bracketAlpha)
+            // Top-left & bottom-right camera motion framing brackets
+            drawLine(bracketColor, Offset(pad, pad), Offset(pad + cornerLen, pad), strokeWidth = strokeW)
+            drawLine(bracketColor, Offset(pad, pad), Offset(pad, pad + cornerLen), strokeWidth = strokeW)
+            drawLine(
+                bracketColor,
+                Offset(size.width - pad, size.height - pad),
+                Offset(size.width - pad - cornerLen, size.height - pad),
+                strokeWidth = strokeW
+            )
+            drawLine(
+                bracketColor,
+                Offset(size.width - pad, size.height - pad),
+                Offset(size.width - pad, size.height - pad - cornerLen),
+                strokeWidth = strokeW
+            )
+        }
+
+        // Subtle studio bottom scrim for legible headline & live caption preview
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -1041,7 +1066,7 @@ private fun AnimatedTemplatePreview(
                         colors = listOf(
                             Color.Black.copy(alpha = 0.22f),
                             Color.Transparent,
-                            Color.Black.copy(alpha = 0.78f)
+                            Color.Black.copy(alpha = 0.80f)
                         )
                     )
                 )
@@ -1065,7 +1090,7 @@ private fun AnimatedTemplatePreview(
             )
         }
 
-        // Compact palette dots in top-end
+        // Compact live motion badge in top-end
         Row(
             horizontalArrangement = Arrangement.spacedBy(3.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -1077,13 +1102,15 @@ private fun AnimatedTemplatePreview(
             Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.85f)))
         }
 
-        // Applied Template Kinetic Title / Recipe Preview at Bottom
+        // Applied Template Kinetic Title + Animated Word-Highlight Caption Preview at Bottom
+        val headlineOffsetY = (1f - animPhase) * (if (isLarge) 6f else 3f)
         Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .fillMaxWidth()
-                .padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
+                .padding(10.dp)
+                .graphicsLayer { translationY = headlineOffsetY },
+            verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             Text(
                 text = style.headline,
@@ -1095,10 +1122,24 @@ private fun AnimatedTemplatePreview(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            // Live word-highlight caption bar preview
+            val words = remember(preset.id) { style.captionWords.take(3) }
+            val activeWordIdx = ((animPhase * words.size).toInt()).coerceIn(0, (words.size - 1).coerceAtLeast(0))
             Text(
-                text = preset.tags.take(2).joinToString(" • "),
+                text = buildAnnotatedString {
+                    words.forEachIndexed { idx, word ->
+                        if (idx > 0) append(" • ")
+                        withStyle(
+                            SpanStyle(
+                                color = if (idx == activeWordIdx) style.accent else Color.White.copy(alpha = 0.72f),
+                                fontWeight = if (idx == activeWordIdx) FontWeight.Bold else FontWeight.Medium
+                            )
+                        ) {
+                            append(word)
+                        }
+                    }
+                },
                 style = MaterialTheme.typography.labelSmall,
-                color = style.accent,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )

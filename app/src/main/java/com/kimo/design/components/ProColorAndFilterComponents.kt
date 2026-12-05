@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -290,6 +291,21 @@ fun KimoLiveFilterTile(
                     modifier = Modifier.fillMaxSize()
                 )
 
+                val curtainFraction by animateFloatAsState(
+                    targetValue = if (selected) 1f else 0f,
+                    animationSpec = spring(dampingRatio = 0.80f, stiffness = Spring.StiffnessMediumLow),
+                    label = "live_filter_curtain_$label"
+                )
+                if (curtainFraction > 0.01f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .fillMaxHeight(curtainFraction)
+                            .align(Alignment.BottomCenter)
+                            .background((accentHintColor ?: scheme.primary).copy(alpha = 0.86f))
+                    )
+                }
+
                 if (showFavoriteButton && onToggleFavorite != null) {
                     Box(
                         modifier = Modifier
@@ -316,7 +332,7 @@ fun KimoLiveFilterTile(
                 if (selected) {
                     Surface(
                         shape = CircleShape,
-                        color = scheme.primary,
+                        color = Color.White,
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .padding(4.dp)
@@ -326,7 +342,7 @@ fun KimoLiveFilterTile(
                             Icon(
                                 imageVector = AppIcons.Check,
                                 contentDescription = null,
-                                tint = scheme.onPrimary,
+                                tint = Color(0xFF101318),
                                 modifier = Modifier.size(10.dp)
                             )
                         }

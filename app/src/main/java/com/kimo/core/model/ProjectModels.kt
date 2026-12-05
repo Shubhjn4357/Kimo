@@ -29,7 +29,9 @@ enum class AspectRatioPreset(
 enum class ExportResolution(val label: String, val shortEdgePx: Int) {
     HD_720P("720p", 720),
     FHD_1080P("1080p", 1080),
-    UHD_4K("4K", 2160)
+    QHD_2K("2K", 1440),
+    UHD_4K("4K", 2160),
+    UHD_8K("8K", 4320)
 }
 
 @Serializable
@@ -532,10 +534,25 @@ data class EditorTrack(
 )
 
 @Serializable
+data class ProjectExportSettings(
+    val codecName: String = "H264",
+    val resolution: ExportResolution = ExportResolution.FHD_1080P,
+    val fps: Int = 30,
+    val bitrateTierName: String = "HIGH",
+    val customVideoBitrateMbps: Float? = null,
+    val audioBitrateKbps: Int = 192,
+    val hdrEnabled: Boolean = false,
+    val burnInSubtitles: Boolean = true,
+    val includeCleanedAudio: Boolean = true,
+    val autoSaveToGallery: Boolean = true
+)
+
+@Serializable
 data class EditorProject(
     val id: String,
     val name: String,
     val notes: String = "",
+    val folderName: String = "",
     val version: Int = CURRENT_SCHEMA_VERSION,
     val creationMode: CreationMode = CreationMode.VIDEO_EDIT,
     val aspectRatio: AspectRatioPreset = AspectRatioPreset.PORTRAIT_9_16,
@@ -559,12 +576,13 @@ data class EditorProject(
     val coverStyleId: String = "minimal",
     val coverAccentColorHex: Long = 0xFFFFFFFFL,
     val coverFrameUs: Long = 0L,
+    val exportSettings: ProjectExportSettings = ProjectExportSettings(),
     val durationUs: Long = 0L,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
 ) {
     companion object {
-        const val CURRENT_SCHEMA_VERSION = 2
+        const val CURRENT_SCHEMA_VERSION = 3
 
         fun defaultTracks(): List<EditorTrack> = listOf(
             EditorTrack(id = "track_video", name = "Video", type = TrackType.VIDEO),

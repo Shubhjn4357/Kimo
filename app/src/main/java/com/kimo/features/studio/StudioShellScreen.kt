@@ -331,6 +331,12 @@ fun StudioShellScreen(
     onRemoveLibraryAssets: (Set<String>, Boolean) -> Unit = { _, _ -> },
     editHistoryEntries: List<com.kimo.core.timeline.EditHistoryEntry> = emptyList(),
     onRestoreHistoryEntry: (Int) -> Unit = {},
+    projectCheckpoints: List<com.kimo.core.storage.ProjectCheckpoint> = emptyList(),
+    onSaveProjectCheckpoint: (String) -> Unit = {},
+    onRestoreProjectCheckpoint: (String) -> Unit = {},
+    onDeleteProjectCheckpoint: (String) -> Unit = {},
+    onPersistExportSettings: (ExportRenderProfile) -> Unit = {},
+    onSaveExportCopyToUri: (String, Uri) -> Unit = { _, _ -> },
     pendingRecoveryDraft: com.kimo.core.storage.ProjectRecoveryDraft? = null,
     onRestoreRecoveryDraft: () -> Unit = {},
     onDiscardRecoveryDraft: () -> Unit = {},
@@ -1670,7 +1676,9 @@ fun StudioShellScreen(
                                         val resShortLabel = when (project.targetResolution) {
                                             com.kimo.core.model.ExportResolution.HD_720P -> "HD"
                                             com.kimo.core.model.ExportResolution.FHD_1080P -> "FHD"
+                                            com.kimo.core.model.ExportResolution.QHD_2K -> "2K"
                                             com.kimo.core.model.ExportResolution.UHD_4K -> "4K"
+                                            com.kimo.core.model.ExportResolution.UHD_8K -> "8K"
                                         }
                                         Surface(
                                             onClick = { showFormatPopover = true },
@@ -1693,7 +1701,7 @@ fun StudioShellScreen(
                                             onDismissRequest = { showFormatPopover = false },
                                             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                                             shape = RoundedCornerShape(18.dp),
-                                            modifier = Modifier.width(268.dp)
+                                            modifier = Modifier.width(284.dp)
                                         ) {
                                             Column(
                                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
@@ -1709,13 +1717,20 @@ fun StudioShellScreen(
                                                     )
                                                     Row(
                                                         modifier = Modifier.fillMaxWidth(),
-                                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                                                     ) {
                                                         listOf(
                                                             com.kimo.core.model.ExportResolution.HD_720P to "HD",
                                                             com.kimo.core.model.ExportResolution.FHD_1080P to "FHD",
-                                                            com.kimo.core.model.ExportResolution.UHD_4K to "4K"
-                                                        ).forEach { (res, badge) ->
+                                                            com.kimo.core.model.ExportResolution.QHD_2K to "2K",
+                                                            com.kimo.core.model.ExportResolution.UHD_4K to "4K",
+                                                            com.kimo.core.model.ExportResolution.UHD_8K to "8K"
+                                                        ).filter { (res, _) ->
+                                                            res == com.kimo.core.model.ExportResolution.HD_720P ||
+                                                                res == com.kimo.core.model.ExportResolution.FHD_1080P ||
+                                                                res == project.targetResolution ||
+                                                                deviceCodecProfile.supportsResolutionAnyCodec(res)
+                                                        }.forEach { (res, badge) ->
                                                             val sel = project.targetResolution == res
                                                             Surface(
                                                                 onClick = { onUpdateProjectVideoFormat(res, null) },
@@ -1751,7 +1766,15 @@ fun StudioShellScreen(
                                                         modifier = Modifier.fillMaxWidth(),
                                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                                     ) {
-                                                        listOf(24, 30, 60).forEach { fps ->
+                                                        val popoverFps = buildList {
+                                                            add(24)
+                                                            add(30)
+                                                            add(60)
+                                                            if (deviceCodecProfile.supports120fps || project.frameRateNumerator >= 120) {
+                                                                add(120)
+                                                            }
+                                                        }
+                                                        popoverFps.forEach { fps ->
                                                             val sel = project.frameRateNumerator == fps
                                                             Surface(
                                                                 onClick = { onUpdateProjectVideoFormat(null, fps) },
@@ -3774,7 +3797,14 @@ fun StudioShellScreen(
                             onRestoreHistoryEntry(index)
                             showEditHistoryDialog = false
                         },
-                        onDismiss = { showEditHistoryDialog = false }
+                        onDismiss = { showEditHistoryDialog = false },
+                        checkpoints = projectCheckpoints,
+                        onSaveCheckpoint = onSaveProjectCheckpoint,
+                        onRestoreCheckpoint = { checkpointId ->
+                            onRestoreProjectCheckpoint(checkpointId)
+                            showEditHistoryDialog = false
+                        },
+                        onDeleteCheckpoint = onDeleteProjectCheckpoint
                     )
                 }
 
@@ -3797,6 +3827,9 @@ fun StudioShellScreen(
                         subtitleDisplayMode = subtitleDisplayMode,
                         leadPreviewModel = leadPreviewModel,
                         hapticsEnabled = hapticsEnabled,
+                        missingAssetIds = missingAssetIds,
+                        onPersistExportSettings = onPersistExportSettings,
+                        onSaveExportCopyToUri = onSaveExportCopyToUri,
                         onToggleSubtitleBurnIn = { enabled ->
                             onUpdateSubtitleStyle(project.subtitleStyle.copy(burnInOnExport = enabled))
                         },

@@ -35,8 +35,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
@@ -246,9 +248,9 @@ fun KimoGpuStudioReferenceCanvas(
 }
 
 /**
- * Precision dark-chrome ruler slider modeled directly after reference screenshots (Refs 1 & 3):
+ * Precision dark-chrome ruler slider with the app-wide signature horizontal pill thumb:
  * - Uppercase monospace label left, numeric readout centered
- * - Shaded horizontal gradient bar with bottom hairline + crimson vertical needle
+ * - Shaded horizontal gradient bar with bottom hairline + expanding horizontal pill thumb
  * - Supports both unipolar (0..100) and center-anchored bipolar (-100..+100) ranges
  */
 @Composable
@@ -270,9 +272,16 @@ fun KimoPrecisionRulerSlider(
     val latestOnBegin by rememberUpdatedState(onBeginEdit)
     val span = (valueRange.endInclusive - valueRange.start).coerceAtLeast(0.0001f)
     val norm = ((value - valueRange.start) / span).coerceIn(0f, 1f)
+    var isInteracting by remember { mutableStateOf(false) }
+    val expandFraction by animateFloatAsState(
+        targetValue = if (isInteracting) 1f else 0f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        label = "precision_slider_thumb_expand"
+    )
 
-    fun mapPxToValue(xPx: Float, widthPx: Float): Float {
-        val f = (xPx / widthPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
+    fun mapPxToValue(xPx: Float, widthPx: Float, padPx: Float): Float {
+        val usable = (widthPx - padPx * 2f).coerceAtLeast(1f)
+        val f = ((xPx - padPx) / usable).coerceIn(0f, 1f)
         val raw = valueRange.start + f * span
         return if (bipolar && abs(raw) < span * 0.025f) 0f else raw
     }
@@ -284,7 +293,7 @@ fun KimoPrecisionRulerSlider(
             .background(PRO_SLIDER_BG)
             .padding(horizontal = 14.dp, vertical = 10.dp)
             .testTag(testTag),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
             Text(
@@ -313,27 +322,36 @@ fun KimoPrecisionRulerSlider(
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(26.dp)
+                .height(34.dp)
                 .pointerInput(valueRange, bipolar) {
-                    var lastTickBucket = (norm * 20f).roundToInt()
-                    detectTapGestures { offset ->
-                        latestOnBegin?.invoke()
-                        KimoHaptics.performSnapTick(view, hapticsEnabled)
-                        latestOnChange(mapPxToValue(offset.x, size.width.toFloat()))
-                    }
+                    val padPx = 14.dp.toPx()
+                    detectTapGestures(
+                        onPress = { offset ->
+                            isInteracting = true
+                            latestOnBegin?.invoke()
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            latestOnChange(mapPxToValue(offset.x, size.width.toFloat(), padPx))
+                            tryAwaitRelease()
+                            isInteracting = false
+                        }
+                    )
                 }
                 .pointerInput(valueRange, bipolar) {
+                    val padPx = 14.dp.toPx()
                     var lastTickBucket = (norm * 20f).roundToInt()
                     detectHorizontalDragGestures(
                         onDragStart = { start ->
+                            isInteracting = true
                             latestOnBegin?.invoke()
-                            val next = mapPxToValue(start.x, size.width.toFloat())
+                            val next = mapPxToValue(start.x, size.width.toFloat(), padPx)
                             lastTickBucket = (((next - valueRange.start) / span) * 20f).roundToInt()
                             latestOnChange(next)
                         },
+                        onDragEnd = { isInteracting = false },
+                        onDragCancel = { isInteracting = false },
                         onHorizontalDrag = { change, _ ->
                             change.consume()
-                            val next = mapPxToValue(change.position.x, size.width.toFloat())
+                            val next = mapPxToValue(change.position.x, size.width.toFloat(), padPx)
                             val bucket = (((next - valueRange.start) / span) * 20f).roundToInt()
                             if (bucket != lastTickBucket) {
                                 lastTickBucket = bucket
@@ -344,89 +362,132 @@ fun KimoPrecisionRulerSlider(
                     )
                 }
         ) {
-            val w = size.width
-            val h = size.height
-            val barTop = h * 0.24f
-            val barH = h * 0.48f
-            val needleX = (norm * w).coerceIn(4f, w - 4f)
+            val t = expandFraction.coerceIn(0f, 1f)
+            val padX = 14.dp.toPx()
+            val usableW = (size.width - padX * 2f).coerceAtLeast(1f)
+            val centerY = size.height * 0.46f
+            val baseTrackH = 6.dp.toPx()
+            val barH = baseTrackH + 3.dp.toPx() * t
+            val barTop = centerY - barH / 2f
+            val thumbX = (padX + norm * usableW).coerceIn(padX, padX + usableW)
 
-            // Base subtle rail
-            drawRect(
+            // Base subtle shaded rail
+            drawRoundRect(
                 brush = Brush.horizontalGradient(
                     colors = listOf(
-                        Color.White.copy(alpha = 0.04f),
-                        Color.White.copy(alpha = 0.16f),
-                        Color.White.copy(alpha = 0.04f)
-                    )
+                        Color.White.copy(alpha = 0.08f),
+                        Color.White.copy(alpha = 0.20f),
+                        Color.White.copy(alpha = 0.08f)
+                    ),
+                    startX = padX,
+                    endX = padX + usableW
                 ),
-                topLeft = Offset(0f, barTop),
-                size = Size(w, barH)
+                topLeft = Offset(padX, barTop),
+                size = Size(usableW, barH),
+                cornerRadius = CornerRadius(barH / 2f, barH / 2f)
             )
 
             // Active shaded gradient fill
             if (bipolar) {
-                val centerX = w * 0.5f
-                val left = minOf(centerX, needleX)
-                val fillW = abs(needleX - centerX)
+                val centerX = padX + usableW * 0.5f
+                val left = minOf(centerX, thumbX)
+                val fillW = abs(thumbX - centerX)
                 if (fillW > 1f) {
-                    drawRect(
+                    drawRoundRect(
                         brush = Brush.horizontalGradient(
                             colors = listOf(
-                                Color.White.copy(alpha = 0.22f),
-                                Color.White.copy(alpha = 0.45f)
+                                Color.White.copy(alpha = 0.28f),
+                                Color.White.copy(alpha = 0.62f)
                             ),
                             startX = left,
                             endX = left + fillW
                         ),
                         topLeft = Offset(left, barTop),
-                        size = Size(fillW, barH)
+                        size = Size(fillW, barH),
+                        cornerRadius = CornerRadius(barH / 2f, barH / 2f)
                     )
                 }
                 // Center neutral notch
                 drawLine(
-                    color = Color.White.copy(alpha = 0.55f),
-                    start = Offset(centerX, barTop),
-                    end = Offset(centerX, barTop + barH),
-                    strokeWidth = 1.2.dp.toPx()
+                    color = Color.White.copy(alpha = 0.60f),
+                    start = Offset(centerX, barTop - 2.dp.toPx()),
+                    end = Offset(centerX, barTop + barH + 2.dp.toPx()),
+                    strokeWidth = 1.4.dp.toPx(),
+                    cap = StrokeCap.Round
                 )
             } else {
-                drawRect(
-                    brush = Brush.horizontalGradient(
-                        colors = listOf(
-                            Color.Transparent,
-                            accentFillColor.copy(alpha = 0.55f),
-                            accentFillColor.copy(alpha = 0.92f)
+                val fillW = (thumbX - padX).coerceAtLeast(0f)
+                if (fillW > 1f) {
+                    drawRoundRect(
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(
+                                accentFillColor.copy(alpha = 0.35f),
+                                accentFillColor.copy(alpha = 0.92f)
+                            ),
+                            startX = padX,
+                            endX = thumbX.coerceAtLeast(padX + 1f)
                         ),
-                        startX = 0f,
-                        endX = needleX.coerceAtLeast(1f)
-                    ),
-                    topLeft = Offset(0f, barTop),
-                    size = Size(needleX, barH)
-                )
+                        topLeft = Offset(padX, barTop),
+                        size = Size(fillW, barH),
+                        cornerRadius = CornerRadius(barH / 2f, barH / 2f)
+                    )
+                }
             }
 
-            // Crisp bottom baseline hairline (signature Ref 1 & Ref 3 detail)
-            val baselineY = barTop + barH + 2.dp.toPx()
+            // Crisp bottom baseline hairline
+            val baselineY = centerY + barH / 2f + 4.dp.toPx()
             drawLine(
                 brush = Brush.horizontalGradient(
                     colors = listOf(
                         Color.White.copy(alpha = 0.08f),
-                        Color.White.copy(alpha = 0.78f),
+                        Color.White.copy(alpha = 0.70f),
                         Color.White.copy(alpha = 0.08f)
-                    )
+                    ),
+                    startX = padX,
+                    endX = padX + usableW
                 ),
-                start = Offset(0f, baselineY),
-                end = Offset(w, baselineY),
+                start = Offset(padX, baselineY),
+                end = Offset(padX + usableW, baselineY),
                 strokeWidth = 1.dp.toPx()
             )
 
-            // Signature crimson vertical needle indicator
-            drawLine(
+            // App-wide signature horizontal pill thumb (unified with StudioSlider)
+            val thumbScale = 1f + 0.26f * t
+            val thumbW = 22.dp.toPx() * thumbScale
+            val thumbH = 10.dp.toPx() * thumbScale
+
+            if (t > 0.02f) {
+                val glowPad = 4.dp.toPx() * t
+                drawRoundRect(
+                    color = PRO_CRIMSON_ACTIVE.copy(alpha = 0.26f * t),
+                    topLeft = Offset(thumbX - thumbW / 2f - glowPad, centerY - thumbH / 2f - glowPad),
+                    size = Size(thumbW + glowPad * 2f, thumbH + glowPad * 2f),
+                    cornerRadius = CornerRadius((thumbH + glowPad * 2f) / 2f, (thumbH + glowPad * 2f) / 2f)
+                )
+            }
+
+            val ringPad = 2.dp.toPx()
+            drawRoundRect(
+                color = PRO_SLIDER_BG,
+                topLeft = Offset(thumbX - thumbW / 2f - ringPad, centerY - thumbH / 2f - ringPad),
+                size = Size(thumbW + ringPad * 2f, thumbH + ringPad * 2f),
+                cornerRadius = CornerRadius((thumbH + ringPad * 2f) / 2f, (thumbH + ringPad * 2f) / 2f)
+            )
+
+            drawRoundRect(
                 color = PRO_CRIMSON_ACTIVE,
-                start = Offset(needleX, 2.dp.toPx()),
-                end = Offset(needleX, h - 2.dp.toPx()),
-                strokeWidth = 3.2.dp.toPx(),
-                cap = StrokeCap.Round
+                topLeft = Offset(thumbX - thumbW / 2f, centerY - thumbH / 2f),
+                size = Size(thumbW, thumbH),
+                cornerRadius = CornerRadius(thumbH / 2f, thumbH / 2f)
+            )
+
+            val sheenW = thumbW * 0.44f
+            val sheenH = (1.5f + 0.5f * t).dp.toPx()
+            drawRoundRect(
+                color = Color.White.copy(alpha = 0.80f),
+                topLeft = Offset(thumbX - sheenW / 2f, centerY - sheenH / 2f),
+                size = Size(sheenW, sheenH),
+                cornerRadius = CornerRadius(sheenH / 2f, sheenH / 2f)
             )
         }
     }
@@ -529,38 +590,55 @@ fun KimoProFilterStrip(
                                 accentHintColor = item.tintColor,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .fillMaxHeight(0.64f)
+                                    .fillMaxHeight(0.68f)
                                     .align(Alignment.TopCenter)
                             )
 
-                            // Signature bottom colored tint strip with 2-letter monogram + dot (Ref 1)
-                            Row(
+                            // Animated slide-up color curtain: covers 38% when idle, smoothly slides UP to 100%
+                            // covering the entire card when selected (matching Ref DI / DISCO card!)
+                            val curtainHeightFraction by animateFloatAsState(
+                                targetValue = if (selected) 1.0f else 0.38f,
+                                animationSpec = spring(
+                                    dampingRatio = 0.80f,
+                                    stiffness = Spring.StiffnessMediumLow
+                                ),
+                                label = "pro_filter_slide_up_${item.id}"
+                            )
+                            Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .fillMaxHeight(0.38f)
+                                    .fillMaxHeight(curtainHeightFraction)
                                     .align(Alignment.BottomCenter)
-                                    .background(item.tintColor.copy(alpha = 0.94f))
-                                    .padding(horizontal = 7.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                                    .background(item.tintColor.copy(alpha = if (selected) 0.98f else 0.94f))
                             ) {
-                                Text(
-                                    text = item.monogram.uppercase(Locale.US),
-                                    fontFamily = JetBrainsMonoFontFamily,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White,
-                                    maxLines = 1
-                                )
-                                Box(
+                                // Monogram + dot cleanly anchored in bottom bar
+                                Row(
                                     modifier = Modifier
-                                        .size(6.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            if (item.isFavorite) PRO_CRIMSON_ACTIVE
-                                            else Color.White.copy(alpha = if (selected) 0.92f else 0.55f)
-                                        )
-                                )
+                                        .fillMaxWidth()
+                                        .height(31.dp)
+                                        .align(Alignment.BottomCenter)
+                                        .padding(horizontal = 7.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = item.monogram.uppercase(Locale.US),
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White,
+                                        maxLines = 1
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.5.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (item.isFavorite) PRO_CRIMSON_ACTIVE
+                                                else Color.White.copy(alpha = if (selected) 0.94f else 0.58f)
+                                            )
+                                    )
+                                }
                             }
                         }
                     }
@@ -629,9 +707,14 @@ fun KimoProAdjustStrip(
         items(items = params, key = { it.id }) { param ->
             val selected = param.id == selectedParamId
             val isModified = param.displayInt != 0
-            val tileColor by animateColorAsState(
-                targetValue = if (selected) PRO_CRIMSON_ACTIVE else PRO_TILE_FROSTED,
-                label = "adjust_tile_color"
+            // Animated slide-up crimson selection curtain covering the tile from bottom to top
+            val slideUpFraction by animateFloatAsState(
+                targetValue = if (selected) 1f else 0f,
+                animationSpec = spring(
+                    dampingRatio = 0.80f,
+                    stiffness = Spring.StiffnessMediumLow
+                ),
+                label = "adjust_tile_slide_up_${param.id}"
             )
             val interactionSource = remember { MutableInteractionSource() }
 
@@ -642,34 +725,45 @@ fun KimoProAdjustStrip(
                 },
                 interactionSource = interactionSource,
                 shape = RoundedCornerShape(14.dp),
-                color = tileColor,
+                color = PRO_TILE_FROSTED,
                 border = if (!selected && isModified) BorderStroke(1.dp, Color.White.copy(alpha = 0.45f)) else null,
                 modifier = Modifier
                     .size(width = 58.dp, height = 74.dp)
                     .kimoPressScale(interactionSource = interactionSource, pressedScale = 0.94f)
                     .testTag("${testTagPrefix}_${param.id}")
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(vertical = 10.dp, horizontal = 4.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Icon(
-                        imageVector = param.icon,
-                        contentDescription = param.label,
-                        tint = Color.White,
-                        modifier = Modifier.size(23.dp)
-                    )
-                    Text(
-                        text = if (param.displayInt > 0) "+${param.displayInt}" else "${param.displayInt}",
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontSize = 12.sp,
-                        fontWeight = if (selected || isModified) FontWeight.Bold else FontWeight.Medium,
-                        color = Color.White,
-                        maxLines = 1
-                    )
+                Box(modifier = Modifier.fillMaxSize()) {
+                    if (slideUpFraction > 0.005f) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .fillMaxHeight(slideUpFraction)
+                                .align(Alignment.BottomCenter)
+                                .background(PRO_CRIMSON_ACTIVE)
+                        )
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(vertical = 10.dp, horizontal = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Icon(
+                            imageVector = param.icon,
+                            contentDescription = param.label,
+                            tint = Color.White,
+                            modifier = Modifier.size(23.dp)
+                        )
+                        Text(
+                            text = if (param.displayInt > 0) "+${param.displayInt}" else "${param.displayInt}",
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 12.sp,
+                            fontWeight = if (selected || isModified) FontWeight.Bold else FontWeight.Medium,
+                            color = Color.White,
+                            maxLines = 1
+                        )
+                    }
                 }
             }
         }

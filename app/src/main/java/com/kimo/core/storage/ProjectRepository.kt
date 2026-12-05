@@ -20,6 +20,14 @@ import java.io.File
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
+data class ProjectMediaAuditResult(
+    val totalMediaAssets: Int,
+    val missingAssetIds: Set<String>,
+    val missingAssetNames: List<String>
+) {
+    val isHealthy: Boolean get() = missingAssetIds.isEmpty()
+}
+
 class ProjectRepository(
     private val context: Context,
     private val projectDao: ProjectDao,
@@ -138,12 +146,25 @@ class ProjectRepository(
             isFavorite = updated.isFavorite || (existing?.isFavorite == true),
             status = computedStatus.name,
             frameRate = (updated.frameRateNumerator / updated.frameRateDenominator.coerceAtLeast(1)).coerceAtLeast(1),
+            folderName = updated.folderName.trim(),
             schemaVersion = updated.version,
             createdAt = updated.createdAt,
             updatedAt = updated.updatedAt
         )
         projectDao.upsertProject(entity)
         recoveryManager?.clearDraft(updated.id)
+    }
+
+    suspend fun setProjectFolder(projectId: String, folderName: String) = withContext(Dispatchers.IO) {
+        val cleanFolder = folderName.trim().take(36)
+        lockFor(projectId).withLock {
+            val loaded = loadProjectLocked(projectId)
+            if (loaded != null) {
+                saveProjectLocked(loaded.copy(folderName = cleanFolder))
+            } else {
+                projectDao.setFolder(projectId, cleanFolder, System.currentTimeMillis())
+            }
+        }
     }
 
     suspend fun toggleFavorite(projectId: String): Boolean = withContext(Dispatchers.IO) {
@@ -275,9 +296,47 @@ class ProjectRepository(
             if (tmpFile.exists()) tmpFile.delete()
             projectDao.deleteProjectById(projectId)
             recoveryManager?.clearDraft(projectId)
+            recoveryManager?.clearCheckpoints(projectId)
         }
         projectLocks.remove(projectId)
     }
+
+    suspend fun exportProjectBackupJson(projectId: String): String? = withContext(Dispatchers.IO) {
+        val project = loadProject(projectId) ?: return@withContext null
+        encodeProjectJson(project)
+    }
+
+    fun encodeProjectJson(project: EditorProject): String = json.encodeToString(project)
+
+    suspend fun importProjectBackupJson(rawJson: String): EditorProject? = withContext(Dispatchers.IO) {
+        val parsed = decodeAndMigrateProjectJson(rawJson) ?: return@withContext null
+        val existing = projectDao.getProjectById(parsed.id)
+        val now = System.currentTimeMillis()
+        val finalProject = if (existing != null || parsed.id.isBlank()) {
+            parsed.copy(
+                id = "proj_${UUID.randomUUID().toString().take(8)}",
+                name = if (parsed.name.endsWith("(Imported)")) parsed.name else "${parsed.name} (Imported)",
+                createdAt = now,
+                updatedAt = now
+            )
+        } else {
+            parsed.copy(updatedAt = now)
+        }
+        saveProject(finalProject)
+        finalProject
+    }
+
+    fun decodeAndMigrateProjectJson(rawJson: String): EditorProject? = runCatching {
+        val decoded = json.decodeFromString<EditorProject>(rawJson)
+        migrateIfNeeded(decoded)
+    }.getOrNull()
+
+    fun auditProjectMedia(project: EditorProject): ProjectMediaAuditResult =
+        auditMediaIntegrity(project) { uriStr ->
+            runCatching {
+                context.contentResolver.openAssetFileDescriptor(android.net.Uri.parse(uriStr), "r")?.use { true } ?: false
+            }.getOrDefault(false)
+        }
 
     fun migrateIfNeeded(project: EditorProject): EditorProject {
         val needsMigration = project.version < EditorProject.CURRENT_SCHEMA_VERSION ||
@@ -349,5 +408,45 @@ class ProjectRepository(
         return migratedBase.copy(
             durationUs = if (migratedBase.durationUs <= 0L) computedDuration else maxOf(migratedBase.durationUs, computedDuration)
         )
+    }
+
+    companion object {
+        private val INLINE_ASSET_PREFIXES = listOf("text_", "doodle_inline_", "sticker_", "graphic_")
+
+        fun isSyntheticInlineAsset(assetId: String, uri: String): Boolean {
+            if (INLINE_ASSET_PREFIXES.any { assetId.startsWith(it) }) return true
+            if (uri.startsWith("kimo://", ignoreCase = true) || uri.startsWith("inline://", ignoreCase = true)) return true
+            return false
+        }
+
+        fun auditMediaIntegrity(
+            project: EditorProject,
+            canOpenUri: ((String) -> Boolean)? = null
+        ): ProjectMediaAuditResult {
+            val externalAssets = project.assets.filterNot { isSyntheticInlineAsset(it.id, it.uri) }
+            val missingIds = linkedSetOf<String>()
+            val missingNames = mutableListOf<String>()
+            for (asset in externalAssets) {
+                val localOk = asset.localPath?.let { path ->
+                    val f = File(path)
+                    f.exists() && f.length() > 0L
+                } == true
+                if (localOk) continue
+                val uriOk = if (asset.uri.isNotBlank() && canOpenUri != null) {
+                    runCatching { canOpenUri(asset.uri) }.getOrDefault(false)
+                } else {
+                    false
+                }
+                if (!uriOk) {
+                    missingIds.add(asset.id)
+                    missingNames.add(asset.displayName.ifBlank { asset.id })
+                }
+            }
+            return ProjectMediaAuditResult(
+                totalMediaAssets = externalAssets.size,
+                missingAssetIds = missingIds,
+                missingAssetNames = missingNames
+            )
+        }
     }
 }

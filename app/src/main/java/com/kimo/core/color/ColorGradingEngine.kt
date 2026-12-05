@@ -447,6 +447,85 @@ object ColorGradingEngine {
                 fade = 0.08f,
                 saturation = -0.06f
             )
+        ),
+        ColorGradePresetSpec(
+            id = "edits_disco_plum",
+            category = ColorGradeCategory.SOCIAL_MEDIA,
+            name = "Disco",
+            description = "Muted lavender-plum highlights with retro sheen",
+            swatchHexes = listOf(0xFF8C738B, 0xFF3E3144, 0xFFE5D4E8),
+            grade = ColorGradeSpec(
+                enabled = true,
+                presetId = "edits_disco_plum",
+                contrast = 0.14f,
+                tint = 0.24f,
+                saturation = -0.10f,
+                fade = 0.14f,
+                highlightsWheel = ColorWheelOffset(hueDegrees = 310f, amount = 0.22f)
+            )
+        ),
+        ColorGradePresetSpec(
+            id = "edits_leica_slate",
+            category = ColorGradeCategory.CINEMATIC,
+            name = "Leica",
+            description = "Editorial cool-steel contrast with velvety shadows",
+            swatchHexes = listOf(0xFF7B93AC, 0xFF283442, 0xFFE2E8F0),
+            grade = ColorGradeSpec(
+                enabled = true,
+                presetId = "edits_leica_slate",
+                contrast = 0.24f,
+                temperature = -0.12f,
+                saturation = -0.18f,
+                shadows = -0.08f,
+                sharpness = 0.20f
+            )
+        ),
+        ColorGradePresetSpec(
+            id = "edits_dv_vintage",
+            category = ColorGradeCategory.VINTAGE,
+            name = "DV Cam",
+            description = "Warm early-2000s handheld camcorder grain & roll-off",
+            swatchHexes = listOf(0xFF4F433D, 0xFFBFA58E, 0xFF2B2320),
+            grade = ColorGradeSpec(
+                enabled = true,
+                presetId = "edits_dv_vintage",
+                temperature = 0.18f,
+                contrast = 0.10f,
+                fade = 0.22f,
+                saturation = -0.12f,
+                vignette = 0.26f
+            )
+        ),
+        ColorGradePresetSpec(
+            id = "edits_studio_teal",
+            category = ColorGradeCategory.COOL,
+            name = "Studio Teal",
+            description = "Deep cyan-teal studio tone with crisp skin separation",
+            swatchHexes = listOf(0xFF0A607A, 0xFF0D2E3B, 0xFFC5EEF7),
+            grade = ColorGradeSpec(
+                enabled = true,
+                presetId = "edits_studio_teal",
+                temperature = -0.24f,
+                contrast = 0.18f,
+                vibrance = 0.16f,
+                shadowsWheel = ColorWheelOffset(hueDegrees = 192f, amount = 0.28f)
+            )
+        ),
+        ColorGradePresetSpec(
+            id = "edits_tokyo_neon",
+            category = ColorGradeCategory.MOODY,
+            name = "Tokyo Neon",
+            description = "Electric magenta-cyan night grade for urban reels",
+            swatchHexes = listOf(0xFFD946EF, 0xFF06B6D4, 0xFF141122),
+            grade = ColorGradeSpec(
+                enabled = true,
+                presetId = "edits_tokyo_neon",
+                contrast = 0.26f,
+                saturation = 0.24f,
+                tint = 0.22f,
+                shadowsWheel = ColorWheelOffset(hueDegrees = 190f, amount = 0.26f),
+                highlightsWheel = ColorWheelOffset(hueDegrees = 315f, amount = 0.24f)
+            )
         )
     )
 

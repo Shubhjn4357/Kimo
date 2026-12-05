@@ -1237,6 +1237,7 @@ fun KimoRulerSlider(
     val tickSpacingDp = 10.dp
     val totalSteps = ((valueRange.endInclusive - valueRange.start) / safeStep).roundToInt().coerceAtLeast(1)
 
+    val surfaceColor = MaterialTheme.colorScheme.surface
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -1260,6 +1261,7 @@ fun KimoRulerSlider(
             }
             .drawBehind {
                 val centerX = size.width / 2f
+                val centerY = size.height / 2f
                 val pxPerStep = tickSpacingDp.toPx()
                 val currentStepFloat = (currentValue - valueRange.start) / safeStep
 
@@ -1268,26 +1270,42 @@ fun KimoRulerSlider(
                     if (x < 0f || x > size.width) continue
 
                     val isMajorTick = i % 5 == 0
-                    val tickHeight = if (isMajorTick) 20.dp.toPx() else 10.dp.toPx()
+                    val tickHeight = if (isMajorTick) 18.dp.toPx() else 9.dp.toPx()
                     val distanceFromCenter = abs(x - centerX)
                     val alpha = (1f - (distanceFromCenter / centerX.coerceAtLeast(1f))).coerceIn(0.15f, 1f)
 
                     drawLine(
                         color = tickColor.copy(alpha = alpha),
-                        start = Offset(x, size.height / 2f - tickHeight / 2f),
-                        end = Offset(x, size.height / 2f + tickHeight / 2f),
+                        start = Offset(x, centerY - tickHeight / 2f),
+                        end = Offset(x, centerY + tickHeight / 2f),
                         strokeWidth = if (isMajorTick) 2.dp.toPx() else 1.dp.toPx(),
                         cap = StrokeCap.Round
                     )
                 }
 
-                // Nothing Hardware Red center needle
-                drawLine(
+                // Unified horizontal pill thumb matching StudioSlider across the app
+                val thumbW = 24.dp.toPx()
+                val thumbH = 11.dp.toPx()
+                val ringPad = 2.dp.toPx()
+                drawRoundRect(
+                    color = surfaceColor,
+                    topLeft = Offset(centerX - thumbW / 2f - ringPad, centerY - thumbH / 2f - ringPad),
+                    size = Size(thumbW + ringPad * 2f, thumbH + ringPad * 2f),
+                    cornerRadius = CornerRadius((thumbH + ringPad * 2f) / 2f, (thumbH + ringPad * 2f) / 2f)
+                )
+                drawRoundRect(
                     color = needleColor,
-                    start = Offset(centerX, size.height / 2f - 16.dp.toPx()),
-                    end = Offset(centerX, size.height / 2f + 16.dp.toPx()),
-                    strokeWidth = 2.5.dp.toPx(),
-                    cap = StrokeCap.Round
+                    topLeft = Offset(centerX - thumbW / 2f, centerY - thumbH / 2f),
+                    size = Size(thumbW, thumbH),
+                    cornerRadius = CornerRadius(thumbH / 2f, thumbH / 2f)
+                )
+                val sheenW = thumbW * 0.44f
+                val sheenH = 1.6.dp.toPx()
+                drawRoundRect(
+                    color = surfaceColor.copy(alpha = 0.72f),
+                    topLeft = Offset(centerX - sheenW / 2f, centerY - sheenH / 2f),
+                    size = Size(sheenW, sheenH),
+                    cornerRadius = CornerRadius(sheenH / 2f, sheenH / 2f)
                 )
             }
             .testTag(testTag)

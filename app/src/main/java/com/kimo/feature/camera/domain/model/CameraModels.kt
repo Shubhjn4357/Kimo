@@ -263,7 +263,16 @@ object CameraFilterCatalog {
         CameraFilterPreset("night_neon", "Midnight Neon", CameraFilterCategory.NIGHT, exposure = 0.12f, contrast = 1.18f, saturation = 1.18f, warmth = -0.14f, previewSwatchHex = 0xFF392B6E),
         CameraFilterPreset("night_lowlight", "Low-Light Lift", CameraFilterCategory.NIGHT, exposure = 0.18f, contrast = 1.05f, saturation = 0.96f, previewSwatchHex = 0xFF25324B),
         CameraFilterPreset("pro_rec709", "Rec.709 Neutral", CameraFilterCategory.PROFESSIONAL, contrast = 1.05f, saturation = 1.0f, previewSwatchHex = 0xFF3D4856),
-        CameraFilterPreset("pro_log", "Flat Log Prep", CameraFilterCategory.PROFESSIONAL, contrast = 0.88f, saturation = 0.85f, previewSwatchHex = 0xFF5A616C)
+        CameraFilterPreset("pro_log", "Flat Log Prep", CameraFilterCategory.PROFESSIONAL, contrast = 0.88f, saturation = 0.85f, previewSwatchHex = 0xFF5A616C),
+        CameraFilterPreset("cin_disco", "Disco", CameraFilterCategory.NIGHT, exposure = 0.04f, contrast = 1.15f, saturation = 1.16f, warmth = -0.10f, tint = 0.22f, vignette = 0.16f, previewSwatchHex = 0xFF8B738F),
+        CameraFilterPreset("pro_leica", "Leica", CameraFilterCategory.PROFESSIONAL, exposure = 0.02f, contrast = 1.18f, saturation = 0.90f, warmth = -0.06f, vignette = 0.22f, previewSwatchHex = 0xFF7C92AE),
+        CameraFilterPreset("vint_dvcam", "DV Cam", CameraFilterCategory.VINTAGE, contrast = 1.08f, saturation = 0.84f, warmth = 0.14f, vignette = 0.24f, previewSwatchHex = 0xFF544842),
+        CameraFilterPreset("cin_studio_teal", "Studio Teal", CameraFilterCategory.CINEMATIC, contrast = 1.14f, saturation = 1.06f, warmth = -0.22f, tint = -0.06f, vignette = 0.18f, previewSwatchHex = 0xFF14647B),
+        CameraFilterPreset("night_tokyo", "Tokyo Neon", CameraFilterCategory.NIGHT, exposure = 0.08f, contrast = 1.22f, saturation = 1.24f, warmth = -0.16f, tint = 0.18f, vignette = 0.20f, previewSwatchHex = 0xFF4A2C7A),
+        CameraFilterPreset("port_velvet_peach", "Velvet Peach", CameraFilterCategory.PORTRAIT, exposure = 0.06f, contrast = 0.98f, saturation = 1.08f, warmth = 0.18f, tint = 0.06f, previewSwatchHex = 0xFFC07F6B),
+        CameraFilterPreset("trav_emerald_dusk", "Emerald Dusk", CameraFilterCategory.TRAVEL, exposure = -0.03f, contrast = 1.12f, saturation = 1.04f, warmth = -0.12f, tint = -0.10f, vignette = 0.20f, previewSwatchHex = 0xFF1E5E4F),
+        CameraFilterPreset("vint_warm_matte", "Warm Matte", CameraFilterCategory.WARM, exposure = 0.04f, contrast = 0.92f, saturation = 0.90f, warmth = 0.22f, previewSwatchHex = 0xFFA27653),
+        CameraFilterPreset("bw_high_key", "High Key", CameraFilterCategory.BLACK_AND_WHITE, exposure = 0.14f, contrast = 1.16f, saturation = 0f, previewSwatchHex = 0xFF8C9099)
     )
 
     fun byId(id: String?): CameraFilterPreset = presets.firstOrNull { it.id == id } ?: NONE

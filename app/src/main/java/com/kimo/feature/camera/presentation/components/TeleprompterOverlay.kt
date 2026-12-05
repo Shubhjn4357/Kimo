@@ -779,8 +779,7 @@ fun TeleprompterOverlay(
 }
 
 /**
- * Recessed dark rounded-rectangle track with crisp white rounded-square thumb matching the Edits reference.
- * Scales smoothly on press/drag for tactile interactive feedback.
+ * Uses the unified app-wide horizontal pill thumb slider for Teleprompter speed, size, and opacity controls.
  */
 @Composable
 private fun EditsBlockThumbSlider(
@@ -790,89 +789,20 @@ private fun EditsBlockThumbSlider(
     onValueChange: (Float) -> Unit,
     testTag: String
 ) {
-    val view = LocalView.current
-    val density = LocalDensity.current
-    val span = (range.endInclusive - range.start).coerceAtLeast(0.0001f)
-    val fraction = ((value - range.start) / span).coerceIn(0f, 1f)
-    var isPressed by remember { mutableStateOf(false) }
-    val thumbScale by animateFloatAsState(
-        targetValue = if (isPressed) 1.07f else 1f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
-        label = "edits_slider_thumb_scale"
+    com.kimo.design.components.StudioSlider(
+        label = label,
+        valueText = "",
+        value = value,
+        valueRange = range,
+        onValueChange = onValueChange,
+        compact = true,
+        activeColor = Color.White,
+        inactiveColor = Color.White.copy(alpha = 0.22f),
+        labelColor = Color.White.copy(alpha = 0.94f),
+        valueTextColor = Color.White,
+        thumbIdleColor = Color.White,
+        testTag = testTag
     )
-    val latestOnChange by rememberUpdatedState(onValueChange)
-
-    Column(
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.Medium,
-            color = Color.White.copy(alpha = 0.94f),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-
-        BoxWithConstraints(
-            contentAlignment = Alignment.CenterStart,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(44.dp)
-                .clip(RoundedCornerShape(13.dp))
-                .background(TELEPROMPTER_TRACK_BG)
-                .pointerInput(range) {
-                    detectTapGestures(
-                        onPress = { offset ->
-                            isPressed = true
-                            val thumbW = with(density) { 36.dp.toPx() }
-                            val pad = with(density) { 4.dp.toPx() }
-                            val usable = (size.width - thumbW - pad * 2f).coerceAtLeast(1f)
-                            val frac = ((offset.x - pad - thumbW / 2f) / usable).coerceIn(0f, 1f)
-                            KimoHaptics.performSnapTick(view, true)
-                            latestOnChange(range.start + frac * span)
-                            tryAwaitRelease()
-                            isPressed = false
-                        }
-                    )
-                }
-                .pointerInput(range) {
-                    detectHorizontalDragGestures(
-                        onDragStart = { isPressed = true },
-                        onDragEnd = { isPressed = false },
-                        onDragCancel = { isPressed = false },
-                        onHorizontalDrag = { change, _ ->
-                            change.consume()
-                            val thumbW = with(density) { 36.dp.toPx() }
-                            val pad = with(density) { 4.dp.toPx() }
-                            val usable = (size.width - thumbW - pad * 2f).coerceAtLeast(1f)
-                            val frac = ((change.position.x - pad - thumbW / 2f) / usable).coerceIn(0f, 1f)
-                            latestOnChange(range.start + frac * span)
-                        }
-                    )
-                }
-                .testTag(testTag)
-        ) {
-            val thumbSizeDp = 36.dp
-            val padDp = 4.dp
-            val maxOffsetPx = with(density) { (maxWidth - thumbSizeDp - padDp * 2).coerceAtLeast(0.dp).toPx() }
-            val padPx = with(density) { padDp.toPx() }
-            val thumbOffsetX = (padPx + maxOffsetPx * fraction).roundToInt()
-
-            Box(
-                modifier = Modifier
-                    .offset { IntOffset(thumbOffsetX, 0) }
-                    .size(thumbSizeDp)
-                    .graphicsLayer {
-                        scaleX = thumbScale
-                        scaleY = thumbScale
-                    }
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color.White)
-            )
-        }
-    }
 }
 
 @Composable

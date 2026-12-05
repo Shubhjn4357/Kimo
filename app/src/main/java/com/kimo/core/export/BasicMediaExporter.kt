@@ -88,11 +88,7 @@ class BasicMediaExporter(private val context: Context) {
         missingAssetIds: Set<String>,
         scope: CoroutineScope,
         subtitleDisplayMode: SubtitleDisplayMode = SubtitleDisplayMode.BILINGUAL,
-        profile: ExportRenderProfile = ExportRenderProfile(
-            resolution = project.targetResolution,
-            fps = project.frameRateNumerator.coerceIn(24, 60),
-            burnInSubtitles = project.subtitleStyle.burnInOnExport
-        )
+        profile: ExportRenderProfile = ExportRenderProfile.fromProject(project)
     ) {
         if (_exportState.value is ExportState.Exporting) return
         userCancelled = false
@@ -120,7 +116,7 @@ class BasicMediaExporter(private val context: Context) {
             attempt = 1,
             forceDefaultBitrate = false,
             forceBurnInDisabled = false,
-            toneMapHdrToSdr = true
+            toneMapHdrToSdr = !effectiveProfile.hdrEnabled
         )
     }
 
@@ -145,7 +141,11 @@ class BasicMediaExporter(private val context: Context) {
             )
         )
 
-        val rawDims = resolveExportDimensions(projectForExport)
+        val rawDims = resolveExportDimensions(
+            project = projectForExport,
+            overrideResolution = effectiveProfile.resolution,
+            overrideAspectRatio = effectiveProfile.aspectRatioOverride
+        )
         val targetW = if (attempt >= 2) alignTo16(rawDims.first) else rawDims.first
         val targetH = if (attempt >= 2) alignTo16(rawDims.second) else rawDims.second
 
@@ -173,7 +173,8 @@ class BasicMediaExporter(private val context: Context) {
             fps = effectiveProfile.fps,
             codec = effectiveProfile.codec,
             tier = effectiveProfile.bitrateTier,
-            customBitrateMbps = effectiveProfile.customVideoBitrateMbps
+            customBitrateMbps = effectiveProfile.customVideoBitrateMbps,
+            hdrEnabled = effectiveProfile.hdrEnabled
         )
 
         val safeName = project.name.replace(Regex("[^A-Za-z0-9_-]"), "_").ifBlank { "kimo_video" }
@@ -493,6 +494,17 @@ class BasicMediaExporter(private val context: Context) {
         }
     }
 
+    suspend fun copyExportToSafUri(filePath: String, destinationUri: Uri): Boolean = withContext(Dispatchers.IO) {
+        val src = File(filePath)
+        if (!src.exists()) return@withContext false
+        runCatching {
+            context.contentResolver.openOutputStream(destinationUri)?.use { out ->
+                src.inputStream().use { input -> input.copyTo(out) }
+                true
+            } ?: false
+        }.getOrDefault(false)
+    }
+
     fun createShareUri(filePath: String): Uri? {
         val file = File(filePath)
         if (!file.exists()) return null
@@ -602,10 +614,11 @@ class BasicMediaExporter(private val context: Context) {
     companion object {
         fun resolveExportDimensions(
             project: EditorProject,
-            overrideResolution: ExportResolution? = null
+            overrideResolution: ExportResolution? = null,
+            overrideAspectRatio: com.kimo.core.model.AspectRatioPreset? = null
         ): Pair<Int, Int> {
-            val baseW = project.width.coerceAtLeast(320)
-            val baseH = project.height.coerceAtLeast(320)
+            val baseW = (overrideAspectRatio?.width ?: project.width).coerceAtLeast(320)
+            val baseH = (overrideAspectRatio?.height ?: project.height).coerceAtLeast(320)
             val shortTarget = (overrideResolution ?: project.targetResolution).shortEdgePx
             val currentShort = minOf(baseW, baseH)
             val scale = shortTarget.toFloat() / currentShort.toFloat()
