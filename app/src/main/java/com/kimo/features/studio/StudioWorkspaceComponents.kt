@@ -463,51 +463,82 @@ fun StudioTransportBar(
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
-    // Single-row compact Instagram Edits-style transport strip:
-    // LEFT: Play/Pause + Undo + Redo (tightly grouped, zero awkward gap!)
-    // CENTER: Crisp stacked 00:00 / 02:08 timecode
-    // RIGHT: Collapse Preview + Fullscreen + More menu
+    // Minimalist Instagram Edits-style flat transport strip (zero borders/chrome):
+    // LEFT: Crisp white Play/Pause + Stack Layer icon
+    // CENTER: Stacked 00:00 / 00:28 timecode aligned right above the vertical playhead
+    // RIGHT: Borderless Undo + Redo + More menu
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(48.dp)
-            .padding(horizontal = 4.dp)
+            .height(44.dp)
+            .padding(horizontal = 8.dp)
             .testTag("studio_transport_bar"),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // LEFT: Play/Pause tightly paired with Undo & Redo
+        // LEFT: Clean borderless Play/Pause + Stack/Layers icon
         Row(
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Surface(
+            StudioIconButton(
+                icon = if (isPlaying) EditorIcons.Pause else EditorIcons.Play,
+                contentDescription = if (isPlaying) "Pause" else "Play",
                 onClick = {
                     KimoHaptics.performPrimaryAction(view, hapticsEnabled)
                     onTogglePlayPause()
                 },
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .size(40.dp)
-                    .testTag("studio_play_pause_button")
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = if (isPlaying) EditorIcons.Pause else EditorIcons.Play,
-                        contentDescription = if (isPlaying) "Pause" else "Play",
-                        tint = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-            }
+                containerColor = Color.Transparent,
+                tint = Color.White,
+                hapticsEnabled = hapticsEnabled,
+                testTag = "studio_play_pause_button"
+            )
+            StudioIconButton(
+                icon = EditorIcons.Layers,
+                contentDescription = "Stack media layer on top",
+                onClick = {
+                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                    onStackMediaLayer()
+                },
+                containerColor = Color.Transparent,
+                tint = Color.White.copy(alpha = 0.88f),
+                hapticsEnabled = hapticsEnabled,
+                testTag = "timeline_add_stack_layer"
+            )
+        }
+
+        // CENTER: Crisp two-line stacked timecode aligned over the center playhead
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.testTag("studio_transport_timecode")
+        ) {
+            Text(
+                text = formatClockUs(playheadUs),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = Color.White,
+                maxLines = 1
+            )
+            Text(
+                text = formatClockUs(totalDurationUs),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                maxLines = 1
+            )
+        }
+
+        // RIGHT: Clean monochrome Undo, Redo, and subtle More overflow
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(0.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             StudioIconButton(
                 icon = EditorIcons.Undo,
                 contentDescription = stringResource(R.string.studio_undo),
                 enabled = canUndo,
                 onClick = onUndo,
                 containerColor = Color.Transparent,
+                tint = if (canUndo) Color.White else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.42f),
                 hapticsEnabled = hapticsEnabled,
                 testTag = "studio_undo_button"
             )
@@ -517,53 +548,9 @@ fun StudioTransportBar(
                 enabled = canRedo,
                 onClick = onRedo,
                 containerColor = Color.Transparent,
+                tint = if (canRedo) Color.White else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.42f),
                 hapticsEnabled = hapticsEnabled,
                 testTag = "studio_redo_button"
-            )
-        }
-
-        // CENTER: Stacked readable timecode (current / total)
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.testTag("studio_transport_timecode")
-        ) {
-            Text(
-                text = formatClockUs(playheadUs),
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1
-            )
-            Text(
-                text = formatClockUs(totalDurationUs),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1
-            )
-        }
-
-        // RIGHT: Collapse Preview + Fullscreen + More
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(0.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            StudioIconButton(
-                icon = if (isPreviewCollapsed) AppIcons.ExpandMore else AppIcons.ExpandLess,
-                contentDescription = if (isPreviewCollapsed) "Expand preview canvas" else "Collapse preview canvas",
-                onClick = onTogglePreviewCollapsed,
-                containerColor = if (isPreviewCollapsed) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else Color.Transparent,
-                tint = if (isPreviewCollapsed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                hapticsEnabled = hapticsEnabled,
-                testTag = "studio_toggle_preview_collapse_button"
-            )
-            StudioIconButton(
-                icon = if (isFullscreenPreview) EditorIcons.FullscreenExit else EditorIcons.Fullscreen,
-                contentDescription = if (isFullscreenPreview) "Exit fullscreen preview" else "Fullscreen preview",
-                onClick = onToggleFullscreen,
-                containerColor = Color.Transparent,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                hapticsEnabled = hapticsEnabled,
-                testTag = "canvas_fullscreen_button"
             )
             Box {
                 StudioIconButton(
@@ -571,6 +558,7 @@ fun StudioTransportBar(
                     contentDescription = "More studio actions",
                     onClick = { onSetShowMoreMenu(true) },
                     containerColor = Color.Transparent,
+                    tint = Color.White.copy(alpha = 0.78f),
                     hapticsEnabled = hapticsEnabled,
                     testTag = "studio_more_menu_button"
                 )
@@ -578,6 +566,22 @@ fun StudioTransportBar(
                     expanded = showMoreMenu,
                     onDismissRequest = { onSetShowMoreMenu(false) }
                 ) {
+                    DropdownMenuItem(
+                        text = { Text(if (isFullscreenPreview) "Exit Fullscreen" else "Fullscreen Preview") },
+                        leadingIcon = { Icon(if (isFullscreenPreview) EditorIcons.FullscreenExit else EditorIcons.Fullscreen, contentDescription = null) },
+                        onClick = {
+                            onSetShowMoreMenu(false)
+                            onToggleFullscreen()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(if (isPreviewCollapsed) "Expand Preview" else "Compact Preview") },
+                        leadingIcon = { Icon(if (isPreviewCollapsed) AppIcons.ExpandMore else AppIcons.ExpandLess, contentDescription = null) },
+                        onClick = {
+                            onSetShowMoreMenu(false)
+                            onTogglePreviewCollapsed()
+                        }
+                    )
                     DropdownMenuItem(
                         text = { Text("Previous Clip") },
                         leadingIcon = { Icon(EditorIcons.SkipPrevious, contentDescription = null) },

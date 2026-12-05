@@ -105,12 +105,10 @@ private val TIMELINE_QUICK_PROPERTIES = listOf(
 )
 
 private val COMPACT_TRACK_HEIGHT = 44.dp
-private val EXPANDED_TRACK_HEIGHT = 68.dp
-private val TRACK_ROW_SPACING = 5.dp
-private val TRACK_HEADER_WIDTH = 64.dp
-private val TIMELINE_COVER_SLOT_WIDTH = 52.dp
-private val TIMELINE_COVER_GAP = 6.dp
-private val TIMELINE_COVER_LEAD_OFFSET = TIMELINE_COVER_SLOT_WIDTH + TIMELINE_COVER_GAP
+private val EXPANDED_TRACK_HEIGHT = 56.dp
+private val TRACK_ROW_SPACING = 3.dp
+private val TRACK_HEADER_WIDTH = 48.dp
+private val TIMELINE_COVER_LEAD_OFFSET = 10.dp
 
 @Composable
 private fun trackAccentColor(type: TrackType): Color = when (type) {
@@ -196,7 +194,6 @@ fun StudioTimelineSection(
     val latestPxPerSecPx by rememberUpdatedState(pxPerSecPx)
     val latestOnSeekToUs by rememberUpdatedState(onSeekToUs)
 
-    var showStackMenu by remember { mutableStateOf(false) }
     var activeDrag by remember { mutableStateOf<ActiveClipDragState?>(null) }
     var pinnedTrackIds by remember(project.id) { mutableStateOf<Set<String>>(emptySet()) }
     var isRulerZooming by remember { mutableStateOf(false) }
@@ -228,113 +225,18 @@ fun StudioTimelineSection(
     var quickKfProperty by remember(selectedClipId) { mutableStateOf(TIMELINE_QUICK_PROPERTIES.first()) }
     var showKeyframeStrip by remember(project.id) { mutableStateOf(false) }
 
-    StudioSurfaceCard(modifier = modifier.fillMaxWidth()) {
-        Box(modifier = Modifier.fillMaxWidth()) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(Color(0xFF0A0B0E))
+    ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-        // Compact header: Timecode | Layer count | + Stack Layer | Zoom cycle
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                Text(
-                    text = formatTimelineClock(playheadUs),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.primary,
-                    maxLines = 1,
-                    softWrap = false
-                )
-                Text(
-                    text = "/ ${formatTimelineClock(totalDurationUs)}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    softWrap = false
-                )
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
-                ) {
-                    Text(
-                        text = "${dynamicTracks.size} ${if (dynamicTracks.size == 1) "Layer" else "Layers"}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-            }
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box {
-                    StudioBorderlessButton(
-                        text = "Stack",
-                        leadingIcon = EditorIcons.Layers,
-                        selected = true,
-                        onClick = { showStackMenu = true },
-                        hapticsEnabled = hapticsEnabled,
-                        testTag = "timeline_add_stack_layer"
-                    )
-                    DropdownMenu(
-                        expanded = showStackMenu,
-                        onDismissRequest = { showStackMenu = false }
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text("Stack Media Layer on Top") },
-                            leadingIcon = { Icon(MediaIcons.Gallery, contentDescription = null) },
-                            onClick = {
-                                showStackMenu = false
-                                onStackMediaOnNewLayer()
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Stack Text Overlay") },
-                            leadingIcon = { Icon(EditorIcons.Text, contentDescription = null) },
-                            onClick = {
-                                showStackMenu = false
-                                onAddTextClick()
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Add Audio / Voiceover") },
-                            leadingIcon = { Icon(AudioIcons.Waveform, contentDescription = null) },
-                            onClick = {
-                                showStackMenu = false
-                                onOpenAudioDrawer()
-                            }
-                        )
-                    }
-                }
-
-                val zoomOptions = listOf(0.5f, 1.0f, 1.5f, 2.5f)
-                val nextZoom = zoomOptions[(zoomOptions.indexOfFirst { abs(it - timelineZoom) < 0.2f } + 1) % zoomOptions.size]
-                StudioBorderlessButton(
-                    text = "${timelineZoom}x",
-                    onClick = { onZoomChange(nextZoom) },
-                    hapticsEnabled = hapticsEnabled,
-                    testTag = "timeline_zoom_cycle"
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(6.dp))
-
-        // Dynamic Layer-by-Layer Multi-Track Grid (Sticky Left Layer Column + Horizontally Scrollable Time Canvas)
+        // Full-bleed Multi-Track Grid (Minimal Icon-Only Left Gutter + Horizontally Scrollable Time Canvas)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.88f))
-                .padding(horizontal = 6.dp, vertical = 6.dp)
+                .weight(1f, fill = false)
+                .background(Color(0xFF0E1014))
         ) {
             Column(
                 modifier = Modifier
@@ -359,26 +261,19 @@ fun StudioTimelineSection(
                 }
 
                 Row(modifier = Modifier.fillMaxWidth()) {
-                    // Left Sticky Layer Header Column
+                    // Minimal Icon-Only Left Sticky Track Gutter (matching reference screenshots)
                     Column(
-                        modifier = Modifier.width(TRACK_HEADER_WIDTH),
+                        modifier = Modifier
+                            .width(TRACK_HEADER_WIDTH)
+                            .background(Color(0xFF111318)),
                         verticalArrangement = Arrangement.spacedBy(TRACK_ROW_SPACING)
                     ) {
-                        // Top spacer aligning with timecode ruler
-                        Box(
+                        // Clean blank spacer aligning with slim timecode ruler
+                        Spacer(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(20.dp),
-                            contentAlignment = Alignment.CenterStart
-                        ) {
-                            Text(
-                                text = "Layers",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
+                                .height(20.dp)
+                        )
 
                         dynamicTracks.forEachIndexed { rowIdx, track ->
                             key(track.id) {
@@ -415,7 +310,12 @@ fun StudioTimelineSection(
                         }
                     }
 
-                    Spacer(modifier = Modifier.width(4.dp))
+                    Box(
+                        modifier = Modifier
+                            .width(0.8.dp)
+                            .fillMaxHeight()
+                            .background(Color.White.copy(alpha = 0.08f))
+                    )
 
                     // Horizontally Scrollable Multi-Track Canvas with Ruler + Dynamic Rows + Playhead
                     val latestDynamicTracks by rememberUpdatedState(dynamicTracks)
@@ -458,28 +358,15 @@ fun StudioTimelineSection(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(26.dp),
+                                        .height(20.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    // Cover column label aligned above the leading Cover preview tile
-                                    Box(
-                                        modifier = Modifier.width(leadOffsetDp),
-                                        contentAlignment = Alignment.CenterStart
-                                    ) {
-                                        Text(
-                                            text = "Cover",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Medium,
-                                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
-                                    }
+                                    Spacer(modifier = Modifier.width(leadOffsetDp))
 
                                     Row(
                                         modifier = Modifier
                                             .weight(1f)
-                                            .height(26.dp)
+                                            .height(20.dp)
                                             .clip(RoundedCornerShape(6.dp))
                                             .background(
                                                 when (gestureOwner) {
@@ -698,7 +585,7 @@ fun StudioTimelineSection(
                             val playheadAccent = if (isPlayheadScrubbing) {
                                 MaterialTheme.colorScheme.primary
                             } else {
-                                MaterialTheme.colorScheme.onSurface
+                                Color.White
                             }
 
                             Column(
@@ -780,14 +667,17 @@ fun StudioTimelineSection(
                                         }
                                         .testTag("timeline_playhead_handle")
                                 ) {
-                                    // Tactile horizontal-pill playhead head that scales up on touch
+                                    // Clean minimal playhead cap that scales up softly when scrubbed
                                     Box(
                                         modifier = Modifier
                                             .graphicsLayer {
                                                 scaleX = handleScale
                                                 scaleY = handleScale
                                             }
-                                            .size(width = 18.dp, height = 10.dp)
+                                            .size(
+                                                width = if (isPlayheadScrubbing) 14.dp else 8.dp,
+                                                height = if (isPlayheadScrubbing) 8.dp else 4.dp
+                                            )
                                             .clip(CircleShape)
                                             .background(playheadAccent)
                                     )
@@ -1006,7 +896,6 @@ fun StudioTimelineSection(
                 }
             }
         }
-        }
     }
 }
 
@@ -1026,109 +915,46 @@ private fun CompactTrackHeaderBadge(
 ) {
     val view = LocalView.current
     val accent = trackAccentColor(track.type)
-    Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = if (isHighlighted || isExpanded) accent.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-        border = BorderStroke(
-            width = if (isHighlighted || isExpanded) 1.2.dp else 0.6.dp,
-            color = if (isHighlighted || isExpanded) accent else MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)
-        ),
+    // Minimalist monochrome icon-only track gutter matching reference screenshots
+    val rowBg = if (isHighlighted || isExpanded) Color(0xFF1A1D24) else Color(0xFF14161B)
+    Box(
+        contentAlignment = Alignment.Center,
         modifier = Modifier
             .fillMaxWidth()
             .height(rowHeight)
+            .background(rowBg)
             .clickable {
                 KimoHaptics.performSnapTick(view, hapticsEnabled)
                 onSelectTrack()
             }
             .testTag("track_header_${track.id}")
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 5.dp, vertical = 4.dp),
-            verticalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(if (isHighlighted || isExpanded) accent else accent.copy(alpha = 0.45f))
-                )
-                Text(
-                    text = track.name,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = if (isExpanded) FontWeight.Bold else FontWeight.SemiBold,
-                    color = if (track.locked) KimoDesign.colors.warning else MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = if (track.locked) EditorIcons.Lock else EditorIcons.LockOpen,
-                    contentDescription = "Toggle ${track.name} lock",
-                    tint = if (track.locked) KimoDesign.colors.warning else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier
-                        .size(16.dp)
-                        .clickable {
-                            KimoHaptics.performSnapTick(view, hapticsEnabled)
-                            onToggleLock()
-                        }
-                        .testTag("track_lock_${track.id}")
-                )
-                if (track.type.isAudioTrack || track.type == TrackType.VIDEO) {
-                    Icon(
-                        imageVector = if (track.muted) AudioIcons.VolumeMute else AudioIcons.VolumeOn,
-                        contentDescription = "Toggle ${track.name} mute",
-                        tint = if (track.muted) KimoDesign.colors.destructive else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier
-                            .size(16.dp)
-                            .clickable {
-                                KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                onToggleMute()
-                            }
-                            .testTag("track_mute_${track.id}")
-                    )
-                }
-                if (!track.type.isAudioTrack) {
-                    Icon(
-                        imageVector = if (track.visible) EditorIcons.Visible else EditorIcons.Hidden,
-                        contentDescription = "Toggle ${track.name} visibility",
-                        tint = if (!track.visible) KimoDesign.colors.warning else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier
-                            .size(16.dp)
-                            .clickable {
-                                KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                onToggleVis()
-                            }
-                            .testTag("track_vis_${track.id}")
-                    )
-                }
-                if (isExpanded || isPinned) {
-                    Icon(
-                        imageVector = AppIcons.PinFilled,
-                        contentDescription = if (isPinned) "Unpin ${track.name}" else "Pin ${track.name} expanded",
-                        tint = if (isPinned) accent else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
-                        modifier = Modifier
-                            .size(15.dp)
-                            .clickable {
-                                KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                onTogglePin()
-                            }
-                            .testTag("track_pin_${track.id}")
-                    )
-                }
-            }
+        if (track.type.isAudioTrack || track.type == TrackType.VIDEO) {
+            Icon(
+                imageVector = if (track.muted) AudioIcons.VolumeMute else AudioIcons.VolumeOn,
+                contentDescription = "Toggle ${track.name} mute",
+                tint = if (track.muted) Color.White.copy(alpha = 0.42f) else Color.White.copy(alpha = 0.78f),
+                modifier = Modifier
+                    .size(18.dp)
+                    .clickable {
+                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                        onToggleMute()
+                    }
+                    .testTag("track_mute_${track.id}")
+            )
+        } else {
+            Icon(
+                imageVector = if (track.visible) EditorIcons.Visible else EditorIcons.Hidden,
+                contentDescription = "Toggle ${track.name} visibility",
+                tint = if (!track.visible) Color.White.copy(alpha = 0.34f) else Color.White.copy(alpha = 0.78f),
+                modifier = Modifier
+                    .size(18.dp)
+                    .clickable {
+                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                        onToggleVis()
+                    }
+                    .testTag("track_vis_${track.id}")
+            )
         }
     }
 }
@@ -1174,86 +1000,23 @@ private fun TimelineTrackRow(
     val rowEndUs = track.clips.maxOfOrNull { it.timelineStartUs + TimelineEngine.clipDurationUs(it) } ?: 0L
     val inlineAddOffsetDp = leadOffsetDp + pxPerSecDp * (rowEndUs / 1_000_000f) + 6.dp
 
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = when {
-            isDropHighlighted -> laneAccent.copy(alpha = 0.22f)
-            track.locked -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.22f)
-            isExpanded -> laneAccent.copy(alpha = 0.11f)
-            else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.34f)
-        },
-        border = when {
-            isDropHighlighted -> BorderStroke(1.5.dp, KimoDesign.colors.info)
-            isExpanded -> BorderStroke(1.dp, laneAccent.copy(alpha = 0.42f))
-            else -> null
-        },
+    // Flat full-bleed track lane matching reference screenshots (no outer card frame or Cover gap)
+    Box(
         modifier = Modifier
             .width(canvasWidth)
             .height(rowHeight)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .pointerInput(track.id) {
-                    detectTapGestures(onTap = { onClearSelection() })
+            .background(
+                when {
+                    isDropHighlighted -> KimoDesign.colors.info.copy(alpha = 0.16f)
+                    isExpanded -> Color(0xFF171A21)
+                    else -> Color(0xFF13151B)
                 }
-                .padding(vertical = 3.dp)
-        ) {
-            // Leading Cover Preview Tile at the start of the VIDEO timeline (like CapCut / Edits)
-            if (showCoverSlot) {
-                Surface(
-                    onClick = {
-                        KimoHaptics.performSnapTick(view, hapticsEnabled)
-                        onOpenCoverOptions()
-                    },
-                    shape = RoundedCornerShape(8.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)),
-                    modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .offset(x = 2.dp)
-                        .size(width = TIMELINE_COVER_SLOT_WIDTH - 2.dp, height = (rowHeight - 6.dp).coerceAtLeast(38.dp))
-                        .testTag("timeline_cover_tile")
-                ) {
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        if (coverPreviewModel != null) {
-                            AsyncImage(
-                                model = coverPreviewModel,
-                                contentDescription = "Video cover",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(Color.Black.copy(alpha = 0.34f))
-                            )
-                        }
-                        Column(
-                            modifier = Modifier
-                                .align(Alignment.Center)
-                                .padding(horizontal = 2.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(1.dp)
-                        ) {
-                            Icon(
-                                imageVector = MediaIcons.Image,
-                                contentDescription = "Edit cover",
-                                tint = if (coverPreviewModel != null) Color.White else MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(13.dp)
-                            )
-                            Text(
-                                text = "Cover",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (coverPreviewModel != null) Color.White else MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
-                }
+            )
+            .pointerInput(track.id) {
+                detectTapGestures(onTap = { onClearSelection() })
             }
+            .padding(vertical = 2.dp)
+    ) {
 
             track.clips.forEachIndexed { index, clip ->
                 key(clip.id) {
@@ -1340,34 +1103,31 @@ private fun TimelineTrackRow(
                 }
             }
 
-            // Inline (+) Button at the end of the row so user can append media/clips inline on this exact row!
-            if (!track.locked && track.type != TrackType.SUBTITLE) {
-                val isPrimaryVideo = track.type == TrackType.VIDEO
+            // Crisp white (+) Button at the end of the primary video track (matching reference screenshots)
+            if (!track.locked && track.type == TrackType.VIDEO) {
                 Surface(
                     onClick = {
                         KimoHaptics.performSnapTick(view, hapticsEnabled)
                         onAddInlineClick()
                     },
-                    shape = RoundedCornerShape(10.dp),
-                    color = if (isPrimaryVideo) Color.White else laneAccent.copy(alpha = 0.16f),
-                    border = if (isPrimaryVideo) null else BorderStroke(1.dp, laneAccent.copy(alpha = 0.45f)),
+                    shape = RoundedCornerShape(9.dp),
+                    color = Color.White,
                     modifier = Modifier
                         .align(Alignment.CenterStart)
                         .offset(x = inlineAddOffsetDp)
-                        .size(width = if (isPrimaryVideo) 36.dp else 40.dp, height = if (isPrimaryVideo) 36.dp else if (isExpanded) 52.dp else 40.dp)
+                        .size(34.dp)
                         .testTag("timeline_add_inline_${track.id}")
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = AppIcons.Add,
                             contentDescription = "Add inline to ${track.name}",
-                            tint = if (isPrimaryVideo) Color(0xFF101318) else laneAccent,
+                            tint = Color(0xFF101318),
                             modifier = Modifier.size(20.dp)
                         )
                     }
                 }
             }
-        }
     }
 }
 
@@ -1423,21 +1183,21 @@ private fun TimelineDraggableClipItem(
     val keyframeOffsets = remember(clip.keyframes) { MotionCurveEvaluator.distinctKeyframeTimesUs(clip) }
 
     Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(7.dp),
+        color = Color(0xFF1B1E26),
         border = BorderStroke(
             width = when {
-                isDragging -> 2.4.dp
-                isSelected -> 2.dp
-                else -> 1.dp
+                isDragging -> 2.dp
+                isSelected -> 1.8.dp
+                else -> 0.5.dp
             },
             color = when {
                 isDragging -> KimoDesign.colors.info
-                isSelected -> laneAccent
-                else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.42f)
+                isSelected -> Color.White
+                else -> Color.White.copy(alpha = 0.12f)
             }
         ),
-        shadowElevation = if (isDragging) 10.dp else 0.dp,
+        shadowElevation = 0.dp,
         modifier = Modifier
             .zIndex(if (isDragging) 30f else if (isSelected) 10f else 1f)
             .offset { IntOffset(renderOffsetX, renderOffsetY) }
@@ -1534,6 +1294,37 @@ private fun TimelineDraggableClipItem(
                         }
                     }
                 }
+                trackType == TrackType.STICKER || trackType == TrackType.GRAPHIC -> {
+                    // Subtle checkerboard backdrop for transparent stickers/overlays (matching ref)
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        Canvas(modifier = Modifier.fillMaxSize().background(Color(0xFF1B1D23))) {
+                            val cell = 7.dp.toPx()
+                            val cols = (size.width / cell).toInt() + 1
+                            val rows = (size.height / cell).toInt() + 1
+                            for (r in 0 until rows) {
+                                for (c in 0 until cols) {
+                                    if ((r + c) % 2 == 0) {
+                                        drawRect(
+                                            color = Color(0xFF282B33),
+                                            topLeft = Offset(c * cell, r * cell),
+                                            size = androidx.compose.ui.geometry.Size(cell, cell)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        if (directVisualModel != null) {
+                            AsyncImage(
+                                model = directVisualModel,
+                                contentDescription = clip.label,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(3.dp)
+                            )
+                        }
+                    }
+                }
                 directVisualModel != null -> {
                     AsyncImage(
                         model = directVisualModel,
@@ -1543,41 +1334,41 @@ private fun TimelineDraggableClipItem(
                     )
                 }
                 trackType.isAudioTrack -> {
-                    val audioTrackTint = if (trackType == TrackType.VOICEOVER) {
-                        KimoDesign.colors.trackVoiceover
-                    } else {
-                        KimoDesign.colors.trackAudio
+                    val audioFill = when (trackType) {
+                        TrackType.VOICEOVER -> Color(0xFFA81C7E)
+                        TrackType.MUSIC -> Color(0xFF8B1D7B)
+                        TrackType.SFX -> Color(0xFF0E7490)
+                        else -> Color(0xFF7E22CE)
                     }
                     Canvas(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(audioTrackTint.copy(alpha = if (isTrackExpanded) 0.16f else 0.11f))
-                            .padding(horizontal = 6.dp, vertical = if (isTrackExpanded) 12.dp else 8.dp)
+                            .background(audioFill)
+                            .padding(horizontal = 4.dp, vertical = 4.dp)
                     ) {
                         if (waveformPeaks.isNotEmpty()) {
-                            val barCount = (size.width / (if (isTrackExpanded) 3.5.dp.toPx() else 5.dp.toPx())).toInt().coerceIn(8, 84)
+                            val barCount = (size.width / 3.2.dp.toPx()).toInt().coerceIn(10, 96)
                             val step = size.width / barCount
                             for (i in 0 until barCount) {
                                 val peakIdx = ((i.toFloat() / barCount.coerceAtLeast(1)) * waveformPeaks.size)
                                     .toInt()
                                     .coerceIn(0, waveformPeaks.lastIndex)
-                                val amp = waveformPeaks[peakIdx].coerceIn(0.08f, 1.0f)
+                                val amp = waveformPeaks[peakIdx].coerceIn(0.14f, 1.0f)
                                 val h = size.height * amp
                                 val x = i * step + step * 0.5f
-                                val top = (size.height - h) / 2f
+                                val top = size.height - h
                                 drawLine(
-                                    color = audioTrackTint.copy(alpha = if (isTrackExpanded) 0.88f else 0.68f),
+                                    color = Color.White.copy(alpha = 0.34f),
                                     start = Offset(x, top),
-                                    end = Offset(x, top + h),
-                                    strokeWidth = (if (isTrackExpanded) 2.2.dp else 1.7.dp).toPx(),
+                                    end = Offset(x, size.height),
+                                    strokeWidth = 2.dp.toPx(),
                                     cap = StrokeCap.Round
                                 )
                             }
                         } else {
-                            // Subtle neutral baseline while real PCM waveform analysis completes
-                            val midY = size.height * 0.5f
+                            val midY = size.height * 0.65f
                             drawLine(
-                                color = audioTrackTint.copy(alpha = 0.35f),
+                                color = Color.White.copy(alpha = 0.25f),
                                 start = Offset(0f, midY),
                                 end = Offset(size.width, midY),
                                 strokeWidth = 1.5.dp.toPx(),
@@ -1586,85 +1377,50 @@ private fun TimelineDraggableClipItem(
                         }
                     }
                 }
-                trackType == TrackType.TEXT || trackType == TrackType.SUBTITLE || trackType.isEffectOrAdjustmentTrack -> {
+                trackType == TrackType.TEXT || trackType == TrackType.SUBTITLE -> {
+                    val textPillBg = if (trackType == TrackType.SUBTITLE) Color(0xFF3B82F6) else Color(0xFF7C4DFF)
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(laneAccent.copy(alpha = if (isTrackExpanded) 0.22f else 0.14f))
+                            .background(textPillBg)
+                    )
+                }
+                trackType.isEffectOrAdjustmentTrack -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color(0xFF4F46E5))
                     )
                 }
             }
 
             val hasVisualFilmstrip = validThumbs.isNotEmpty() || directVisualModel != null
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = if (hasVisualFilmstrip) 0.42f else 0.22f))
-                    .padding(horizontal = if (isSelected && isTrackExpanded) 16.dp else 8.dp, vertical = 4.dp)
-            ) {
-                Row(
-                    modifier = Modifier.align(Alignment.TopStart),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+            val showCleanLabel = !hasVisualFilmstrip || trackType == TrackType.TEXT || trackType == TrackType.SUBTITLE || trackType.isAudioTrack
+            if (showCleanLabel) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = if (isSelected && isTrackExpanded) 16.dp else 8.dp, vertical = 4.dp),
+                    contentAlignment = Alignment.CenterStart
                 ) {
-                    Icon(
-                        imageVector = AppIcons.DragHandle,
-                        contentDescription = null,
-                        tint = if (isDragging) KimoDesign.colors.info else laneAccent,
-                        modifier = Modifier.size(11.dp)
-                    )
-                    Icon(
-                        imageVector = when {
-                            trackType == TrackType.TEXT -> EditorIcons.Text
-                            trackType == TrackType.SUBTITLE -> EditorIcons.Subtitles
-                            trackType == TrackType.MUSIC -> AudioIcons.MusicNote
-                            trackType == TrackType.STICKER -> MediaIcons.Sticker
-                            trackType == TrackType.ADJUSTMENT -> EditorIcons.Tune
-                            trackType == TrackType.EFFECT -> EditorIcons.Effects
-                            trackType.isAudioTrack -> AudioIcons.Waveform
-                            asset?.mediaType == MediaType.IMAGE -> MediaIcons.Image
-                            else -> MediaIcons.VideoCamera
-                        },
-                        contentDescription = null,
-                        tint = laneAccent,
-                        modifier = Modifier.size(11.dp)
-                    )
-                    if ((!clip.audioDetached && clip.linkedAudioClipId != null) || clip.sourceVideoClipId != null) {
-                        Icon(
-                            imageVector = AppIcons.Link,
-                            contentDescription = "Audio linked to video",
-                            tint = laneAccent,
-                            modifier = Modifier.size(10.dp)
-                        )
-                    }
                     Text(
                         text = clip.label.ifBlank { "Clip" },
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Medium,
-                        color = if (hasVisualFilmstrip) KimoDesign.colors.mediaStageOnSurface else MaterialTheme.colorScheme.onSurface,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
                         maxLines = 1,
                         softWrap = false,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+            }
 
-                if (isTrackExpanded) {
-                    val durSec = clipDurUs / 1_000_000.0
-                    val detailParts = buildList {
-                        add(String.format("%.1fs", durSec))
-                        if (clip.keyframes.isNotEmpty()) add("◆${clip.keyframes.size}")
-                        val fxCount = clip.effects.count { it.enabled }
-                        if (fxCount > 0) add("${fxCount} FX")
-                    }
-                    Text(
-                        text = detailParts.joinToString(" • "),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = laneAccent,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.align(Alignment.BottomStart)
-                    )
-                }
+            // Reorder arrows container kept intact for expanded selected clips
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = if (isSelected && isTrackExpanded) 16.dp else 6.dp, vertical = 3.dp)
+            ) {
 
                 // Quick inline swap arrows when expanded, selected, and track has multiple clips
                 if (isTrackExpanded && isSelected && clipCount > 1 && !trackLocked && !isDragging) {

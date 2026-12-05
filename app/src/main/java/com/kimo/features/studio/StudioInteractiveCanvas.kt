@@ -144,6 +144,8 @@ fun StudioInteractiveCanvas(
     onFloatingPositionLayer: () -> Unit = {},
     colorCompareBefore: Boolean = false,
     isPlaying: Boolean = false,
+    isPreviewCollapsed: Boolean = false,
+    onTogglePreviewCollapsed: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
@@ -1111,6 +1113,31 @@ fun StudioInteractiveCanvas(
                             color = KimoDesign.colors.mediaStageOnSurface,
                             maxLines = 1,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+                if (onTogglePreviewCollapsed != null && !isFullscreen && !isTransforming) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .zIndex(180f)
+                            .padding(bottom = 2.dp)
+                            .size(width = 48.dp, height = 26.dp)
+                            .clip(CircleShape)
+                            .pointerInput(Unit) {
+                                detectTapGestures(onTap = {
+                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                    onTogglePreviewCollapsed()
+                                })
+                            }
+                            .testTag("studio_toggle_preview_collapse_button")
+                    ) {
+                        Icon(
+                            imageVector = if (isPreviewCollapsed) com.kimo.core.ui.icons.AppIcons.ExpandLess else com.kimo.core.ui.icons.AppIcons.ExpandMore,
+                            contentDescription = if (isPreviewCollapsed) "Expand preview" else "Compact preview",
+                            tint = Color.White.copy(alpha = 0.90f),
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }

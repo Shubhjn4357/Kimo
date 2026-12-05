@@ -179,125 +179,129 @@ fun StudioContextualBottomBar(
 ) {
     val view = LocalView.current
     Surface(
-        color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
-        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)),
+        color = Color(0xFF0A0B0E),
+        shape = RoundedCornerShape(0.dp),
+        border = null,
         shadowElevation = 0.dp,
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
             .testTag("studio_contextual_bottom_bar")
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            // Asset-context toggle chip so user can switch between selected asset options and All Project tools
-            if (selectedTrackType != null) {
-                Surface(
-                    onClick = {
-                        KimoHaptics.performSegmentSelect(view, hapticsEnabled)
-                        onToggleGlobalTools()
-                    },
-                    shape = RoundedCornerShape(14.dp),
-                    color = if (forceGlobalTools) {
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-                    } else {
-                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
-                    },
-                    border = BorderStroke(
-                        1.dp,
-                        if (forceGlobalTools) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-                        else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
-                    ),
-                    modifier = Modifier
-                        .defaultMinSize(minWidth = 52.dp, minHeight = 50.dp)
-                        .testTag("dock_context_toggle")
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (forceGlobalTools) EditorIcons.Tune else AppIcons.Back,
-                            contentDescription = if (forceGlobalTools) "Switch to asset tools" else "Switch to all tools",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = if (forceGlobalTools) {
-                                StudioContextualTools.contextBadgeLabel(selectedTrackType)
-                            } else {
-                                "All"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                }
-            }
-
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(0.6.dp)
+                    .background(Color.White.copy(alpha = 0.08f))
+            )
             Row(
                 modifier = Modifier
-                    .weight(1f)
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                tools.forEach { tool ->
-                    val selected = tool == activeTool
-                    val bgColor by animateColorAsState(
-                        targetValue = when {
-                            selected -> MaterialTheme.colorScheme.primary
-                            tool.isDestructive -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
-                            else -> Color.Transparent
-                        },
-                        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                        label = "ctx_dock_bg_${tool.name}"
-                    )
-                    val contentColor = when {
-                        selected -> MaterialTheme.colorScheme.onPrimary
-                        tool.isDestructive -> MaterialTheme.colorScheme.error
-                        else -> MaterialTheme.colorScheme.onSurfaceVariant
-                    }
+                // Minimal asset-context switch icon when a clip is selected
+                if (selectedTrackType != null) {
                     Surface(
                         onClick = {
                             KimoHaptics.performSegmentSelect(view, hapticsEnabled)
-                            onSelectTool(tool)
+                            onToggleGlobalTools()
                         },
-                        shape = RoundedCornerShape(14.dp),
-                        color = bgColor,
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (forceGlobalTools) Color.White.copy(alpha = 0.12f) else Color.Transparent,
                         modifier = Modifier
-                            .defaultMinSize(minWidth = 58.dp, minHeight = 50.dp)
-                            .testTag(tool.testTag)
+                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                            .testTag("dock_context_toggle")
                     ) {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         ) {
                             Icon(
-                                imageVector = tool.icon,
-                                contentDescription = tool.label,
-                                tint = contentColor,
+                                imageVector = if (forceGlobalTools) EditorIcons.Tune else AppIcons.Back,
+                                contentDescription = if (forceGlobalTools) "Switch to asset tools" else "Switch to all tools",
+                                tint = Color.White,
                                 modifier = Modifier.size(20.dp)
                             )
-                            Spacer(modifier = Modifier.height(2.dp))
+                            Spacer(modifier = Modifier.height(3.dp))
                             Text(
-                                text = tool.label,
+                                text = if (forceGlobalTools) {
+                                    StudioContextualTools.contextBadgeLabel(selectedTrackType)
+                                } else {
+                                    "All"
+                                },
                                 style = MaterialTheme.typography.labelSmall,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                color = contentColor,
+                                color = Color.White.copy(alpha = 0.85f),
                                 maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
+                                softWrap = false
                             )
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    tools.forEach { tool ->
+                        val selected = tool == activeTool
+                        val bgColor by animateColorAsState(
+                            targetValue = when {
+                                selected -> Color.White.copy(alpha = 0.14f)
+                                else -> Color.Transparent
+                            },
+                            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                            label = "ctx_dock_bg_${tool.name}"
+                        )
+                        val contentColor = when {
+                            tool.isDestructive -> MaterialTheme.colorScheme.error
+                            selected -> Color.White
+                            else -> Color.White.copy(alpha = 0.88f)
+                        }
+                        val labelColor = when {
+                            tool.isDestructive -> MaterialTheme.colorScheme.error
+                            selected -> Color.White
+                            else -> Color.White.copy(alpha = 0.68f)
+                        }
+                        Surface(
+                            onClick = {
+                                KimoHaptics.performSegmentSelect(view, hapticsEnabled)
+                                onSelectTool(tool)
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            color = bgColor,
+                            modifier = Modifier
+                                .defaultMinSize(minWidth = 56.dp, minHeight = 48.dp)
+                                .testTag(tool.testTag)
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = tool.icon,
+                                    contentDescription = tool.label,
+                                    tint = contentColor,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                                Spacer(modifier = Modifier.height(3.dp))
+                                Text(
+                                    text = tool.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = labelColor,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
                 }

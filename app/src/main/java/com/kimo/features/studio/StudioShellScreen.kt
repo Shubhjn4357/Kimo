@@ -1531,15 +1531,15 @@ fun StudioShellScreen(
                     projectThumb ?: exportThumb ?: leadPreviewModel
                 }
 
-                // Full-bleed dark studio root with SINGLE statusBarsPadding (no white space gap!)
+                // Full-bleed obsidian dark studio root (exact reference matte canvas, zero nested card frames)
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(MaterialTheme.colorScheme.background)
+                        .background(Color(0xFF0A0B0E))
                         .padding(innerPadding)
                         .statusBarsPadding()
                 ) {
-                    // Main Editor Workspace (Header + Interactive Canvas + Transport + Dynamic Layer Timeline)
+                    // Main Editor Workspace (Minimal Header + Preview Canvas + Flat Transport + Edge-to-Edge Timeline)
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
@@ -1550,15 +1550,15 @@ fun StudioShellScreen(
                         Column(
                             modifier = Modifier
                                 .widthIn(max = 820.dp)
-                                .fillMaxSize()
-                                .padding(horizontal = KimoSpacing.sm, vertical = 4.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                .fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            // 1. Sleek Instagram Edits-style Compact Studio Header
+                            // 1. Minimalist Instagram Edits-style Top Header (flat borderless controls)
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(46.dp),
+                                    .height(46.dp)
+                                    .padding(horizontal = 6.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -1657,16 +1657,16 @@ fun StudioShellScreen(
                                         }
                                         Surface(
                                             onClick = { showFormatPopover = true },
-                                            shape = RoundedCornerShape(9.dp),
-                                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = Color.Transparent,
                                             modifier = Modifier.testTag("studio_format_popover_trigger")
                                         ) {
                                             Text(
                                                 text = resShortLabel,
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = FontWeight.Bold,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = Color.White,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
                                                 maxLines = 1
                                             )
                                         }
@@ -1964,6 +1964,8 @@ fun StudioShellScreen(
                                         },
                                         colorCompareBefore = colorCompareBefore,
                                         isPlaying = isPlaying,
+                                        isPreviewCollapsed = isPreviewCollapsed,
+                                        onTogglePreviewCollapsed = { isPreviewCollapsed = !isPreviewCollapsed },
                                         modifier = canvasModifier
                                     )
                                 }
@@ -2237,84 +2239,27 @@ fun StudioShellScreen(
                                         )
                                     }
                                 } else {
-                                    // Phone portrait adaptive layout: full preview canvas + compact, collapsible bottom-sheet for timeline controls
-                                    var isTimelineSheetCollapsed by remember(project.id) { mutableStateOf(false) }
+                                    // Phone portrait layout matching reference: clean full preview canvas + seamless flat transport + full-bleed multi-track timeline
                                     Column(
                                         modifier = Modifier.fillMaxSize(),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
                                     ) {
                                         CanvasPreviewBlock(
                                             canvasModifier = Modifier
                                                 .fillMaxWidth()
-                                                .weight(if (isTimelineSheetCollapsed) 1f else previewWeight)
+                                                .weight(previewWeight)
+                                                .padding(horizontal = 10.dp)
                                                 .heightIn(min = 128.dp)
                                         )
 
-                                        // Compact collapsible bottom-sheet housing transport + multi-track timeline controls
-                                        Surface(
-                                            shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 12.dp, bottomEnd = 12.dp),
-                                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                            tonalElevation = 2.dp,
-                                            modifier = Modifier
+                                        TransportStripBlock()
+
+                                        TimelineBlock(
+                                            timelineModifier = Modifier
                                                 .fillMaxWidth()
-                                                .then(
-                                                    if (isTimelineSheetCollapsed) {
-                                                        Modifier
-                                                    } else {
-                                                        Modifier
-                                                            .weight(timelineWeight)
-                                                            .heightIn(min = 196.dp)
-                                                    }
-                                                )
-                                                .testTag("studio_collapsible_timeline_sheet")
-                                        ) {
-                                            Column(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(horizontal = 6.dp, vertical = 4.dp),
-                                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                                            ) {
-                                                // Sheet drag/tap handle bar to collapse or expand timeline controls
-                                                Row(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .clip(RoundedCornerShape(8.dp))
-                                                        .clickable {
-                                                            KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                                            isTimelineSheetCollapsed = !isTimelineSheetCollapsed
-                                                        }
-                                                        .padding(vertical = 3.dp)
-                                                        .testTag("timeline_sheet_collapse_toggle"),
-                                                    horizontalArrangement = Arrangement.Center,
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .width(36.dp)
-                                                            .height(4.dp)
-                                                            .clip(CircleShape)
-                                                            .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f))
-                                                    )
-                                                    Spacer(modifier = Modifier.width(8.dp))
-                                                    Text(
-                                                        text = if (isTimelineSheetCollapsed) "Show Timeline" else "Timeline",
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                    )
-                                                }
-
-                                                TransportStripBlock()
-
-                                                androidx.compose.animation.AnimatedVisibility(
-                                                    visible = !isTimelineSheetCollapsed,
-                                                    modifier = if (!isTimelineSheetCollapsed) Modifier.weight(1f) else Modifier
-                                                ) {
-                                                    TimelineBlock(
-                                                        timelineModifier = Modifier.fillMaxSize()
-                                                    )
-                                                }
-                                            }
-                                        }
+                                                .weight(timelineWeight)
+                                                .heightIn(min = 176.dp)
+                                        )
                                     }
                                 }
                             }
