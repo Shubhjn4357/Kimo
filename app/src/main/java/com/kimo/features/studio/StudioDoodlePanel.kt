@@ -71,6 +71,7 @@ import com.kimo.design.components.KimoEditsColorPanel
 import com.kimo.design.components.StudioBorderlessButton
 import com.kimo.design.components.StudioSettingSwitchRow
 import com.kimo.design.components.StudioSlider
+import com.kimo.design.components.StudioStaggeredReveal
 import com.kimo.design.tokens.KimoHaptics
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -556,12 +557,12 @@ fun StudioDoodlePanel(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    DoodleQuickStamp.entries.chunked(3).forEach { rowItems ->
+                    DoodleQuickStamp.entries.chunked(3).forEachIndexed { rowIdx, rowItems ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            rowItems.forEach { stamp ->
+                            rowItems.forEachIndexed { colIdx, stamp ->
                                 val stampSpec = remember(stamp, colorHex, brushStyle, animation) {
                                     DoodleLayerSpec(
                                         strokes = listOf(
@@ -584,52 +585,57 @@ fun StudioDoodlePanel(
                                         loopAnimation = true
                                     )
                                 }
-                                Surface(
-                                    onClick = {
-                                        KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                        onInsertStamp(stamp)
-                                    },
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = Color(0xFF181C24),
-                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("doodle_stamp_${stamp.name.lowercase()}")
+                                StudioStaggeredReveal(
+                                    index = rowIdx * 3 + colIdx,
+                                    modifier = Modifier.weight(1f)
                                 ) {
-                                    Column(
+                                    Surface(
+                                        onClick = {
+                                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                            onInsertStamp(stamp)
+                                        },
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = Color(0xFF181C24),
+                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = 6.dp, vertical = 6.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                            .testTag("doodle_stamp_${stamp.name.lowercase()}")
                                     ) {
-                                        Box(
+                                        Column(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .height(44.dp)
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .background(Color(0xFF0E1117)),
-                                            contentAlignment = Alignment.Center
+                                                .padding(horizontal = 6.dp, vertical = 6.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
                                         ) {
-                                            Canvas(modifier = Modifier.fillMaxSize()) {
-                                                with(StudioDoodleEngine) {
-                                                    drawAnimatedDoodleLayer(
-                                                        spec = stampSpec,
-                                                        localUs = quantizedStampUs,
-                                                        clipDurationUs = 2_200_000L
-                                                    )
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(44.dp)
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(Color(0xFF0E1117)),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Canvas(modifier = Modifier.fillMaxSize()) {
+                                                    with(StudioDoodleEngine) {
+                                                        drawAnimatedDoodleLayer(
+                                                            spec = stampSpec,
+                                                            localUs = quantizedStampUs,
+                                                            clipDurationUs = 2_200_000L
+                                                        )
+                                                    }
                                                 }
                                             }
+                                            Text(
+                                                text = stamp.label,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Medium,
+                                                color = Color.White.copy(alpha = 0.88f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                textAlign = TextAlign.Center
+                                            )
                                         }
-                                        Text(
-                                            text = stamp.label,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Medium,
-                                            color = Color.White.copy(alpha = 0.88f),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            textAlign = TextAlign.Center
-                                        )
                                     }
                                 }
                             }

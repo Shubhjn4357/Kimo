@@ -13,7 +13,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -51,9 +50,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -75,6 +71,10 @@ import com.kimo.core.ui.icons.AudioIcons
 import com.kimo.core.ui.icons.CameraIcons
 import com.kimo.core.ui.icons.EditorIcons
 import com.kimo.design.components.StudioIconButton
+import com.kimo.design.components.StudioMicAmplitudeRipple
+import com.kimo.design.components.StudioOdometerText
+import com.kimo.design.components.StudioReactiveWaveform
+import com.kimo.design.components.StudioTallyDot
 import com.kimo.design.tokens.KimoHaptics
 import kotlinx.coroutines.delay
 import java.util.Locale
@@ -180,57 +180,39 @@ fun StudioVoiceoverRecordBar(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    // Live recording dot + timecode
+                    // Live pulsing tally dot + rolling odometer timecode
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (isRecording) MaterialTheme.colorScheme.error
-                                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
-                                )
+                        StudioTallyDot(
+                            active = isRecording,
+                            color = if (isRecording) MaterialTheme.colorScheme.error
+                            else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                            dotSize = 7.dp
                         )
-                        Text(
+                        StudioOdometerText(
                             text = timerLabel,
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                             color = if (isRecording) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            softWrap = false,
                             modifier = Modifier.testTag("vo_bar_timer")
                         )
                     }
 
-                    // Slim live mic waveform meter
+                    // Slim live reactive spring-damped mic waveform meter
                     val activeBarColor = if (isRecording) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
                     val idleBarColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.24f)
-                    Canvas(
+                    StudioReactiveWaveform(
+                        peaks = recordingState.waveformPeaks,
+                        active = isRecording,
+                        activeColor = activeBarColor,
+                        idleColor = idleBarColor,
+                        barCount = 28,
                         modifier = Modifier
                             .weight(1f)
-                            .height(24.dp)
+                            .height(26.dp)
                             .testTag("vo_bar_waveform")
-                    ) {
-                        val peaks = recordingState.waveformPeaks
-                        val count = 28
-                        val slotW = size.width / count
-                        val barW = (slotW * 0.54f).coerceAtLeast(2.5f)
-                        val centerY = size.height / 2f
-                        for (i in 0 until count) {
-                            val idx = peaks.size - count + i
-                            val amp = if (idx in peaks.indices) peaks[idx] else 0.08f
-                            val h = (amp * size.height * 0.92f).coerceAtLeast(3f)
-                            val x = i * slotW + (slotW - barW) / 2f
-                            drawRoundRect(
-                                color = if (idx in peaks.indices) activeBarColor else idleBarColor,
-                                topLeft = Offset(x, centerY - h / 2f),
-                                size = Size(barW, h),
-                                cornerRadius = CornerRadius(3f, 3f)
-                            )
-                        }
-                    }
+                    )
 
                     // 1-tap crisp rounded-square Teleprompter toggle matching Edits style
                     Surface(
@@ -403,29 +385,37 @@ fun StudioVoiceoverRecordBar(
                                     hapticsEnabled = hapticsEnabled,
                                     testTag = "vo_bar_pause_button"
                                 )
-                                Surface(
-                                    onClick = {
-                                        KimoHaptics.performConfirm(view, hapticsEnabled)
-                                        onStopRecording()
-                                    },
-                                    shape = CircleShape,
-                                    color = Color.Transparent,
-                                    border = BorderStroke(2.5.dp, Color.White),
-                                    modifier = Modifier
-                                        .graphicsLayer {
-                                            scaleX = recordPulseScale
-                                            scaleY = recordPulseScale
-                                        }
-                                        .size(62.dp)
-                                        .testTag("vo_bar_stop_button")
+                                val liveMicAmp = recordingState.waveformPeaks.lastOrNull() ?: 0.15f
+                                StudioMicAmplitudeRipple(
+                                    active = true,
+                                    amplitude = liveMicAmp,
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(76.dp)
                                 ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(24.dp)
-                                                .clip(RoundedCornerShape(6.dp))
-                                                .background(MaterialTheme.colorScheme.error)
-                                        )
+                                    Surface(
+                                        onClick = {
+                                            KimoHaptics.performConfirm(view, hapticsEnabled)
+                                            onStopRecording()
+                                        },
+                                        shape = CircleShape,
+                                        color = Color.Transparent,
+                                        border = BorderStroke(2.5.dp, Color.White),
+                                        modifier = Modifier
+                                            .graphicsLayer {
+                                                scaleX = recordPulseScale
+                                                scaleY = recordPulseScale
+                                            }
+                                            .size(62.dp)
+                                            .testTag("vo_bar_stop_button")
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(24.dp)
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .background(MaterialTheme.colorScheme.error)
+                                            )
+                                        }
                                     }
                                 }
                             }

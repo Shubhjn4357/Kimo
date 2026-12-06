@@ -116,7 +116,7 @@ fun FloatingGlassBottomNavBar(
                 val animatedOffset by animateDpAsState(
                     targetValue = slotWidth * safeIndex,
                     animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        dampingRatio = 0.72f,
                         stiffness = Spring.StiffnessMediumLow
                     ),
                     label = "bottom_nav_pill_offset"
@@ -126,14 +126,24 @@ fun FloatingGlassBottomNavBar(
                     animationSpec = spring(stiffness = Spring.StiffnessMedium),
                     label = "bottom_nav_pill_alpha"
                 )
+                val targetOffset = slotWidth * safeIndex
+                val travelDeltaFraction = if (slotWidth.value > 0f) {
+                    (kotlin.math.abs(animatedOffset.value - targetOffset.value) / slotWidth.value).coerceIn(0f, 1f)
+                } else {
+                    0f
+                }
 
-                // Crisp Material 3 active indicator pill
+                // Crisp Material 3 active indicator pill with kinetic spring velocity stretch
                 Box(
                     modifier = Modifier
                         .offset(x = animatedOffset)
                         .width(slotWidth)
                         .fillMaxHeight()
-                        .graphicsLayer { alpha = indicatorAlpha }
+                        .graphicsLayer {
+                            alpha = indicatorAlpha
+                            scaleX = 1f + travelDeltaFraction * 0.14f
+                            scaleY = 1f - travelDeltaFraction * 0.06f
+                        }
                         .clip(CircleShape)
                         .background(activeIndicatorColor)
                         .testTag("floating_glass_active_pill")

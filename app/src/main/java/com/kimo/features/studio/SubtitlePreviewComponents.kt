@@ -31,7 +31,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -70,6 +70,7 @@ import com.kimo.core.model.SubtitleStyleSpec
 import com.kimo.core.subtitles.CaptionStyleCategory
 import com.kimo.core.subtitles.SubtitleRenderFrame
 import com.kimo.core.subtitles.SubtitleStyleEngine
+import com.kimo.design.components.StudioStaggeredReveal
 import com.kimo.core.subtitles.SubtitleTemplatePreset
 import com.kimo.core.translation.SubtitleDisplayMode
 
@@ -475,7 +476,7 @@ fun AnimatedSubtitleTemplateCarousel(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            gridItems(filteredPresets, key = { it.id }) { preset ->
+            gridItemsIndexed(filteredPresets, key = { _, it -> it.id }) { index, preset ->
                 val selected = preset.id == selectedTemplateId
                 val spec = remember(preset, brandKit) {
                     SubtitleStyleEngine.presetSpec(
@@ -496,85 +497,87 @@ fun AnimatedSubtitleTemplateCarousel(
                     BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.45f))
                 }
 
-                Surface(
-                    onClick = { onSelectPreset(preset) },
-                    shape = RoundedCornerShape(14.dp),
-                    color = if (selected) scheme.primaryContainer.copy(alpha = 0.35f) else scheme.surfaceContainerLow,
-                    border = cardBorder,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("subtitle_template_card_${preset.id}")
-                ) {
-                    Column(
-                        modifier = Modifier.padding(7.dp),
-                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                StudioStaggeredReveal(index = index) {
+                    Surface(
+                        onClick = { onSelectPreset(preset) },
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (selected) scheme.primaryContainer.copy(alpha = 0.35f) else scheme.surfaceContainerLow,
+                        border = cardBorder,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("subtitle_template_card_${preset.id}")
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(58.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(Color(preset.stageTintHex))
-                                .border(
-                                    width = 0.75.dp,
-                                    color = Color.White.copy(alpha = 0.08f),
-                                    shape = RoundedCornerShape(10.dp)
-                                ),
-                            contentAlignment = Alignment.Center
+                        Column(
+                            modifier = Modifier.padding(7.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            KimoAnimatedSubtitleOverlay(
-                                frame = frame,
-                                style = spec,
-                                fontScaleFactor = 0.56f,
-                                modifier = Modifier.padding(horizontal = 4.dp)
-                            )
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                modifier = Modifier.weight(1f),
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(58.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color(preset.stageTintHex))
+                                    .border(
+                                        width = 0.75.dp,
+                                        color = Color.White.copy(alpha = 0.08f),
+                                        shape = RoundedCornerShape(10.dp)
+                                    ),
+                                contentAlignment = Alignment.Center
                             ) {
-                                if (selected) {
-                                    Icon(
-                                        imageVector = AppIcons.CheckCircleFilled,
-                                        contentDescription = "Selected template",
-                                        tint = scheme.primary,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                }
-                                Text(
-                                    text = preset.label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (selected) scheme.primary else scheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                KimoAnimatedSubtitleOverlay(
+                                    frame = frame,
+                                    style = spec,
+                                    fontScaleFactor = 0.56f,
+                                    modifier = Modifier.padding(horizontal = 4.dp)
                                 )
                             }
-                            if (onEditPresetClick != null) {
-                                Surface(
-                                    onClick = {
-                                        onSelectPreset(preset)
-                                        onEditPresetClick(preset)
-                                    },
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = scheme.surfaceContainerHighest,
-                                    modifier = Modifier.testTag("subtitle_template_edit_${preset.id}")
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(
-                                        imageVector = EditorIcons.Tune,
-                                        contentDescription = "Customize ${preset.label}",
-                                        tint = scheme.onSurfaceVariant,
-                                        modifier = Modifier
-                                            .padding(4.dp)
-                                            .size(13.dp)
+                                    if (selected) {
+                                        Icon(
+                                            imageVector = AppIcons.CheckCircleFilled,
+                                            contentDescription = "Selected template",
+                                            tint = scheme.primary,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = preset.label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (selected) scheme.primary else scheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
+                                }
+                                if (onEditPresetClick != null) {
+                                    Surface(
+                                        onClick = {
+                                            onSelectPreset(preset)
+                                            onEditPresetClick(preset)
+                                        },
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = scheme.surfaceContainerHighest,
+                                        modifier = Modifier.testTag("subtitle_template_edit_${preset.id}")
+                                    ) {
+                                        Icon(
+                                            imageVector = EditorIcons.Tune,
+                                            contentDescription = "Customize ${preset.label}",
+                                            tint = scheme.onSurfaceVariant,
+                                            modifier = Modifier
+                                                .padding(4.dp)
+                                                .size(13.dp)
+                                        )
+                                    }
                                 }
                             }
                         }

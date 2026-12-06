@@ -6,10 +6,15 @@ import com.kimo.core.ui.icons.MediaIcons
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
@@ -61,7 +66,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import com.kimo.design.components.STUDIO_DRAWER_MAX_HEIGHT_FRACTION
+import com.kimo.design.components.computeDrawerRubberBandHeightDp
 import com.kimo.core.model.TrackType
 import com.kimo.design.components.StudioIconButton
 import com.kimo.design.tokens.KimoHaptics
@@ -296,6 +304,22 @@ fun StudioContextualBottomBar(
                             selected -> Color.White
                             else -> Color.White.copy(alpha = 0.68f)
                         }
+                        val iconScale by animateFloatAsState(
+                            targetValue = if (selected) 1.1f else 1f,
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioMediumBouncy,
+                                stiffness = Spring.StiffnessMedium
+                            ),
+                            label = "ctx_dock_scale_${tool.name}"
+                        )
+                        val indicatorW by animateDpAsState(
+                            targetValue = if (selected) 16.dp else 0.dp,
+                            animationSpec = spring(
+                                dampingRatio = 0.72f,
+                                stiffness = Spring.StiffnessMedium
+                            ),
+                            label = "ctx_dock_bar_${tool.name}"
+                        )
                         Surface(
                             onClick = {
                                 KimoHaptics.performSegmentSelect(view, hapticsEnabled)
@@ -316,7 +340,12 @@ fun StudioContextualBottomBar(
                                     imageVector = tool.icon,
                                     contentDescription = tool.label,
                                     tint = contentColor,
-                                    modifier = Modifier.size(21.dp)
+                                    modifier = Modifier
+                                        .size(21.dp)
+                                        .graphicsLayer {
+                                            scaleX = iconScale
+                                            scaleY = iconScale
+                                        }
                                 )
                                 Spacer(modifier = Modifier.height(3.dp))
                                 Text(
@@ -327,6 +356,14 @@ fun StudioContextualBottomBar(
                                     maxLines = 1,
                                     softWrap = false,
                                     overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .width(indicatorW)
+                                        .height(2.dp)
+                                        .clip(CircleShape)
+                                        .background(if (tool.isDestructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
                                 )
                             }
                         }
@@ -363,23 +400,40 @@ fun StudioFloatingToolOverlay(
     val maxPanelHeightDp = (windowHeightDp * STUDIO_DRAWER_MAX_HEIGHT_FRACTION).coerceAtLeast(320f)
     val defaultMaxContentDp = (windowHeightDp * 0.34f).coerceIn(220f, 300f)
     val minPanelContentDp = 150f
-    var expandedContentHeightDp by remember(title, visible) { mutableStateOf<Float?>(null) }
+    var expandedContentHeightDp by remember(visible) { mutableStateOf<Float?>(null) }
+    var isDraggingHandle by remember { mutableStateOf(false) }
     val latestOnDismiss by rememberUpdatedState(onDismiss)
     val view = LocalView.current
 
     AnimatedVisibility(
         visible = visible,
         enter = slideInVertically(
-            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+            animationSpec = spring(dampingRatio = 0.80f, stiffness = Spring.StiffnessMediumLow),
             initialOffsetY = { it / 2 }
+        ) + scaleIn(
+            animationSpec = spring(dampingRatio = 0.80f, stiffness = Spring.StiffnessMediumLow),
+            initialScale = 0.94f,
+            transformOrigin = TransformOrigin(0.5f, 1f)
         ) + fadeIn(),
         exit = slideOutVertically(
             animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
             targetOffsetY = { it / 2 }
+        ) + scaleOut(
+            targetScale = 0.95f,
+            transformOrigin = TransformOrigin(0.5f, 1f)
         ) + fadeOut(),
         modifier = modifier
     ) {
         val maxContentAreaDp = (maxPanelHeightDp - 78f).coerceAtLeast(240f)
+        val animatedExpandedDp by animateFloatAsState(
+            targetValue = expandedContentHeightDp ?: defaultMaxContentDp,
+            animationSpec = if (isDraggingHandle) {
+                spring(dampingRatio = 1f, stiffness = 2400f)
+            } else {
+                spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow)
+            },
+            label = "floating_tool_rubber_height"
+        )
         Surface(
             shape = RoundedCornerShape(20.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -390,6 +444,12 @@ fun StudioFloatingToolOverlay(
                 .widthIn(max = 780.dp)
                 .fillMaxWidth()
                 .padding(horizontal = 8.dp)
+                .animateContentSize(
+                    animationSpec = spring(
+                        dampingRatio = 0.82f,
+                        stiffness = Spring.StiffnessMediumLow
+                    )
+                )
                 .testTag(testTag)
         ) {
             Column(
@@ -397,7 +457,7 @@ fun StudioFloatingToolOverlay(
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp, vertical = 6.dp)
             ) {
-                // Interactive top drag handle: drag UP smoothly to 70% screen height, drag DOWN to shrink/dismiss, tap to toggle 70%
+                // Interactive top drag handle with rubber-band resistance past 70% height & spring settle
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
@@ -407,21 +467,31 @@ fun StudioFloatingToolOverlay(
                             var workingDp = expandedContentHeightDp ?: defaultMaxContentDp
                             detectVerticalDragGestures(
                                 onDragStart = {
+                                    isDraggingHandle = true
                                     workingDp = expandedContentHeightDp ?: defaultMaxContentDp
                                     KimoHaptics.performSnapTick(view, hapticsEnabled)
                                 },
                                 onVerticalDrag = { change, dragAmountPx ->
                                     change.consume()
                                     val deltaDp = with(density) { dragAmountPx.toDp().value }
-                                    workingDp = (workingDp - deltaDp).coerceIn(72f, maxContentAreaDp)
-                                    expandedContentHeightDp = workingDp.coerceIn(minPanelContentDp, maxContentAreaDp)
+                                    workingDp = (workingDp - deltaDp).coerceIn(72f, maxContentAreaDp + 160f)
+                                    expandedContentHeightDp = computeDrawerRubberBandHeightDp(
+                                        rawTargetDp = workingDp,
+                                        minDp = minPanelContentDp,
+                                        maxDp = maxContentAreaDp
+                                    )
                                 },
                                 onDragEnd = {
+                                    isDraggingHandle = false
                                     if (workingDp < 112f) {
                                         latestOnDismiss()
                                     } else {
                                         expandedContentHeightDp = workingDp.coerceIn(minPanelContentDp, maxContentAreaDp)
                                     }
+                                },
+                                onDragCancel = {
+                                    isDraggingHandle = false
+                                    expandedContentHeightDp = workingDp.coerceIn(minPanelContentDp, maxContentAreaDp)
                                 }
                             )
                         }
@@ -497,9 +567,11 @@ fun StudioFloatingToolOverlay(
 
                 Spacer(modifier = Modifier.height(5.dp))
 
-                val contentHeightModifier = expandedContentHeightDp?.let { explicit ->
-                    Modifier.height(explicit.coerceIn(minPanelContentDp, maxContentAreaDp).dp)
-                } ?: Modifier.heightIn(max = defaultMaxContentDp.dp)
+                val contentHeightModifier = if (expandedContentHeightDp != null) {
+                    Modifier.height(animatedExpandedDp.coerceIn(minPanelContentDp, maxContentAreaDp + 40f).dp)
+                } else {
+                    Modifier.heightIn(max = defaultMaxContentDp.dp)
+                }
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()

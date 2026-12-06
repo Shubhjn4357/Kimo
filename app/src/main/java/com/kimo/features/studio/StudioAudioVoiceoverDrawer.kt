@@ -82,11 +82,14 @@ import com.kimo.design.components.StudioIconButton
 import com.kimo.design.components.StudioLoadingSpinner
 import com.kimo.design.components.StudioNotificationBanner
 import com.kimo.design.components.StudioNotificationType
+import com.kimo.design.components.StudioOdometerText
 import com.kimo.design.components.StudioPrimaryPillButton
+import com.kimo.design.components.StudioReactiveWaveform
 import com.kimo.design.components.StudioSecondaryButton
 import com.kimo.design.components.StudioSettingSwitchRow
 import com.kimo.design.components.StudioSlider
 import com.kimo.design.components.StudioSurfaceCard
+import com.kimo.design.components.StudioTallyDot
 import com.kimo.design.tokens.KimoDesign
 import com.kimo.design.tokens.KimoHaptics
 import com.kimo.design.tokens.KimoSpacing
@@ -831,17 +834,14 @@ private fun RecordVoiceoverTab(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.weight(1f)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(10.dp)
-                        .clip(CircleShape)
-                        .background(
-                            when {
-                                isLiveRecording || countdownRemainingSec > 0 -> MaterialTheme.colorScheme.error
-                                recordingState.status == VoiceoverRecordStatus.STOPPED_READY -> KimoDesign.colors.success
-                                else -> MaterialTheme.colorScheme.primary
-                            }
-                        )
+                StudioTallyDot(
+                    active = isLiveRecording || countdownRemainingSec > 0,
+                    color = when {
+                        isLiveRecording || countdownRemainingSec > 0 -> MaterialTheme.colorScheme.error
+                        recordingState.status == VoiceoverRecordStatus.STOPPED_READY -> KimoDesign.colors.success
+                        else -> MaterialTheme.colorScheme.primary
+                    },
+                    dotSize = 9.dp
                 )
                 Column {
                     Text(
@@ -864,7 +864,7 @@ private fun RecordVoiceoverTab(
                 }
             }
             Column(horizontalAlignment = Alignment.End) {
-                Text(
+                StudioOdometerText(
                     text = if (countdownRemainingSec > 0) "00:0$countdownRemainingSec" else timerLabel,
                     style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                     color = if (isLiveRecording || countdownRemainingSec > 0) {
@@ -876,7 +876,7 @@ private fun RecordVoiceoverTab(
                         if (countdownRemainingSec > 0) "voiceover_countdown_badge" else "voiceover_record_timer"
                     )
                 )
-                Text(
+                StudioOdometerText(
                     text = if (isLiveRecording) "$dbValue dBFS" else "Mic Level",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -885,7 +885,7 @@ private fun RecordVoiceoverTab(
             }
         }
 
-        // Live peak meter waveform box
+        // Live damped reactive peak meter waveform box
         val barColor = if (isLiveRecording) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
         val placeholderBarColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.2f)
         Box(
@@ -895,31 +895,17 @@ private fun RecordVoiceoverTab(
                 .background(MaterialTheme.colorScheme.surfaceContainerLowest)
                 .padding(horizontal = 8.dp, vertical = 6.dp)
         ) {
-            Canvas(
+            StudioReactiveWaveform(
+                peaks = recordingState.waveformPeaks,
+                active = isLiveRecording,
+                activeColor = barColor,
+                idleColor = placeholderBarColor,
+                barCount = 44,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(48.dp)
                     .testTag("voiceover_live_waveform")
-            ) {
-                val peaks = recordingState.waveformPeaks
-                val count = 48
-                val slotW = size.width / count
-                val barW = (slotW * 0.56f).coerceAtLeast(3f)
-                val centerY = size.height / 2f
-                for (i in 0 until count) {
-                    val pIdx = peaks.size - count + i
-                    val amp = if (pIdx in peaks.indices) peaks[pIdx] else 0.06f
-                    val c = if (pIdx in peaks.indices) barColor else placeholderBarColor
-                    val h = (amp * size.height * 0.9f).coerceAtLeast(4f)
-                    val x = i * slotW + (slotW - barW) / 2f
-                    drawRoundRect(
-                        color = c,
-                        topLeft = Offset(x, centerY - h / 2f),
-                        size = Size(barW, h),
-                        cornerRadius = CornerRadius(4f, 4f)
-                    )
-                }
-            }
+            )
         }
 
         Row(

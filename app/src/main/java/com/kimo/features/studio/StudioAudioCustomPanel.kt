@@ -51,10 +51,12 @@ import com.kimo.core.ui.icons.EditorIcons
 import com.kimo.design.components.EditsUnderlineTabRow
 import com.kimo.design.components.StudioBorderlessButton
 import com.kimo.design.components.StudioExpressiveButtonGroup
+import com.kimo.design.components.StudioOdometerText
 import com.kimo.design.components.StudioSelectableChip
 import com.kimo.design.components.StudioSettingSwitchRow
 import com.kimo.design.components.StudioSlider
 import com.kimo.design.components.StudioSurfaceCard
+import com.kimo.design.components.StudioTactileRotaryDial
 import com.kimo.design.tokens.KimoDesign
 import com.kimo.design.tokens.KimoHaptics
 import java.util.Locale
@@ -248,12 +250,23 @@ fun StudioAudioCustomPanel(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = "Volume (${(spec.volume * 100f).roundToInt()}%)",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Volume",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            StudioOdometerText(
+                                text = "(${(spec.volume * 100f).roundToInt()}%)",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
                         Surface(
                             onClick = {
                                 KimoHaptics.performPrimaryAction(view, hapticsEnabled)
@@ -510,20 +523,22 @@ fun StudioAudioCustomPanel(
                 }
 
                 StudioSurfaceCard(modifier = Modifier.fillMaxWidth()) {
-                    val panPct = (spec.pan * 100f).roundToInt()
-                    val panLabel = when {
-                        panPct < -3 -> "L ${-panPct}%"
-                        panPct > 3 -> "R ${panPct}%"
-                        else -> "Center"
-                    }
-                    StudioSlider(
+                    StudioTactileRotaryDial(
                         label = "Stereo Pan",
-                        valueText = panLabel,
                         value = spec.pan.coerceIn(-1f, 1f),
+                        valueRange = -1f..1f,
+                        step = 0.05f,
+                        majorEverySteps = 5,
+                        valueFormatter = { v ->
+                            val pct = (v * 100f).roundToInt()
+                            when {
+                                pct < -3 -> "L ${-pct}%"
+                                pct > 3 -> "R ${pct}%"
+                                else -> "Center"
+                            }
+                        },
                         onValueChange = { onUpdateAudioSpec(spec.copy(pan = it)) },
                         onValueChangeFinished = onBeginEdit,
-                        valueRange = -1f..1f,
-                        compact = true,
                         hapticsEnabled = hapticsEnabled,
                         testTag = "audio_custom_pan_slider"
                     )

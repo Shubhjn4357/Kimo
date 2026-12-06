@@ -53,6 +53,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kimo.design.components.StudioOdometerText
 import com.kimo.design.tokens.KimoHaptics
 import com.kimo.design.tokens.KimoPalette
 import com.kimo.feature.camera.domain.model.CameraZoomStop
@@ -439,13 +440,11 @@ fun CameraZoomSelector(
                         .clickable { dialExpanded = false }
                         .padding(horizontal = 12.dp, vertical = 4.dp)
                 ) {
-                    Text(
+                    StudioOdometerText(
                         text = String.format(Locale.US, "%.1fx • %dMM", displayedZoom, activeFocalMm),
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
-                        color = KimoPalette.FocusGold,
-                        maxLines = 1,
-                        softWrap = false
+                        color = KimoPalette.FocusGold
                     )
                 }
 

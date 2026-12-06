@@ -723,8 +723,18 @@ fun StudioBottomDrawer(
         mutableStateOf((maxDrawerDp * 0.62f).coerceIn(initialClampedMin, maxDrawerDp))
     }
     var draggedHeightDp by remember { mutableStateOf<Float?>(null) }
+    var isDraggingSheet by remember { mutableStateOf(false) }
     val currentHeightState by rememberUpdatedState(draggedHeightDp ?: measuredContentHeightDp)
     val latestOnDismiss by rememberUpdatedState(onDismiss)
+    val animatedDraggedHeightDp by animateFloatAsState(
+        targetValue = draggedHeightDp ?: measuredContentHeightDp,
+        animationSpec = if (isDraggingSheet) {
+            spring(dampingRatio = 1f, stiffness = 2400f)
+        } else {
+            spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow)
+        },
+        label = "drawer_rubber_band_height"
+    )
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -734,9 +744,11 @@ fun StudioBottomDrawer(
         contentColor = contentColor,
         modifier = modifier
     ) {
-        val sheetHeightModifier = draggedHeightDp?.let { explicit ->
-            Modifier.height(explicit.coerceIn(initialClampedMin, maxDrawerDp).dp)
-        } ?: Modifier.heightIn(max = maxDrawerDp.dp)
+        val sheetHeightModifier = if (draggedHeightDp != null) {
+            Modifier.height(animatedDraggedHeightDp.coerceIn(initialClampedMin, maxDrawerDp + 40f).dp)
+        } else {
+            Modifier.heightIn(max = maxDrawerDp.dp)
+        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -749,7 +761,7 @@ fun StudioBottomDrawer(
                     }
                 }
         ) {
-            // App-wide top drag handle: pull UP to expand to 70% screen height, pull DOWN to shrink/dismiss, tap to toggle 70%
+            // App-wide top drag handle with rubber-band resistance past 70% height & spring settle
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
@@ -759,20 +771,30 @@ fun StudioBottomDrawer(
                         var workingDp = currentHeightState
                         detectVerticalDragGestures(
                             onDragStart = {
+                                isDraggingSheet = true
                                 workingDp = currentHeightState.coerceIn(initialClampedMin, maxDrawerDp)
                             },
                             onVerticalDrag = { change, dragAmountPx ->
                                 change.consume()
                                 val deltaDp = with(density) { dragAmountPx.toDp().value }
-                                workingDp = (workingDp - deltaDp).coerceIn(96f, maxDrawerDp)
-                                draggedHeightDp = workingDp.coerceIn(initialClampedMin, maxDrawerDp)
+                                workingDp = (workingDp - deltaDp).coerceIn(96f, maxDrawerDp + 160f)
+                                draggedHeightDp = computeDrawerRubberBandHeightDp(
+                                    rawTargetDp = workingDp,
+                                    minDp = initialClampedMin,
+                                    maxDp = maxDrawerDp
+                                )
                             },
                             onDragEnd = {
+                                isDraggingSheet = false
                                 if (workingDp < 132f) {
                                     latestOnDismiss()
                                 } else {
                                     draggedHeightDp = workingDp.coerceIn(initialClampedMin, maxDrawerDp)
                                 }
+                            },
+                            onDragCancel = {
+                                isDraggingSheet = false
+                                draggedHeightDp = workingDp.coerceIn(initialClampedMin, maxDrawerDp)
                             }
                         )
                     }

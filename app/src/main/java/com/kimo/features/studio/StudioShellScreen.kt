@@ -59,6 +59,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -152,6 +153,7 @@ import com.kimo.design.components.StudioSelectableChip
 import com.kimo.design.components.StudioSettingSwitchRow
 import com.kimo.design.components.StudioSlider
 import com.kimo.design.components.StudioSurfaceCard
+import com.kimo.design.components.StudioTactileRotaryDial
 import com.kimo.design.tokens.KimoDesign
 import com.kimo.design.tokens.KimoHaptics
 import com.kimo.design.tokens.KimoSpacing
@@ -433,6 +435,8 @@ fun StudioShellScreen(
     var showEditHistoryDialog by remember { mutableStateOf(false) }
     var showCoverOptionsSheet by remember { mutableStateOf(false) }
     var colorCompareBefore by rememberSaveable { mutableStateOf(false) }
+    var splitPulseNonce by remember { mutableIntStateOf(0) }
+    var lastSplitCutUs by remember { mutableLongStateOf(-1L) }
     var showProjectSearchSheet by remember { mutableStateOf(false) }
 
     val coverPickerLauncher = rememberLauncherForActivityResult(
@@ -2330,6 +2334,8 @@ fun StudioShellScreen(
                                         selectionActionBar = {
                                             SelectedClipTimelineToolbar()
                                         },
+                                        splitPulseNonce = splitPulseNonce,
+                                        splitCutUs = lastSplitCutUs,
                                         onMoveClipAcrossTracks = { srcTrackId, clipId, dstTrackId, newStartUs, createStack ->
                                             onMoveClipAcrossTracks(srcTrackId, clipId, dstTrackId, newStartUs, createStack, playheadUs)
                                         },
@@ -2582,21 +2588,20 @@ fun StudioShellScreen(
                                             )
                                         }
                                     }
-                                    StudioSlider(
-                                        label = "",
-                                        valueText = "",
+                                    StudioTactileRotaryDial(
                                         value = latestT.rotationDegrees.coerceIn(-180f, 180f),
+                                        valueRange = -180f..180f,
+                                        step = 1f,
+                                        majorEverySteps = 15,
+                                        valueFormatter = { "${it.roundToInt()}°" },
+                                        accentColor = MaterialTheme.colorScheme.secondary,
+                                        hapticsEnabled = hapticsEnabled,
                                         onValueChange = { deg ->
                                             commitSliderEdit(latestT.copy(rotationDegrees = deg), false)
                                         },
                                         onValueChangeFinished = {
                                             commitSliderEdit(latestT, true)
                                         },
-                                        onReset = { onResetTransformProperty("rotation") },
-                                        valueRange = -180f..180f,
-                                        compact = true,
-                                        hapticsEnabled = hapticsEnabled,
-                                        activeColor = MaterialTheme.colorScheme.secondary,
                                         testTag = "transform_rotation_slider"
                                     )
 
@@ -2861,7 +2866,10 @@ fun StudioShellScreen(
                                         enabled = timelineSnapshot.totalDurationUs > 0L,
                                         onClick = {
                                             player?.pause()
-                                            onSplitAtPlayhead(playheadUs)
+                                            if (onSplitAtPlayhead(playheadUs)) {
+                                                lastSplitCutUs = playheadUs
+                                                splitPulseNonce++
+                                            }
                                         },
                                         hapticsEnabled = hapticsEnabled,
                                         testTag = "studio_action_split"
@@ -3297,7 +3305,12 @@ fun StudioShellScreen(
                                                 onTrimClipEnd(tid, selectedClip.id, deltaMs * 1000L, playheadUs)
                                             }
                                         },
-                                        onSplitAtPlayhead = { onSplitAtPlayhead(playheadUs) },
+                                        onSplitAtPlayhead = {
+                                            if (onSplitAtPlayhead(playheadUs)) {
+                                                lastSplitCutUs = playheadUs
+                                                splitPulseNonce++
+                                            }
+                                        },
                                         onReplaceAudio = {
                                             player?.pause()
                                             soundReplaceTargetClipId = selectedClip.id

@@ -1,9 +1,17 @@
 package com.kimo.feature.camera.presentation.components
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -12,15 +20,14 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -29,6 +36,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalView
@@ -36,6 +45,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.kimo.core.ui.icons.CameraIcons
+import com.kimo.design.components.StudioOdometerText
 import com.kimo.design.tokens.KimoHaptics
 import com.kimo.design.tokens.KimoPalette
 import com.kimo.feature.camera.domain.model.CameraCaptureMode
@@ -142,6 +152,39 @@ fun RecordButtonBar(
             label = "record_shutter_press_scale"
         )
 
+        val ringBreath: Float
+        val ringSweepRotation: Float
+        if (isRecording) {
+            val recInfinite = rememberInfiniteTransition(label = "record_shutter_ring")
+            ringBreath = recInfinite.animateFloat(
+                initialValue = 0f,
+                targetValue = 1f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
+                    repeatMode = RepeatMode.Reverse
+                ),
+                label = "record_ring_breath"
+            ).value
+            ringSweepRotation = recInfinite.animateFloat(
+                initialValue = 0f,
+                targetValue = 360f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 2600, easing = LinearEasing),
+                    repeatMode = RepeatMode.Restart
+                ),
+                label = "record_ring_orbit"
+            ).value
+        } else {
+            ringBreath = 0f
+            ringSweepRotation = 0f
+        }
+        val maxDurationMs = (state.quality.maxDurationSeconds * 1000L).coerceAtLeast(0L)
+        val durationSweepDeg = if (maxDurationMs > 0L) {
+            ((state.recordingDurationMs.toFloat() / maxDurationMs.toFloat()).coerceIn(0.04f, 1f)) * 360f
+        } else {
+            110f + 55f * ringBreath
+        }
+
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
@@ -151,7 +194,7 @@ fun RecordButtonBar(
                     scaleY = shutterScale
                 }
                 .clip(CircleShape)
-                .border(4.5.dp, Color.White, CircleShape)
+                .border(4.5.dp, Color.White.copy(alpha = if (isRecording) 0.45f else 1f), CircleShape)
                 .clickable(
                     interactionSource = shutterInteraction,
                     indication = null,
@@ -163,6 +206,27 @@ fun RecordButtonBar(
                 )
                 .testTag("camera_record_button")
         ) {
+            if (isRecording || isPaused) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val strokePx = 4.5.dp.toPx()
+                    val inset = strokePx / 2f
+                    val arcSize = androidx.compose.ui.geometry.Size(
+                        size.width - strokePx,
+                        size.height - strokePx
+                    )
+                    val topLeft = androidx.compose.ui.geometry.Offset(inset, inset)
+                    val ringColor = if (isPaused) KimoPalette.WarningAmber else KimoPalette.RecordingCrimson
+                    drawArc(
+                        color = ringColor.copy(alpha = if (isRecording) (0.72f + 0.28f * ringBreath) else 0.85f),
+                        startAngle = if (maxDurationMs > 0L) -90f else ringSweepRotation - 90f,
+                        sweepAngle = durationSweepDeg,
+                        useCenter = false,
+                        topLeft = topLeft,
+                        size = arcSize,
+                        style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                    )
+                }
+            }
             when (state.recordingPhase) {
                 RecordingPhase.PROCESSING -> {
                     com.kimo.design.components.StudioLoadingSpinner(
@@ -179,7 +243,7 @@ fun RecordButtonBar(
                             .clip(CircleShape)
                             .background(innerColor)
                     ) {
-                        Text(
+                        StudioOdometerText(
                             text = "${state.countdownRemainingSec}",
                             style = MaterialTheme.typography.headlineSmall,
                             fontWeight = FontWeight.Bold,
@@ -188,9 +252,14 @@ fun RecordButtonBar(
                     }
                 }
                 else -> {
+                    val stopPulse = if (isRecording) 0.96f + 0.08f * ringBreath else 1f
                     Box(
                         modifier = Modifier
                             .size(innerSize)
+                            .graphicsLayer {
+                                scaleX = stopPulse
+                                scaleY = stopPulse
+                            }
                             .clip(RoundedCornerShape(innerCorner))
                             .background(innerColor)
                     )

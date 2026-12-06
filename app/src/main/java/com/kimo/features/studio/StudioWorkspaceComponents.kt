@@ -60,6 +60,7 @@ import com.kimo.core.model.SubtitleCue
 import com.kimo.core.model.TrackType
 import com.kimo.core.translation.SubtitleDisplayMode
 import com.kimo.design.components.StudioIconButton
+import com.kimo.design.components.StudioOdometerText
 import com.kimo.design.components.StudioPrimaryPillButton
 import com.kimo.design.components.StudioSlider
 import com.kimo.design.tokens.KimoDesign
@@ -526,17 +527,16 @@ fun StudioTransportBar(
             )
         }
 
-        // CENTER: Crisp two-line stacked timecode aligned over the center playhead
+        // CENTER: Crisp two-line stacked odometer timecode aligned over the center playhead
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier.testTag("studio_transport_timecode")
         ) {
-            Text(
+            StudioOdometerText(
                 text = formatClockUs(playheadUs),
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
-                color = Color.White,
-                maxLines = 1
+                color = Color.White
             )
             Text(
                 text = formatClockUs(totalDurationUs),

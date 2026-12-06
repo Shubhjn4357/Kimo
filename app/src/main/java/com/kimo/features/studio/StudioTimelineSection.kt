@@ -4,9 +4,11 @@ import com.kimo.core.ui.icons.AudioIcons
 import com.kimo.core.ui.icons.EditorIcons
 import com.kimo.core.ui.icons.MediaIcons
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.key
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -93,6 +95,7 @@ import com.kimo.core.timeline.TimelineEngine
 import com.kimo.design.components.StudioBorderlessButton
 import com.kimo.design.components.StudioExpressiveButtonGroup
 import com.kimo.design.components.StudioIconButton
+import com.kimo.design.components.StudioOdometerText
 import com.kimo.design.components.StudioSurfaceCard
 import com.kimo.design.tokens.KimoDesign
 import com.kimo.design.tokens.KimoHaptics
@@ -246,11 +249,33 @@ fun StudioTimelineSection(
     onOpenTransitionForClip: ((trackId: String, clipId: String) -> Unit)? = null,
     onClearSelection: () -> Unit = {},
     selectionActionBar: (@Composable () -> Unit)? = null,
+    splitPulseNonce: Int = 0,
+    splitCutUs: Long = -1L,
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
     val density = LocalDensity.current
     val coroutineScope = rememberCoroutineScope()
+    val snapFlashAlpha = remember { Animatable(0f) }
+    val splitFlashAlpha = remember { Animatable(0f) }
+    val splitRecoilProgress = remember { Animatable(0f) }
+
+    LaunchedEffect(splitPulseNonce) {
+        if (splitPulseNonce > 0) {
+            coroutineScope.launch {
+                splitFlashAlpha.snapTo(1f)
+                splitFlashAlpha.animateTo(0f, animationSpec = tween(durationMillis = 320))
+            }
+            splitRecoilProgress.snapTo(1f)
+            splitRecoilProgress.animateTo(
+                targetValue = 0f,
+                animationSpec = spring(
+                    dampingRatio = 0.52f,
+                    stiffness = Spring.StiffnessMedium
+                )
+            )
+        }
+    }
     val pxPerSecDp = (48f * timelineZoom).dp
     val pxPerSecPx = with(density) { pxPerSecDp.toPx() }
     val rowStepPx = with(density) { (COMPACT_TRACK_HEIGHT + TRACK_ROW_SPACING).toPx() }
@@ -628,6 +653,8 @@ fun StudioTimelineSection(
                                                 pxPerSecDp = pxPerSecDp,
                                                 pxPerSecPx = pxPerSecPx,
                                                 playheadUs = playheadUs,
+                                                splitCutUs = splitCutUs,
+                                                splitRecoilDp = (splitRecoilProgress.value * 4.5f).dp,
                                                 selectedClipId = selectedClipId,
                                                 isDropHighlighted = isDropHighlighted,
                                                 thumbnailsByAssetId = thumbnailsByAssetId,
@@ -799,6 +826,10 @@ fun StudioTimelineSection(
                                                 if (snappedUs != null && snappedUs != lastSnappedBoundaryUs) {
                                                     lastSnappedBoundaryUs = snappedUs
                                                     KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                                    coroutineScope.launch {
+                                                        snapFlashAlpha.snapTo(1f)
+                                                        snapFlashAlpha.animateTo(0f, animationSpec = tween(durationMillis = 240))
+                                                    }
                                                 } else if (snappedUs == null) {
                                                     lastSnappedBoundaryUs = Long.MIN_VALUE
                                                 }
@@ -835,14 +866,40 @@ fun StudioTimelineSection(
                                 )
                             }
                             Box(
+                                contentAlignment = Alignment.TopCenter,
                                 modifier = Modifier
-                                    .width(if (isPlayheadScrubbing) 2.5.dp else 2.dp)
+                                    .width(12.dp)
                                     .height((fullViewportTrackHeightDp - 22.dp).coerceAtLeast(120.dp))
-                                    .background(playheadAccent)
-                            )
+                            ) {
+                                // Magnetic snap & split-cut laser glow seam behind playhead
+                                val seamGlowAlpha = maxOf(snapFlashAlpha.value * 0.78f, splitFlashAlpha.value)
+                                if (seamGlowAlpha > 0.01f) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(if (splitFlashAlpha.value > 0.05f) 7.dp else 5.dp)
+                                            .fillMaxHeight()
+                                            .graphicsLayer { alpha = seamGlowAlpha }
+                                            .background(
+                                                brush = androidx.compose.ui.graphics.Brush.horizontalGradient(
+                                                    colors = listOf(
+                                                        Color.Transparent,
+                                                        if (splitFlashAlpha.value > 0.05f) Color.White else MaterialTheme.colorScheme.primary,
+                                                        Color.Transparent
+                                                    )
+                                                )
+                                            )
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .width(if (isPlayheadScrubbing) 2.5.dp else 2.dp)
+                                        .fillMaxHeight()
+                                        .background(playheadAccent)
+                                )
+                            }
                         }
 
-                        // Floating live timecode pill anchored cleanly at center while scrubbing
+                        // Floating live odometer timecode pill anchored cleanly at center while scrubbing
                         if (isPlayheadScrubbing) {
                             Surface(
                                 shape = CircleShape,
@@ -854,13 +911,11 @@ fun StudioTimelineSection(
                                     .zIndex(40f)
                                     .testTag("timeline_playhead_scrub_badge")
                             ) {
-                                Text(
+                                StudioOdometerText(
                                     text = formatTimelineClock(displayedPlayheadUs),
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onPrimary,
-                                    maxLines = 1,
-                                    softWrap = false,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                                 )
                             }
@@ -1164,6 +1219,8 @@ private fun TimelineTrackRow(
     onOpenCoverOptions: () -> Unit,
     onOpenTransitionForClip: ((trackId: String, clipId: String) -> Unit)?,
     playheadUs: Long,
+    splitCutUs: Long = -1L,
+    splitRecoilDp: Dp = 0.dp,
     selectedClipId: String?,
     isDropHighlighted: Boolean,
     thumbnailsByAssetId: Map<String, List<String>>,
@@ -1271,7 +1328,14 @@ private fun TimelineTrackRow(
                 key(clip.id) {
                     val isSelected = clip.id == selectedClipId
                     val clipDurUs = TimelineEngine.clipDurationUs(clip)
-                    val startDp = leadOffsetDp + pxPerSecDp * (clip.timelineStartUs / 1_000_000f)
+                    val clipEndUs = clip.timelineStartUs + clipDurUs
+                    val splitNudgeDp = when {
+                        splitRecoilDp.value <= 0.05f || splitCutUs < 0L -> 0.dp
+                        abs(clipEndUs - splitCutUs) <= 120_000L -> -splitRecoilDp
+                        abs(clip.timelineStartUs - splitCutUs) <= 120_000L -> splitRecoilDp
+                        else -> 0.dp
+                    }
+                    val startDp = leadOffsetDp + pxPerSecDp * (clip.timelineStartUs / 1_000_000f) + splitNudgeDp
                     val widthDp = (pxPerSecDp * (clipDurUs / 1_000_000f)).coerceAtLeast(66.dp)
                     val thumbs = thumbnailsByAssetId[clip.assetId].orEmpty()
 

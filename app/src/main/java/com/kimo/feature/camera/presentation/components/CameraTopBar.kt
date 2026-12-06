@@ -32,6 +32,8 @@ import com.kimo.core.ui.icons.AppIconSize
 import com.kimo.core.ui.icons.AppIcons
 import com.kimo.core.ui.icons.CameraIcons
 import com.kimo.core.ui.icons.MediaIcons
+import com.kimo.design.components.StudioOdometerText
+import com.kimo.design.components.StudioTallyDot
 import com.kimo.design.tokens.KimoPalette
 import com.kimo.feature.camera.domain.model.CameraColorMode
 import com.kimo.feature.camera.domain.model.CameraFlashMode
@@ -81,19 +83,16 @@ fun CameraTopBar(
                     horizontalArrangement = Arrangement.spacedBy(7.dp),
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(9.dp)
-                            .clip(CircleShape)
-                            .background(if (state.recordingPhase == RecordingPhase.PAUSED) KimoPalette.WarningAmber else KimoPalette.HardwareRed)
+                    StudioTallyDot(
+                        active = state.recordingPhase == RecordingPhase.RECORDING,
+                        color = if (state.recordingPhase == RecordingPhase.PAUSED) KimoPalette.WarningAmber else KimoPalette.HardwareRed,
+                        dotSize = 8.dp
                     )
-                    Text(
+                    StudioOdometerText(
                         text = formatDurationMs(state.recordingDurationMs),
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
-                        color = Color.White,
-                        maxLines = 1,
-                        softWrap = false
+                        color = Color.White
                     )
                     if (state.quality.maxDurationSeconds > 0) {
                         Text(
