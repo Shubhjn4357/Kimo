@@ -58,7 +58,9 @@ import com.kimo.core.ui.icons.AppIcons
 import com.kimo.core.ui.icons.EditorIcons
 import com.kimo.design.components.EditsPreviewTileCard
 import com.kimo.design.components.EditsUnderlineTabRow
+import com.kimo.design.components.KIMO_EDITS_SUGGESTED_COLORS
 import com.kimo.design.components.KimoColorPaletteRow
+import com.kimo.design.components.KimoEditsColorPanel
 import com.kimo.design.components.StudioBorderlessButton
 import com.kimo.design.components.StudioExpressiveSwitch
 import com.kimo.design.components.StudioPrimaryPillButton
@@ -162,10 +164,20 @@ fun StudioTextStylePanel(
                     )
                 }
 
+                FontSelectorButtonRow(
+                    selectedFontKey = style.fontKey,
+                    hapticsEnabled = hapticsEnabled,
+                    label = "Typeface",
+                    sampleText = textDraft.ifBlank { "Creator" },
+                    onSelectFontKey = { nextKey -> onUpdateStyle(style.copy(fontKey = nextKey)) },
+                    testTagPrefix = "text_font_selector"
+                )
+
                 // Clean Edits-style 2-column visual typography preset preview cards
                 val editorialPresets = remember {
                     listOf(
                         "Editorial" to TextOverlayStyleSpec(
+                            fontKey = "playfair_display",
                             fontSizeSp = 28f,
                             bold = true,
                             uppercase = false,
@@ -181,6 +193,7 @@ fun StudioTextStylePanel(
                             motion = TextOverlayMotion.SLIDE_UP
                         ),
                         "Minimal" to TextOverlayStyleSpec(
+                            fontKey = "space_grotesk",
                             fontSizeSp = 22f,
                             bold = false,
                             uppercase = true,
@@ -196,6 +209,7 @@ fun StudioTextStylePanel(
                             motion = TextOverlayMotion.FADE_GLOW
                         ),
                         "Kinetic" to TextOverlayStyleSpec(
+                            fontKey = "bebas_neue",
                             fontSizeSp = 30f,
                             bold = true,
                             uppercase = true,
@@ -213,7 +227,8 @@ fun StudioTextStylePanel(
                             motion = TextOverlayMotion.POP_IN
                         ),
                         "Cinema" to TextOverlayStyleSpec(
-                            fontSizeSp = 20f,
+                            fontKey = "instrument_serif",
+                            fontSizeSp = 22f,
                             bold = false,
                             italic = true,
                             uppercase = false,
@@ -229,6 +244,7 @@ fun StudioTextStylePanel(
                             motion = TextOverlayMotion.NONE
                         ),
                         "Neon Glow" to TextOverlayStyleSpec(
+                            fontKey = "syne",
                             fontSizeSp = 26f,
                             bold = true,
                             uppercase = false,
@@ -244,6 +260,7 @@ fun StudioTextStylePanel(
                             motion = TextOverlayMotion.FADE_GLOW
                         ),
                         "Sunday" to TextOverlayStyleSpec(
+                            fontKey = "poppins",
                             fontSizeSp = 24f,
                             bold = true,
                             uppercase = false,
@@ -303,9 +320,14 @@ fun StudioTextStylePanel(
                                             ),
                                         contentAlignment = Alignment.Center
                                     ) {
+                                        val tileFontFamily = com.kimo.core.fonts.FontCatalogRepository.resolveComposeFontFamily(
+                                            androidx.compose.ui.platform.LocalContext.current,
+                                            presetSpec.fontKey
+                                        )
                                         Text(
                                             text = previewDisplay,
                                             style = MaterialTheme.typography.titleMedium.copy(
+                                                fontFamily = tileFontFamily,
                                                 fontSize = 16.sp,
                                                 fontWeight = if (presetSpec.bold) FontWeight.Bold else FontWeight.Medium,
                                                 fontStyle = if (presetSpec.italic) FontStyle.Italic else FontStyle.Normal,
@@ -390,44 +412,41 @@ fun StudioTextStylePanel(
             }
 
             TextCustomTab.COLOR -> {
-                SwatchPickerRow(
-                    label = "Text",
-                    swatches = TEXT_COLOR_SWATCHES,
-                    selectedHex = style.textColorHex,
-                    hapticsEnabled = hapticsEnabled,
-                    onSelect = { onUpdateStyle(style.copy(textColorHex = it)) },
-                    testTagPrefix = "text_color"
-                )
-                SwatchPickerRow(
-                    label = "Accent",
-                    swatches = TEXT_COLOR_SWATCHES,
-                    selectedHex = style.accentColorHex,
-                    hapticsEnabled = hapticsEnabled,
-                    onSelect = { onUpdateStyle(style.copy(accentColorHex = it)) },
-                    testTagPrefix = "text_accent"
-                )
-                SwatchPickerRow(
-                    label = "Active",
-                    swatches = TEXT_COLOR_SWATCHES,
-                    selectedHex = style.activeColorHex,
-                    hapticsEnabled = hapticsEnabled,
-                    onSelect = { onUpdateStyle(style.copy(activeColorHex = it)) },
-                    testTagPrefix = "text_active"
-                )
-                SwatchPickerRow(
-                    label = "Backdrop",
-                    swatches = BG_COLOR_SWATCHES,
-                    selectedHex = style.backgroundColorHex,
-                    hapticsEnabled = hapticsEnabled,
-                    onSelect = {
-                        onUpdateStyle(
-                            style.copy(
-                                backgroundColorHex = it,
-                                backgroundAlpha = if (style.backgroundAlpha < 0.08f) 0.72f else style.backgroundAlpha
+                var colorTargetIdx by rememberSaveable { mutableStateOf(0) }
+                val activeHex = when (colorTargetIdx) {
+                    0 -> style.textColorHex
+                    1 -> style.accentColorHex
+                    2 -> style.activeColorHex
+                    else -> style.backgroundColorHex
+                }
+                KimoEditsColorPanel(
+                    selectedHex = activeHex,
+                    onSelectHex = { hex ->
+                        when (colorTargetIdx) {
+                            0 -> onUpdateStyle(style.copy(textColorHex = hex))
+                            1 -> onUpdateStyle(style.copy(accentColorHex = hex))
+                            2 -> onUpdateStyle(style.copy(activeColorHex = hex))
+                            else -> onUpdateStyle(
+                                style.copy(
+                                    backgroundColorHex = hex,
+                                    backgroundAlpha = if (style.backgroundAlpha < 0.08f) 0.72f else style.backgroundAlpha
+                                )
                             )
-                        )
+                        }
                     },
-                    testTagPrefix = "text_bg"
+                    targets = listOf("Text", "Accent", "Active", "Backdrop"),
+                    selectedTargetIndex = colorTargetIdx,
+                    onSelectTarget = { colorTargetIdx = it },
+                    suggestedSwatches = KIMO_EDITS_SUGGESTED_COLORS,
+                    darkChrome = true,
+                    hapticsEnabled = hapticsEnabled,
+                    pickerTitle = when (colorTargetIdx) {
+                        0 -> "Text Color"
+                        1 -> "Accent Color"
+                        2 -> "Active Word Color"
+                        else -> "Backdrop Color"
+                    },
+                    testTagPrefix = "text_color"
                 )
                 CompactSliderRow(
                     label = "Backdrop",
@@ -606,6 +625,15 @@ fun StudioCaptionQuickStylePanel(
             )
         }
 
+        FontSelectorButtonRow(
+            selectedFontKey = style.fontKey,
+            hapticsEnabled = hapticsEnabled,
+            label = "Caption Font",
+            sampleText = "Clean cuts",
+            onSelectFontKey = { key -> onUpdateStyle(style.copy(fontKey = key)) },
+            testTagPrefix = "caption_quick_font"
+        )
+
         // Motion presets
         Row(
             modifier = Modifier
@@ -624,36 +652,37 @@ fun StudioCaptionQuickStylePanel(
             }
         }
 
-        SwatchPickerRow(
-            label = "Text",
-            swatches = TEXT_COLOR_SWATCHES,
-            selectedHex = style.textColorHex,
-            hapticsEnabled = hapticsEnabled,
-            onSelect = { onUpdateStyle(style.copy(textColorHex = it)) },
-            testTagPrefix = "caption_text_color"
-        )
-        SwatchPickerRow(
-            label = "Active",
-            swatches = TEXT_COLOR_SWATCHES,
-            selectedHex = style.accentColorHex,
-            hapticsEnabled = hapticsEnabled,
-            onSelect = { onUpdateStyle(style.copy(accentColorHex = it)) },
-            testTagPrefix = "caption_accent_color"
-        )
-        SwatchPickerRow(
-            label = "Backdrop",
-            swatches = BG_COLOR_SWATCHES,
-            selectedHex = style.backgroundColorHex,
-            hapticsEnabled = hapticsEnabled,
-            onSelect = {
-                onUpdateStyle(
-                    style.copy(
-                        backgroundColorHex = it,
-                        backgroundAlpha = if (style.backgroundAlpha < 0.1f) 0.72f else style.backgroundAlpha
+        var captionTargetIdx by rememberSaveable { mutableStateOf(0) }
+        val captionActiveHex = when (captionTargetIdx) {
+            0 -> style.textColorHex
+            1 -> style.accentColorHex
+            else -> style.backgroundColorHex
+        }
+        KimoEditsColorPanel(
+            selectedHex = captionActiveHex,
+            onSelectHex = { hex ->
+                when (captionTargetIdx) {
+                    0 -> onUpdateStyle(style.copy(textColorHex = hex))
+                    1 -> onUpdateStyle(style.copy(accentColorHex = hex))
+                    else -> onUpdateStyle(
+                        style.copy(
+                            backgroundColorHex = hex,
+                            backgroundAlpha = if (style.backgroundAlpha < 0.1f) 0.72f else style.backgroundAlpha
+                        )
                     )
-                )
+                }
             },
-            testTagPrefix = "caption_bg_color"
+            targets = listOf("Text", "Active", "Backdrop"),
+            selectedTargetIndex = captionTargetIdx,
+            onSelectTarget = { captionTargetIdx = it },
+            darkChrome = true,
+            hapticsEnabled = hapticsEnabled,
+            pickerTitle = when (captionTargetIdx) {
+                0 -> "Caption Text Color"
+                1 -> "Active Word Color"
+                else -> "Caption Backdrop Color"
+            },
+            testTagPrefix = "caption_color"
         )
 
         CompactSliderRow(
@@ -732,9 +761,14 @@ private fun LiveTextMotionTile(
                     .background(KimoDesign.colors.mediaStageBackground),
                 contentAlignment = Alignment.Center
             ) {
+                val tileMotionFont = com.kimo.core.fonts.FontCatalogRepository.resolveComposeFontFamily(
+                    androidx.compose.ui.platform.LocalContext.current,
+                    style.fontKey
+                )
                 Text(
                     text = visibleText,
                     style = MaterialTheme.typography.labelLarge.copy(
+                        fontFamily = tileMotionFont,
                         fontWeight = if (style.bold) FontWeight.Bold else FontWeight.Medium,
                         fontStyle = if (style.italic) FontStyle.Italic else FontStyle.Normal,
                         shadow = if (style.shadowEnabled || motion == TextOverlayMotion.FADE_GLOW) {

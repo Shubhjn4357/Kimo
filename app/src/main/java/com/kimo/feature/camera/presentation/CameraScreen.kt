@@ -84,6 +84,7 @@ import com.kimo.feature.camera.presentation.components.CameraModeCarousel
 import com.kimo.feature.camera.presentation.components.CameraMusicBottomDrawer
 import com.kimo.feature.camera.presentation.components.CameraOpenerEditDrawer
 import com.kimo.feature.camera.presentation.components.CameraPreview
+import com.kimo.feature.camera.presentation.components.CameraStudioDialSelector
 import com.kimo.feature.camera.presentation.components.CameraToolRail
 import com.kimo.feature.camera.presentation.components.CameraToolsOptionWindow
 import com.kimo.feature.camera.presentation.components.CameraTopBar
@@ -478,31 +479,17 @@ fun CameraScreen(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            // Dedicated aligned Slow-Mo Speed + FPS control bar (visible ONLY in Slow-Mo mode)
+                            // Dedicated aligned Slow-Mo FPS-only control bar (visible ONLY in Slow-Mo mode)
                             if (state.captureMode == CameraCaptureMode.SLOW_MO && !isCapturing) {
-                                val slowPresets = remember(state.capabilities.highSpeedFpsOptions, state.capabilities.supportedFps) {
-                                    val maxFps = state.capabilities.maxSlowMoFps
-                                    buildList {
-                                        add(
-                                            Triple(
-                                                com.kimo.feature.camera.domain.model.CameraSpeedMode.SLOW_0_5X,
-                                                if (60 in state.capabilities.supportedFps || maxFps >= 60) 60 else 30,
-                                                "0.5x • ${if (60 in state.capabilities.supportedFps || maxFps >= 60) 60 else 30} FPS"
-                                            )
-                                        )
-                                        val ultraFps = when {
-                                            240 in state.capabilities.highSpeedFpsOptions -> 240
-                                            120 in state.capabilities.highSpeedFpsOptions || 120 in state.capabilities.supportedFps -> 120
-                                            maxFps >= 60 -> 60
-                                            else -> 30
-                                        }
-                                        add(
-                                            Triple(
-                                                com.kimo.feature.camera.domain.model.CameraSpeedMode.SLOW_0_25X,
-                                                ultraFps,
-                                                "0.25x • $ultraFps FPS"
-                                            )
-                                        )
+                                val slowFpsOptions = remember(state.capabilities.highSpeedFpsOptions, state.capabilities.supportedFps) {
+                                    val supported = (state.capabilities.highSpeedFpsOptions + state.capabilities.supportedFps)
+                                        .distinct()
+                                        .filter { it >= 60 }
+                                        .sorted()
+                                    if (supported.isNotEmpty()) {
+                                        supported
+                                    } else {
+                                        listOf(30, 60)
                                     }
                                 }
                                 Surface(
@@ -515,8 +502,8 @@ fun CameraScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                         modifier = Modifier.padding(horizontal = 5.dp, vertical = 4.dp)
                                     ) {
-                                        slowPresets.forEach { (speedMode, fpsTarget, label) ->
-                                            val isSelected = state.speedMode == speedMode && state.quality.fps == fpsTarget
+                                        slowFpsOptions.forEach { fpsTarget ->
+                                            val isSelected = state.slowMoTargetFps == fpsTarget || state.quality.fps == fpsTarget
                                             Surface(
                                                 shape = CircleShape,
                                                 color = if (isSelected) KimoPalette.FocusGold else Color.Transparent,
@@ -524,12 +511,12 @@ fun CameraScreen(
                                                     .clip(CircleShape)
                                                     .clickable {
                                                         KimoHaptics.performSegmentSelect(view, hapticsEnabled)
-                                                        viewModel.selectSlowMoPreset(speedMode, fpsTarget)
+                                                        viewModel.selectSlowMoFps(fpsTarget)
                                                     }
-                                                    .testTag("camera_slomo_preset_${speedMode.name.lowercase()}")
+                                                    .testTag("camera_slomo_fps_$fpsTarget")
                                             ) {
                                                 Text(
-                                                    text = label,
+                                                    text = "$fpsTarget FPS",
                                                     style = MaterialTheme.typography.labelSmall,
                                                     fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
                                                     color = if (isSelected) KimoPalette.CameraTrayBackground else Color.White.copy(alpha = 0.90f),
@@ -541,17 +528,43 @@ fun CameraScreen(
                                         }
                                     }
                                 }
+                            } else if (state.captureMode == CameraCaptureMode.ACTION && !isCapturing) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = Color.Black.copy(alpha = 0.50f),
+                                    modifier = Modifier.testTag("camera_action_movie_pill")
+                                ) {
+                                    Text(
+                                        text = "ACTION • STEADY ${state.quality.fps} FPS • H-LOCK",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = KimoPalette.FocusGold,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                                    )
+                                }
                             }
 
-                            CameraZoomSelector(
-                                stops = state.capabilities.zoomStops,
-                                currentZoom = state.zoomRatio,
-                                minZoom = state.capabilities.minZoomRatio,
-                                maxZoom = state.capabilities.maxZoomRatio,
-                                hapticsEnabled = hapticsEnabled,
-                                onSelectZoom = viewModel::setZoomRatio,
-                                onAnimateZoomTo = viewModel::animateZoomTo
-                            )
+                            if (state.captureMode == CameraCaptureMode.STUDIO) {
+                                CameraStudioDialSelector(
+                                    selectedMode = state.studioPortraitMode,
+                                    blurIntensity = state.studioBlurIntensity,
+                                    hapticsEnabled = hapticsEnabled,
+                                    onSelectMode = viewModel::selectStudioPortraitMode,
+                                    onChangeBlur = viewModel::setStudioBlurIntensity
+                                )
+                            } else {
+                                CameraZoomSelector(
+                                    stops = state.capabilities.zoomStops,
+                                    currentZoom = state.zoomRatio,
+                                    minZoom = state.capabilities.minZoomRatio,
+                                    maxZoom = state.capabilities.maxZoomRatio,
+                                    hapticsEnabled = hapticsEnabled,
+                                    onSelectZoom = viewModel::setZoomRatio,
+                                    onAnimateZoomTo = viewModel::animateZoomTo
+                                )
+                            }
                         }
                     }
                 }
@@ -575,6 +588,7 @@ fun CameraScreen(
                             legacyGalleryWriteLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
                         }
                         if (state.captureMode != CameraCaptureMode.PHOTO &&
+                            state.captureMode != CameraCaptureMode.STUDIO &&
                             state.recordingPhase == RecordingPhase.IDLE &&
                             state.quality.recordAudio &&
                             !state.audioPermissionGranted
@@ -678,8 +692,8 @@ fun CameraScreen(
 
         // Topmost Z-Index Floating Teleprompter Overlay — rotates cleanly with sensorUiRotationDeg while screen stays Portrait
         if (state.teleprompter.visible) {
-            val topOffsetDp = (14 + (state.teleprompter.verticalPositionFraction * 240f).toInt()).dp
-            val xShiftDp = ((state.teleprompter.horizontalOffsetFraction * 200f).toInt()).dp
+            val topOffsetDp = (14f + state.teleprompter.verticalPositionFraction * 240f).dp
+            val xShiftDp = (state.teleprompter.horizontalOffsetFraction * 200f).dp
             TeleprompterOverlay(
                 config = state.teleprompter,
                 scripts = state.scripts,
@@ -689,6 +703,7 @@ fun CameraScreen(
                 voiceFollowingAvailableOffline = state.voiceFollowingAvailableOffline,
                 voiceFollowingListening = state.voiceFollowingListening,
                 onUpdateConfig = viewModel::updateTeleprompter,
+                onUpdateConfigLive = viewModel::updateTeleprompterPreview,
                 onSetScrolling = viewModel::setTeleprompterScrolling,
                 onResetScroll = viewModel::resetTeleprompterScroll,
                 onSelectScript = viewModel::selectScript,

@@ -1,6 +1,8 @@
 package com.kimo
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -44,8 +46,12 @@ import com.kimo.features.studio.StudioContextualBottomBar
 import com.kimo.features.studio.StudioContextualTools
 import com.kimo.features.studio.StudioCutoutsPanel
 import com.kimo.features.studio.StudioInteractiveCanvas
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.test.doubleClick
 import com.kimo.features.studio.StudioLinksPanel
 import com.kimo.features.studio.StudioRestylePanel
+import com.kimo.features.studio.StudioTimelineResizeHandle
 import com.kimo.features.studio.StudioToolOption
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
@@ -492,5 +498,76 @@ class Phase17FullWorkflowVerificationTest {
         composeRule.onNodeWithTag("restyle_preset_cyber_anime").performClick()
         composeRule.waitForIdle()
         assertEquals("cyber_anime", updatedRestyleId)
+    }
+
+    @Test
+    fun phase17_timelineResizeHandleExpandsCollapsesAndChevronRemoved() {
+        var committedFraction = 0.46f
+        val project = sampleProject()
+        composeRule.setContent {
+            KimoTheme {
+                val fractionState = remember { mutableFloatStateOf(0.46f) }
+                Column(modifier = Modifier.size(360.dp, 640.dp)) {
+                    StudioInteractiveCanvas(
+                        project = project,
+                        player = null,
+                        hasPlayableComposition = false,
+                        playheadUs = 0L,
+                        activeAsset = project.assets.first(),
+                        selectedTrackId = null,
+                        selectedClipId = null,
+                        activeSubtitleCue = null,
+                        subtitleDisplayMode = SubtitleDisplayMode.ORIGINAL,
+                        thumbnailsByAssetId = emptyMap(),
+                        hapticsEnabled = false,
+                        onSelectClip = { _, _ -> },
+                        onBeginTransformEdit = {},
+                        onUpdateTransform = { _, _ -> },
+                        onResetTransform = {},
+                        onDeleteAsset = { _, _ -> },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                    )
+                    StudioTimelineResizeHandle(
+                        workspaceHeightPx = 640f,
+                        currentFraction = fractionState.floatValue,
+                        hapticsEnabled = false,
+                        onFractionChange = { fractionState.floatValue = it },
+                        onCommitFraction = { committedFraction = it }
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Ensure separate preview-collapse chevron toggle was cleanly removed
+        composeRule.onNodeWithTag("studio_toggle_preview_collapse_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("studio_timeline_resize_handle").assertIsDisplayed()
+
+        // Drag upward -> timeline expands (> 0.46f)
+        composeRule.onNodeWithTag("studio_timeline_resize_handle").performTouchInput {
+            down(center)
+            moveBy(Offset(0f, -150f))
+            up()
+        }
+        composeRule.waitForIdle()
+        assertTrue("Expected upward drag to expand timeline fraction, got $committedFraction", committedFraction > 0.55f)
+
+        // Drag downward -> timeline collapses (< 0.46f)
+        composeRule.onNodeWithTag("studio_timeline_resize_handle").performTouchInput {
+            down(center)
+            moveBy(Offset(0f, 300f))
+            up()
+        }
+        composeRule.waitForIdle()
+        assertTrue("Expected downward drag to collapse timeline fraction, got $committedFraction", committedFraction < 0.40f)
+
+        // Double-tap -> resets smoothly to 0.46f
+        composeRule.onNodeWithTag("studio_timeline_resize_handle").performTouchInput {
+            doubleClick(center)
+        }
+        composeRule.waitForIdle()
+        assertEquals(0.46f, committedFraction, 0.001f)
     }
 }

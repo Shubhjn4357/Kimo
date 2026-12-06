@@ -109,6 +109,7 @@ class M1PersistenceRobolectricTest {
         settingsRepo.setAccentPalette(AccentPalette.LAVENDER_SKY)
         settingsRepo.setDefaultNoiseCleanPreset(NoiseCleanPreset.MAX_CROWD_CUT)
         settingsRepo.setInferenceThreads(4)
+        settingsRepo.setTimelineHeightFraction(0.62f)
 
         val current = settingsRepo.settingsFlow.first()
         assertTrue(current.onboardingCompleted)
@@ -117,5 +118,11 @@ class M1PersistenceRobolectricTest {
         assertEquals(AccentPalette.LAVENDER_SKY, current.accentPalette)
         assertEquals(NoiseCleanPreset.MAX_CROWD_CUT, current.defaultNoiseCleanPreset)
         assertEquals(4, current.inferenceThreads)
+        assertEquals(0.62f, current.timelineHeightFraction, 0.001f)
+
+        settingsRepo.setTimelineHeightFraction(0.95f)
+        assertEquals(0.72f, settingsRepo.settingsFlow.first().timelineHeightFraction, 0.001f)
+        settingsRepo.setTimelineHeightFraction(0.10f)
+        assertEquals(0.30f, settingsRepo.settingsFlow.first().timelineHeightFraction, 0.001f)
     }
 }

@@ -58,12 +58,14 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.kimo.R
 import com.kimo.core.color.ColorGradingEngine
 import com.kimo.core.model.ColorGradeSpec
 import com.kimo.core.rendering.HardwarePreviewBuffer
@@ -78,12 +80,23 @@ private val PRO_CRIMSON_ACTIVE = Color(0xFFEF232C)
 private val PRO_TILE_FROSTED = Color(0xCC2C2E33)
 private val PRO_SLIDER_BG = Color(0xFF000000)
 
+private val ONBOARDING_PREVIEW_DRAWABLES = listOf(
+    R.drawable.img_onboarding_hero,
+    R.drawable.img_onboarding_pose_camera,
+    R.drawable.img_onboarding_pose_effects
+)
+
+fun resolveOnboardingPreviewDrawable(seedIndex: Int): Int {
+    val safeIndex = ((seedIndex % ONBOARDING_PREVIEW_DRAWABLES.size) + ONBOARDING_PREVIEW_DRAWABLES.size) % ONBOARDING_PREVIEW_DRAWABLES.size
+    return ONBOARDING_PREVIEW_DRAWABLES[safeIndex]
+}
+
 /**
- * Pure GPU-rendered preview frame that NEVER uses static onboarding images.
- * Priority:
+ * GPU-rendered preview frame:
  * 1) Live camera / video player `ImageBitmap` filtered on GPU via ColorFilter.colorMatrix
  * 2) Active clip `previewModel` (File/Uri/ImageBitmap) filtered on GPU via ColorFilter.colorMatrix
- * 3) Procedural GPU-evaluated studio color-checker & tonal landscape canvas
+ * 3) Bundled onboarding preview photography filtered via GPU ColorFilter + blur when live media is absent
+ * 4) Procedural GPU studio canvas if fallbackDrawableRes is explicitly null
  */
 @Composable
 fun KimoGpuFilteredPreviewFrame(
@@ -94,7 +107,8 @@ fun KimoGpuFilteredPreviewFrame(
     previewModel: Any? = null,
     accentHintColor: Color? = null,
     blurRadius: Dp = 0.dp,
-    grainAmount: Float = 0f
+    grainAmount: Float = 0f,
+    fallbackDrawableRes: Int? = R.drawable.img_onboarding_hero
 ) {
     val colorFilter = remember(gradeSpec) {
         HardwarePreviewBuffer.getOrBuildColorFilter(gradeSpec)
@@ -120,6 +134,17 @@ fun KimoGpuFilteredPreviewFrame(
             resolvedAsyncModel != null -> {
                 AsyncImage(
                     model = resolvedAsyncModel,
+                    contentDescription = contentDescription,
+                    contentScale = ContentScale.Crop,
+                    colorFilter = colorFilter,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(blurMod)
+                )
+            }
+            fallbackDrawableRes != null -> {
+                Image(
+                    painter = painterResource(id = fallbackDrawableRes),
                     contentDescription = contentDescription,
                     contentScale = ContentScale.Crop,
                     colorFilter = colorFilter,

@@ -101,11 +101,13 @@ import com.kimo.design.tokens.KimoHaptics
 import com.kimo.design.tokens.KimoPalette
 import com.kimo.feature.camera.data.camera.CameraXController
 import com.kimo.feature.camera.domain.model.BuiltInGreenScreenBackdrops
+import com.kimo.feature.camera.domain.model.CameraCaptureMode
 import com.kimo.feature.camera.domain.model.CameraEffectKind
 import com.kimo.feature.camera.domain.model.CameraFilterCatalog
 import com.kimo.feature.camera.domain.model.CameraUiState
 import com.kimo.feature.camera.domain.model.FocusTapIndicator
 import com.kimo.feature.camera.domain.model.GreenScreenConfig
+import com.kimo.feature.camera.domain.model.StudioPortraitMode
 import com.kimo.feature.camera.sensors.CameraOrientationSensor
 import com.kimo.feature.camera.sensors.HorizonRollTrack
 import kotlinx.coroutines.Dispatchers
@@ -517,28 +519,49 @@ fun CameraPreview(
         }
     }
 
-    // Unified live look spec merging Filters + Retouch + Effects simultaneously
+    // Unified live look spec merging Filters + Retouch + Effects + Studio Portrait mode simultaneously
     val activeFilter = state.activeFilter
     val activeGrade = remember(
         activeFilter.id,
         state.filterIntensity,
         state.retouch,
-        state.activeEffect
+        state.activeEffect,
+        state.captureMode,
+        state.studioPortraitMode
     ) {
-        combineCameraLookGradeSpec(
+        val base = combineCameraLookGradeSpec(
             filter = activeFilter,
             filterIntensity = state.filterIntensity,
             retouch = state.retouch,
             effect = state.activeEffect
         )
+        if (state.captureMode != CameraCaptureMode.STUDIO) {
+            base
+        } else {
+            val sp = state.studioPortraitMode
+            if (sp == StudioPortraitMode.NATURAL && base == null) {
+                null
+            } else {
+                val b = base ?: com.kimo.core.model.ColorGradeSpec(enabled = true)
+                b.copy(
+                    enabled = true,
+                    saturation = if (sp.monochrome) -1f else b.saturation,
+                    contrast = (b.contrast + sp.contrastBoost).coerceIn(-0.6f, 0.9f),
+                    exposure = (b.exposure + if (sp.highKey) 0.14f else 0f).coerceIn(-1.2f, 1.2f),
+                    temperature = (b.temperature + sp.warmth).coerceIn(-0.8f, 0.8f)
+                )
+            }
+        }
     }
 
-    val blurRadiusPx = remember(state.activeEffect, state.retouch) {
+    val blurRadiusPx = remember(state.activeEffect, state.retouch, state.captureMode, state.studioBlurIntensity) {
         when {
             state.activeEffect.enabled && state.activeEffect.kind == CameraEffectKind.BG_BLUR ->
                 (state.activeEffect.intensity * 10f).coerceIn(1.5f, 12f)
             state.activeEffect.enabled && state.activeEffect.kind == CameraEffectKind.GLOW_HALATION ->
                 (state.activeEffect.intensity * 2.2f).coerceIn(0f, 2.5f)
+            state.captureMode == CameraCaptureMode.STUDIO && state.studioBlurIntensity > 0.25f ->
+                (state.studioBlurIntensity * 2.8f).coerceIn(0f, 3.0f)
             state.retouch.enabled && state.retouch.skinSmoothing > 0.35f ->
                 ((state.retouch.skinSmoothing - 0.35f) * 2.0f).coerceIn(0f, 1.4f)
             else -> 0f
@@ -875,6 +898,41 @@ fun CameraPreview(
                             Color(activeFilter.previewSwatchHex).copy(alpha = (state.filterIntensity * 0.14f).coerceIn(0f, 0.18f))
                         )
                 )
+            }
+
+            // Studio Portrait radial depth & stage lighting spotlight falloff
+            if (state.captureMode == CameraCaptureMode.STUDIO) {
+                val sp = state.studioPortraitMode
+                val falloffAlpha = (sp.spotlightFalloff + state.studioBlurIntensity * 0.22f).coerceIn(0.10f, 0.92f)
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val center = Offset(size.width * 0.5f, size.height * 0.42f)
+                    val maxRadius = size.maxDimension * 0.72f
+                    if (sp.highKey) {
+                        drawRect(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    Color.Transparent,
+                                    Color.White.copy(alpha = 0.14f),
+                                    Color.White.copy(alpha = (falloffAlpha * 0.65f).coerceIn(0.12f, 0.55f))
+                                ),
+                                center = center,
+                                radius = maxRadius
+                            )
+                        )
+                    } else {
+                        drawRect(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    Color.Transparent,
+                                    Color.Black.copy(alpha = falloffAlpha * 0.35f),
+                                    Color.Black.copy(alpha = falloffAlpha)
+                                ),
+                                center = center,
+                                radius = maxRadius
+                            )
+                        )
+                    }
+                }
             }
 
             // Optical edge vignette + pre-baked GPU film grain + Creator Frame overlay

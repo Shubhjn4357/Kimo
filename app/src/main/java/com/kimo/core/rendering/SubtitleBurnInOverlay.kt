@@ -50,22 +50,17 @@ class SubtitleBurnInOverlay(
         .flatMap { it.clips }
         .filter { it.doodleSpec != null && it.doodleSpec.strokes.isNotEmpty() }
 
+    private val motionRecipeOverlayClips = project.tracks
+        .filter { it.visible && it.type != TrackType.AUDIO && it.type != TrackType.VOICEOVER }
+        .flatMap { it.clips }
+        .filter { !it.motionRecipeId.isNullOrBlank() }
+
     private val subtitleTypeface: Typeface by lazy {
-        runCatching {
-            ResourcesCompat.getFont(
-                context,
-                SubtitleStyleEngine.resolveFontResId(project.subtitleStyle.fontKey)
-            )
-        }.getOrNull() ?: Typeface.DEFAULT_BOLD
+        com.kimo.core.fonts.FontCatalogRepository.resolveTypeface(context, project.subtitleStyle.fontKey)
     }
 
     private val brandTypeface: Typeface by lazy {
-        runCatching {
-            ResourcesCompat.getFont(
-                context,
-                SubtitleStyleEngine.resolveFontResId(project.brandKit.fontKey)
-            )
-        }.getOrNull() ?: Typeface.DEFAULT_BOLD
+        com.kimo.core.fonts.FontCatalogRepository.resolveTypeface(context, project.brandKit.fontKey)
     }
 
     private val logoBitmap: Bitmap? by lazy {
@@ -120,6 +115,10 @@ class SubtitleBurnInOverlay(
             val end = clip.timelineStartUs + TimelineEngine.clipDurationUs(clip)
             presentationTimeUs in clip.timelineStartUs until end
         }
+        val activeRecipes = motionRecipeOverlayClips.filter { clip ->
+            val end = clip.timelineStartUs + TimelineEngine.clipDurationUs(clip)
+            presentationTimeUs in clip.timelineStartUs until end
+        }
 
         // Quantize animation ticks to ~40ms buckets so static/steady frames skip redundant Canvas redraws
         val animBucket = presentationTimeUs / 40_000L
@@ -137,6 +136,8 @@ class SubtitleBurnInOverlay(
             append(':')
             append(if (activeDoodles.isEmpty()) "nodoodle" else "${activeDoodles.size}_$animBucket")
             append(':')
+            append(if (activeRecipes.isEmpty()) "norecipe" else "${activeRecipes.size}_$animBucket")
+            append(':')
             append(logoBitmap != null)
         }
 
@@ -147,6 +148,21 @@ class SubtitleBurnInOverlay(
 
         canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
         drawBrandWatermark()
+        activeRecipes.forEach { clip ->
+            val recipeId = clip.motionRecipeId ?: return@forEach
+            val localUs = (presentationTimeUs - clip.timelineStartUs).coerceAtLeast(0L)
+            val clipDurUs = TimelineEngine.clipDurationUs(clip).coerceAtLeast(300_000L)
+            com.kimo.core.motion.MotionRecipeEngine.drawMotionRecipeToAndroidCanvas(
+                canvas = canvas,
+                width = targetWidth.toFloat(),
+                height = targetHeight.toFloat(),
+                recipeId = recipeId,
+                localUs = localUs,
+                clipDurationUs = clipDurUs,
+                intensity = clip.motionRecipeIntensity,
+                speed = clip.motionRecipeSpeed
+            )
+        }
         activeDoodles.forEach { clip ->
             val spec = clip.doodleSpec ?: return@forEach
             val localUs = (presentationTimeUs - clip.timelineStartUs).coerceAtLeast(0L)
@@ -227,13 +243,25 @@ class SubtitleBurnInOverlay(
                 else -> 1f
             }
 
-            val totalAlpha = (t.opacity * tr.alpha * motionAlpha).coerceIn(0f, 1f)
+            val recipeState = clip.motionRecipeId?.let { rId ->
+                com.kimo.core.motion.MotionRecipeEngine.evaluateRecipeFrame(
+                    recipeId = rId,
+                    progress = clipProgress,
+                    intensity = clip.motionRecipeIntensity,
+                    speed = clip.motionRecipeSpeed
+                )
+            } ?: com.kimo.core.motion.MotionRecipeFrameState.Identity
+
+            val totalAlpha = (t.opacity * tr.alpha * motionAlpha * recipeState.alpha).coerceIn(0f, 1f)
             val alphaInt = (totalAlpha * 255f).roundToInt()
             if (alphaInt <= 2) return@forEach
 
             val rawText = if (style.uppercase) labelRaw.uppercase() else labelRaw
-            val displayText = if (style.motion == com.kimo.core.model.TextOverlayMotion.TYPEWRITER) {
-                val visibleChars = (rawText.length * animProgress).roundToInt().coerceIn(1, rawText.length.coerceAtLeast(1))
+            val displayText = if (style.motion == com.kimo.core.model.TextOverlayMotion.TYPEWRITER ||
+                (recipeState.revealFraction < 0.99f && clip.motionRecipeId == "recipe_02_typewriter_pulse")
+            ) {
+                val frac = minOf(animProgress, recipeState.revealFraction)
+                val visibleChars = (rawText.length * frac).roundToInt().coerceIn(1, rawText.length.coerceAtLeast(1))
                 rawText.take(visibleChars)
             } else {
                 rawText
@@ -247,7 +275,11 @@ class SubtitleBurnInOverlay(
                 style.italic -> Typeface.ITALIC
                 else -> Typeface.NORMAL
             }
-            val resolvedTypeface = Typeface.create(brandTypeface, tfStyle)
+            val clipBaseTypeface = com.kimo.core.fonts.FontCatalogRepository.resolveTypeface(
+                context = context,
+                fontKey = style.fontKey.ifBlank { project.brandKit.fontKey }
+            )
+            val resolvedTypeface = Typeface.create(clipBaseTypeface, tfStyle)
             textPaint.typeface = resolvedTypeface
             textPaint.textSize = baseSizePx
             textPaint.letterSpacing = (style.letterSpacingSp / 24f).coerceIn(-0.08f, 0.45f)
@@ -275,15 +307,15 @@ class SubtitleBurnInOverlay(
             val boxW = maxLineW + padX * 2f
             val boxH = blockH + padY * 2f
 
-            val cx = targetWidth * 0.5f + ((t.translateX + tr.translateXFraction) * targetWidth)
-            val cy = targetHeight * 0.5f + ((t.translateY + tr.translateYFraction) * targetHeight) + motionOffsetY
+            val cx = targetWidth * 0.5f + ((t.translateX + tr.translateXFraction + recipeState.translateXFraction) * targetWidth)
+            val cy = targetHeight * 0.5f + ((t.translateY + tr.translateYFraction + recipeState.translateYFraction) * targetHeight) + motionOffsetY
 
             canvas.save()
             canvas.translate(cx, cy)
-            canvas.rotate(t.rotationDegrees + tr.rotationDegrees)
+            canvas.rotate(t.rotationDegrees + tr.rotationDegrees + recipeState.rotationDegrees)
             canvas.scale(
-                (t.scaleX * tr.scaleX * motionScale).coerceIn(0.2f, 4f),
-                (t.scaleY * tr.scaleY * motionScale).coerceIn(0.2f, 4f)
+                (t.scaleX * tr.scaleX * motionScale * recipeState.scaleX).coerceIn(0.2f, 4f),
+                (t.scaleY * tr.scaleY * motionScale * recipeState.scaleY).coerceIn(0.2f, 4f)
             )
 
             val box = RectF(-boxW / 2f, -boxH / 2f, boxW / 2f, boxH / 2f)
@@ -550,8 +582,10 @@ class SubtitleBurnInOverlay(
             val subtitleVisible = project.tracks.firstOrNull { it.type == TrackType.SUBTITLE }?.visible ?: true
             val hasSubtitles = project.subtitleStyle.burnInOnExport && subtitleVisible && project.subtitles.isNotEmpty()
             val hasTextClips = project.tracks.any { it.type == TrackType.TEXT && it.visible && it.clips.isNotEmpty() }
+            val hasDoodles = project.tracks.any { it.visible && it.clips.any { c -> c.doodleSpec != null && c.doodleSpec.strokes.isNotEmpty() } }
+            val hasMotionRecipes = project.tracks.any { it.visible && it.clips.any { c -> !c.motionRecipeId.isNullOrBlank() } }
             val hasLogo = project.brandKit.logoAssetId?.let { File(it).exists() } == true
-            if (!hasSubtitles && !hasTextClips && !hasLogo) return null
+            if (!hasSubtitles && !hasTextClips && !hasDoodles && !hasMotionRecipes && !hasLogo) return null
 
             val overlay = SubtitleBurnInOverlay(
                 context = context,

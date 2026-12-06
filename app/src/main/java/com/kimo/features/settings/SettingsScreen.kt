@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -34,13 +33,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -52,8 +46,8 @@ import com.kimo.core.model.AspectRatioPreset
 import com.kimo.core.model.ExportResolution
 import com.kimo.core.model.NoiseCleanPreset
 import com.kimo.core.ui.icons.AppIcons
-import com.kimo.design.components.KimoColorPickerSheet
-import com.kimo.design.components.KimoCustomColorTriggerDot
+import com.kimo.design.components.KIMO_EDITS_SUGGESTED_COLORS
+import com.kimo.design.components.KimoEditsColorPanel
 import com.kimo.design.components.KimoRulerSlider
 import com.kimo.design.components.StudioBorderlessButton
 import com.kimo.design.components.StudioExpressiveButtonGroup
@@ -61,7 +55,6 @@ import com.kimo.design.components.StudioSelectableChip
 import com.kimo.design.components.StudioSettingSwitchRow
 import com.kimo.design.components.StudioSlider
 import com.kimo.design.components.StudioSurfaceCard
-import com.kimo.design.tokens.KimoPalette
 import com.kimo.design.tokens.KimoSpacing
 import kotlin.math.roundToInt
 
@@ -179,7 +172,6 @@ fun SettingsScreen(
     var expandAudio by rememberSaveable { mutableStateOf(false) }
     var expandPrivacy by rememberSaveable { mutableStateOf(false) }
     var showAdvancedPerformance by remember { mutableStateOf(false) }
-    var showAccentColorPicker by remember { mutableStateOf(false) }
 
     val activeAccentSummary = when {
         settings.dynamicColorEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> "Wallpaper Dynamic"
@@ -240,19 +232,16 @@ fun SettingsScreen(
                     testTag = "settings_dynamic_color_switch"
                 )
                 Spacer(modifier = Modifier.height(KimoSpacing.xs))
-                Text(
-                    text = "Studio Accent Tint",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.height(KimoSpacing.xs))
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    Text(
+                        text = "Studio Accent Tint",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     val isAutoSelected = settings.customAccentArgb == null
                     StudioSelectableChip(
                         label = "Auto",
@@ -264,67 +253,22 @@ fun SettingsScreen(
                         hapticsEnabled = settings.hapticsEnabled,
                         testTag = "settings_accent_auto"
                     )
-                    val isCustomAccent = settings.customAccentArgb != null &&
-                        SettingsAccentSwatches.none { it.argb == settings.customAccentArgb }
-                    KimoCustomColorTriggerDot(
-                        size = 38.dp,
-                        customHex = if (isCustomAccent) settings.customAccentArgb else null,
-                        darkChrome = false,
-                        testTag = "settings_accent_custom_picker",
-                        onClick = { showAccentColorPicker = true }
-                    )
-                    SettingsAccentSwatches.forEach { swatch ->
-                        val selected = settings.customAccentArgb == swatch.argb
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(Color(swatch.argb))
-                                .border(
-                                    width = if (selected) 3.dp else 1.5.dp,
-                                    color = if (selected) {
-                                        MaterialTheme.colorScheme.onSurface
-                                    } else {
-                                        MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
-                                    },
-                                    shape = CircleShape
-                                )
-                                .clickable(role = Role.Button) {
-                                    onDynamicColorChange(false)
-                                    onCustomAccentChange(swatch.argb)
-                                }
-                                .semantics {
-                                    contentDescription = "Select ${swatch.label} accent color"
-                                }
-                                .testTag("settings_accent_swatch_${swatch.label.lowercase().replace(" ", "_")}"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (selected) {
-                                Icon(
-                                    imageVector = AppIcons.Check,
-                                    contentDescription = "${swatch.label} selected",
-                                    tint = KimoPalette.OnAccentDark,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        }
-                    }
                 }
-                if (showAccentColorPicker) {
-                    KimoColorPickerSheet(
-                        title = "Studio Accent Color",
-                        initialHex = settings.customAccentArgb ?: SettingsAccentSwatches.first().argb,
-                        presets = SettingsAccentSwatches.map { it.argb },
-                        darkChrome = false,
-                        hapticsEnabled = settings.hapticsEnabled,
-                        onConfirm = { picked ->
-                            onDynamicColorChange(false)
-                            onCustomAccentChange(picked)
-                            showAccentColorPicker = false
-                        },
-                        onDismiss = { showAccentColorPicker = false }
-                    )
-                }
+                Spacer(modifier = Modifier.height(KimoSpacing.xs))
+                KimoEditsColorPanel(
+                    selectedHex = settings.customAccentArgb,
+                    onSelectHex = { picked ->
+                        onDynamicColorChange(false)
+                        onCustomAccentChange(picked)
+                    },
+                    suggestedSwatches = (SettingsAccentSwatches.map { it.argb } + KIMO_EDITS_SUGGESTED_COLORS)
+                        .distinctBy { it and 0x00FFFFFFL }
+                        .take(20),
+                    darkChrome = false,
+                    hapticsEnabled = settings.hapticsEnabled,
+                    pickerTitle = "Studio Accent Color",
+                    testTagPrefix = "settings_accent"
+                )
             }
 
             // AI Models (Zero Default)

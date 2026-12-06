@@ -153,8 +153,6 @@ fun StudioInteractiveCanvas(
     onFloatingPositionLayer: () -> Unit = {},
     colorCompareBefore: Boolean = false,
     isPlaying: Boolean = false,
-    isPreviewCollapsed: Boolean = false,
-    onTogglePreviewCollapsed: (() -> Unit)? = null,
     isDoodleDrawMode: Boolean = false,
     draftDoodleSpec: com.kimo.core.model.DoodleLayerSpec? = null,
     activeDraftStroke: com.kimo.core.model.DoodleStrokeSpec? = null,
@@ -541,7 +539,17 @@ fun StudioInteractiveCanvas(
                         clipDurationUs = baseDurUs
                     )
                 } ?: com.kimo.core.motion.TransitionFrameState.Identity
-                val baseKeyframedBlur = (baseVideoLayer?.let { MotionCurveEvaluator.evaluateBlurAt(it.clip, baseLocalUs) } ?: 0f) + baseTransition.blurDp
+                val baseClipProgress = (baseLocalUs.toFloat() / baseDurUs.coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f)
+                val baseRecipe = baseVideoLayer?.clip?.motionRecipeId?.let { rId ->
+                    com.kimo.core.motion.MotionRecipeEngine.evaluateRecipeFrame(
+                        recipeId = rId,
+                        progress = baseClipProgress,
+                        intensity = baseVideoLayer.clip.motionRecipeIntensity,
+                        speed = baseVideoLayer.clip.motionRecipeSpeed
+                    )
+                } ?: com.kimo.core.motion.MotionRecipeFrameState.Identity
+                val baseKeyframedBlur = (baseVideoLayer?.let { MotionCurveEvaluator.evaluateBlurAt(it.clip, baseLocalUs) } ?: 0f) +
+                    baseTransition.blurDp + baseRecipe.blurDp
                 val baseColorGrade = if (colorCompareBefore) null else baseVideoLayer?.clip?.colorGrade
                 val baseRestyleId = if (colorCompareBefore) null else baseVideoLayer?.clip?.restylePresetId
                 val baseRestyleInt = baseVideoLayer?.clip?.restyleIntensity ?: 0.85f
@@ -579,12 +587,12 @@ fun StudioInteractiveCanvas(
                         .zIndex(1f)
                         .graphicsLayer {
                             transformOrigin = TransformOrigin(baseTransform.anchorX, baseTransform.anchorY)
-                            translationX = (baseTransform.translateX + baseTransition.translateXFraction) * canvasWidthPx
-                            translationY = (baseTransform.translateY + baseTransition.translateYFraction) * canvasHeightPx
-                            scaleX = baseTransform.scaleX * baseTransition.scaleX * if (baseTransform.flipHorizontal) -1f else 1f
-                            scaleY = baseTransform.scaleY * baseTransition.scaleY * if (baseTransform.flipVertical) -1f else 1f
-                            rotationZ = baseTransform.rotationDegrees + baseTransition.rotationDegrees
-                            alpha = (baseTransform.opacity * baseTransition.alpha).coerceIn(0f, 1f)
+                            translationX = (baseTransform.translateX + baseTransition.translateXFraction + baseRecipe.translateXFraction) * canvasWidthPx
+                            translationY = (baseTransform.translateY + baseTransition.translateYFraction + baseRecipe.translateYFraction) * canvasHeightPx
+                            scaleX = baseTransform.scaleX * baseTransition.scaleX * baseRecipe.scaleX * if (baseTransform.flipHorizontal) -1f else 1f
+                            scaleY = baseTransform.scaleY * baseTransition.scaleY * baseRecipe.scaleY * if (baseTransform.flipVertical) -1f else 1f
+                            rotationZ = baseTransform.rotationDegrees + baseTransition.rotationDegrees + baseRecipe.rotationDegrees
+                            alpha = (baseTransform.opacity * baseTransition.alpha * baseRecipe.alpha).coerceIn(0f, 1f)
                         }
                         .then(
                             if (baseIsImage && baseClip?.imageMaskShape != null &&
@@ -768,6 +776,17 @@ fun StudioInteractiveCanvas(
                                 .background(Color.White.copy(alpha = baseTransition.flashAlpha))
                         )
                     }
+                    if (baseRecipe.recipeId != null) {
+                        androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
+                            with(com.kimo.core.motion.MotionRecipeEngine) {
+                                drawMotionRecipeOverlay(
+                                    state = baseRecipe,
+                                    intensity = baseClip?.motionRecipeIntensity ?: 0.85f,
+                                    label = baseClip?.label.orEmpty()
+                                )
+                            }
+                        }
+                    }
                 }
 
                 // 2. Stacked Visual Overlay / Image / Sticker / Graphic Layers (deterministic bottom-to-top z-order, zero resting frame)
@@ -782,7 +801,17 @@ fun StudioInteractiveCanvas(
                         localUs = overlayLocalUs,
                         clipDurationUs = overlayDurUs
                     )
-                    val overlayKeyframedBlur = MotionCurveEvaluator.evaluateBlurAt(overlayLayer.clip, overlayLocalUs) + overlayTr.blurDp
+                    val overlayClipProgress = (overlayLocalUs.toFloat() / overlayDurUs.coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f)
+                    val overlayRecipe = overlayLayer.clip.motionRecipeId?.let { rId ->
+                        com.kimo.core.motion.MotionRecipeEngine.evaluateRecipeFrame(
+                            recipeId = rId,
+                            progress = overlayClipProgress,
+                            intensity = overlayLayer.clip.motionRecipeIntensity,
+                            speed = overlayLayer.clip.motionRecipeSpeed
+                        )
+                    } ?: com.kimo.core.motion.MotionRecipeFrameState.Identity
+                    val overlayKeyframedBlur = MotionCurveEvaluator.evaluateBlurAt(overlayLayer.clip, overlayLocalUs) +
+                        overlayTr.blurDp + overlayRecipe.blurDp
                     val overlayColorGrade = if (colorCompareBefore) null else overlayLayer.clip.colorGrade
                     val overlayRestyleId = if (colorCompareBefore) null else overlayLayer.clip.restylePresetId
                     val overlayRestyleInt = overlayLayer.clip.restyleIntensity
@@ -847,12 +876,12 @@ fun StudioInteractiveCanvas(
                             .fillMaxHeight(0.54f)
                             .graphicsLayer {
                                 transformOrigin = TransformOrigin(t.anchorX, t.anchorY)
-                                translationX = (t.translateX + overlayTr.translateXFraction) * canvasWidthPx
-                                translationY = (t.translateY + overlayTr.translateYFraction) * canvasHeightPx
-                                scaleX = t.scaleX * overlayTr.scaleX * if (t.flipHorizontal) -1f else 1f
-                                scaleY = t.scaleY * overlayTr.scaleY * if (t.flipVertical) -1f else 1f
-                                rotationZ = t.rotationDegrees + overlayTr.rotationDegrees
-                                alpha = (t.opacity * overlayTr.alpha).coerceIn(0f, 1f)
+                                translationX = (t.translateX + overlayTr.translateXFraction + overlayRecipe.translateXFraction) * canvasWidthPx
+                                translationY = (t.translateY + overlayTr.translateYFraction + overlayRecipe.translateYFraction) * canvasHeightPx
+                                scaleX = t.scaleX * overlayTr.scaleX * overlayRecipe.scaleX * if (t.flipHorizontal) -1f else 1f
+                                scaleY = t.scaleY * overlayTr.scaleY * overlayRecipe.scaleY * if (t.flipVertical) -1f else 1f
+                                rotationZ = t.rotationDegrees + overlayTr.rotationDegrees + overlayRecipe.rotationDegrees
+                                alpha = (t.opacity * overlayTr.alpha * overlayRecipe.alpha).coerceIn(0f, 1f)
                                 if (overlayLook.renderEffect != null) {
                                     renderEffect = overlayLook.renderEffect
                                 }
@@ -921,6 +950,17 @@ fun StudioInteractiveCanvas(
                                     .fillMaxSize()
                                     .background(Color(overlayLayer.clip.blendTintHex).copy(alpha = 0.26f))
                             )
+                        }
+                        if (overlayRecipe.recipeId != null) {
+                            androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
+                                with(com.kimo.core.motion.MotionRecipeEngine) {
+                                    drawMotionRecipeOverlay(
+                                        state = overlayRecipe,
+                                        intensity = overlayLayer.clip.motionRecipeIntensity,
+                                        label = overlayLayer.clip.label
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -1250,6 +1290,15 @@ fun StudioInteractiveCanvas(
                         Color(style.backgroundColorHex).copy(alpha = style.backgroundAlpha.coerceIn(0f, 1f))
                     }
 
+                    val textRecipe = textLayer.clip.motionRecipeId?.let { rId ->
+                        com.kimo.core.motion.MotionRecipeEngine.evaluateRecipeFrame(
+                            recipeId = rId,
+                            progress = clipProgress,
+                            intensity = textLayer.clip.motionRecipeIntensity,
+                            speed = textLayer.clip.motionRecipeSpeed
+                        )
+                    } ?: com.kimo.core.motion.MotionRecipeFrameState.Identity
+
                     Surface(
                         shape = textShape,
                         color = bgColor,
@@ -1260,12 +1309,12 @@ fun StudioInteractiveCanvas(
                             .widthIn(max = with(density) { (canvasWidthPx * 0.90f).toDp() })
                             .graphicsLayer {
                                 transformOrigin = TransformOrigin(t.anchorX, t.anchorY)
-                                translationX = (t.translateX + textTr.translateXFraction) * canvasWidthPx
-                                translationY = (t.translateY + textTr.translateYFraction) * canvasHeightPx + motionOffsetY
-                                scaleX = t.scaleX * textTr.scaleX * motionScale
-                                scaleY = t.scaleY * textTr.scaleY * motionScale
-                                rotationZ = t.rotationDegrees + textTr.rotationDegrees
-                                alpha = (t.opacity * textTr.alpha * motionAlpha).coerceIn(0f, 1f)
+                                translationX = (t.translateX + textTr.translateXFraction + textRecipe.translateXFraction) * canvasWidthPx
+                                translationY = (t.translateY + textTr.translateYFraction + textRecipe.translateYFraction) * canvasHeightPx + motionOffsetY
+                                scaleX = t.scaleX * textTr.scaleX * motionScale * textRecipe.scaleX
+                                scaleY = t.scaleY * textTr.scaleY * motionScale * textRecipe.scaleY
+                                rotationZ = t.rotationDegrees + textTr.rotationDegrees + textRecipe.rotationDegrees
+                                alpha = (t.opacity * textTr.alpha * motionAlpha * textRecipe.alpha).coerceIn(0f, 1f)
                                 if (textLook.renderEffect != null) {
                                     renderEffect = textLook.renderEffect
                                 }
@@ -1279,7 +1328,14 @@ fun StudioInteractiveCanvas(
                             ),
                             contentAlignment = Alignment.Center
                         ) {
+                            val textFontFamily = remember(style.fontKey, canvasContext) {
+                                com.kimo.core.fonts.FontCatalogRepository.resolveComposeFontFamily(
+                                    canvasContext,
+                                    style.fontKey
+                                )
+                            }
                             val baseTypography = MaterialTheme.typography.titleMedium.copy(
+                                fontFamily = textFontFamily,
                                 fontSize = scaledFontSp,
                                 fontWeight = if (style.bold) FontWeight.ExtraBold else FontWeight.Medium,
                                 fontStyle = if (style.italic) androidx.compose.ui.text.font.FontStyle.Italic else androidx.compose.ui.text.font.FontStyle.Normal,
@@ -1432,31 +1488,6 @@ fun StudioInteractiveCanvas(
                                 }
                             }
                         }
-                    }
-                }
-                if (onTogglePreviewCollapsed != null && !isFullscreen && !isTransforming) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .zIndex(180f)
-                            .padding(bottom = 2.dp)
-                            .size(width = 48.dp, height = 26.dp)
-                            .clip(CircleShape)
-                            .pointerInput(Unit) {
-                                detectTapGestures(onTap = {
-                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                    onTogglePreviewCollapsed()
-                                })
-                            }
-                            .testTag("studio_toggle_preview_collapse_button")
-                    ) {
-                        Icon(
-                            imageVector = if (isPreviewCollapsed) com.kimo.core.ui.icons.AppIcons.ExpandLess else com.kimo.core.ui.icons.AppIcons.ExpandMore,
-                            contentDescription = if (isPreviewCollapsed) "Expand preview" else "Compact preview",
-                            tint = Color.White.copy(alpha = 0.90f),
-                            modifier = Modifier.size(20.dp)
-                        )
                     }
                 }
             }

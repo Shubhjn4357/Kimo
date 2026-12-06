@@ -11,9 +11,30 @@ import kotlinx.serialization.Serializable
 enum class CameraLensFacing { FRONT, BACK }
 
 enum class CameraCaptureMode(val label: String) {
+    ACTION("Action"),
+    SLOW_MO("Slow-Mo"),
     VIDEO("Video"),
     PHOTO("Photo"),
-    SLOW_MO("Slow-Mo")
+    STUDIO("Studio")
+}
+
+@Serializable
+enum class StudioPortraitMode(
+    val label: String,
+    val shortTag: String,
+    val description: String,
+    val monochrome: Boolean = false,
+    val highKey: Boolean = false,
+    val warmth: Float = 0f,
+    val contrastBoost: Float = 0f,
+    val spotlightFalloff: Float = 0f
+) {
+    NATURAL("Natural", "NAT", "Soft portrait depth blur"),
+    STUDIO_LIGHT("Studio", "STU", "Balanced studio fill light", contrastBoost = 0.08f, spotlightFalloff = 0.22f),
+    CONTOUR_LIGHT("Contour", "CON", "Sculpted directional highlights", contrastBoost = 0.16f, spotlightFalloff = 0.44f),
+    STAGE_MONO("Stage Mono", "MONO", "B&W subject over darkroom backdrop", monochrome = true, contrastBoost = 0.24f, spotlightFalloff = 0.78f),
+    HIGH_KEY_MONO("High-Key", "HI-KEY", "Editorial high-key monochrome", monochrome = true, highKey = true, contrastBoost = 0.14f, spotlightFalloff = 0.18f),
+    DARKROOM_FOCUS("Darkroom", "DARK", "Warm editorial mono focus blur", monochrome = true, warmth = 0.12f, contrastBoost = 0.18f, spotlightFalloff = 0.60f)
 }
 
 enum class CameraFlashMode(val label: String) {
@@ -601,6 +622,11 @@ data class CameraUiState(
     val statusBanner: String? = null,
     val errorBanner: String? = null,
     val captureMode: CameraCaptureMode = CameraCaptureMode.VIDEO,
+    val slowMoTargetFps: Int = 60,
+    val studioPortraitMode: StudioPortraitMode = StudioPortraitMode.NATURAL,
+    val studioBlurIntensity: Float = 0.65f,
+    val preActionQualitySnapshot: CameraQualityConfig? = null,
+    val preActionZoomSnapshot: Float? = null,
     val soundConfig: CameraSoundConfig = CameraSoundConfig(),
     val musicCatalogTracks: List<StudioMusicTrack> = emptyList(),
     val musicSearchQuery: String = "",

@@ -1,0 +1,1528 @@
+# MASTER AGENTIC UPDATE PLAN
+# NATIVE ANDROID CREATOR STUDIO
+## Jetpack Compose + CameraX + Media3 + Professional Motion Graphics
+
+**MISSION:** Completely modernize the existing Android application into a premium native video creator studio.
+
+**PLATFORM:** Android  
+**LANGUAGE:** Kotlin  
+**UI:** Jetpack Compose  
+**ARCHITECTURE:** Native Android, modular, lifecycle-aware  
+**IMPLEMENTATION:** 18 sequential phases
+
+---
+
+# PART 1 — PROJECT MISSION
+
+## 1. Your role
+
+Act as a Principal Android Architect, Jetpack Compose Engineer, CameraX Engineer, Media3 Video Editor Engineer, OpenGL Graphics Engineer, Computer Vision Engineer, Motion Graphics Developer and Android QA Engineer.
+
+Your mission is to update the entire existing application.
+
+The target experience should combine:
+
+- Instagram Edits-inspired creator workflow.
+- iPhone Camera-inspired capture ergonomics.
+- Professional multitrack editing.
+- After Effects-inspired motion graphics.
+- DaVinci Resolve-inspired effects and color grading.
+- AI-assisted contextual video editing.
+
+Build a real native Android application.
+
+Do not use React Native, Flutter, WebView or a web application as the foundation for the camera, timeline, rendering or editor.
+
+Use Android-native libraries and APIs.
+
+## 2. Mandatory rules
+
+1. Inspect the existing repository before modifying it.
+2. Preserve working functionality and project data.
+3. Do not duplicate existing services or rendering engines.
+4. Use Kotlin and strict typing.
+5. Avoid unnecessary dependencies.
+6. Use lifecycle-aware architecture.
+7. Never execute expensive processing on the main thread.
+8. Never fake camera capabilities.
+9. Never simulate editing operations.
+10. Never display a success message for an operation that did not complete.
+11. Never leave nonfunctional buttons.
+12. All applied effects must work in the actual preview and export pipeline.
+13. All editing must be non-destructive.
+14. Implement real persistence.
+15. Test after each phase.
+16. Execute the actual implementation, not only documentation or mockups.
+
+When a requested feature is unsupported by a device, implement an honest fallback.
+
+---
+
+# PART 2 — ANDROID TECHNOLOGY STACK
+
+## 3. Recommended libraries
+
+Inspect current dependency versions before changing Gradle configuration.
+
+### Native UI
+
+- Kotlin.
+- Jetpack Compose.
+- Compose Foundation.
+- Compose UI.
+- Compose Animation.
+- Compose Graphics.
+- Compose Navigation or Navigation 3.
+- AndroidX Lifecycle.
+- Kotlin Coroutines.
+- StateFlow.
+- ViewModel.
+
+Use Compose Foundation and custom drawing primitives for the component library.
+
+Do not use default Material buttons, sliders or prebuilt Material visual styling throughout the application.
+
+### Camera
+
+- CameraX Camera Core.
+- CameraX Camera Lifecycle.
+- CameraX Camera2 interoperability.
+- CameraX Video.
+- CameraX Compose where appropriate.
+- CameraX Effects.
+- Camera2 API for advanced hardware capabilities when necessary.
+
+### Media
+
+- Media3 ExoPlayer.
+- Media3 Common.
+- Media3 Effect.
+- Media3 Transformer.
+- Media3 UI where suitable.
+- MediaExtractor.
+- MediaMuxer.
+- MediaCodec.
+
+### Graphics
+
+- OpenGL ES 3.0.
+- GLSL.
+- Android GPU rendering APIs.
+- Media3 GlEffect and GlShaderProgram.
+- CameraX Effects / SurfaceProcessor.
+- Android Canvas for lightweight graphics.
+- Filament or another native 3D renderer only when justified.
+
+### AI and computer vision
+
+- MediaPipe.
+- ML Kit.
+- TensorFlow Lite GPU delegate or an appropriate ONNX Runtime Android implementation when needed.
+- Android hardware buffers.
+- GPU-based compositing.
+
+### Persistence and processing
+
+- Room.
+- DataStore.
+- WorkManager.
+- Android MediaStore.
+- Photo Picker.
+- Storage Access Framework.
+
+### Dependency management
+
+Centralize dependency versions in:
+
+`gradle/libs.versions.toml`
+
+Use a compatible Compose BOM.
+
+Use stable releases by default.
+
+Do not automatically upgrade every dependency without checking compatibility.
+
+Do not install multiple libraries to solve the same problem.
+
+---
+
+# PART 3 — IMPLEMENTATION PHASES
+
+## PHASE 0 — FULL REPOSITORY AUDIT
+
+Inspect the existing Android application.
+
+Identify:
+
+- Android Gradle Plugin version.
+- Kotlin version.
+- Compile SDK.
+- Minimum SDK.
+- Target SDK.
+- Compose configuration.
+- Existing XML or View-based screens.
+- Existing navigation.
+- ViewModels.
+- Dependency injection.
+- Camera implementation.
+- Media player.
+- Video editor.
+- Timeline.
+- Video rendering pipeline.
+- Export.
+- Storage.
+- Existing AI models.
+- Existing design system.
+- All current bugs.
+
+Verify which features work and which features are incomplete.
+
+Create:
+
+- ANDROID_AUDIT.md
+- CAMERA_AUDIT.md
+- EDITOR_AUDIT.md
+- COMPOSE_UI_AUDIT.md
+- GPU_RENDERING_AUDIT.md
+- FEATURE_GAP_MATRIX.md
+- IMPLEMENTATION_PLAN.md
+
+Do not rewrite the application before understanding its dependencies.
+
+## PHASE 1 — ANDROID ARCHITECTURE AND MIGRATION
+
+Build a scalable native application architecture.
+
+Recommended structure:
+
+```text
+app/
+core/
+  common/
+  model/
+  designsystem/
+  navigation/
+  permissions/
+  lifecycle/
+  storage/
+  database/
+  performance/
+  media/
+features/
+  home/
+  projects/
+  camera/
+  editor/
+  timeline/
+  audio/
+  typography/
+  captions/
+  effects/
+  transitions/
+  motiongraphics/
+  assets/
+  fonts/
+  music/
+  ai/
+  export/
+  settings/
+data/
+  local/
+  remote/
+  repository/
+domain/
+  model/
+  usecase/
+workers/
+rendering/
+  camera/
+  preview/
+  effects/
+  shaders/
+  compositing/
+  export/
+testing/
+```
+
+Adapt the structure to the current project.
+
+Do not create duplicate modules if suitable modules already exist.
+
+Use:
+
+- UI layer.
+- Domain layer where business logic requires it.
+- Data layer.
+- Repository pattern.
+- ViewModels.
+- Unidirectional Data Flow.
+- Immutable UI state.
+- Coroutines and Flow.
+
+The UI should observe state rather than directly interacting with Room, DataStore or camera services.
+
+## PHASE 2 — CENTRALIZED DESIGN SYSTEM
+
+Create a complete theme and token system.
+
+### Theme support
+
+- Dark.
+- Light.
+- System.
+- Custom accent.
+- Saved themes.
+- Dynamic color where appropriate.
+
+### Color tokens
+
+- Background.
+- Surface.
+- Elevated surface.
+- Text primary.
+- Text secondary.
+- Disabled.
+- Accent.
+- Active.
+- Selected.
+- Success.
+- Warning.
+- Error.
+- Video track.
+- Audio track.
+- Caption track.
+- Effect track.
+- Timeline selection.
+
+### Typography tokens
+
+- Display.
+- Heading.
+- Title.
+- Subtitle.
+- Body.
+- Label.
+- Caption.
+- Numeric display.
+
+### Layout tokens
+
+- Spacing.
+- Corner radius.
+- Control dimensions.
+- Icon sizes.
+- Drawer heights.
+- Timeline dimensions.
+- Safe-area spacing.
+- Border.
+- Blur.
+- Elevation.
+- Animation duration.
+
+All components must use the same design tokens.
+
+Do not scatter hardcoded values throughout the project.
+
+## PHASE 3 — CUSTOM JETPACK COMPOSE COMPONENT LIBRARY
+
+Build custom reusable composables.
+
+### Custom controls
+
+- Primary button.
+- Secondary button.
+- Compact icon button.
+- Toggle button.
+- Segmented selector.
+- Custom slider.
+- Custom numeric input.
+- Custom tabs.
+- Custom color picker.
+- Custom font selector.
+- Custom bottom drawer.
+- Custom drag handle.
+- Custom tooltip.
+- Custom timeline controls.
+- Custom media cards.
+- Custom effect preview cards.
+- Custom progress indicators.
+
+### Custom SVG icon system
+
+Create an internally authored icon library.
+
+Original SVG assets should be converted into Android VectorDrawable or Compose ImageVector representations.
+
+Do not import an existing icon pack as the application's complete icon system.
+
+Requirements:
+
+- Consistent stroke width.
+- Consistent geometry.
+- Balanced internal spacing.
+- Active/selected states.
+- Fill animation.
+- Stroke animation.
+- Correct alignment.
+- Accessibility descriptions.
+- Theme support.
+
+### Custom buttons
+
+Build using Compose Foundation and custom drawing.
+
+Support:
+
+- Compact.
+- Normal.
+- Large.
+- Primary.
+- Secondary.
+- Ghost.
+- Destructive.
+- Loading.
+- Disabled.
+
+### Signature custom slider
+
+Build a reusable interactive slider.
+
+Requirements:
+
+- Slim curved track.
+- No unwanted outlines.
+- Accurate drag calculations.
+- Smooth animated active track.
+- Live value.
+- Haptic feedback.
+- Proper touch area.
+- Keyboard/accessibility adjustment.
+
+On interaction, animate the thumb into the requested 2 × 4 curved vertical-pill arrangement.
+
+Reuse across:
+
+- Zoom.
+- Exposure.
+- Volume.
+- Effect intensity.
+- Color grading.
+- Text properties.
+- Playback speed.
+
+### Custom bottom drawer
+
+Build a custom draggable Compose component.
+
+Support:
+
+- Collapsed.
+- Medium.
+- Expanded.
+- Full-screen.
+- Drag-to-resize.
+- Swipe-to-dismiss.
+- Nested scrolling.
+- IME insets.
+- Context-preserving previews.
+
+Use Compose gesture and nested-scroll APIs.
+
+Do not build every setting into a separate modal dialog.
+
+## PHASE 4 — NAVIGATION AND HOME WORKSPACE
+
+Rebuild:
+
+- Home.
+- Recent projects.
+- Create project.
+- Camera.
+- Editor.
+- Asset library.
+- Music.
+- Fonts.
+- Effects.
+- Settings.
+
+Use adaptive navigation for different window sizes.
+
+Keep the primary navigation compact.
+
+Project cards should show actual project data, thumbnails, duration and modification state.
+
+Support:
+
+- Create.
+- Open.
+- Rename.
+- Duplicate.
+- Delete.
+- Recover.
+- Organize.
+
+No mock projects or fake media data in production screens.
+
+## PHASE 5 — CAMERAX CAMERA ENGINE
+
+Reengineer the native camera implementation.
+
+Use CameraX as the primary camera abstraction.
+
+Use Camera2 interop or direct Camera2 only where required.
+
+### Camera architecture
+
+Build:
+
+- CameraManager.
+- CameraRepository.
+- CameraCapabilityProvider.
+- CameraSessionController.
+- CameraRecordingController.
+- CameraSettingsRepository.
+- CameraOrientationController.
+- CameraZoomController.
+- CameraFocusController.
+- CameraEffectProcessor.
+
+Use lifecycle-aware camera binding.
+
+Bind and unbind only the necessary use cases.
+
+Support the required capture combination:
+
+- Preview.
+- VideoCapture.
+- ImageAnalysis when supported.
+
+Do not assume every hardware device supports every combination at every resolution.
+
+### Camera preview
+
+Create a full-screen viewfinder.
+
+Use a native preview surface.
+
+Keep Compose overlays separate from the expensive camera-processing pipeline.
+
+### Permissions
+
+Fix the current issue where granting camera permission requires restarting the application.
+
+On resume:
+
+1. Recheck permissions.
+2. Observe permission state.
+3. Reinitialize the camera session if needed.
+4. Rebind the appropriate use cases.
+5. Restore supported camera settings.
+6. Update the UI immediately.
+
+Handle camera closure, backgrounding and lifecycle changes safely.
+
+## PHASE 6 — CAMERA CONTROLS AND RECORDING
+
+### Camera switch
+
+- Simple rotate-camera icon.
+- Front/back switching.
+- Double-tap viewfinder switch.
+- Smooth transition.
+- Maintain capture state where supported.
+
+### Zoom
+
+Read the actual `ZoomState` from CameraX.
+
+Use:
+
+- `setZoomRatio()` for ratio-based zoom and pinch gestures.
+- `setLinearZoom()` for a linear-FOV slider.
+
+Clamp all requested values to the actual supported range.
+
+Display the live zoom ratio.
+
+Quick stops:
+
+- 1×.
+- 2×.
+- 3×.
+- 5×.
+
+Show only supported stops.
+
+Remove the hardcoded 12.9× maximum.
+
+Fix the visual slider-value mismatch.
+
+### Focus and exposure
+
+On viewfinder tap:
+
+- Trigger focus and metering.
+- Display a minimal focus indicator.
+- Show a slim vertical EV controller.
+- Allow gesture-based adjustment.
+- Update the live EV value.
+
+Use actual `ExposureState` compensation range and compensation step.
+
+Do not hardcode -5 to +5 EV where the camera does not support that range.
+
+### Sensor orientation
+
+Implement:
+
+- OrientationEventListener.
+- UI orientation management.
+- Optional orientation lock.
+- Horizon level.
+- Stabilization status.
+- Rotation hysteresis to prevent UI shaking.
+
+Keep UI rotation, video rotation metadata and horizon leveling as separate concerns.
+
+### Video resolution and FPS
+
+Query actual camera and recorder capabilities.
+
+Provide available options for:
+
+- 720p.
+- 1080p.
+- 2K.
+- 4K.
+- 8K where supported.
+
+Frame rate:
+
+- 24.
+- 25.
+- 30.
+- 50.
+- 60.
+- 120.
+- 240 FPS where supported.
+
+Never display unsupported combinations as usable.
+
+### Dedicated slow-motion mode
+
+Use CameraX high-speed recording capabilities.
+
+Use `Recorder.getHighSpeedVideoCapabilities()` and `HighSpeedVideoSessionConfig` when supported.
+
+Support:
+
+- High-frame-rate source capture.
+- Ready-to-play slow motion.
+- Playback speed editing.
+- Correct metadata and timestamps.
+
+Do not pretend a standard 30 FPS recording is genuine 120 FPS capture.
+
+### Recording duration
+
+Remove the arbitrary three-recording limit.
+
+Handle storage, thermal and encoder limitations safely.
+
+Support pause/resume and segmented recording where appropriate.
+
+## PHASE 7 — LIVE CAMERA EFFECTS AND GREEN SCREEN
+
+Implement actual live rendering.
+
+### GPU pipeline
+
+Investigate:
+
+- CameraX Effects.
+- SurfaceProcessor.
+- OpenGL ES.
+- GLSL shaders.
+- GPU textures.
+- HardwareBuffer.
+- Camera preview and recording output integration.
+
+Keep preview and recording visually consistent.
+
+### Green screen
+
+Workflow:
+
+1. Capture camera frames.
+2. Generate segmentation or chroma-key mask.
+3. Refine mask boundaries.
+4. Remove unwanted green spill.
+5. Composite foreground over background.
+6. Render the final result.
+7. Record the correctly composited output.
+
+Support:
+
+- Solid background.
+- Images.
+- Videos.
+- Custom backgrounds.
+- Blur.
+- Edge refinement.
+- Feathering.
+- Threshold.
+- Spill suppression.
+
+For segmentation, prototype a supported GPU inference backend.
+
+Use ML Kit or another segmentation implementation as a fallback if necessary.
+
+Important: ML Kit Selfie Segmentation is documented as CPU-based and beta. Do not label its inference as GPU acceleration. The GPU can still perform mask compositing, and the fallback must be benchmarked.
+
+Use `ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST`.
+
+Always close ImageProxy after processing.
+
+Avoid blocking camera frames while AI inference is running.
+
+### Live filters
+
+- Real-time filter preview.
+- Filter intensity.
+- Color treatment.
+- LUT support where appropriate.
+- Before/after.
+- GPU shader effects.
+- Stable recording output.
+
+Do not run full-resolution AI inference continuously unless the device can sustain it.
+
+## PHASE 8 — TELEPROMPTER AND CAMERA REVIEW
+
+### Teleprompter
+
+Build a movable and resizable Compose window.
+
+Support:
+
+- Drag.
+- Resize.
+- Adjustable font size.
+- Scrolling speed.
+- Active-line highlight.
+- Pause/resume.
+- Countdown.
+- Text width.
+- Line spacing.
+- Transparency.
+- Script persistence.
+
+Synchronize its operation with recording state.
+
+### Review drawer
+
+After recording, show:
+
+- Correct aspect ratio.
+- Video preview.
+- Duration.
+- Play/pause.
+- Retake.
+- Delete.
+- Add to project.
+- Record again.
+
+Use actual source dimensions and orientation metadata.
+
+Do not force 4:3 previews on portrait recordings.
+
+All media thumbnails must respect actual media ratio.
+
+## PHASE 9 — ROOM, DATASTORE AND MEDIA MANAGEMENT
+
+Create a proper project persistence layer.
+
+### Room
+
+Store:
+
+- Projects.
+- Project versions.
+- Tracks.
+- Clips.
+- Effects.
+- Keyframes.
+- Captions.
+- Text.
+- Assets.
+- Export configurations.
+
+### DataStore
+
+Store:
+
+- Theme.
+- Camera preferences.
+- Default resolution.
+- Default frame rate.
+- Teleprompter preferences.
+- Timeline height.
+- UI density.
+- Preferred export quality.
+
+### File handling
+
+Use:
+
+- MediaStore.
+- Photo Picker.
+- Storage Access Framework.
+- App-private storage.
+- Persisted URI permissions when needed.
+
+Keep original media separate from generated previews, proxies and export files.
+
+Support automatic project recovery.
+
+## PHASE 10 — MEDIA3 PLAYBACK AND EDITOR PREVIEW
+
+Use Media3 ExoPlayer for playback.
+
+Build a separate editor timeline model.
+
+Do not assume ExoPlayer alone is a multitrack editing system.
+
+Use appropriate Media3 composition and frame-processing components for preview where they meet the requirements.
+
+Implement:
+
+- Accurate seeking.
+- Frame-aware playback.
+- Aspect ratio.
+- Fit/fill.
+- Playback synchronization.
+- Preview caching.
+- Proxy playback.
+- Audio/video synchronization.
+- Layer composition.
+
+Use a native surface for video output and Compose for interactive editor overlays.
+
+All interactive overlays must align with the actual video composition coordinates.
+
+## PHASE 11 — MULTITRACK TIMELINE
+
+Create a native Compose timeline.
+
+Use Canvas drawing for tracks and waveforms where appropriate.
+
+Support:
+
+- Multiple video tracks.
+- Image tracks.
+- Text tracks.
+- Caption tracks.
+- Audio tracks.
+- Effects tracks.
+- Overlay tracks.
+- Masks.
+- Playhead.
+- Keyframes.
+
+### Editing operations
+
+- Split.
+- Trim.
+- Delete.
+- Duplicate.
+- Move.
+- Ripple edit.
+- Reorder.
+- Snap.
+- Zoom.
+- Scrub.
+- Multi-select.
+- Undo.
+- Redo.
+
+### Timeline resizing
+
+Remove the separate up/down chevron and secondary expand button.
+
+Use one horizontal drag handle.
+
+- Drag up to expand.
+- Drag down to collapse.
+- Preserve scroll position.
+- Preserve playhead position.
+- Keep preview responsive.
+
+### Inline media addition
+
+Place a visible plus control beside the last clip or correct insertion point.
+
+Open the bottom drawer:
+
+- Import.
+- Record.
+- Add existing project media.
+- Insert image.
+- Insert video.
+
+Fix hidden or overlapping insertion controls.
+
+### Keyframe curves
+
+Implement proper Bezier handles and aligned coordinates.
+
+Support:
+
+- Position.
+- Scale.
+- Rotation.
+- Opacity.
+- Volume.
+- Speed.
+- RGB.
+- Color curves.
+
+## PHASE 12 — INSPECTORS, CAPTIONS AND AUDIO
+
+Create contextual inspectors.
+
+Only show the settings relevant to the selected layer.
+
+### Video
+
+- Transform.
+- Crop.
+- Speed.
+- Opacity.
+- Color.
+- Filters.
+- Stabilization.
+- Effects.
+- Keyframes.
+
+### Image
+
+- Position.
+- Size.
+- Crop.
+- Rotation.
+- Border.
+- Roundness.
+- Shadow.
+- Blur.
+- Animation.
+- Masks.
+
+### Text
+
+- Content.
+- Font.
+- Weight.
+- Size.
+- Tracking.
+- Line height.
+- Color.
+- Highlight.
+- Active-word color.
+- Background.
+- Outline.
+- Shadow.
+- Blur.
+- Gradient.
+- Glow.
+- Motion.
+- Extrusion.
+- Material.
+- Depth.
+- Keyframes.
+
+Fix the existing issue where applying text displays a message but does not actually place the text on the composition canvas.
+
+### Captions
+
+Support:
+
+- Word-level timing.
+- Character animation.
+- Word highlighting.
+- Active-word styling.
+- Multiple caption styles.
+- Custom typography.
+- Background shapes.
+- Position.
+- Outlines.
+- Shadows.
+- Entrance and exit animation.
+
+### Audio
+
+- Volume.
+- Trim.
+- Split.
+- Fade.
+- Pitch.
+- Speed.
+- Waveform.
+- Noise reduction where available.
+- Keyframes.
+
+Add a dedicated Extract Audio action.
+
+Use MediaExtractor and MediaMuxer where appropriate to separate the source audio track without unnecessary re-encoding.
+
+Place the result on an independently editable audio track with preserved timestamps.
+
+## PHASE 13 — MOTION GRAPHICS AND EFFECT REGISTRY
+
+Build a reusable native motion engine.
+
+Do not port web-only frameworks such as Remotion, React Three Fiber or GSAP into the core Android runtime.
+
+Implement the actual animation math in Kotlin and GPU shaders.
+
+Use:
+
+- Compose Animation for UI.
+- Custom timeline interpolation.
+- Canvas for 2D drawing.
+- GLSL/OpenGL ES for video effects.
+- Media3 GlEffect for export effects.
+- A suitable native 3D renderer for actual 3D work.
+
+### Animation mathematics
+
+- Linear.
+- Ease-in.
+- Ease-out.
+- Ease-in-out.
+- Cubic Bezier.
+- Spring.
+- Damped spring.
+- Bounce.
+- Elastic.
+- Back.
+- Overshoot.
+- Anticipation.
+- Motion paths.
+- Stagger.
+- Secondary motion.
+- Custom curves.
+
+### Core camera effects
+
+- Ken Burns.
+- Dolly.
+- Push.
+- Pull.
+- Pan.
+- Tilt.
+- Orbit.
+- Tracking.
+- Handheld simulation.
+- Crash zoom.
+- Whip pan.
+- Parallax.
+- Vertigo.
+- Rack focus simulation.
+- Focus pull simulation.
+- Motion blur.
+- Infinite zoom.
+
+### Transition families
+
+- Cross dissolve.
+- Dip to black.
+- Film burn.
+- Light leak.
+- Blur dissolve.
+- Whip pan.
+- Zoom.
+- Push.
+- Slide.
+- Spin.
+- Roll.
+- Flip.
+- Iris.
+- Luma wipe.
+- Shape morph.
+- Liquid warp.
+- Glitch.
+- RGB split.
+- Displacement.
+- Page curl.
+- Page peel.
+- Slice.
+- Mosaic.
+- Shatter.
+- 3D fold.
+- Spring impact.
+- Motion impact.
+
+### Typography
+
+- Typewriter.
+- Character reveal.
+- Word reveal.
+- Stagger.
+- Elastic.
+- Scramble.
+- Neon.
+- Chrome.
+- Glass.
+- Holographic.
+- Extruded 3D.
+- Liquid.
+- Particle.
+- RGB split.
+- Mask reveal.
+- Text on path.
+- Behind-subject text.
+- Depth-aware typography.
+
+### Additional motion recipes
+
+Implement all 60 supplied recipes in the uploaded animation specification:
+
+1. Hormozi Pop Captions.
+2. Word-Locked Match Cut.
+3. Typewriter Terminal.
+4. 3D Extruded Text Flip.
+5. Liquid Mask Reveal.
+6. Glitch RGB Split.
+7. Highlighter Stroke.
+8. Elastic Rubber Band.
+9. Circular Text Orbit.
+10. Scramble / Cipher Decode.
+11. Kinetic Staircase.
+12. Newspaper Cutout Ransom.
+13. Blur-to-Sharp Focus.
+14. Gradient Shimmer Text.
+15. Split-Screen Counter.
+16. Behind-the-Head Text.
+17. Face-Tracked Orbit.
+18. Smooth Punch-In Zoom.
+19. Handheld Camera Shake.
+20. 2.5D Parallax Photo.
+21. Dolly Zoom / Vertigo.
+22. Whip Pan Transition.
+23. Picture-in-Picture Dock.
+24. Spotlight Vignette.
+25. 3D Card Flip Transition.
+26. Ken Burns Drift.
+27. Fisheye / Lens Warp.
+28. Split-Screen Comparison.
+29. Infinite Tunnel Zoom.
+30. Stabilized Subject Lock.
+31. Glassmorphism Card Tilt.
+32. Ghost Cursor Click.
+33. Code Diff Highlight.
+34. iOS Notification Stack.
+35. Bento Grid Assembly.
+36. Browser Window Scroll.
+37. Toggle Switch and Slider.
+38. Search Bar Autocomplete.
+39. 3D Device Mockup Spin.
+40. Timeline Scrubber Playhead.
+41. Chat Bubble Conversation.
+42. Confetti and Particle Burst.
+43. Skeleton Loading Shimmer.
+44. Magnifying Loupe.
+45. App Icon Dock Bounce.
+46. Vox Paper Cutout.
+47. Glowing Map Route.
+48. Bar Chart Race.
+49. Manim Equation Morph.
+50. 2D Stickman in 3D World.
+51. Node and Network Graph.
+52. Self-Drawing Line Chart.
+53. Radial Pie / Donut Fill.
+54. Whiteboard Hand Sketch.
+55. 3D Globe Pin Drop.
+56. Audio Waveform Spectrum.
+57. Venn Diagram Overlap.
+58. Flowchart Logic Tree.
+59. Heatmap Pulse.
+60. Countdown and Progress Ring.
+
+Build at least 200 unique usable effect presets and recipes using reusable underlying rendering primitives.
+
+Do not create 200 static preview cards pretending to be working effects.
+
+Every registered effect must have a real implementation status, parameter schema, preview support and export support.
+
+## PHASE 14 — AI CREATIVE DIRECTOR
+
+Build an AI effect-planning system.
+
+Analyze:
+
+- Video scenes.
+- Objects.
+- Faces.
+- People.
+- Body pose.
+- Movement.
+- Depth.
+- Speech.
+- Word timestamps.
+- Audio beats.
+- Visual context.
+
+Use suitable native Android inference libraries.
+
+Support:
+
+- Subject segmentation.
+- Object tracking.
+- Face tracking.
+- Motion estimation.
+- Scene detection.
+- Speech transcription.
+- B-roll selection.
+- Context-aware graphics.
+
+Example:
+
+User asks:
+
+"Add a smartphone animation behind the speaker, zoom towards the face, display technical specifications and use a cinematic transition."
+
+AI should:
+
+1. Analyze the footage.
+2. Detect the speaker.
+3. Detect relevant objects.
+4. Construct an effect plan.
+5. Select an appropriate animation.
+6. Retrieve relevant assets.
+7. Generate timeline placement.
+8. Create keyframes.
+9. Render a preview.
+10. Allow the user to edit the result.
+
+All AI-generated edits must be non-destructive and reversible.
+
+AI should generate structured Kotlin-compatible effect configurations, not execute arbitrary model-generated code.
+
+## PHASE 15 — GPU RENDERING AND EXPORT
+
+Create independent but compatible pipelines for:
+
+1. Camera preview.
+2. Live camera filters.
+3. Editor preview.
+4. Timeline composition.
+5. Final export.
+
+### Camera GPU processing
+
+Investigate:
+
+- CameraX Effects.
+- SurfaceProcessor.
+- OpenGL ES.
+- HardwareBuffer.
+- GPU texture reuse.
+- Segmentation masks.
+- Shader compositing.
+
+### Editor preview
+
+Use Media3 playback and composition capabilities with a cached frame-processing pipeline.
+
+### Export
+
+Use Media3 Transformer for supported operations.
+
+Use custom GlEffect and GlShaderProgram implementations for custom effects.
+
+Use a custom composition pipeline where required functionality exceeds Media3's supported composition behavior.
+
+Do not assume Transformer automatically solves every arbitrary multitrack compositing requirement.
+
+Verify actual output for every effect.
+
+### Three rendering priorities
+
+A. Preview buffer:
+- Frame cache.
+- Reusable textures.
+- Proxy media.
+- Shader cache.
+- Adaptive resolution.
+
+B. Transition engine:
+- Frame-accurate transitions.
+- Clip blending.
+- Multi-track compositing.
+- Mask support.
+- GPU rendering.
+
+C. Export:
+- Correct output duration.
+- Correct audio synchronization.
+- Correct effect ordering.
+- Correct color handling.
+- Progress tracking.
+- Cancellation.
+- Failure recovery.
+
+### Performance
+
+- Never block the main thread.
+- Avoid repeated bitmap allocation.
+- Avoid redundant video decoding.
+- Dispose GL resources correctly.
+- Reuse buffers.
+- Throttle AI inference.
+- Adapt preview quality.
+- Monitor thermal state.
+- Handle memory pressure.
+- Provide CPU fallback where suitable.
+
+## PHASE 16 — MUSIC, FONT AND ASSET LIBRARY
+
+### Font library
+
+Create a searchable catalogue of at least 200 distinct font families.
+
+Use Google Fonts downloadable fonts or licensed font assets.
+
+Support:
+
+- Family.
+- Weight.
+- Width.
+- Italic.
+- Variable font axes.
+- Category.
+- Preview.
+- Search.
+- Favorites.
+- Local caching.
+- Custom imported fonts.
+
+Do not package all font files into the initial APK.
+
+Load fonts on demand.
+
+Track licensing.
+
+### Music
+
+Create a contextual music drawer.
+
+Show:
+
+- Thumbnail or artwork.
+- Track title.
+- Duration.
+- Source.
+- Play button.
+- Add button.
+- License.
+
+Support:
+
+- Music import.
+- Sound effects.
+- Voiceovers.
+- Waveforms.
+- Audio preview.
+- Beat analysis.
+- Volume and fades.
+
+### Assets
+
+Investigate:
+
+- Poly Haven.
+- Kenney.
+- Pexels.
+- Pixabay.
+- Openverse.
+- Wikimedia Commons.
+- SVG Repo.
+- LottieFiles.
+- Rive.
+- Suitable open-source 3D libraries.
+
+Track asset licenses, attribution, source and usage restrictions.
+
+## PHASE 17 — PROJECT RECOVERY AND FULL QA
+
+Test the full recording-to-export workflow.
+
+### Camera tests
+
+- Permission changes.
+- Camera lifecycle.
+- Camera switching.
+- Zoom.
+- Focus.
+- Exposure.
+- Orientation.
+- Recording.
+- Slow motion.
+- Green screen.
+- Teleprompter.
+- Recording review.
+- Storage exhaustion.
+- Thermal throttling.
+
+### Editor tests
+
+- Import.
+- Add clips.
+- Split.
+- Trim.
+- Move.
+- Delete.
+- Duplicate.
+- Add inline media.
+- Extract audio.
+- Create text.
+- Apply captions.
+- Apply effects.
+- Transition editing.
+- Keyframes.
+- Preview.
+- Save.
+- Recover.
+- Export.
+- Re-import export.
+
+### UI tests
+
+- Gestures.
+- Drawer behavior.
+- Timeline resizing.
+- Orientation change.
+- Back navigation.
+- Themes.
+- Font scaling.
+- Accessibility.
+- Safe areas.
+
+### Performance tests
+
+Test on low-, mid- and high-range Android hardware.
+
+Measure:
+
+- UI frame time.
+- Preview frame rate.
+- Dropped frames.
+- Memory.
+- CPU.
+- GPU.
+- Battery.
+- Thermal behavior.
+- Export speed.
+- Audio synchronization.
+
+Create automated unit tests, Compose UI tests, instrumentation tests and visual regression tests.
+
+## PHASE 18 — FINAL PRODUCT VALIDATION
+
+Review every screen and feature.
+
+Remove:
+
+- Dead controls.
+- Broken components.
+- Duplicate functionality.
+- Fake previews.
+- Placeholder animations.
+- Redundant dependencies.
+- Unused assets.
+- Unnecessary text.
+- Incorrect alignment.
+- Unnecessary padding.
+
+Create final reports:
+
+- ANDROID_IMPLEMENTATION_REPORT.md
+- CAMERA_VALIDATION.md
+- EDITOR_VALIDATION.md
+- GPU_BENCHMARKS.md
+- EFFECT_CATALOG_STATUS.md
+- UI_COMPONENT_STATUS.md
+- RELEASE_READINESS.md
+
+Mark each feature as:
+
+- Complete and tested.
+- Partially supported.
+- Unsupported by device.
+- Pending.
+- Failed.
+
+Never mark untested functionality as complete.
+
+---
+
+# PART 4 — DEFINITION OF DONE
+
+The application must satisfy all of these conditions:
+
+1. Fully native Android application.
+2. Consistent Jetpack Compose design system.
+3. Original custom SVG/vector icon library.
+4. Custom buttons and sliders.
+5. Functional camera capture.
+6. Dynamic camera zoom.
+7. Working focus and exposure.
+8. Accurate camera capability selection.
+9. Dedicated slow-motion mode.
+10. Functional green screen.
+11. Functional teleprompter.
+12. Dynamic-aspect-ratio recording review.
+13. Multitrack editing.
+14. Functional inline media insertion.
+15. Functional timeline resizing.
+16. Working audio extraction.
+17. Text and captions actually visible on the composition.
+18. Fully editable effects.
+19. At least 200 functioning effect recipes.
+20. 200 or more selectable font families.
+21. AI-generated editable effect plans.
+22. GPU-accelerated processing where supported.
+23. Consistent preview and export.
+24. Project persistence and recovery.
+25. Full device capability and performance reporting.
+
+# FINAL EXECUTION INSTRUCTION
+
+Proceed sequentially through all 18 phases.
+
+Do not rebuild everything in a single uncontrolled change.
+
+At the beginning of every phase:
+
+- Review the previous implementation.
+- Check dependencies.
+- Identify existing reusable code.
+- Write a small implementation plan.
+
+At the end of every phase:
+
+- Build the application.
+- Execute relevant tests.
+- Fix regressions.
+- Update reports.
+- Continue to the next phase.
+
+Do not stop after producing documentation.
+
+Do not stop after redesigning screens.
+
+Do not stop after creating effect previews.
+
+The final result must be a working native Android video creator where camera capture, timeline editing, motion graphics, AI, rendering and exporting operate as one integrated application.
+
+**Design principle: minimal interface, powerful creative controls, native performance, complete user control.**

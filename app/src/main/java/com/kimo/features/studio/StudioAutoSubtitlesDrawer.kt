@@ -763,15 +763,14 @@ fun StudioAutoSubtitlesDrawer(
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    StudioExpressiveButtonGroup(
-                        items = BrandKitRepository.fontOptions,
-                        selectedItem = BrandKitRepository.fontOptions.firstOrNull { it.first == subtitleStyle.fontKey }
-                            ?: BrandKitRepository.fontOptions.first(),
-                        labelFor = { it.second },
-                        onSelect = { (key, _) ->
+                    FontSelectorButtonRow(
+                        selectedFontKey = subtitleStyle.fontKey,
+                        hapticsEnabled = hapticsEnabled,
+                        label = "Caption Typography",
+                        sampleText = subtitles.firstOrNull()?.originalText ?: "Clean cuts flow fast",
+                        onSelectFontKey = { key ->
                             onUpdateSubtitleStyle(subtitleStyle.copy(fontKey = key))
                         },
-                        hapticsEnabled = hapticsEnabled,
                         testTagPrefix = "subtitle_font"
                     )
 
@@ -820,40 +819,35 @@ fun StudioAutoSubtitlesDrawer(
                         )
                     }
 
-                    // Accent & Highlight Color Swatches
-                    Text(
-                        text = "Highlight & Bilingual Accent",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        val swatches = remember(brandKit) {
-                            BrandKitRepository.colorSwatches
-                        }
-                        swatches.forEach { swatch ->
-                            val selected = subtitleStyle.accentColorHex == swatch.colorHex
-                            Box(
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(swatch.colorHex))
-                                    .border(
-                                        width = if (selected) 3.dp else 1.dp,
-                                        color = if (selected) MaterialTheme.colorScheme.onSurface else Color.White.copy(alpha = 0.25f),
-                                        shape = CircleShape
-                                    )
-                                    .clickable {
-                                        onUpdateSubtitleStyle(subtitleStyle.copy(accentColorHex = swatch.colorHex))
-                                    }
-                                    .testTag("subtitle_accent_${swatch.id}")
-                            )
-                        }
+                    // Ref-4 Unified Edits Color Picker (Text | Accent | Backdrop)
+                    var subColorTargetIdx by rememberSaveable { mutableStateOf(1) }
+                    val subActiveHex = when (subColorTargetIdx) {
+                        0 -> subtitleStyle.textColorHex
+                        1 -> subtitleStyle.accentColorHex
+                        else -> subtitleStyle.backgroundColorHex
                     }
+                    com.kimo.design.components.KimoEditsColorPanel(
+                        selectedHex = subActiveHex,
+                        onSelectHex = { hex ->
+                            when (subColorTargetIdx) {
+                                0 -> onUpdateSubtitleStyle(subtitleStyle.copy(textColorHex = hex))
+                                1 -> onUpdateSubtitleStyle(subtitleStyle.copy(accentColorHex = hex))
+                                else -> onUpdateSubtitleStyle(
+                                    subtitleStyle.copy(
+                                        backgroundColorHex = hex,
+                                        backgroundAlpha = if (subtitleStyle.backgroundAlpha < 0.08f) 0.72f else subtitleStyle.backgroundAlpha
+                                    )
+                                )
+                            }
+                        },
+                        targets = listOf("Text", "Accent", "Backdrop"),
+                        selectedTargetIndex = subColorTargetIdx,
+                        onSelectTarget = { subColorTargetIdx = it },
+                        darkChrome = true,
+                        hapticsEnabled = hapticsEnabled,
+                        pickerTitle = "Subtitle Color",
+                        testTagPrefix = "subtitle_accent"
+                    )
 
                     StudioSettingSwitchRow(
                         title = "All Caps Typography",
@@ -1168,7 +1162,10 @@ private fun SubtitleStylePreviewCard(
         style = style,
         displayMode = displayMode
     )
-    val fontFamily = remember(style.fontKey) { SubtitleStyleEngine.resolveComposeFontFamily(style.fontKey) }
+    val subContext = androidx.compose.ui.platform.LocalContext.current
+    val fontFamily = remember(style.fontKey, subContext) {
+        SubtitleStyleEngine.resolveComposeFontFamily(style.fontKey, subContext)
+    }
     val accentColor = Color(style.accentColorHex)
     val textColor = Color(style.textColorHex)
     val pillBg = Color(style.backgroundColorHex).copy(alpha = style.backgroundAlpha.coerceIn(0f, 1f))

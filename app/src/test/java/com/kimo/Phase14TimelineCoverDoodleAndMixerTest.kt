@@ -55,7 +55,7 @@ class Phase14TimelineCoverDoodleAndMixerTest {
             DoodlePoint(0.8f, 0.3f)
         )
         assertEquals(9, DoodleAnimationType.entries.size)
-        assertEquals(5, DoodleBrushStyle.entries.size)
+        assertEquals(7, DoodleBrushStyle.entries.size)
 
         DoodleAnimationType.entries.forEach { anim ->
             val window = StudioDoodleEngine.evaluateAnimationWindow(

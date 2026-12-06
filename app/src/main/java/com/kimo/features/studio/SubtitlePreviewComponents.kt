@@ -88,7 +88,10 @@ fun KimoAnimatedSubtitleOverlay(
     onClick: (() -> Unit)? = null
 ) {
     val density = LocalDensity.current
-    val fontFamily = SubtitleStyleEngine.resolveComposeFontFamily(style.fontKey)
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val fontFamily = remember(style.fontKey, context) {
+        SubtitleStyleEngine.resolveComposeFontFamily(style.fontKey, context)
+    }
     val primarySizePx = if (frameWidthPx != null && frameHeightPx != null && frameWidthPx > 1f && frameHeightPx > 1f) {
         val minEdgePx = minOf(frameWidthPx, frameHeightPx)
         (minEdgePx * (style.fontSizeSp.coerceIn(10f, 36f) / 360f)).coerceAtLeast(6f)

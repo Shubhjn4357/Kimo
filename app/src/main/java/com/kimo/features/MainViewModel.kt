@@ -72,6 +72,8 @@ import com.kimo.core.model.VoiceCharacterPreset
 import com.kimo.core.motion.MotionCurveEvaluator
 import com.kimo.core.motion.MotionPresetEngine
 import com.kimo.core.motion.MotionPresetId
+import com.kimo.core.motion.MotionRecipeCatalog
+import com.kimo.core.motion.MotionRecipeEngine
 import com.kimo.core.motion.VisualEffectPresetId
 import com.kimo.core.storage.ProjectRecoveryDraft
 import com.kimo.core.subtitles.SubtitleStyleEngine
@@ -2662,6 +2664,41 @@ class MainViewModel(
         }
     }
 
+    fun applyMotionRecipeToSelectedClip(recipeId: String?) {
+        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
+        val (trackId, clipId) = resolveTargetVisualClip(current) ?: run {
+            showStudioNotification("Add a video, photo, or text clip first.", StudioNotificationType.WARNING)
+            return
+        }
+        val track = current.tracks.firstOrNull { it.id == trackId } ?: return
+        if (track.locked) {
+            showStudioNotification("${track.name} is locked.", StudioNotificationType.WARNING)
+            return
+        }
+        val updated = MotionRecipeEngine.applyMotionRecipeToClip(current, trackId, clipId, recipeId)
+        if (updated != current) {
+            commandStack.pushBeforeEdit(current)
+            syncUndoRedoFlags()
+            _activeProjectState.value = ProjectLoadState.Ready(updated)
+            viewModelScope.launch { container.projectRepository.saveProject(updated) }
+            val spec = MotionRecipeCatalog.findById(recipeId)
+            showStudioNotification(
+                message = if (spec == null) "Cleared motion recipe." else "Applied ${spec.name} motion recipe.",
+                type = StudioNotificationType.SUCCESS
+            )
+        }
+    }
+
+    fun updateSelectedClipMotionRecipeParams(intensity: Float, speed: Float) {
+        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
+        val (trackId, clipId) = resolveTargetVisualClip(current) ?: return
+        val updated = MotionRecipeEngine.updateMotionRecipeParams(current, trackId, clipId, intensity, speed)
+        if (updated != current) {
+            _activeProjectState.value = ProjectLoadState.Ready(updated)
+            viewModelScope.launch { container.projectRepository.saveProject(updated) }
+        }
+    }
+
     private fun resolveTargetKeyframeClip(
         project: EditorProject,
         playheadUs: Long = studioPlayheadUs
@@ -5245,6 +5282,7 @@ class MainViewModel(
     fun setDefaultNoiseCleanEnabled(enabled: Boolean) = viewModelScope.launch { container.settingsRepository.setDefaultNoiseCleanEnabled(enabled) }
     fun setDefaultNoiseCleanPreset(preset: NoiseCleanPreset) = viewModelScope.launch { container.settingsRepository.setDefaultNoiseCleanPreset(preset) }
     fun setTimelineSnapEnabled(enabled: Boolean) = viewModelScope.launch { container.settingsRepository.setTimelineSnapEnabled(enabled) }
+    fun setTimelineHeightFraction(fraction: Float) = viewModelScope.launch { container.settingsRepository.setTimelineHeightFraction(fraction) }
     fun setHapticsEnabled(enabled: Boolean) = viewModelScope.launch { container.settingsRepository.setHapticsEnabled(enabled) }
     fun setReducedMotion(enabled: Boolean) = viewModelScope.launch { container.settingsRepository.setReducedMotion(enabled) }
     fun setWifiOnlyDownloads(enabled: Boolean) = viewModelScope.launch { container.settingsRepository.setWifiOnlyDownloads(enabled) }

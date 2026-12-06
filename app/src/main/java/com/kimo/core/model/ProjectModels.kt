@@ -412,6 +412,7 @@ enum class TextOverlayMotion(val label: String) {
 
 @Serializable
 data class TextOverlayStyleSpec(
+    val fontKey: String = "plus_jakarta",
     val fontSizeSp: Float = 26f,
     val bold: Boolean = true,
     val italic: Boolean = false,
@@ -446,12 +447,17 @@ data class DoodlePoint(
 )
 
 @Serializable
-enum class DoodleBrushStyle(val label: String) {
-    MARKER("Marker"),
-    NEON("Neon"),
-    HIGHLIGHTER("Highlight"),
-    DOTTED("Dotted"),
-    CALLIGRAPHY("Ink")
+enum class DoodleBrushStyle(
+    val label: String,
+    val category: String = "Classic"
+) {
+    SIMPLE_ROUND("Simple round", "Classic"),
+    NATURAL_ROUND("Natural round", "Classic"),
+    MARKER("Marker", "Analog"),
+    NEON("Neon", "FX"),
+    HIGHLIGHTER("Highlighter", "Digital"),
+    DOTTED("Dotted", "Digital"),
+    CALLIGRAPHY("Ink", "Analog")
 }
 
 @Serializable
@@ -557,11 +563,14 @@ data class EditorClip(
     val outTransition: ClipTransitionSpec = ClipTransitionSpec(),
     // Phase 14 Animated Doodle Overlay
     val doodleSpec: DoodleLayerSpec? = null,
-    // Meta Edits parity: Cutout, Restyle, Beat Sync markers
+    // Meta Edits parity: Cutout, Restyle, Beat Sync markers, 60 Motion Recipes
     val cutout: ClipCutoutSpec = ClipCutoutSpec(),
     val restylePresetId: String? = null,
     val restyleIntensity: Float = 0.85f,
-    val beatMarkersUs: List<Long> = emptyList()
+    val beatMarkersUs: List<Long> = emptyList(),
+    val motionRecipeId: String? = null,
+    val motionRecipeIntensity: Float = 0.85f,
+    val motionRecipeSpeed: Float = 1.0f
 )
 
 @Serializable

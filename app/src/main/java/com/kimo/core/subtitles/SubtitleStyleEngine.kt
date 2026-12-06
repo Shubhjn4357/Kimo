@@ -785,23 +785,14 @@ object SubtitleStyleEngine {
         }
     }
 
-    fun resolveComposeFontFamily(fontKey: String): FontFamily {
-        return when (fontKey) {
-            "space_grotesk" -> SpaceGroteskFontFamily
-            "plus_jakarta" -> PlusJakartaFontFamily
-            "jetbrains_mono" -> JetBrainsMonoFontFamily
-            "noto_devanagari" -> NotoDevanagariFontFamily
-            else -> PlusJakartaFontFamily
-        }
+    fun resolveComposeFontFamily(
+        fontKey: String,
+        context: android.content.Context? = null
+    ): FontFamily {
+        return com.kimo.core.fonts.FontCatalogRepository.resolveComposeFontFamily(context, fontKey)
     }
 
     fun resolveFontResId(fontKey: String): Int {
-        return when (fontKey) {
-            "space_grotesk" -> R.font.space_grotesk
-            "plus_jakarta" -> R.font.plus_jakarta_sans
-            "jetbrains_mono" -> R.font.jetbrains_mono
-            "noto_devanagari" -> R.font.noto_sans_devanagari
-            else -> R.font.plus_jakarta_sans
-        }
+        return com.kimo.core.fonts.FontCatalogRepository.resolveFallbackResId(fontKey)
     }
 }

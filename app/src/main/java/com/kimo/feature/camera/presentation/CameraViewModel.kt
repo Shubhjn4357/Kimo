@@ -47,6 +47,7 @@ import com.kimo.feature.camera.domain.model.RecordedTake
 import com.kimo.feature.camera.domain.model.RecordingPhase
 import com.kimo.feature.camera.domain.model.RetouchConfig
 import com.kimo.feature.camera.domain.model.StoryboardScene
+import com.kimo.feature.camera.domain.model.StudioPortraitMode
 import com.kimo.feature.camera.domain.model.TeleprompterConfig
 import com.kimo.feature.camera.domain.model.TeleprompterScript
 import com.kimo.feature.camera.domain.model.TimerCountdownMode
@@ -413,54 +414,136 @@ class CameraViewModel(
         val caps = state.capabilities
         val allowedTools = com.kimo.feature.camera.presentation.components.visibleRailToolsForMode(mode) + CameraTool.EFFECTS
         val sanitizedActiveTool = state.activeTool?.takeIf { it in allowedTools }
-        val keepTeleprompter = mode == CameraCaptureMode.VIDEO && state.teleprompter.visible
+        val keepTeleprompter = (mode == CameraCaptureMode.VIDEO || mode == CameraCaptureMode.ACTION) && state.teleprompter.visible
+
+        // Restore pre-Action movie settings when leaving ACTION mode
+        val leavingAction = state.captureMode == CameraCaptureMode.ACTION && mode != CameraCaptureMode.ACTION
+        val restoredBaseQuality = if (leavingAction && state.preActionQualitySnapshot != null) {
+            state.preActionQualitySnapshot
+        } else {
+            state.quality
+        }
+        val restoredBaseZoom = if (leavingAction && state.preActionZoomSnapshot != null) {
+            state.preActionZoomSnapshot.coerceIn(caps.minZoomRatio, caps.maxZoomRatio)
+        } else {
+            state.zoomRatio
+        }
+        val clearedActionSnapshotQuality = if (leavingAction) null else state.preActionQualitySnapshot
+        val clearedActionSnapshotZoom = if (leavingAction) null else state.preActionZoomSnapshot
+        if (leavingAction && state.preActionZoomSnapshot != null) {
+            cameraController.setZoomRatio(restoredBaseZoom)
+        }
+
         when (mode) {
             CameraCaptureMode.SLOW_MO -> {
-                val slowFps = caps.maxSlowMoFps
-                val slowSpeed = if (slowFps >= 120) CameraSpeedMode.SLOW_0_25X else CameraSpeedMode.SLOW_0_5X
+                val availableSlowFps = (caps.highSpeedFpsOptions + caps.supportedFps.filter { it >= 60 })
+                    .distinct()
+                    .sorted()
+                val slowFps = availableSlowFps.lastOrNull() ?: caps.maxSlowMoFps.coerceIn(30, 240)
                 val banner = if (caps.supportsHardwareSlowMo) {
-                    "Slow-Mo • ${slowFps}fps (${slowSpeed.label} playback)"
+                    "Slow-Mo • ${slowFps} FPS"
                 } else {
-                    "Slow-Mo • 30fps (${slowSpeed.label} smooth playback)"
+                    "Slow-Mo • ${slowFps.coerceAtLeast(30)} FPS"
                 }
                 _uiState.update {
                     it.copy(
                         captureMode = mode,
                         activeTool = sanitizedActiveTool,
                         teleprompter = it.teleprompter.copy(visible = false),
-                        speedMode = slowSpeed,
-                        quality = it.quality.copy(fps = slowFps.coerceIn(30, 240)),
+                        slowMoTargetFps = slowFps.coerceIn(30, 240),
+                        quality = restoredBaseQuality.copy(fps = slowFps.coerceIn(30, 240)),
+                        zoomRatio = restoredBaseZoom,
+                        preActionQualitySnapshot = clearedActionSnapshotQuality,
+                        preActionZoomSnapshot = clearedActionSnapshotZoom,
                         statusBanner = banner
                     )
                 }
             }
             CameraCaptureMode.VIDEO -> {
-                val restoredFps = if (state.captureMode == CameraCaptureMode.SLOW_MO && state.quality.fps > 60) {
+                val restoredFps = if (state.captureMode == CameraCaptureMode.SLOW_MO && restoredBaseQuality.fps > 60) {
                     if (60 in caps.supportedFps) 60 else 30
                 } else {
-                    state.quality.fps
-                }
-                val restoredSpeed = if (state.captureMode == CameraCaptureMode.SLOW_MO) {
-                    CameraSpeedMode.NORMAL_1X
-                } else {
-                    state.speedMode
+                    restoredBaseQuality.fps
                 }
                 _uiState.update {
                     it.copy(
                         captureMode = mode,
                         activeTool = sanitizedActiveTool,
                         teleprompter = it.teleprompter.copy(visible = keepTeleprompter),
-                        speedMode = restoredSpeed,
-                        quality = it.quality.copy(fps = restoredFps)
+                        quality = restoredBaseQuality.copy(fps = restoredFps),
+                        zoomRatio = restoredBaseZoom,
+                        preActionQualitySnapshot = clearedActionSnapshotQuality,
+                        preActionZoomSnapshot = clearedActionSnapshotZoom
                     )
                 }
             }
             CameraCaptureMode.PHOTO -> {
+                val restoredFps = if (state.captureMode == CameraCaptureMode.SLOW_MO && restoredBaseQuality.fps > 60) {
+                    if (60 in caps.supportedFps) 60 else 30
+                } else {
+                    restoredBaseQuality.fps
+                }
                 _uiState.update {
                     it.copy(
                         captureMode = mode,
                         activeTool = sanitizedActiveTool,
-                        teleprompter = it.teleprompter.copy(visible = false)
+                        teleprompter = it.teleprompter.copy(visible = false),
+                        quality = restoredBaseQuality.copy(fps = restoredFps),
+                        zoomRatio = restoredBaseZoom,
+                        preActionQualitySnapshot = clearedActionSnapshotQuality,
+                        preActionZoomSnapshot = clearedActionSnapshotZoom
+                    )
+                }
+            }
+            CameraCaptureMode.STUDIO -> {
+                val restoredFps = if (state.captureMode == CameraCaptureMode.SLOW_MO && restoredBaseQuality.fps > 60) {
+                    if (60 in caps.supportedFps) 60 else 30
+                } else {
+                    restoredBaseQuality.fps
+                }
+                _uiState.update {
+                    it.copy(
+                        captureMode = mode,
+                        activeTool = sanitizedActiveTool,
+                        teleprompter = it.teleprompter.copy(visible = false),
+                        quality = restoredBaseQuality.copy(fps = restoredFps),
+                        zoomRatio = restoredBaseZoom,
+                        preActionQualitySnapshot = clearedActionSnapshotQuality,
+                        preActionZoomSnapshot = clearedActionSnapshotZoom,
+                        statusBanner = "Studio • ${it.studioPortraitMode.label}"
+                    )
+                }
+            }
+            CameraCaptureMode.ACTION -> {
+                val snapshotQuality = state.preActionQualitySnapshot ?: restoredBaseQuality
+                val snapshotZoom = state.preActionZoomSnapshot ?: restoredBaseZoom
+                val actionFps = when {
+                    60 in caps.supportedFps -> 60
+                    caps.supportedFps.isNotEmpty() -> caps.supportedFps.max()
+                    else -> 30
+                }
+                val actionResolution = when {
+                    CameraResolution.QHD_1440P in caps.supportedResolutions -> CameraResolution.QHD_1440P
+                    CameraResolution.FHD_1080P in caps.supportedResolutions -> CameraResolution.FHD_1080P
+                    else -> snapshotQuality.resolution
+                }
+                val actionZoom = if (caps.minZoomRatio < 0.9f) caps.minZoomRatio else 1.0f.coerceIn(caps.minZoomRatio, caps.maxZoomRatio)
+                cameraController.setZoomRatio(actionZoom)
+                _uiState.update {
+                    it.copy(
+                        captureMode = mode,
+                        activeTool = sanitizedActiveTool,
+                        teleprompter = it.teleprompter.copy(visible = keepTeleprompter),
+                        preActionQualitySnapshot = snapshotQuality,
+                        preActionZoomSnapshot = snapshotZoom,
+                        zoomRatio = actionZoom,
+                        quality = snapshotQuality.copy(
+                            resolution = actionResolution,
+                            fps = actionFps,
+                            videoStabilizationEnabled = true,
+                            horizontalLockEnabled = true
+                        ),
+                        statusBanner = "Action • Steady ${actionFps} FPS • H-Lock"
                     )
                 }
             }
@@ -468,22 +551,35 @@ class CameraViewModel(
     }
 
     /**
-     * Synchronizes Slow-Mo speed multiplier (0.25x / 0.5x) and sensor FPS (60 / 120 / 240)
-     * in lockstep from the on-screen Slow-Mo Speed & FPS bar.
+     * Selects sensor FPS (`60 FPS`, `120 FPS`, `240 FPS`) inside Slow-Mo mode without
+     * ever mutating the Video mode speed multiplier (`speedMode`).
      */
-    fun selectSlowMoPreset(speed: CameraSpeedMode, targetFps: Int) {
+    fun selectSlowMoFps(targetFps: Int) {
         val state = _uiState.value
         if (state.recordingPhase != RecordingPhase.IDLE) return
         val caps = state.capabilities
         val availableFps = (caps.highSpeedFpsOptions + caps.supportedFps).distinct().sorted()
-        val resolvedFps = availableFps.lastOrNull { it <= targetFps } ?: caps.maxSlowMoFps.coerceIn(30, 240)
+        val resolvedFps = availableFps.lastOrNull { it <= targetFps } ?: targetFps.coerceIn(30, 240)
         _uiState.update {
             it.copy(
-                speedMode = speed,
+                slowMoTargetFps = resolvedFps,
                 quality = it.quality.copy(fps = resolvedFps),
-                statusBanner = "Slow-Mo • ${speed.label} at ${resolvedFps}fps"
+                statusBanner = "Slow-Mo • ${resolvedFps} FPS"
             )
         }
+    }
+
+    fun selectStudioPortraitMode(mode: StudioPortraitMode) {
+        _uiState.update {
+            it.copy(
+                studioPortraitMode = mode,
+                statusBanner = "Studio • ${mode.label}"
+            )
+        }
+    }
+
+    fun setStudioBlurIntensity(intensity: Float) {
+        _uiState.update { it.copy(studioBlurIntensity = intensity.coerceIn(0.15f, 1.0f)) }
     }
 
     fun updateDeviceTilt(degrees: Float) {
@@ -1017,6 +1113,10 @@ class CameraViewModel(
     }
 
     // Teleprompter Studio
+    fun updateTeleprompterPreview(transform: (TeleprompterConfig) -> TeleprompterConfig) {
+        _uiState.update { it.copy(teleprompter = transform(it.teleprompter)) }
+    }
+
     fun updateTeleprompter(transform: (TeleprompterConfig) -> TeleprompterConfig) {
         val updated = transform(_uiState.value.teleprompter)
         _uiState.update { it.copy(teleprompter = updated) }
@@ -1108,9 +1208,10 @@ class CameraViewModel(
                     return
                 }
                 val timerSec = state.effectiveTimerSeconds
+                val isStillMode = state.captureMode == CameraCaptureMode.PHOTO || state.captureMode == CameraCaptureMode.STUDIO
                 if (timerSec > 0) {
                     startCountdownThenCapture(timerSec, onTickHaptic)
-                } else if (state.captureMode == CameraCaptureMode.PHOTO) {
+                } else if (isStillMode) {
                     capturePhoto()
                 } else {
                     beginHardwareRecording()
@@ -1130,7 +1231,8 @@ class CameraViewModel(
                 delay(1_000L)
             }
             _uiState.update { it.copy(countdownRemainingSec = 0, recordingPhase = RecordingPhase.IDLE) }
-            if (_uiState.value.captureMode == CameraCaptureMode.PHOTO) {
+            val mode = _uiState.value.captureMode
+            if (mode == CameraCaptureMode.PHOTO || mode == CameraCaptureMode.STUDIO) {
                 capturePhoto()
             } else {
                 beginHardwareRecording()
@@ -1168,15 +1270,24 @@ class CameraViewModel(
                 _uiState.update { it.copy(screenFlashActive = false) }
             }
             if (savedFile != null) {
-                _uiState.update {
-                    it.copy(
-                        lastSavedThumbnailPath = savedFile.absolutePath,
-                        lastSavedGalleryIsVideo = false,
-                        statusBanner = if (state.quality.saveToGalleryCopy) "Saving photo to Gallery…" else "Photo saved"
+                viewModelScope.launch(Dispatchers.IO) {
+                    recordingProcessor.applyCameraLookToPhotoFile(
+                        photoFile = savedFile,
+                        captureMode = state.captureMode,
+                        studioMode = state.studioPortraitMode,
+                        studioBlurIntensity = state.studioBlurIntensity,
+                        filter = state.activeFilter,
+                        filterIntensity = state.filterIntensity,
+                        retouch = state.retouch
                     )
-                }
-                if (state.quality.saveToGalleryCopy) {
-                    viewModelScope.launch(Dispatchers.IO) {
+                    _uiState.update {
+                        it.copy(
+                            lastSavedThumbnailPath = savedFile.absolutePath,
+                            lastSavedGalleryIsVideo = false,
+                            statusBanner = if (state.quality.saveToGalleryCopy) "Saving photo to Gallery…" else "Photo saved"
+                        )
+                    }
+                    if (state.quality.saveToGalleryCopy) {
                         val savedUri = recordingProcessor.savePhotoToNativeGallery(savedFile)
                         _uiState.update {
                             it.copy(
@@ -1320,13 +1431,18 @@ class CameraViewModel(
             activeHorizonRollTrack.snapshot()
         } else null
         _uiState.update { it.copy(recordingPhase = RecordingPhase.PROCESSING) }
+        val effectiveBakeSpeed = when (snapshot.captureMode) {
+            CameraCaptureMode.SLOW_MO -> if (snapshot.slowMoTargetFps >= 120) CameraSpeedMode.SLOW_0_25X else CameraSpeedMode.SLOW_0_5X
+            CameraCaptureMode.VIDEO -> snapshot.speedMode
+            CameraCaptureMode.ACTION, CameraCaptureMode.PHOTO, CameraCaptureMode.STUDIO -> CameraSpeedMode.NORMAL_1X
+        }
         viewModelScope.launch {
             val take = runCatching {
                 recordingProcessor.finalizeRecordingTake(
                     rawFile = rawFile,
                     lensFacing = snapshot.lensFacing,
                     quality = snapshot.quality,
-                    speedMode = snapshot.speedMode,
+                    speedMode = effectiveBakeSpeed,
                     filter = snapshot.activeFilter,
                     filterIntensity = snapshot.filterIntensity,
                     retouch = snapshot.retouch,

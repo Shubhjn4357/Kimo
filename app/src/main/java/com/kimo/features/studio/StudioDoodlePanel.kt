@@ -9,21 +9,24 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -37,10 +40,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.kimo.core.model.DoodleAnimationType
@@ -51,7 +57,8 @@ import com.kimo.core.model.DoodleStrokeSpec
 import com.kimo.core.ui.icons.AppIcons
 import com.kimo.core.ui.icons.EditorIcons
 import com.kimo.design.components.EditsUnderlineTabRow
-import com.kimo.design.components.KimoColorPaletteRow
+import com.kimo.design.components.KIMO_EDITS_SUGGESTED_COLORS
+import com.kimo.design.components.KimoEditsColorPanel
 import com.kimo.design.components.StudioBorderlessButton
 import com.kimo.design.components.StudioSettingSwitchRow
 import com.kimo.design.components.StudioSlider
@@ -59,38 +66,64 @@ import com.kimo.design.tokens.KimoHaptics
 import java.util.Locale
 import kotlin.math.roundToInt
 
-private enum class DoodlePanelTab(val label: String) {
-    DRAW("Draw"),
-    ANIMATE("Animate"),
-    BRUSH("Brush")
+private enum class DoodlePanelTab(val label: String, val tagSuffix: String) {
+    BRUSHES("Brushes", "brush"),
+    SETTINGS("Settings", "draw"),
+    COLOR("Color", "color"),
+    MOTION("Motion", "animate")
+}
+
+private enum class DoodleBrushCategory(val label: String) {
+    ALL("All"),
+    CLASSIC("Classic"),
+    ANALOG("Analog"),
+    DIGITAL("Digital"),
+    FX("FX")
+}
+
+private enum class DoodleBrushFilter(val label: String) {
+    ALL("All Brushes"),
+    BOLD("Bold & Glow"),
+    FINE_INK("Precision Ink"),
+    SOLID("Solid Strokes")
+}
+
+private enum class DoodleMotionFilter(val label: String) {
+    ALL("All Animations"),
+    REVEAL_LOOP("Reveal & Loop"),
+    GLOW_PULSE("Glow & Bounce")
 }
 
 private val DOODLE_COLOR_SWATCHES = listOf(
     0xFFFFFFFFL,
-    0xFFFF3B5CL,
-    0xFFFFD60AL,
-    0xFF34D399L,
+    0xFF0A0B0EL,
+    0xFFEF4444L,
+    0xFFFACC15L,
+    0xFF22C55EL,
     0xFF38BDF8L,
-    0xFFA78BFAL,
-    0xFFFF7A00L,
-    0xFF0A0B0EL
+    0xFFA855F7L,
+    0xFFEC4899L,
+    0xFFF97316L,
+    0xFF14B8A6L
 )
 
 private val PREVIEW_SQUIGGLE_POINTS = listOf(
-    DoodlePoint(0.14f, 0.72f),
+    DoodlePoint(0.12f, 0.72f),
     DoodlePoint(0.24f, 0.28f),
-    DoodlePoint(0.36f, 0.26f),
-    DoodlePoint(0.46f, 0.68f),
-    DoodlePoint(0.58f, 0.72f),
-    DoodlePoint(0.70f, 0.28f),
+    DoodlePoint(0.36f, 0.25f),
+    DoodlePoint(0.47f, 0.68f),
+    DoodlePoint(0.59f, 0.72f),
+    DoodlePoint(0.71f, 0.28f),
     DoodlePoint(0.86f, 0.56f)
 )
 
 /**
- * Clean minimal Animated Doodle Studio panel:
- * - Draw directly on the video canvas with finger while this panel is open
- * - Pick color (with full KimoColorPaletteRow + HSV picker), brush style, stroke size
- * - Choose from 9 live-animated built-in draw animations with real-time motion preview tiles
+ * Edits-inspired Animated Doodle Studio Panel:
+ * - Top 4 icon+label tabs: Brushes, Settings, Color, Motion
+ * - Brushes: Category underline row (All, Classic, Analog, Digital, FX) + Filter menu + 2-col wavy stroke grid + Quick Stamps
+ * - Settings: Horizontal pill-thumb Stroke Size, Opacity & Draw Speed sliders
+ * - Color: Unified Ref-4 KimoEditsColorPanel ("My colors" + 5-col "Suggested")
+ * - Motion: Draw speed slider, Wiggle & Loop switches + Filter menu + 2-col vertical Animations grid
  */
 @Composable
 fun StudioDoodlePanel(
@@ -118,9 +151,8 @@ fun StudioDoodlePanel(
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
-    var activeTab by rememberSaveable { mutableStateOf(DoodlePanelTab.DRAW) }
+    var activeTab by rememberSaveable { mutableStateOf(DoodlePanelTab.BRUSHES) }
 
-    // Continuous smooth preview clock for the live animation & brush tiles
     val infiniteTransition = rememberInfiniteTransition(label = "doodle_tile_clock")
     val previewClockSec by infiniteTransition.animateFloat(
         initialValue = 0f,
@@ -139,7 +171,7 @@ fun StudioDoodlePanel(
             .testTag("studio_doodle_panel"),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Sleek compact top status + undo/clear/save bar
+        // Header actions bar (Play/Replay, Undo, Clear, Add)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -147,7 +179,8 @@ fun StudioDoodlePanel(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f)
             ) {
                 Box(
                     modifier = Modifier
@@ -164,7 +197,7 @@ fun StudioDoodlePanel(
                 )
             }
             Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 StudioBorderlessButton(
@@ -224,191 +257,393 @@ fun StudioDoodlePanel(
             }
         }
 
-        EditsUnderlineTabRow(
-            items = DoodlePanelTab.entries,
-            selectedItem = activeTab,
-            labelProvider = { it.label },
-            onSelect = { activeTab = it },
-            darkChrome = true,
-            hapticsEnabled = hapticsEnabled,
-            testTagPrefix = "doodle_tab"
-        )
+        // Edits-style 4 Icon + Label Tabs: Brushes | Settings | Color | Motion
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            DoodlePanelTab.entries.forEach { tab ->
+                val selected = tab == activeTab
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 52.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable {
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            activeTab = tab
+                        }
+                        .padding(vertical = 6.dp)
+                        .testTag("doodle_tab_${tab.tagSuffix}"),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (tab == DoodlePanelTab.COLOR) {
+                        Box(
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    Brush.sweepGradient(
+                                        listOf(
+                                            Color(0xFFEF4444),
+                                            Color(0xFFFACC15),
+                                            Color(0xFF22C55E),
+                                            Color(0xFF38BDF8),
+                                            Color(0xFFA855F7),
+                                            Color(0xFFEF4444)
+                                        )
+                                    )
+                                )
+                                .border(
+                                    width = if (selected) 2.dp else 1.dp,
+                                    color = if (selected) Color.White else Color.Black.copy(alpha = 0.4f),
+                                    shape = CircleShape
+                                )
+                        )
+                    } else {
+                        val tabIcon: ImageVector = when (tab) {
+                            DoodlePanelTab.BRUSHES -> EditorIcons.Doodle
+                            DoodlePanelTab.SETTINGS -> EditorIcons.Tune
+                            DoodlePanelTab.MOTION -> EditorIcons.Motion
+                            DoodlePanelTab.COLOR -> EditorIcons.ColorPalette
+                        }
+                        Icon(
+                            imageVector = tabIcon,
+                            contentDescription = tab.label,
+                            tint = if (selected) Color.White else Color.White.copy(alpha = 0.56f),
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
+                    Text(
+                        text = tab.label,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (selected) Color.White else Color.White.copy(alpha = 0.58f),
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+        }
 
         when (activeTab) {
-            DoodlePanelTab.DRAW -> {
-                KimoColorPaletteRow(
-                    label = "Color",
-                    swatches = DOODLE_COLOR_SWATCHES,
-                    selectedHex = colorHex,
-                    onSelectHex = onColorChange,
-                    hapticsEnabled = hapticsEnabled,
-                    testTagPrefix = "doodle_color"
-                )
-                // Instant animated hand-drawn vector stamps (Instagram Edits style)
+            DoodlePanelTab.BRUSHES -> {
+                var selectedCat by rememberSaveable { mutableStateOf(DoodleBrushCategory.ALL) }
+                var brushFilter by rememberSaveable { mutableStateOf(DoodleBrushFilter.ALL) }
+                var showBrushFilterMenu by remember { mutableStateOf(false) }
+
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    DoodleQuickStamp.entries.forEach { stamp ->
-                        val stampPreviewSpec = remember(stamp, colorHex, brushStyle) {
-                            DoodleLayerSpec(
-                                strokes = listOf(
-                                    DoodleStrokeSpec(
-                                        id = "stamp_tile_${stamp.name}",
-                                        points = StudioDoodleEngine.generateStampPoints(
-                                            stamp = stamp,
-                                            centerX = 0.5f,
-                                            centerY = 0.5f,
-                                            radius = 0.34f
-                                        ),
-                                        colorHex = if (colorHex == 0xFF0A0B0EL) 0xFFFFFFFFL else colorHex,
-                                        strokeWidthNorm = 0.085f,
-                                        brushStyle = brushStyle
-                                    )
-                                ),
-                                animation = DoodleAnimationType.DRAW_ON,
-                                animationSpeed = 1.25f,
-                                loopAnimation = true
-                            )
-                        }
+                    EditsUnderlineTabRow(
+                        items = DoodleBrushCategory.entries,
+                        selectedItem = selectedCat,
+                        labelProvider = { it.label },
+                        onSelect = { selectedCat = it },
+                        darkChrome = true,
+                        hapticsEnabled = hapticsEnabled,
+                        testTagPrefix = "doodle_brush_cat",
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Box {
+                        val hasFilter = brushFilter != DoodleBrushFilter.ALL
                         Surface(
                             onClick = {
                                 KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                onInsertStamp(stamp)
+                                showBrushFilterMenu = true
                             },
-                            shape = RoundedCornerShape(12.dp),
-                            color = Color(0xFF151820),
-                            border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.14f)),
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (hasFilter) Color.White.copy(alpha = 0.22f) else Color(0xFF1F2430),
+                            border = BorderStroke(
+                                1.dp,
+                                if (hasFilter) Color.White else Color.White.copy(alpha = 0.16f)
+                            ),
                             modifier = Modifier
-                                .width(64.dp)
-                                .height(62.dp)
-                                .testTag("doodle_stamp_${stamp.name.lowercase()}")
+                                .defaultMinSize(minWidth = 44.dp, minHeight = 36.dp)
+                                .testTag("doodle_brush_filter_button")
                         ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(4.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.SpaceBetween
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
                             ) {
-                                Canvas(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(34.dp)
-                                ) {
-                                    with(StudioDoodleEngine) {
-                                        drawAnimatedDoodleLayer(
-                                            spec = stampPreviewSpec,
-                                            localUs = previewLocalUs,
-                                            clipDurationUs = 1_800_000L,
-                                            isPausedAtZero = false
-                                        )
-                                    }
-                                }
-                                Text(
-                                    text = stamp.label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White.copy(alpha = 0.78f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                Icon(
+                                    imageVector = AppIcons.Filter,
+                                    contentDescription = "Filter brushes",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(15.dp)
                                 )
+                                Text(
+                                    text = "Filter",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White
+                                )
+                            }
+                        }
+
+                        DropdownMenu(
+                            expanded = showBrushFilterMenu,
+                            onDismissRequest = { showBrushFilterMenu = false }
+                        ) {
+                            DoodleBrushFilter.entries.forEach { option ->
+                                DropdownMenuItem(
+                                    text = { Text(option.label) },
+                                    trailingIcon = if (brushFilter == option) {
+                                        {
+                                            Icon(
+                                                imageVector = AppIcons.Check,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    } else null,
+                                    onClick = {
+                                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                        brushFilter = option
+                                        showBrushFilterMenu = false
+                                    },
+                                    modifier = Modifier.testTag("doodle_brush_filter_${option.name.lowercase()}")
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = { Text("Reset Filter") },
+                                onClick = {
+                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                    brushFilter = DoodleBrushFilter.ALL
+                                    selectedCat = DoodleBrushCategory.ALL
+                                    showBrushFilterMenu = false
+                                },
+                                modifier = Modifier.testTag("doodle_brush_filter_reset")
+                            )
+                        }
+                    }
+                }
+
+                val filteredBrushes = remember(selectedCat, brushFilter) {
+                    DoodleBrushStyle.entries.filter { style ->
+                        val catMatch = selectedCat == DoodleBrushCategory.ALL ||
+                            style.category.equals(selectedCat.label, ignoreCase = true)
+                        val filterMatch = when (brushFilter) {
+                            DoodleBrushFilter.ALL -> true
+                            DoodleBrushFilter.BOLD -> style == DoodleBrushStyle.MARKER || style == DoodleBrushStyle.HIGHLIGHTER || style == DoodleBrushStyle.NEON
+                            DoodleBrushFilter.FINE_INK -> style == DoodleBrushStyle.NATURAL_ROUND || style == DoodleBrushStyle.CALLIGRAPHY || style == DoodleBrushStyle.DOTTED
+                            DoodleBrushFilter.SOLID -> style == DoodleBrushStyle.SIMPLE_ROUND || style == DoodleBrushStyle.NATURAL_ROUND || style == DoodleBrushStyle.MARKER
+                        }
+                        catMatch && filterMatch
+                    }
+                }
+
+                // 2-Column vertical wavy-stroke Brush grid (matching Ref Screenshot 2)
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    filteredBrushes.chunked(2).forEach { pair ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            pair.forEach { style ->
+                                val selected = style == brushStyle
+                                val previewColor = when (style) {
+                                    DoodleBrushStyle.HIGHLIGHTER -> if (colorHex == 0xFFFFFFFFL || colorHex == 0xFF0A0B0EL) 0xFFD9F99DL else colorHex
+                                    DoodleBrushStyle.NEON -> if (colorHex == 0xFFFFFFFFL || colorHex == 0xFF0A0B0EL) 0xFFC084FCL else colorHex
+                                    else -> if (colorHex == 0xFF0A0B0EL) 0xFFFFFFFFL else colorHex
+                                }
+                                val previewSpec = remember(style, previewColor) {
+                                    DoodleLayerSpec(
+                                        strokes = listOf(
+                                            DoodleStrokeSpec(
+                                                id = "brush_${style.name}",
+                                                points = PREVIEW_SQUIGGLE_POINTS,
+                                                colorHex = previewColor,
+                                                strokeWidthNorm = 0.088f,
+                                                brushStyle = style
+                                            )
+                                        ),
+                                        animation = DoodleAnimationType.STATIC
+                                    )
+                                }
+
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Surface(
+                                        onClick = {
+                                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                            onBrushStyleChange(style)
+                                        },
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = if (selected) Color(0xFF23262E) else Color(0xFF1C1F26),
+                                        border = BorderStroke(
+                                            width = if (selected) 2.dp else 0.8.dp,
+                                            color = if (selected) Color.White else Color.White.copy(alpha = 0.12f)
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(74.dp)
+                                            .testTag("doodle_brush_${style.name.lowercase()}")
+                                    ) {
+                                        Canvas(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                                        ) {
+                                            with(StudioDoodleEngine) {
+                                                drawAnimatedDoodleLayer(
+                                                    spec = previewSpec,
+                                                    localUs = 0L,
+                                                    clipDurationUs = 1_000_000L,
+                                                    isPausedAtZero = true
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Text(
+                                        text = style.label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (selected) Color.White else Color.White.copy(alpha = 0.65f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                            }
+                            if (pair.size == 1) {
+                                Spacer(modifier = Modifier.weight(1f))
                             }
                         }
                     }
                 }
+
+                // Quick animated vector stamps (2-column compact pills)
+                Text(
+                    text = "Quick Animated Stamps",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color.White.copy(alpha = 0.72f)
+                )
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    DoodleQuickStamp.entries.chunked(2).forEach { pair ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            pair.forEach { stamp ->
+                                Surface(
+                                    onClick = {
+                                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                        onInsertStamp(stamp)
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = Color(0xFF1F232C),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .defaultMinSize(minHeight = 40.dp)
+                                        .testTag("doodle_stamp_${stamp.name.lowercase()}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = AppIcons.Add,
+                                            contentDescription = null,
+                                            tint = Color(colorHex),
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = stamp.label,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color.White,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                            if (pair.size == 1) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+            }
+
+            DoodlePanelTab.SETTINGS -> {
                 StudioSlider(
                     label = "Stroke Size",
-                    valueText = "${(strokeWidthNorm * 1000f).roundToInt()}px",
+                    valueText = "${(strokeWidthNorm * 1000f).roundToInt()} px",
                     value = strokeWidthNorm.coerceIn(0.005f, 0.055f),
                     onValueChange = onStrokeWidthChange,
                     valueRange = 0.005f..0.055f,
                     compact = true,
                     hapticsEnabled = hapticsEnabled,
-                    testTag = "doodle_stroke_size_slider"
+                    testTag = "doodle_size_slider"
+                )
+                StudioSlider(
+                    label = "Brush Opacity",
+                    valueText = "${(opacity * 100f).roundToInt()}%",
+                    value = opacity.coerceIn(0.2f, 1.0f),
+                    onValueChange = onOpacityChange,
+                    valueRange = 0.2f..1.0f,
+                    compact = true,
+                    hapticsEnabled = hapticsEnabled,
+                    testTag = "doodle_opacity_slider"
+                )
+                StudioSlider(
+                    label = "Draw Speed",
+                    valueText = String.format(Locale.US, "%.1fx", animationSpeed),
+                    value = animationSpeed.coerceIn(0.4f, 2.5f),
+                    onValueChange = onAnimationSpeedChange,
+                    valueRange = 0.4f..2.5f,
+                    compact = true,
+                    hapticsEnabled = hapticsEnabled,
+                    testTag = "doodle_settings_speed_slider"
+                )
+                Text(
+                    text = "Tip: Swipe anywhere across the video canvas above to paint freehand strokes in real time.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color.White.copy(alpha = 0.65f)
                 )
             }
 
-            DoodlePanelTab.ANIMATE -> {
-                // Live-animated horizontal card strip of all 9 built-in draw animations
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    DoodleAnimationType.entries.forEach { animType ->
-                        val selected = animType == animation
-                        val previewSpec = remember(animType, colorHex, brushStyle, animationSpeed) {
-                            DoodleLayerSpec(
-                                strokes = listOf(
-                                    DoodleStrokeSpec(
-                                        id = "preview_${animType.name}",
-                                        points = PREVIEW_SQUIGGLE_POINTS,
-                                        colorHex = if (colorHex == 0xFF0A0B0EL) 0xFFFFFFFFL else colorHex,
-                                        strokeWidthNorm = 0.068f,
-                                        brushStyle = brushStyle
-                                    )
-                                ),
-                                animation = animType,
-                                animationSpeed = animationSpeed,
-                                loopAnimation = true
-                            )
-                        }
-                        Surface(
-                            onClick = {
-                                KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                onAnimationChange(animType)
-                            },
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (selected) Color(0xFF232836) else Color(0xFF151820),
-                            border = BorderStroke(
-                                width = if (selected) 1.5.dp else 0.8.dp,
-                                color = if (selected) Color.White else Color.White.copy(alpha = 0.12f)
-                            ),
-                            modifier = Modifier
-                                .width(84.dp)
-                                .height(86.dp)
-                                .testTag("doodle_anim_${animType.name.lowercase()}")
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(6.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Canvas(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(48.dp)
-                                ) {
-                                    with(StudioDoodleEngine) {
-                                        drawAnimatedDoodleLayer(
-                                            spec = previewSpec,
-                                            localUs = previewLocalUs,
-                                            clipDurationUs = 2_400_000L,
-                                            isPausedAtZero = false
-                                        )
-                                    }
-                                }
-                                Text(
-                                    text = animType.label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (selected) Color.White else Color.White.copy(alpha = 0.72f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-                }
+            DoodlePanelTab.COLOR -> {
+                KimoEditsColorPanel(
+                    selectedHex = colorHex,
+                    onSelectHex = onColorChange,
+                    suggestedSwatches = (DOODLE_COLOR_SWATCHES + KIMO_EDITS_SUGGESTED_COLORS)
+                        .distinctBy { it and 0x00FFFFFFL }
+                        .take(20),
+                    darkChrome = true,
+                    hapticsEnabled = hapticsEnabled,
+                    pickerTitle = "Doodle Brush Color",
+                    testTagPrefix = "doodle_color"
+                )
+            }
+
+            DoodlePanelTab.MOTION -> {
+                var motionFilter by rememberSaveable { mutableStateOf(DoodleMotionFilter.ALL) }
+                var showMotionFilterMenu by remember { mutableStateOf(false) }
 
                 StudioSlider(
-                    label = "Animation Speed",
+                    label = "Draw speed",
                     valueText = String.format(Locale.US, "%.1fx", animationSpeed),
                     value = animationSpeed.coerceIn(0.4f, 2.5f),
                     onValueChange = onAnimationSpeedChange,
@@ -419,96 +654,226 @@ fun StudioDoodlePanel(
                 )
 
                 StudioSettingSwitchRow(
-                    title = "Loop Draw Animation",
+                    title = "Wiggle",
+                    checked = animation == DoodleAnimationType.WIGGLE_BOIL,
+                    onCheckedChange = { checked ->
+                        onAnimationChange(if (checked) DoodleAnimationType.WIGGLE_BOIL else DoodleAnimationType.DRAW_ON)
+                    },
+                    hapticsEnabled = hapticsEnabled,
+                    testTag = "doodle_wiggle_switch"
+                )
+
+                StudioSettingSwitchRow(
+                    title = "Loop",
                     checked = loopAnimation,
                     onCheckedChange = onLoopChange,
                     hapticsEnabled = hapticsEnabled,
                     testTag = "doodle_anim_loop_switch"
                 )
-            }
 
-            DoodlePanelTab.BRUSH -> {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    DoodleBrushStyle.entries.forEach { style ->
-                        val selected = style == brushStyle
-                        val previewSpec = remember(style, colorHex) {
-                            DoodleLayerSpec(
-                                strokes = listOf(
-                                    DoodleStrokeSpec(
-                                        id = "brush_${style.name}",
-                                        points = PREVIEW_SQUIGGLE_POINTS,
-                                        colorHex = if (colorHex == 0xFF0A0B0EL) 0xFFFFFFFFL else colorHex,
-                                        strokeWidthNorm = 0.072f,
-                                        brushStyle = style
-                                    )
-                                ),
-                                animation = DoodleAnimationType.STATIC
-                            )
-                        }
+                    Text(
+                        text = "Animations",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = Color.White.copy(alpha = 0.84f)
+                    )
+                    Box {
+                        val hasFilter = motionFilter != DoodleMotionFilter.ALL
                         Surface(
                             onClick = {
                                 KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                onBrushStyleChange(style)
+                                showMotionFilterMenu = true
                             },
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (selected) Color(0xFF232836) else Color(0xFF151820),
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (hasFilter) Color.White.copy(alpha = 0.22f) else Color(0xFF1F2430),
                             border = BorderStroke(
-                                width = if (selected) 1.5.dp else 0.8.dp,
-                                color = if (selected) Color.White else Color.White.copy(alpha = 0.12f)
+                                1.dp,
+                                if (hasFilter) Color.White else Color.White.copy(alpha = 0.16f)
                             ),
                             modifier = Modifier
-                                .width(82.dp)
-                                .height(78.dp)
-                                .testTag("doodle_brush_${style.name.lowercase()}")
+                                .defaultMinSize(minWidth = 44.dp, minHeight = 36.dp)
+                                .testTag("doodle_motion_filter_button")
                         ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(6.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.SpaceBetween
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
                             ) {
-                                Canvas(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(42.dp)
-                                ) {
-                                    with(StudioDoodleEngine) {
-                                        drawAnimatedDoodleLayer(
-                                            spec = previewSpec,
-                                            localUs = 0L,
-                                            clipDurationUs = 1_000_000L,
-                                            isPausedAtZero = true
-                                        )
-                                    }
-                                }
+                                Icon(
+                                    imageVector = AppIcons.Filter,
+                                    contentDescription = "Filter doodle animations",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(15.dp)
+                                )
                                 Text(
-                                    text = style.label,
+                                    text = "Filter",
                                     style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (selected) Color.White else Color.White.copy(alpha = 0.72f),
-                                    maxLines = 1
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White
+                                )
+                            }
+                        }
+
+                        DropdownMenu(
+                            expanded = showMotionFilterMenu,
+                            onDismissRequest = { showMotionFilterMenu = false }
+                        ) {
+                            DoodleMotionFilter.entries.forEach { option ->
+                                DropdownMenuItem(
+                                    text = { Text(option.label) },
+                                    trailingIcon = if (motionFilter == option) {
+                                        {
+                                            Icon(
+                                                imageVector = AppIcons.Check,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    } else null,
+                                    onClick = {
+                                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                        motionFilter = option
+                                        showMotionFilterMenu = false
+                                    },
+                                    modifier = Modifier.testTag("doodle_motion_filter_${option.name.lowercase()}")
                                 )
                             }
                         }
                     }
                 }
 
-                StudioSlider(
-                    label = "Brush Opacity",
-                    valueText = "${(opacity * 100f).roundToInt()}%",
-                    value = opacity.coerceIn(0.2f, 1f),
-                    onValueChange = onOpacityChange,
-                    valueRange = 0.2f..1f,
-                    compact = true,
-                    hapticsEnabled = hapticsEnabled,
-                    testTag = "doodle_opacity_slider"
-                )
+                val orderedAnims = remember(motionFilter) {
+                    val base = listOf(
+                        DoodleAnimationType.STATIC,
+                        DoodleAnimationType.DRAW_ON,
+                        DoodleAnimationType.WIGGLE_BOIL,
+                        DoodleAnimationType.NEON_PULSE,
+                        DoodleAnimationType.SPARKLE_TRAIL,
+                        DoodleAnimationType.BOUNCE_POP,
+                        DoodleAnimationType.DASH_FLOW,
+                        DoodleAnimationType.DRAW_AND_ERASE,
+                        DoodleAnimationType.RAINBOW_SHIFT
+                    )
+                    when (motionFilter) {
+                        DoodleMotionFilter.ALL -> base
+                        DoodleMotionFilter.REVEAL_LOOP -> listOf(
+                            DoodleAnimationType.STATIC,
+                            DoodleAnimationType.DRAW_ON,
+                            DoodleAnimationType.DRAW_AND_ERASE,
+                            DoodleAnimationType.DASH_FLOW
+                        )
+                        DoodleMotionFilter.GLOW_PULSE -> listOf(
+                            DoodleAnimationType.NEON_PULSE,
+                            DoodleAnimationType.SPARKLE_TRAIL,
+                            DoodleAnimationType.BOUNCE_POP,
+                            DoodleAnimationType.WIGGLE_BOIL,
+                            DoodleAnimationType.RAINBOW_SHIFT
+                        )
+                    }
+                }
+
+                // 2-Column vertical Animations grid (matching Ref Screenshot 3)
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    orderedAnims.chunked(2).forEach { pair ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            pair.forEach { animType ->
+                                val selected = animType == animation
+                                val displayLabel = if (animType == DoodleAnimationType.STATIC) "None" else animType.label
+                                val previewSpec = remember(animType, colorHex, brushStyle, animationSpeed) {
+                                    DoodleLayerSpec(
+                                        strokes = listOf(
+                                            DoodleStrokeSpec(
+                                                id = "preview_${animType.name}",
+                                                points = PREVIEW_SQUIGGLE_POINTS,
+                                                colorHex = if (colorHex == 0xFF0A0B0EL) 0xFFFFFFFFL else colorHex,
+                                                strokeWidthNorm = 0.082f,
+                                                brushStyle = brushStyle
+                                            )
+                                        ),
+                                        animation = animType,
+                                        animationSpeed = animationSpeed,
+                                        loopAnimation = true
+                                    )
+                                }
+
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Surface(
+                                        onClick = {
+                                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                            onAnimationChange(animType)
+                                        },
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = if (selected) Color(0xFF23262E) else Color(0xFF1C1F26),
+                                        border = BorderStroke(
+                                            width = if (selected) 2.dp else 0.8.dp,
+                                            color = if (selected) Color.White else Color.White.copy(alpha = 0.12f)
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(74.dp)
+                                            .testTag("doodle_anim_${animType.name.lowercase()}")
+                                    ) {
+                                        if (animType == DoodleAnimationType.STATIC) {
+                                            Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier.fillMaxSize()
+                                            ) {
+                                                Icon(
+                                                    imageVector = AppIcons.Close,
+                                                    contentDescription = "None",
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(22.dp)
+                                                )
+                                            }
+                                        } else {
+                                            Canvas(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                                            ) {
+                                                with(StudioDoodleEngine) {
+                                                    drawAnimatedDoodleLayer(
+                                                        spec = previewSpec,
+                                                        localUs = previewLocalUs,
+                                                        clipDurationUs = 2_400_000L,
+                                                        isPausedAtZero = false
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                    Text(
+                                        text = displayLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (selected) Color.White else Color.White.copy(alpha = 0.65f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                            }
+                            if (pair.size == 1) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
             }
         }
     }

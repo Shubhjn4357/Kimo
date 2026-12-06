@@ -80,9 +80,22 @@ class BrandKitRepository(private val context: Context) {
 
         val fontOptions: List<Pair<String, String>> = listOf(
             "space_grotesk" to "Space Grotesk",
-            "plus_jakarta" to "Plus Jakarta",
+            "plus_jakarta" to "Plus Jakarta Sans",
+            "inter" to "Inter",
+            "poppins" to "Poppins",
+            "montserrat" to "Montserrat",
+            "playfair_display" to "Playfair Display",
+            "bebas_neue" to "Bebas Neue",
+            "syne" to "Syne",
+            "caveat" to "Caveat",
             "jetbrains_mono" to "JetBrains Mono",
             "noto_devanagari" to "Devanagari Clean"
         )
+
+        fun displayNameForFont(fontKey: String): String {
+            return com.kimo.core.fonts.FontCatalogRepository.findEntry(fontKey)?.displayName
+                ?: fontOptions.firstOrNull { it.first == fontKey }?.second
+                ?: fontKey
+        }
     }
 }

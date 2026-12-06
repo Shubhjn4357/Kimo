@@ -69,17 +69,20 @@ fun FloatingGlassBottomNavBar(
 
     val view = LocalView.current
     val scheme = MaterialTheme.colorScheme
-    val useDark = forceDarkChrome || scheme.background.luminance() < 0.5f
 
     val safeIndex = selectedIndex.coerceIn(0, items.lastIndex)
     val hasSelection = selectedIndex in items.indices
 
-    val trayBackground = if (useDark) KimoDesign.colors.cameraTrayBackground else scheme.background
-    val capsuleBackground = if (useDark) KimoDesign.colors.cameraTraySurface else scheme.surfaceContainerHigh
-    val capsuleBorder = if (useDark) Color.White.copy(alpha = 0.06f) else scheme.outlineVariant.copy(alpha = 0.5f)
-    val activeIndicatorColor = if (useDark) KimoDesign.colors.cameraTrayIndicator else scheme.primaryContainer
-    val activeIconColor = if (useDark) Color.White else scheme.onPrimaryContainer
-    val inactiveIconColor = if (useDark) Color.White.copy(alpha = 0.68f) else scheme.onSurfaceVariant
+    val trayBackground = if (forceDarkChrome) KimoDesign.colors.cameraTrayBackground else scheme.background
+    val capsuleBackground = if (forceDarkChrome) KimoDesign.colors.cameraTraySurface else scheme.surfaceContainerHigh
+    val capsuleBorder = if (forceDarkChrome) {
+        scheme.primary.copy(alpha = 0.22f)
+    } else {
+        scheme.outlineVariant.copy(alpha = 0.50f)
+    }
+    val activeIndicatorColor = if (forceDarkChrome) scheme.primary else scheme.primaryContainer
+    val activeIconColor = if (forceDarkChrome) scheme.onPrimary else scheme.onPrimaryContainer
+    val inactiveIconColor = if (forceDarkChrome) Color.White.copy(alpha = 0.70f) else scheme.onSurfaceVariant
 
     Box(
         modifier = modifier
@@ -96,6 +99,7 @@ fun FloatingGlassBottomNavBar(
                 .height(54.dp)
                 .clip(CircleShape)
                 .background(capsuleBackground)
+                .border(0.75.dp, capsuleBorder, CircleShape)
                 .padding(4.dp)
                 .testTag("floating_glass_bottom_nav")
         ) {

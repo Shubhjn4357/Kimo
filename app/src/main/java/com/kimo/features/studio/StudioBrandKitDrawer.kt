@@ -50,9 +50,9 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.kimo.R
 import com.kimo.core.model.BrandKitSpec
-import com.kimo.core.storage.BrandColorSwatch
 import com.kimo.core.storage.BrandKitRepository
-import com.kimo.design.components.KimoColorPaletteRow
+import com.kimo.design.components.KIMO_EDITS_SUGGESTED_COLORS
+import com.kimo.design.components.KimoEditsColorPanel
 import com.kimo.design.components.StudioBorderlessButton
 import com.kimo.design.components.StudioBottomDrawer
 import com.kimo.design.components.StudioExpressiveButtonGroup
@@ -218,48 +218,37 @@ fun StudioBrandKitDrawer(
                 }
             }
 
-            // Primary Color Swatches
-            Text(
-                text = "Primary Brand Accent",
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            ColorSwatchRow(
-                swatches = BrandKitRepository.colorSwatches,
-                selectedHex = primaryHex,
-                onSelectHex = { primaryHex = it },
+            // Ref-4 Unified Brand Colors (Primary | Secondary target pills)
+            var brandColorTargetIdx by remember { mutableStateOf(0) }
+            KimoEditsColorPanel(
+                selectedHex = if (brandColorTargetIdx == 0) primaryHex else secondaryHex,
+                onSelectHex = { hex ->
+                    if (brandColorTargetIdx == 0) primaryHex = hex else secondaryHex = hex
+                },
+                targets = listOf("Primary", "Secondary"),
+                selectedTargetIndex = brandColorTargetIdx,
+                onSelectTarget = { brandColorTargetIdx = it },
+                suggestedSwatches = (BrandKitRepository.colorSwatches.map { it.colorHex } + KIMO_EDITS_SUGGESTED_COLORS)
+                    .distinctBy { it and 0x00FFFFFFL }
+                    .take(20),
+                darkChrome = false,
                 hapticsEnabled = hapticsEnabled,
-                testTagPrefix = "brand_primary_color"
+                pickerTitle = if (brandColorTargetIdx == 0) "Primary Brand Color" else "Secondary Accent Color",
+                testTagPrefix = "brand_color"
             )
 
-            // Secondary Color Swatches
-            Text(
-                text = "Secondary Accent",
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            ColorSwatchRow(
-                swatches = BrandKitRepository.colorSwatches,
-                selectedHex = secondaryHex,
-                onSelectHex = { secondaryHex = it },
-                hapticsEnabled = hapticsEnabled,
-                testTagPrefix = "brand_secondary_color"
-            )
-
-            // Typography Choice
+            // Typography Choice (220+ Font Catalog + Custom TTF/OTF)
             Text(
                 text = "Brand Typography",
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface
             )
-            val selectedFontPair = BrandKitRepository.fontOptions.firstOrNull { it.first == fontKey }
-                ?: BrandKitRepository.fontOptions.first()
-            StudioExpressiveButtonGroup(
-                items = BrandKitRepository.fontOptions,
-                selectedItem = selectedFontPair,
-                labelFor = { it.second },
-                onSelect = { fontKey = it.first },
+            FontSelectorButtonRow(
+                selectedFontKey = fontKey,
                 hapticsEnabled = hapticsEnabled,
+                label = "Brand Font",
+                sampleText = brandName.ifBlank { "Kimo Creator" },
+                onSelectFontKey = { fontKey = it },
                 testTagPrefix = "brand_font_option"
             )
 
@@ -341,23 +330,4 @@ fun StudioBrandKitDrawer(
             )
         }
     }
-}
-
-@Composable
-private fun ColorSwatchRow(
-    swatches: List<BrandColorSwatch>,
-    selectedHex: Long,
-    onSelectHex: (Long) -> Unit,
-    hapticsEnabled: Boolean,
-    testTagPrefix: String
-) {
-    KimoColorPaletteRow(
-        selectedHex = selectedHex,
-        onSelectHex = onSelectHex,
-        swatches = swatches.map { it.colorHex },
-        swatchSize = 40.dp,
-        hapticsEnabled = hapticsEnabled,
-        pickerTitle = "Brand Color",
-        testTagPrefix = testTagPrefix
-    )
 }

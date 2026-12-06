@@ -28,10 +28,13 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.kimo.R
 import com.kimo.core.model.ClipTransitionSpec
 import com.kimo.core.ui.icons.AppIcons
 import com.kimo.design.tokens.KimoDesign
@@ -414,7 +417,9 @@ fun TimelineTransitionPreviewTile(
     phase: Float,
     selected: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    fallbackDrawableRes: Int = R.drawable.img_onboarding_hero,
+    tileWidth: Dp = 86.dp
 ) {
     // Animate transition in during first 60% of loop, hold clean during remaining 40%
     val progress = if (phase < 0.62f) (phase / 0.62f).coerceIn(0f, 1f) else 1f
@@ -428,7 +433,7 @@ fun TimelineTransitionPreviewTile(
             color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.32f)
         ),
         modifier = modifier
-            .width(86.dp)
+            .then(if (tileWidth != Dp.Unspecified) Modifier.width(tileWidth) else Modifier)
             .clickable(onClick = onClick)
             .testTag("transition_tile_${transition.id}")
     ) {
@@ -471,12 +476,11 @@ fun TimelineTransitionPreviewTile(
                         )
                     }
                     else -> {
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .then(frameMod)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.72f))
+                        Image(
+                            painter = painterResource(id = fallbackDrawableRes),
+                            contentDescription = transition.label,
+                            contentScale = ContentScale.Crop,
+                            modifier = frameMod
                         )
                     }
                 }

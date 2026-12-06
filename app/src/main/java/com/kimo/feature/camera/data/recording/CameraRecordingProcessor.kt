@@ -43,6 +43,7 @@ import com.kimo.core.model.TextOverlayMotion
 import com.kimo.core.model.TextOverlayStyleSpec
 import com.kimo.core.model.TrackType
 import com.kimo.core.storage.ProjectRepository
+import com.kimo.feature.camera.domain.model.CameraCaptureMode
 import com.kimo.feature.camera.domain.model.CameraAudioMixMode
 import com.kimo.feature.camera.domain.model.CameraEffectKind
 import com.kimo.feature.camera.domain.model.CameraEffectSpec
@@ -56,6 +57,7 @@ import com.kimo.feature.camera.domain.model.CameraSpeedMode
 import com.kimo.feature.camera.domain.model.GreenScreenConfig
 import com.kimo.feature.camera.domain.model.RecordedTake
 import com.kimo.feature.camera.domain.model.RetouchConfig
+import com.kimo.feature.camera.domain.model.StudioPortraitMode
 import com.kimo.feature.camera.domain.model.TitleCardSpec
 import com.kimo.feature.camera.effects.CameraLookRetouchGlEffect
 import com.kimo.feature.camera.effects.CameraVisualPreviewHelper
@@ -167,6 +169,82 @@ class CameraRecordingProcessor(
             createdAtMs = System.currentTimeMillis(),
             galleryUri = savedGalleryUri
         )
+    }
+
+    suspend fun applyCameraLookToPhotoFile(
+        photoFile: File,
+        captureMode: CameraCaptureMode,
+        studioMode: StudioPortraitMode,
+        studioBlurIntensity: Float,
+        filter: CameraFilterPreset,
+        filterIntensity: Float,
+        retouch: RetouchConfig
+    ) = withContext(Dispatchers.IO) {
+        val hasFilter = filter.id != CameraFilterCatalog.NONE.id && filterIntensity > 0.02f
+        val hasStudio = captureMode == CameraCaptureMode.STUDIO
+        if (!hasFilter && retouch.isDefault && !hasStudio) return@withContext
+        runCatching {
+            val src = android.graphics.BitmapFactory.decodeFile(photoFile.absolutePath) ?: return@withContext
+            val out = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
+            val canvas = android.graphics.Canvas(out)
+            val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG)
+
+            val baseSpec = com.kimo.design.components.combineCameraLookGradeSpec(
+                filter = filter,
+                filterIntensity = filterIntensity,
+                retouch = retouch,
+                effect = CameraEffectSpec()
+            )
+            val mergedSpec = if (!hasStudio) {
+                baseSpec
+            } else {
+                val b = baseSpec ?: com.kimo.core.model.ColorGradeSpec(enabled = true)
+                b.copy(
+                    enabled = true,
+                    saturation = if (studioMode.monochrome) -1f else b.saturation,
+                    contrast = (b.contrast + studioMode.contrastBoost).coerceIn(-0.6f, 0.9f),
+                    exposure = (b.exposure + if (studioMode.highKey) 0.14f else 0f).coerceIn(-1.2f, 1.2f),
+                    temperature = (b.temperature + studioMode.warmth).coerceIn(-0.8f, 0.8f)
+                )
+            }
+            if (mergedSpec != null) {
+                val matrix = com.kimo.core.color.ColorGradingEngine.computeColorMatrixArray(mergedSpec)
+                paint.colorFilter = android.graphics.ColorMatrixColorFilter(matrix)
+            }
+            canvas.drawBitmap(src, 0f, 0f, paint)
+
+            if (hasStudio) {
+                val cx = out.width * 0.5f
+                val cy = out.height * 0.42f
+                val radius = maxOf(out.width, out.height) * 0.72f
+                val falloffAlpha = ((studioMode.spotlightFalloff + studioBlurIntensity * 0.22f).coerceIn(0.10f, 0.92f) * 255f).toInt()
+                val overlayPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+                if (studioMode.highKey) {
+                    val outerAlpha = (falloffAlpha * 0.65f).toInt().coerceIn(25, 145)
+                    overlayPaint.shader = android.graphics.RadialGradient(
+                        cx, cy, radius,
+                        intArrayOf(0x00FFFFFF, (0x24 shl 24) or 0xFFFFFF, (outerAlpha shl 24) or 0xFFFFFF),
+                        floatArrayOf(0f, 0.58f, 1f),
+                        android.graphics.Shader.TileMode.CLAMP
+                    )
+                } else {
+                    val midAlpha = (falloffAlpha * 0.35f).toInt().coerceIn(10, 120)
+                    overlayPaint.shader = android.graphics.RadialGradient(
+                        cx, cy, radius,
+                        intArrayOf(0x00000000, (midAlpha shl 24), (falloffAlpha shl 24)),
+                        floatArrayOf(0f, 0.54f, 1f),
+                        android.graphics.Shader.TileMode.CLAMP
+                    )
+                }
+                canvas.drawRect(0f, 0f, out.width.toFloat(), out.height.toFloat(), overlayPaint)
+            }
+
+            FileOutputStream(photoFile).use { fos ->
+                out.compress(Bitmap.CompressFormat.JPEG, 94, fos)
+            }
+            src.recycle()
+            out.recycle()
+        }
     }
 
     suspend fun savePhotoToNativeGallery(photoFile: File): String? = withContext(Dispatchers.IO) {

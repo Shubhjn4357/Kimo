@@ -60,10 +60,21 @@ import com.kimo.feature.camera.domain.model.TimerCountdownMode
  * - Shows only tools genuinely applicable to the active [CameraCaptureMode].
  */
 fun visibleRailToolsForMode(mode: CameraCaptureMode): List<CameraTool> = when (mode) {
+    CameraCaptureMode.ACTION -> listOf(
+        CameraTool.MUSIC,
+        CameraTool.TELEPROMPTER,
+        CameraTool.FILTERS,
+        CameraTool.RETOUCH
+    )
     CameraCaptureMode.PHOTO -> listOf(
         CameraTool.GREEN_SCREEN,
         CameraTool.FILTERS,
         CameraTool.RETOUCH
+    )
+    CameraCaptureMode.STUDIO -> listOf(
+        CameraTool.FILTERS,
+        CameraTool.RETOUCH,
+        CameraTool.GREEN_SCREEN
     )
     CameraCaptureMode.VIDEO -> listOf(
         CameraTool.MUSIC,

@@ -271,7 +271,7 @@ class CameraXController(
 
             val useHdr = qualityConfig.colorMode == CameraColorMode.HDR && caps.supportsHdr && captureMode != CameraCaptureMode.SLOW_MO
             val targetFps = when {
-                captureMode == CameraCaptureMode.SLOW_MO -> caps.maxSlowMoFps
+                captureMode == CameraCaptureMode.SLOW_MO -> qualityConfig.fps.coerceAtLeast(30)
                 qualityConfig.fps in caps.supportedFps -> qualityConfig.fps
                 else -> 30
             }
@@ -296,14 +296,15 @@ class CameraXController(
             if (useHdr) {
                 previewBuilder.setDynamicRange(DynamicRange.HLG_10_BIT)
             }
-            if (qualityConfig.videoStabilizationEnabled && supportsPreviewStab) {
+            val wantsStab = qualityConfig.videoStabilizationEnabled || captureMode == CameraCaptureMode.ACTION
+            if (wantsStab && supportsPreviewStab) {
                 previewBuilder.setPreviewStabilizationEnabled(true)
             }
             applyCamera2ProTuning(
                 previewBuilder = previewBuilder,
                 cameraInfo = cameraInfo,
                 fpsRange = bestFpsRange,
-                enableStabilization = qualityConfig.videoStabilizationEnabled
+                enableStabilization = wantsStab
             )
             val preview = previewBuilder.build().apply {
                 surfaceProvider = previewView.surfaceProvider

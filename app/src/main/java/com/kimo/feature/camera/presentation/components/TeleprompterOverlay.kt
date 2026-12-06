@@ -138,7 +138,8 @@ fun TeleprompterOverlay(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
     containerSize: IntSize = IntSize.Zero,
-    sensorUiRotationDeg: Float = 0f
+    sensorUiRotationDeg: Float = 0f,
+    onUpdateConfigLive: ((TeleprompterConfig) -> TeleprompterConfig) -> Unit = onUpdateConfig
 ) {
     if (!config.visible) return
 
@@ -263,6 +264,10 @@ fun TeleprompterOverlay(
         label = "teleprompter_sensor_rot"
     )
 
+    val latestConfig by rememberUpdatedState(config)
+    val latestOnUpdateConfig by rememberUpdatedState(onUpdateConfig)
+    val latestOnUpdateConfigLive by rememberUpdatedState(onUpdateConfigLive)
+
     Column(
         horizontalAlignment = Alignment.Start,
         modifier = modifier
@@ -304,26 +309,86 @@ fun TeleprompterOverlay(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 18.dp, end = 12.dp, top = 14.dp, bottom = 8.dp)
+                    .padding(start = 16.dp, end = 10.dp, top = 4.dp, bottom = 8.dp)
             ) {
-                // Main Script Area + Single Clean Top-Right `X` Close Icon
-                Row(
+                // Dedicated Top Drag Handle Bar (zero scroll/click conflict, 1:1 finger tracking!)
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .height(38.dp)
                         .pointerInput(Unit) {
-                            detectDragGestures { change, dragAmount ->
-                                change.consume()
-                                val measuredW = latestContainerSize.width.takeIf { it > 0 }?.toFloat() ?: 460f
-                                val measuredH = latestContainerSize.height.takeIf { it > 0 }?.toFloat() ?: 520f
-                                onUpdateConfig { c ->
-                                    c.copy(
-                                        horizontalOffsetFraction = (c.horizontalOffsetFraction + dragAmount.x / measuredW).coerceIn(-0.22f, 0.22f),
-                                        verticalPositionFraction = (c.verticalPositionFraction + dragAmount.y / measuredH).coerceIn(0f, 0.56f)
-                                    )
+                            var liveH = latestConfig.horizontalOffsetFraction
+                            var liveV = latestConfig.verticalPositionFraction
+                            val xRangePx = with(density) { 200.dp.toPx().coerceAtLeast(1f) }
+                            val yRangePx = with(density) { 240.dp.toPx().coerceAtLeast(1f) }
+                            detectDragGestures(
+                                onDragStart = {
+                                    liveH = latestConfig.horizontalOffsetFraction
+                                    liveV = latestConfig.verticalPositionFraction
+                                },
+                                onDrag = { change, dragAmount ->
+                                    change.consume()
+                                    liveH = (liveH + dragAmount.x / xRangePx).coerceIn(-0.42f, 0.42f)
+                                    liveV = (liveV + dragAmount.y / yRangePx).coerceIn(0f, 1.35f)
+                                    val snapH = liveH
+                                    val snapV = liveV
+                                    latestOnUpdateConfigLive { c ->
+                                        c.copy(
+                                            horizontalOffsetFraction = snapH,
+                                            verticalPositionFraction = snapV
+                                        )
+                                    }
+                                },
+                                onDragEnd = {
+                                    val snapH = liveH
+                                    val snapV = liveV
+                                    latestOnUpdateConfig { c ->
+                                        c.copy(
+                                            horizontalOffsetFraction = snapH,
+                                            verticalPositionFraction = snapV
+                                        )
+                                    }
+                                },
+                                onDragCancel = {
+                                    val snapH = liveH
+                                    val snapV = liveV
+                                    latestOnUpdateConfig { c ->
+                                        c.copy(
+                                            horizontalOffsetFraction = snapH,
+                                            verticalPositionFraction = snapV
+                                        )
+                                    }
                                 }
-                            }
+                            )
                         }
-                        .testTag("teleprompter_drag_handle"),
+                        .testTag("teleprompter_drag_handle")
+                ) {
+                    // Tactile centered pill grip indicator
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .width(44.dp)
+                            .height(4.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.42f))
+                    )
+                    // Single crisp top-right Close `X` icon
+                    TeleprompterMinimalIconButton(
+                        icon = AppIcons.Close,
+                        contentDescription = "Close teleprompter",
+                        tint = Color.White.copy(alpha = 0.92f),
+                        testTag = "teleprompter_close_button",
+                        modifier = Modifier.align(Alignment.CenterEnd),
+                        onClick = {
+                            KimoHaptics.performSnapTick(view, true)
+                            onClose()
+                        }
+                    )
+                }
+
+                // Main Script Area
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.Top
                 ) {
                     // Script reading or direct borderless inline editing
@@ -426,18 +491,6 @@ fun TeleprompterOverlay(
                             }
                         }
                     }
-
-                    // Single crisp top-right Close `X` icon
-                    TeleprompterMinimalIconButton(
-                        icon = AppIcons.Close,
-                        contentDescription = "Close teleprompter",
-                        tint = Color.White.copy(alpha = 0.92f),
-                        testTag = "teleprompter_close_button",
-                        onClick = {
-                            KimoHaptics.performSnapTick(view, true)
-                            onClose()
-                        }
-                    )
                 }
 
                 // Minimal Bottom Bar: Sliders + subtle icon-only play/reset/edit on left, diagonal `//` resize grip on right
@@ -515,21 +568,45 @@ fun TeleprompterOverlay(
                             .minimumInteractiveComponentSize()
                             .size(40.dp)
                             .pointerInput(Unit) {
-                                detectDragGestures { change, dragAmount ->
-                                    change.consume()
-                                    val measuredW = latestContainerSize.width.takeIf { it > 0 }?.toFloat() ?: 520f
-                                    val dHeightDp = with(density) { dragAmount.y.toDp().value }
-                                    onUpdateConfig { c ->
-                                        val nextWidth = (c.widthFraction + dragAmount.x / measuredW).coerceIn(0.62f, 0.96f)
-                                        val nextHeight = (c.heightDp + dHeightDp).coerceIn(115f, 320f)
-                                        val step = ((nextHeight - 115f) / 24f).roundToInt()
+                                var liveW = latestConfig.widthFraction
+                                var liveH = latestConfig.heightDp
+                                detectDragGestures(
+                                    onDragStart = {
+                                        liveW = latestConfig.widthFraction
+                                        liveH = latestConfig.heightDp
+                                    },
+                                    onDrag = { change, dragAmount ->
+                                        change.consume()
+                                        val measuredW = latestContainerSize.width.takeIf { it > 0 }?.toFloat() ?: 520f
+                                        val dHeightDp = with(density) { dragAmount.y.toDp().value }
+                                        liveW = (liveW + dragAmount.x / measuredW).coerceIn(0.62f, 0.96f)
+                                        liveH = (liveH + dHeightDp).coerceIn(115f, 320f)
+                                        val step = ((liveH - 115f) / 24f).roundToInt()
                                         if (step != lastResizeHapticStep) {
                                             lastResizeHapticStep = step
                                             KimoHaptics.performSnapTick(view, true)
                                         }
-                                        c.copy(widthFraction = nextWidth, heightDp = nextHeight, isExpanded = true)
+                                        val snapW = liveW
+                                        val snapH = liveH
+                                        latestOnUpdateConfigLive { c ->
+                                            c.copy(widthFraction = snapW, heightDp = snapH, isExpanded = true)
+                                        }
+                                    },
+                                    onDragEnd = {
+                                        val snapW = liveW
+                                        val snapH = liveH
+                                        latestOnUpdateConfig { c ->
+                                            c.copy(widthFraction = snapW, heightDp = snapH, isExpanded = true)
+                                        }
+                                    },
+                                    onDragCancel = {
+                                        val snapW = liveW
+                                        val snapH = liveH
+                                        latestOnUpdateConfig { c ->
+                                            c.copy(widthFraction = snapW, heightDp = snapH, isExpanded = true)
+                                        }
                                     }
-                                }
+                                )
                             }
                             .testTag("teleprompter_resize_handle")
                     ) {
@@ -812,11 +889,12 @@ private fun TeleprompterMinimalIconButton(
     tint: Color,
     activeBackground: Boolean = false,
     testTag: String,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     Box(
         contentAlignment = Alignment.Center,
-        modifier = Modifier
+        modifier = modifier
             .minimumInteractiveComponentSize()
             .size(38.dp)
             .clip(RoundedCornerShape(11.dp))

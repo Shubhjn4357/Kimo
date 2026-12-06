@@ -990,8 +990,8 @@ fun StudioIndeterminateProgressBar(
 
 
 /**
- * Custom Canvas + pointerInput tactile slider featuring the signature 2x4 curved vertical pill thumb
- * on interaction that springs back cleanly to a compact capsule on release.
+ * Custom Canvas + pointerInput tactile slider featuring the unified horizontal capsule pill thumb
+ * that scales smoothly with the active track on interaction and springs back on release.
  */
 @Composable
 fun StudioSlider(

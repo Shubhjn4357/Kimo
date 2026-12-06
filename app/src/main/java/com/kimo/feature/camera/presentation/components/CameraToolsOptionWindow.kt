@@ -234,7 +234,19 @@ fun CameraToolsOptionWindow(
         )
 
         val cells: List<CameraToolGridCell> = when (captureMode) {
-            CameraCaptureMode.PHOTO -> buildList {
+            CameraCaptureMode.ACTION -> buildList {
+                add(flashCell)
+                add(hLockCell)
+                add(resCell)
+                add(fpsCell)
+                if (supportsHdr) add(hdrCell) else add(micCell)
+                add(gridCell)
+                add(levelCell)
+                if (supportsHdr) add(micCell)
+                add(settingsCell)
+                add(closeCell)
+            }
+            CameraCaptureMode.PHOTO, CameraCaptureMode.STUDIO -> buildList {
                 add(flashCell)
                 add(timerCell)
                 if (supportsHdr) add(hdrCell)

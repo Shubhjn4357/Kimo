@@ -1,5 +1,6 @@
 package com.kimo.design.components
 
+import android.content.Context
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -11,8 +12,13 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -28,6 +34,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -43,6 +51,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -56,6 +65,9 @@ import com.kimo.core.ui.icons.EditorIcons
 import com.kimo.design.tokens.KimoHaptics
 import com.kimo.design.tokens.KimoPalette
 import com.kimo.design.tokens.KimoSpacing
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.util.Locale
 
 val KIMO_DEFAULT_COLOR_SWATCHES: List<Long> = listOf(
@@ -71,6 +83,32 @@ val KIMO_DEFAULT_COLOR_SWATCHES: List<Long> = listOf(
     0xFFEF4444L
 )
 
+/**
+ * 20-color Instagram Edits–style "Suggested" palette rendered in a clean 5-column rounded-square grid.
+ */
+val KIMO_EDITS_SUGGESTED_COLORS: List<Long> = listOf(
+    0xFF0A0B0EL, // Pure Black
+    0xFFFFFFFFL, // Pure White
+    0xFF6B7280L, // Studio Slate
+    0xFF1D4ED8L, // Cobalt
+    0xFFEF4444L, // Crimson
+    0xFF22C55EL, // Emerald
+    0xFFFACC15L, // Sunburst Yellow
+    0xFFF97316L, // Tangerine
+    0xFFA855F7L, // Vivid Violet
+    0xFFEC4899L, // Hot Pink
+    0xFF38BDF8L, // Sky Cyan
+    0xFF2DD4BFL, // Teal Mint
+    0xFFD9F99DL, // Lime Tint
+    0xFFFDE68AL, // Warm Cream
+    0xFFFED7AAL, // Peach Pastel
+    0xFFFBCFE8L, // Blush Rose
+    0xFFDDD6FEL, // Soft Lavender
+    0xFFE5E5E5L, // Off White
+    0xFF78350FL, // Espresso Brown
+    0xFF0F172AL  // Midnight Navy
+)
+
 private val KIMO_SPECTRUM_COLORS = listOf(
     Color(0xFFFF0000),
     Color(0xFFFFFF00),
@@ -80,6 +118,52 @@ private val KIMO_SPECTRUM_COLORS = listOf(
     Color(0xFFFF00FF),
     Color(0xFFFF0000)
 )
+
+/**
+ * Shared persistent "My colors" store synchronized across every drawer and screen in the app.
+ */
+object KimoSavedColorsStore {
+    private const val PREFS_NAME = "kimo_saved_colors_prefs"
+    private const val KEY_COLORS = "my_colors_csv"
+    private const val MAX_SAVED = 12
+
+    private val _myColors = MutableStateFlow<List<Long>>(listOf(0xFF38BDF8L, 0xFFFF5C8AL))
+    val myColors: StateFlow<List<Long>> = _myColors.asStateFlow()
+    private var loadedFromPrefs = false
+
+    fun ensureLoaded(context: Context) {
+        if (loadedFromPrefs) return
+        loadedFromPrefs = true
+        runCatching {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val raw = prefs.getString(KEY_COLORS, null).orEmpty()
+            if (raw.isNotBlank()) {
+                val parsed = raw.split(",")
+                    .mapNotNull { token -> token.trim().toLongOrNull() }
+                    .distinct()
+                    .take(MAX_SAVED)
+                if (parsed.isNotEmpty()) {
+                    _myColors.value = parsed
+                }
+            }
+        }
+    }
+
+    fun addCustomColor(context: Context?, hex: Long) {
+        val normalized = (hex and 0x00FFFFFFL) or 0xFF000000L
+        val next = (listOf(normalized) + _myColors.value.filterNot { (it and 0x00FFFFFFL) == (normalized and 0x00FFFFFFL) })
+            .take(MAX_SAVED)
+        _myColors.value = next
+        if (context != null) {
+            runCatching {
+                context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putString(KEY_COLORS, next.joinToString(","))
+                    .apply()
+            }
+        }
+    }
+}
 
 fun argbLongToHsv(argb: Long): Triple<Float, Float, Float> {
     val r = ((argb shr 16) and 0xFFL).toInt()
@@ -119,9 +203,279 @@ fun isLightArgbColor(argb: Long): Boolean {
 }
 
 /**
- * Reusable single-row color swatch palette with an integrated spectrum custom-color picker button.
- * Used uniformly across Editor Text/Captions, Image/Assets, Brand Kit, Camera Openers, Green Screen,
- * Teleprompter, and Settings accent tint.
+ * Edits-style rounded-square swatch tile: when selected, wraps the tile in a crisp outer border ring
+ * with a clean 2dp inset gap (Ref 4 layout).
+ */
+@Composable
+fun KimoEditsColorTile(
+    colorHex: Long,
+    selected: Boolean,
+    darkChrome: Boolean,
+    onClick: () -> Unit,
+    testTag: String,
+    modifier: Modifier = Modifier,
+    tileShape: RoundedCornerShape = RoundedCornerShape(10.dp)
+) {
+    val ringColor = if (darkChrome) Color.White else MaterialTheme.colorScheme.primary
+    val idleBorder = if (darkChrome) Color.White.copy(alpha = 0.18f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.30f)
+
+    Box(
+        modifier = modifier
+            .defaultMinSize(minWidth = 42.dp, minHeight = 42.dp)
+            .clip(tileShape)
+            .then(
+                if (selected) {
+                    Modifier
+                        .border(2.2.dp, ringColor, tileShape)
+                        .padding(3.dp)
+                } else {
+                    Modifier.border(1.dp, idleBorder, tileShape)
+                }
+            )
+            .clip(if (selected) RoundedCornerShape(7.dp) else tileShape)
+            .background(Color(colorHex))
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = "Select color ${formatArgbHex(colorHex)}" }
+            .testTag(testTag)
+    )
+}
+
+/**
+ * Full Ref-4 Instagram Edits Color Picker & Selector panel:
+ * - Optional target pill row (e.g. Primary / Secondary or Text / Accent / Backdrop)
+ * - "My colors" persistent swatch strip + rounded-square `+` button launching full HSV sheet
+ * - "Suggested" 5-column vertical grid of rounded-square swatches with outer selection frame
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun KimoEditsColorPanel(
+    selectedHex: Long?,
+    onSelectHex: (Long) -> Unit,
+    modifier: Modifier = Modifier,
+    targets: List<String> = emptyList(),
+    selectedTargetIndex: Int = 0,
+    onSelectTarget: ((Int) -> Unit)? = null,
+    suggestedSwatches: List<Long> = KIMO_EDITS_SUGGESTED_COLORS,
+    allowNone: Boolean = false,
+    onClearNone: (() -> Unit)? = null,
+    darkChrome: Boolean = true,
+    hapticsEnabled: Boolean = true,
+    pickerTitle: String = "Custom Color",
+    testTagPrefix: String = "edits_color"
+) {
+    val context = LocalContext.current
+    val view = LocalView.current
+    LaunchedEffect(context) {
+        KimoSavedColorsStore.ensureLoaded(context)
+    }
+    val savedColors by KimoSavedColorsStore.myColors.collectAsState()
+    var showPickerSheet by remember { mutableStateOf(false) }
+
+    val fgColor = if (darkChrome) Color.White else MaterialTheme.colorScheme.onSurface
+    val labelMuted = if (darkChrome) Color.White.copy(alpha = 0.72f) else MaterialTheme.colorScheme.onSurfaceVariant
+    val pillIdleBg = if (darkChrome) Color.White.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceContainerLow
+    val selectedRgb = selectedHex?.let { it and 0x00FFFFFFL }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("${testTagPrefix}_panel"),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // Optional Target Selector Pill Row (Primary | Secondary or Text | Accent | Backdrop)
+        if (targets.isNotEmpty() && onSelectTarget != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                targets.forEachIndexed { idx, targetLabel ->
+                    val isSelectedTarget = idx == selectedTargetIndex
+                    Surface(
+                        onClick = {
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            onSelectTarget(idx)
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        color = when {
+                            isSelectedTarget && darkChrome -> Color.White
+                            isSelectedTarget -> MaterialTheme.colorScheme.primary
+                            else -> pillIdleBg
+                        },
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 38.dp)
+                            .testTag("${testTagPrefix}_target_$idx")
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                text = targetLabel,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = if (isSelectedTarget) FontWeight.Bold else FontWeight.Medium,
+                                color = when {
+                                    isSelectedTarget && darkChrome -> Color(0xFF0A0B0E)
+                                    isSelectedTarget -> MaterialTheme.colorScheme.onPrimary
+                                    else -> fgColor
+                                },
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // "My colors" section (+ rounded-square custom trigger + user saved colors)
+        Text(
+            text = "My colors",
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = fgColor
+        )
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Surface(
+                onClick = {
+                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                    showPickerSheet = true
+                },
+                shape = RoundedCornerShape(10.dp),
+                color = pillIdleBg,
+                border = BorderStroke(1.dp, if (darkChrome) Color.White.copy(alpha = 0.22f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                modifier = Modifier
+                    .size(48.dp)
+                    .semantics { contentDescription = "Add custom color" }
+                    .testTag("${testTagPrefix}_custom_picker")
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = AppIcons.Add,
+                        contentDescription = null,
+                        tint = fgColor,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+
+            savedColors.forEachIndexed { idx, hex ->
+                val isSelected = selectedRgb != null && selectedRgb == (hex and 0x00FFFFFFL)
+                KimoEditsColorTile(
+                    colorHex = hex,
+                    selected = isSelected,
+                    darkChrome = darkChrome,
+                    onClick = {
+                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                        onSelectHex(hex)
+                    },
+                    testTag = "${testTagPrefix}_my_$idx",
+                    modifier = Modifier.size(48.dp)
+                )
+            }
+        }
+
+        // "Suggested" 5-column non-lazy vertical rounded-square swatch grid
+        Text(
+            text = "Suggested",
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = fgColor
+        )
+        val gridItems: List<Long?> = remember(allowNone, suggestedSwatches) {
+            if (allowNone && onClearNone != null) listOf(null) + suggestedSwatches else suggestedSwatches
+        }
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            gridItems.chunked(5).forEachIndexed { rowIdx, rowItems ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    rowItems.forEachIndexed { colIdx, itemHex ->
+                        val flatIdx = rowIdx * 5 + colIdx
+                        if (itemHex == null) {
+                            val noneSelected = selectedHex == null
+                            Surface(
+                                onClick = {
+                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                    onClearNone?.invoke()
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                color = pillIdleBg,
+                                border = BorderStroke(
+                                    width = if (noneSelected) 2.2.dp else 1.dp,
+                                    color = if (noneSelected) (if (darkChrome) Color.White else MaterialTheme.colorScheme.primary)
+                                    else labelMuted.copy(alpha = 0.35f)
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .aspectRatio(1.12f)
+                                    .defaultMinSize(minHeight = 46.dp)
+                                    .testTag("${testTagPrefix}_none")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = "Ø",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = fgColor
+                                    )
+                                }
+                            }
+                        } else {
+                            val isSelected = selectedRgb != null && selectedRgb == (itemHex and 0x00FFFFFFL)
+                            KimoEditsColorTile(
+                                colorHex = itemHex,
+                                selected = isSelected,
+                                darkChrome = darkChrome,
+                                onClick = {
+                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                    onSelectHex(itemHex)
+                                },
+                                testTag = "${testTagPrefix}_$flatIdx",
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .aspectRatio(1.12f)
+                                    .defaultMinSize(minHeight = 46.dp)
+                            )
+                        }
+                    }
+                    repeat(5 - rowItems.size) {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+    }
+
+    if (showPickerSheet) {
+        KimoColorPickerSheet(
+            title = pickerTitle,
+            initialHex = selectedHex ?: suggestedSwatches.firstOrNull() ?: 0xFFFFFFFFL,
+            presets = suggestedSwatches,
+            darkChrome = darkChrome,
+            hapticsEnabled = hapticsEnabled,
+            onConfirm = { picked ->
+                KimoSavedColorsStore.addCustomColor(context, picked)
+                onSelectHex(picked)
+                showPickerSheet = false
+            },
+            onDismiss = { showPickerSheet = false }
+        )
+    }
+}
+
+/**
+ * Reusable compact color swatch palette row with integrated spectrum/add custom-color trigger.
+ * Styled to match the unified Edits rounded-square swatch system with persistent My Colors sync.
  */
 @Composable
 fun KimoColorPaletteRow(
@@ -129,20 +483,28 @@ fun KimoColorPaletteRow(
     onSelectHex: (Long) -> Unit,
     modifier: Modifier = Modifier,
     label: String? = null,
-    swatches: List<Long> = KIMO_DEFAULT_COLOR_SWATCHES,
+    swatches: List<Long> = KIMO_EDITS_SUGGESTED_COLORS,
     allowNone: Boolean = false,
     onClearNone: (() -> Unit)? = null,
-    swatchSize: Dp = 28.dp,
+    swatchSize: Dp = 32.dp,
     darkChrome: Boolean = false,
     hapticsEnabled: Boolean = true,
     pickerTitle: String = label?.let { "$it Color" } ?: "Pick Color",
     testTagPrefix: String = "kimo_color"
 ) {
+    val context = LocalContext.current
     val view = LocalView.current
+    LaunchedEffect(context) {
+        KimoSavedColorsStore.ensureLoaded(context)
+    }
+    val savedColors by KimoSavedColorsStore.myColors.collectAsState()
     var showPickerSheet by remember { mutableStateOf(false) }
 
+    val mergedSwatches = remember(swatches, savedColors) {
+        (savedColors + swatches).distinctBy { it and 0x00FFFFFFL }
+    }
     val selectedRgb = selectedHex?.let { it and 0x00FFFFFFL }
-    val isCustomSelected = selectedRgb != null && swatches.none { (it and 0x00FFFFFFL) == selectedRgb }
+    val tileShape = RoundedCornerShape(8.dp)
 
     Row(
         modifier = modifier.fillMaxWidth(),
@@ -172,7 +534,7 @@ fun KimoColorPaletteRow(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .size(swatchSize)
-                        .clip(CircleShape)
+                        .clip(tileShape)
                         .background(
                             if (darkChrome) Color.White.copy(alpha = 0.10f)
                             else MaterialTheme.colorScheme.surfaceContainerLow
@@ -184,7 +546,7 @@ fun KimoColorPaletteRow(
                                 darkChrome -> Color.White.copy(alpha = 0.28f)
                                 else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
                             },
-                            shape = CircleShape
+                            shape = tileShape
                         )
                         .clickable(role = Role.Button) {
                             KimoHaptics.performSnapTick(view, hapticsEnabled)
@@ -201,51 +563,65 @@ fun KimoColorPaletteRow(
                 }
             }
 
-            // Custom spectrum color wheel trigger
-            KimoCustomColorTriggerDot(
-                size = swatchSize,
-                customHex = if (isCustomSelected) selectedHex else null,
-                darkChrome = darkChrome,
-                testTag = "${testTagPrefix}_custom_picker",
+            // Custom + / Spectrum picker trigger in rounded-square container matching Ref-4
+            Surface(
                 onClick = {
                     KimoHaptics.performSnapTick(view, hapticsEnabled)
                     showPickerSheet = true
+                },
+                shape = tileShape,
+                color = if (darkChrome) Color.White.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (darkChrome) Color.White.copy(alpha = 0.25f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.40f)
+                ),
+                modifier = Modifier
+                    .size(swatchSize)
+                    .semantics { contentDescription = "Open full color picker" }
+                    .testTag("${testTagPrefix}_custom_picker")
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = AppIcons.Add,
+                        contentDescription = null,
+                        tint = if (darkChrome) Color.White else MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size((swatchSize * 0.54f).coerceAtLeast(14.dp))
+                    )
                 }
-            )
+            }
 
-            swatches.forEachIndexed { idx, hex ->
+            mergedSwatches.forEachIndexed { idx, hex ->
                 val isSelected = selectedRgb != null && selectedRgb == (hex and 0x00FFFFFFL)
                 Box(
-                    contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .size(swatchSize)
-                        .clip(CircleShape)
-                        .background(Color(hex))
-                        .border(
-                            width = if (isSelected) 2.5.dp else 1.dp,
-                            color = when {
-                                isSelected -> if (darkChrome) Color.White else MaterialTheme.colorScheme.primary
-                                darkChrome -> Color.White.copy(alpha = 0.28f)
-                                else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.42f)
-                            },
-                            shape = CircleShape
+                        .clip(tileShape)
+                        .then(
+                            if (isSelected) {
+                                Modifier
+                                    .border(
+                                        2.dp,
+                                        if (darkChrome) Color.White else MaterialTheme.colorScheme.primary,
+                                        tileShape
+                                    )
+                                    .padding(2.dp)
+                            } else {
+                                Modifier.border(
+                                    1.dp,
+                                    if (darkChrome) Color.White.copy(alpha = 0.24f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
+                                    tileShape
+                                )
+                            }
                         )
+                        .clip(if (isSelected) RoundedCornerShape(6.dp) else tileShape)
+                        .background(Color(hex))
                         .clickable(role = Role.Button) {
                             KimoHaptics.performSnapTick(view, hapticsEnabled)
                             onSelectHex(hex)
                         }
                         .semantics { contentDescription = "Select color ${formatArgbHex(hex)}" }
                         .testTag("${testTagPrefix}_$idx")
-                ) {
-                    if (isSelected) {
-                        Icon(
-                            imageVector = AppIcons.Check,
-                            contentDescription = "Selected",
-                            tint = if (isLightArgbColor(hex)) Color.Black else Color.White,
-                            modifier = Modifier.size(swatchSize * 0.50f)
-                        )
-                    }
-                }
+                )
             }
         }
     }
@@ -258,6 +634,7 @@ fun KimoColorPaletteRow(
             darkChrome = darkChrome,
             hapticsEnabled = hapticsEnabled,
             onConfirm = { picked ->
+                KimoSavedColorsStore.addCustomColor(context, picked)
                 onSelectHex(picked)
                 showPickerSheet = false
             },
@@ -267,7 +644,7 @@ fun KimoColorPaletteRow(
 }
 
 /**
- * Compact rainbow-ring dot that opens [KimoColorPickerSheet]. Also reusable inline (e.g. Settings).
+ * Compact rainbow-ring trigger that opens [KimoColorPickerSheet]. Also reusable inline (e.g. Settings).
  */
 @Composable
 fun KimoCustomColorTriggerDot(
@@ -282,24 +659,28 @@ fun KimoCustomColorTriggerDot(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .size(size)
-            .clip(CircleShape)
+            .clip(RoundedCornerShape(10.dp))
             .clickable(role = Role.Button, onClick = onClick)
             .semantics { contentDescription = "Open full color picker" }
             .testTag(testTag)
     ) {
         Canvas(modifier = Modifier.size(size)) {
             val stroke = 2.6.dp.toPx()
-            val radius = (this.size.minDimension - stroke) / 2f
-            drawCircle(
+            drawRoundRect(
                 brush = Brush.sweepGradient(KIMO_SPECTRUM_COLORS),
-                radius = radius,
+                cornerRadius = CornerRadius(10.dp.toPx(), 10.dp.toPx()),
                 style = Stroke(width = stroke)
             )
             val fill = customHex?.let { Color(it) }
                 ?: if (darkChrome) Color(0xFF1F242C) else Color(0xFF232730)
-            drawCircle(
+            drawRoundRect(
                 color = fill,
-                radius = (radius - stroke * 0.72f).coerceAtLeast(2f)
+                topLeft = Offset(stroke, stroke),
+                size = androidx.compose.ui.geometry.Size(
+                    (this.size.width - stroke * 2f).coerceAtLeast(2f),
+                    (this.size.height - stroke * 2f).coerceAtLeast(2f)
+                ),
+                cornerRadius = CornerRadius(8.dp.toPx(), 8.dp.toPx())
             )
         }
         Icon(
@@ -318,12 +699,13 @@ fun KimoCustomColorTriggerDot(
 fun KimoColorPickerSheet(
     title: String,
     initialHex: Long,
-    presets: List<Long> = KIMO_DEFAULT_COLOR_SWATCHES,
+    presets: List<Long> = KIMO_EDITS_SUGGESTED_COLORS,
     darkChrome: Boolean = false,
     hapticsEnabled: Boolean = true,
     onConfirm: (Long) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val context = LocalContext.current
     val view = LocalView.current
     val initialHsv = remember(initialHex) { argbLongToHsv(initialHex) }
     var hue by remember(initialHex) { mutableFloatStateOf(initialHsv.first) }
@@ -360,14 +742,14 @@ fun KimoColorPickerSheet(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(28.dp)
-                            .clip(CircleShape)
+                            .size(30.dp)
+                            .clip(RoundedCornerShape(8.dp))
                             .background(Color(currentHex))
                             .border(
                                 1.5.dp,
                                 if (darkChrome) Color.White.copy(alpha = 0.45f)
                                 else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
-                                CircleShape
+                                RoundedCornerShape(8.dp)
                             )
                             .testTag("kimo_color_picker_preview_dot")
                     )
@@ -426,14 +808,8 @@ fun KimoColorPickerSheet(
             ) {
                 Canvas(modifier = Modifier.fillMaxWidth().height(172.dp)) {
                     val pureHue = Color(hsvToArgbLong(latestHue, 1f, 1f))
-                    // Base horizontal saturation gradient (White -> Hue)
-                    drawRect(
-                        brush = Brush.horizontalGradient(listOf(Color.White, pureHue))
-                    )
-                    // Vertical darkness gradient (Transparent -> Black)
-                    drawRect(
-                        brush = Brush.verticalGradient(listOf(Color.Transparent, Color.Black))
-                    )
+                    drawRect(brush = Brush.horizontalGradient(listOf(Color.White, pureHue)))
+                    drawRect(brush = Brush.verticalGradient(listOf(Color.Transparent, Color.Black)))
 
                     val px = saturation.coerceIn(0f, 1f) * size.width
                     val py = (1f - value.coerceIn(0f, 1f)) * size.height
@@ -505,7 +881,7 @@ fun KimoColorPickerSheet(
                 }
             }
 
-            // Quick Preset Row
+            // Quick Preset Row (Rounded Squares matching Ref 4)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -516,16 +892,20 @@ fun KimoColorPickerSheet(
                 presets.forEachIndexed { idx, presetHex ->
                     val isSelected = (presetHex and 0x00FFFFFFL) == (currentHex and 0x00FFFFFFL)
                     Box(
-                        contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .size(28.dp)
-                            .clip(CircleShape)
-                            .background(Color(presetHex))
-                            .border(
-                                width = if (isSelected) 2.2.dp else 1.dp,
-                                color = if (isSelected) sheetFg else sheetFg.copy(alpha = 0.25f),
-                                shape = CircleShape
+                            .size(32.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .then(
+                                if (isSelected) {
+                                    Modifier
+                                        .border(2.dp, sheetFg, RoundedCornerShape(8.dp))
+                                        .padding(2.dp)
+                                } else {
+                                    Modifier.border(1.dp, sheetFg.copy(alpha = 0.25f), RoundedCornerShape(8.dp))
+                                }
                             )
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color(presetHex))
                             .clickable {
                                 KimoHaptics.performSnapTick(view, hapticsEnabled)
                                 val (h, s, v) = argbLongToHsv(presetHex)
@@ -534,16 +914,7 @@ fun KimoColorPickerSheet(
                                 value = v
                             }
                             .testTag("kimo_color_picker_preset_$idx")
-                    ) {
-                        if (isSelected) {
-                            Icon(
-                                imageVector = AppIcons.Check,
-                                contentDescription = null,
-                                tint = if (isLightArgbColor(presetHex)) Color.Black else Color.White,
-                                modifier = Modifier.size(14.dp)
-                            )
-                        }
-                    }
+                    )
                 }
             }
 
@@ -576,6 +947,7 @@ fun KimoColorPickerSheet(
                     leadingIcon = AppIcons.Check,
                     onClick = {
                         KimoHaptics.performSnapTick(view, hapticsEnabled)
+                        KimoSavedColorsStore.addCustomColor(context, currentHex)
                         onConfirm(currentHex)
                     },
                     hapticsEnabled = hapticsEnabled,

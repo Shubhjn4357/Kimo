@@ -121,7 +121,7 @@ fun CameraModeCarousel(
     val latestOnSelectMode by rememberUpdatedState(onSelectMode)
     val latestHaptics by rememberUpdatedState(hapticsEnabled)
 
-    val slotWidthDp = 78.dp
+    val slotWidthDp = 64.dp
     val slotWidthPx = with(density) { slotWidthDp.toPx() }
     val dragOffsetPx = remember { Animatable(0f) }
     var lastHapticPreviewIdx by remember { mutableIntStateOf(activeIdx) }
@@ -177,7 +177,7 @@ fun CameraModeCarousel(
             color = Color.Black.copy(alpha = 0.46f),
             border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.16f)),
             modifier = Modifier
-                .width(226.dp)
+                .width(248.dp)
                 .height(36.dp)
                 .clip(CircleShape)
                 .pointerInput(slotWidthPx, modes.size) {
@@ -249,7 +249,7 @@ fun CameraModeCarousel(
                 // Fixed dead-center frosted active spotlight pill
                 Box(
                     modifier = Modifier
-                        .width(78.dp)
+                        .width(68.dp)
                         .height(28.dp)
                         .clip(CircleShape)
                         .background(Color.White.copy(alpha = 0.16f))

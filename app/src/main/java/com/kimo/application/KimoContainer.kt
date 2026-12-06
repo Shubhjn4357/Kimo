@@ -48,6 +48,9 @@ class KimoContainer(context: Context) {
     val brandKitRepository: BrandKitRepository by lazy {
         BrandKitRepository(appContext)
     }
+    val fontCatalogRepository: com.kimo.core.fonts.FontCatalogRepository by lazy {
+        com.kimo.core.fonts.FontCatalogRepository(appContext)
+    }
     val mediaImportEngine: MediaImportEngine by lazy {
         MediaImportEngine(appContext)
     }

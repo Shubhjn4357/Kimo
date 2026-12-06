@@ -62,13 +62,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -166,6 +171,8 @@ fun StudioShellScreen(
     canUndo: Boolean,
     canRedo: Boolean,
     timelineZoom: Float,
+    initialTimelineHeightFraction: Float = 0.46f,
+    onTimelineHeightFractionChange: (Float) -> Unit = {},
     notification: StudioNotificationMessage?,
     exportState: ExportState,
     deviceCodecProfile: DeviceCodecProfile,
@@ -262,6 +269,8 @@ fun StudioShellScreen(
     onToggleTrackMute: (String) -> Unit,
     onToggleTrackLock: (String) -> Unit,
     onApplyMotionPreset: (MotionPresetId) -> Unit,
+    onApplyMotionRecipe: (String?) -> Unit = {},
+    onUpdateMotionRecipeParams: (Float, Float) -> Unit = { _, _ -> },
     onToggleKeyframeAtPlayhead: (Long) -> Unit = {},
     onAddKeyframeAtPlayhead: (Long, KeyframeProperty, Float, EasingSpec) -> Unit,
     onRemoveKeyframesNearPlayhead: (Long) -> Unit,
@@ -355,7 +364,15 @@ fun StudioShellScreen(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var isFullscreenPreview by rememberSaveable { mutableStateOf(false) }
-    var isPreviewCollapsed by rememberSaveable { mutableStateOf(false) }
+    var timelineHeightFraction by rememberSaveable {
+        mutableFloatStateOf(initialTimelineHeightFraction.coerceIn(0.30f, 0.72f))
+    }
+    var hasUserResizedTimeline by remember { mutableStateOf(false) }
+    LaunchedEffect(initialTimelineHeightFraction) {
+        if (!hasUserResizedTimeline) {
+            timelineHeightFraction = initialTimelineHeightFraction.coerceIn(0.30f, 0.72f)
+        }
+    }
     var showVoiceoverRecordBar by rememberSaveable { mutableStateOf(false) }
     var showEditorTeleprompter by rememberSaveable { mutableStateOf(false) }
     BackHandler {
@@ -1946,15 +1963,8 @@ fun StudioShellScreen(
                                 }
                             }
 
-                            val populatedTrackCount = remember(project.tracks) {
-                                project.tracks.count { it.clips.isNotEmpty() }.coerceAtLeast(1)
-                            }
-                            val previewWeight = when {
-                                isPreviewCollapsed -> 0.26f
-                                populatedTrackCount >= 3 -> 0.44f
-                                else -> 0.54f
-                            }
-                            val timelineWeight = (1f - previewWeight).coerceAtLeast(0.36f)
+                            val timelineWeight = timelineHeightFraction.coerceIn(0.30f, 0.72f)
+                            val previewWeight = (1f - timelineWeight).coerceIn(0.28f, 0.70f)
 
                             // Adaptive Studio Workspace: Side-by-side on wide screens/tablets, weighted vertical split on phones
                             BoxWithConstraints(
@@ -1963,6 +1973,7 @@ fun StudioShellScreen(
                                     .weight(1f)
                             ) {
                                 val isWideWorkspace = maxWidth >= 760.dp
+                                val workspaceHeightPx = with(LocalDensity.current) { maxHeight.toPx() }.coerceAtLeast(360f)
 
                                 @Composable
                                 fun CanvasPreviewBlock(canvasModifier: Modifier) {
@@ -2027,8 +2038,6 @@ fun StudioShellScreen(
                                         },
                                         colorCompareBefore = colorCompareBefore,
                                         isPlaying = isPlaying,
-                                        isPreviewCollapsed = isPreviewCollapsed,
-                                        onTogglePreviewCollapsed = { isPreviewCollapsed = !isPreviewCollapsed },
                                         isDoodleDrawMode = activeTool == StudioToolOption.DOODLES,
                                         draftDoodleSpec = if (activeTool == StudioToolOption.DOODLES && doodleDraftStrokes.isNotEmpty()) {
                                             com.kimo.core.model.DoodleLayerSpec(
@@ -2082,7 +2091,6 @@ fun StudioShellScreen(
                                         canUndo = canUndo,
                                         canRedo = canRedo,
                                         isFullscreenPreview = isFullscreenPreview,
-                                        isPreviewCollapsed = isPreviewCollapsed,
                                         showMoreMenu = showMoreMenu,
                                         hapticsEnabled = hapticsEnabled,
                                         playheadUs = playheadUs,
@@ -2100,9 +2108,6 @@ fun StudioShellScreen(
                                             val nextIdx = (timelineSnapshot.activeClipIndex + 1)
                                                 .coerceAtMost(clips.lastIndex.coerceAtLeast(0))
                                             seekToUs(clips.getOrNull(nextIdx)?.timelineStartUs ?: 0L)
-                                        },
-                                        onTogglePreviewCollapsed = {
-                                            isPreviewCollapsed = !isPreviewCollapsed
                                         },
                                         onToggleFullscreen = {
                                             isFullscreenPreview = !isFullscreenPreview
@@ -2364,11 +2369,26 @@ fun StudioShellScreen(
 
                                         TransportStripBlock()
 
+                                        StudioTimelineResizeHandle(
+                                            workspaceHeightPx = workspaceHeightPx,
+                                            currentFraction = timelineHeightFraction,
+                                            hapticsEnabled = hapticsEnabled,
+                                            onFractionChange = { next ->
+                                                hasUserResizedTimeline = true
+                                                timelineHeightFraction = next
+                                            },
+                                            onCommitFraction = { committed ->
+                                                hasUserResizedTimeline = true
+                                                timelineHeightFraction = committed
+                                                onTimelineHeightFractionChange(committed)
+                                            }
+                                        )
+
                                         TimelineBlock(
                                             timelineModifier = Modifier
                                                 .fillMaxWidth()
                                                 .weight(timelineWeight)
-                                                .heightIn(min = 176.dp)
+                                                .heightIn(min = 148.dp)
                                         )
                                     }
                                 }
@@ -2706,6 +2726,8 @@ fun StudioShellScreen(
                                     playheadUs = playheadUs,
                                     hapticsEnabled = hapticsEnabled,
                                     onApplyMotionPreset = onApplyMotionPreset,
+                                    onApplyMotionRecipe = onApplyMotionRecipe,
+                                    onUpdateMotionRecipeParams = onUpdateMotionRecipeParams,
                                     onAddKeyframeAtPlayhead = { prop, value, easing ->
                                         onAddKeyframeAtPlayhead(playheadUs, prop, value, easing)
                                     },
@@ -2994,9 +3016,7 @@ fun StudioShellScreen(
                                                 .clip(CircleShape)
                                                 .background(Color(project.brandKit.secondaryColorHex))
                                         )
-                                        val fontLabel = BrandKitRepository.fontOptions
-                                            .firstOrNull { it.first == project.brandKit.fontKey }
-                                            ?.second ?: project.brandKit.fontKey
+                                        val fontLabel = BrandKitRepository.displayNameForFont(project.brandKit.fontKey)
                                         Text(
                                             text = "${project.brandKit.brandName} • $fontLabel",
                                             style = MaterialTheme.typography.bodySmall,

@@ -33,12 +33,18 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -438,7 +444,6 @@ fun StudioTransportBar(
     canUndo: Boolean,
     canRedo: Boolean,
     isFullscreenPreview: Boolean,
-    isPreviewCollapsed: Boolean,
     showMoreMenu: Boolean,
     hapticsEnabled: Boolean,
     playheadUs: Long = 0L,
@@ -448,7 +453,6 @@ fun StudioTransportBar(
     onPrevClip: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onNextClip: () -> Unit,
-    onTogglePreviewCollapsed: () -> Unit,
     onToggleFullscreen: () -> Unit,
     onSetShowMoreMenu: (Boolean) -> Unit,
     onAddMediaInline: () -> Unit,
@@ -594,14 +598,6 @@ fun StudioTransportBar(
                         onClick = {
                             onSetShowMoreMenu(false)
                             onToggleSafeZoneOverlay()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text(if (isPreviewCollapsed) "Expand Preview" else "Compact Preview") },
-                        leadingIcon = { Icon(if (isPreviewCollapsed) AppIcons.ExpandMore else AppIcons.ExpandLess, contentDescription = null) },
-                        onClick = {
-                            onSetShowMoreMenu(false)
-                            onTogglePreviewCollapsed()
                         }
                     )
                     DropdownMenuItem(
@@ -909,4 +905,72 @@ private fun formatClockUs(us: Long): String {
     val mins = totalSec / 60L
     val secs = totalSec % 60L
     return String.format(Locale.US, "%02d:%02d", mins, secs)
+}
+
+/**
+ * Single continuous horizontal drag handle that resizes the multi-track timeline without chevrons.
+ * Drag up to expand timeline, drag down to collapse, double-tap to reset to 46%.
+ */
+@Composable
+fun StudioTimelineResizeHandle(
+    workspaceHeightPx: Float,
+    currentFraction: Float,
+    hapticsEnabled: Boolean,
+    onFractionChange: (Float) -> Unit,
+    onCommitFraction: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+    testTag: String = "studio_timeline_resize_handle"
+) {
+    val view = LocalView.current
+    val latestFraction = androidx.compose.runtime.rememberUpdatedState(currentFraction)
+    val latestOnFractionChange = androidx.compose.runtime.rememberUpdatedState(onFractionChange)
+    val latestOnCommitFraction = androidx.compose.runtime.rememberUpdatedState(onCommitFraction)
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .fillMaxWidth()
+            .height(20.dp)
+            .background(Color(0xFF0A0B0E))
+            .semantics { contentDescription = "Resize timeline" }
+            .pointerInput(workspaceHeightPx) {
+                val safeHeight = workspaceHeightPx.coerceAtLeast(240f)
+                var workingFraction = latestFraction.value
+                detectVerticalDragGestures(
+                    onDragStart = {
+                        workingFraction = latestFraction.value
+                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                    },
+                    onVerticalDrag = { change, dragAmount ->
+                        change.consume()
+                        val deltaFraction = -dragAmount / safeHeight
+                        workingFraction = (workingFraction + deltaFraction).coerceIn(0.30f, 0.72f)
+                        latestOnFractionChange.value(workingFraction)
+                    },
+                    onDragEnd = {
+                        latestOnCommitFraction.value(workingFraction.coerceIn(0.30f, 0.72f))
+                    },
+                    onDragCancel = {
+                        latestOnCommitFraction.value(workingFraction.coerceIn(0.30f, 0.72f))
+                    }
+                )
+            }
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onDoubleTap = {
+                        latestOnFractionChange.value(0.46f)
+                        latestOnCommitFraction.value(0.46f)
+                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                    }
+                )
+            }
+            .testTag(testTag)
+    ) {
+        Box(
+            modifier = Modifier
+                .width(40.dp)
+                .height(4.dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.36f))
+        )
+    }
 }

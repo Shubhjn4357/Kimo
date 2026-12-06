@@ -512,7 +512,6 @@ fun TemplatesScreen(
                                     modifier = Modifier.padding(10.dp),
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    // Pure GPU-rendered live tonal color preview card (zero onboarding images)
                                     Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -525,6 +524,7 @@ fun TemplatesScreen(
                                             contentDescription = look.name,
                                             previewModel = userPreviewModel,
                                             accentHintColor = Color(look.previewSwatchHex),
+                                            fallbackDrawableRes = com.kimo.design.components.resolveOnboardingPreviewDrawable(kotlin.math.abs(look.id.hashCode())),
                                             modifier = Modifier.fillMaxSize()
                                         )
                                         Surface(
@@ -1017,12 +1017,13 @@ private fun AnimatedTemplatePreview(
             .background(KimoDesign.colors.mediaStageBackground)
             .border(1.dp, style.primary.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
     ) {
-        // Real user media preview (when present) OR live GPU-graded studio scene — zero static onboarding placeholders
+        // Real user media preview (when present) OR live GPU-graded onboarding photography
         com.kimo.design.components.KimoGpuFilteredPreviewFrame(
             gradeSpec = gradeSpec,
             contentDescription = preset.name,
             previewModel = previewModel,
             accentHintColor = style.primary,
+            fallbackDrawableRes = com.kimo.design.components.resolveOnboardingPreviewDrawable(kotlin.math.abs(preset.id.hashCode())),
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {

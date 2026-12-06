@@ -199,6 +199,7 @@ fun KimoLiveFilterTile(
     tileWidth: Dp = 72.dp,
     previewHeight: Dp = 96.dp,
     hapticsEnabled: Boolean = true,
+    fallbackDrawableRes: Int? = com.kimo.R.drawable.img_onboarding_hero,
     testTag: String = "live_filter_tile"
 ) {
     val view = LocalView.current
@@ -243,7 +244,7 @@ fun KimoLiveFilterTile(
         color = cardBg,
         border = BorderStroke(if (selected) 2.dp else 1.dp, borderColor),
         modifier = modifier
-            .width(tileWidth)
+            .then(if (tileWidth != Dp.Unspecified) Modifier.width(tileWidth) else Modifier)
             .kimoPressScale(interactionSource = interactionSource, pressedScale = 0.95f)
             .graphicsLayer {
                 scaleX = selectionScale
@@ -267,6 +268,7 @@ fun KimoLiveFilterTile(
                     accentHintColor = accentHintColor,
                     blurRadius = blurRadius,
                     grainAmount = grainAmount,
+                    fallbackDrawableRes = fallbackDrawableRes,
                     modifier = Modifier.fillMaxSize()
                 )
 

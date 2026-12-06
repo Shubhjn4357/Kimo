@@ -6,6 +6,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -45,6 +46,7 @@ data class AppSettings(
     val defaultNoiseCleanEnabled: Boolean = true,
     val defaultNoiseCleanPreset: NoiseCleanPreset = NoiseCleanPreset.STUDIO_SPEECH,
     val timelineSnapEnabled: Boolean = true,
+    val timelineHeightFraction: Float = 0.46f,
     val hapticsEnabled: Boolean = true,
     val reducedMotion: Boolean = false,
     val wifiOnlyDownloads: Boolean = true,
@@ -74,6 +76,7 @@ class SettingsRepository(private val context: Context) {
         val NOISE_CLEAN_DEFAULT = booleanPreferencesKey("noise_clean_default")
         val NOISE_CLEAN_PRESET = stringPreferencesKey("noise_clean_preset")
         val TIMELINE_SNAP = booleanPreferencesKey("timeline_snap")
+        val TIMELINE_HEIGHT_FRACTION = floatPreferencesKey("timeline_height_fraction")
         val HAPTICS = booleanPreferencesKey("haptics")
         val REDUCED_MOTION = booleanPreferencesKey("reduced_motion")
         val WIFI_ONLY = booleanPreferencesKey("wifi_only")
@@ -101,6 +104,7 @@ class SettingsRepository(private val context: Context) {
             defaultNoiseCleanEnabled = prefs[Keys.NOISE_CLEAN_DEFAULT] ?: true,
             defaultNoiseCleanPreset = prefs[Keys.NOISE_CLEAN_PRESET]?.let { runCatching { NoiseCleanPreset.valueOf(it) }.getOrNull() } ?: NoiseCleanPreset.STUDIO_SPEECH,
             timelineSnapEnabled = prefs[Keys.TIMELINE_SNAP] ?: true,
+            timelineHeightFraction = (prefs[Keys.TIMELINE_HEIGHT_FRACTION] ?: 0.46f).coerceIn(0.30f, 0.72f),
             hapticsEnabled = prefs[Keys.HAPTICS] ?: true,
             reducedMotion = prefs[Keys.REDUCED_MOTION] ?: false,
             wifiOnlyDownloads = prefs[Keys.WIFI_ONLY] ?: true,
@@ -167,6 +171,12 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setTimelineSnapEnabled(enabled: Boolean) {
         context.settingsDataStore.edit { it[Keys.TIMELINE_SNAP] = enabled }
+    }
+
+    suspend fun setTimelineHeightFraction(fraction: Float) {
+        context.settingsDataStore.edit {
+            it[Keys.TIMELINE_HEIGHT_FRACTION] = fraction.coerceIn(0.30f, 0.72f)
+        }
     }
 
     suspend fun setHapticsEnabled(enabled: Boolean) {

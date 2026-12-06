@@ -531,6 +531,20 @@ object StudioDoodleEngine {
                 )
             }
 
+            // Natural round adds a softer organic pressure halo + crisp center nib
+            if (stroke.brushStyle == DoodleBrushStyle.NATURAL_ROUND) {
+                drawPath(
+                    path = path,
+                    color = baseColor.copy(alpha = (effectiveAlpha * 0.34f).coerceIn(0.05f, 1f)),
+                    style = Stroke(
+                        width = strokePx * 1.42f,
+                        cap = StrokeCap.Round,
+                        join = StrokeJoin.Round,
+                        pathEffect = dashEffect
+                    )
+                )
+            }
+
             // Core crisp stroke
             drawPath(
                 path = path,
@@ -540,7 +554,12 @@ object StudioDoodleEngine {
                     baseColor.copy(alpha = effectiveAlpha)
                 },
                 style = Stroke(
-                    width = if (stroke.brushStyle == DoodleBrushStyle.HIGHLIGHTER) strokePx * 1.75f else strokePx,
+                    width = when (stroke.brushStyle) {
+                        DoodleBrushStyle.HIGHLIGHTER -> strokePx * 1.75f
+                        DoodleBrushStyle.NATURAL_ROUND -> strokePx * 0.78f
+                        DoodleBrushStyle.SIMPLE_ROUND -> strokePx * 1.05f
+                        else -> strokePx
+                    },
                     cap = if (stroke.brushStyle == DoodleBrushStyle.HIGHLIGHTER) StrokeCap.Square else StrokeCap.Round,
                     join = StrokeJoin.Round,
                     pathEffect = dashEffect
@@ -671,12 +690,23 @@ object StudioDoodleEngine {
                 canvas.drawPath(aPath, paint)
             }
 
+            if (stroke.brushStyle == DoodleBrushStyle.NATURAL_ROUND) {
+                paint.color = baseColor.copy(alpha = (effectiveAlpha * 0.34f).coerceIn(0.05f, 1f)).toArgb()
+                paint.strokeWidth = strokePx * 1.42f
+                canvas.drawPath(aPath, paint)
+            }
+
             paint.color = if (stroke.brushStyle == DoodleBrushStyle.NEON) {
                 Color.White.copy(alpha = effectiveAlpha).toArgb()
             } else {
                 baseColor.copy(alpha = effectiveAlpha).toArgb()
             }
-            paint.strokeWidth = if (stroke.brushStyle == DoodleBrushStyle.HIGHLIGHTER) strokePx * 1.75f else strokePx
+            paint.strokeWidth = when (stroke.brushStyle) {
+                DoodleBrushStyle.HIGHLIGHTER -> strokePx * 1.75f
+                DoodleBrushStyle.NATURAL_ROUND -> strokePx * 0.78f
+                DoodleBrushStyle.SIMPLE_ROUND -> strokePx * 1.05f
+                else -> strokePx
+            }
             canvas.drawPath(aPath, paint)
         }
     }

@@ -1,6 +1,4 @@
 package com.kimo.features.studio
-import com.kimo.core.ui.icons.AppIcons
-import com.kimo.core.ui.icons.EditorIcons
 
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -12,17 +10,28 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -32,62 +41,84 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.draw.blur
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.ColorMatrix
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalView
-import coil.compose.AsyncImage
 import com.kimo.R
+import com.kimo.core.model.ClipTransitionSpec
+import com.kimo.core.model.ColorGradeSpec
 import com.kimo.core.model.EasingSpec
 import com.kimo.core.model.EditorClip
+import com.kimo.core.model.KeyframeButtonState
 import com.kimo.core.model.KeyframeProperty
 import com.kimo.core.motion.MotionCurveEvaluator
 import com.kimo.core.motion.MotionPresetEngine
 import com.kimo.core.motion.MotionPresetId
-import com.kimo.core.motion.NamedMotionCurve
+import com.kimo.core.motion.MotionRecipeCatalog
+import com.kimo.core.motion.MotionRecipeCategory
+import com.kimo.core.motion.MotionRecipeEngine
+import com.kimo.core.motion.MotionRecipeSpec
+import com.kimo.core.motion.TimelineTransitionPreviewTile
+import com.kimo.core.motion.TimelineTransitionType
 import com.kimo.core.motion.VisualEffectPresetId
+import com.kimo.core.timeline.TimelineEngine
+import com.kimo.core.ui.icons.AppIcons
+import com.kimo.design.components.EditsUnderlineTabRow
+import com.kimo.design.components.KimoGpuFilteredPreviewFrame
+import com.kimo.design.components.KimoLiveFilterTile
 import com.kimo.design.components.StudioBorderlessButton
 import com.kimo.design.components.StudioExpressiveButtonGroup
-import com.kimo.design.components.StudioSlider
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.res.painterResource
-import com.kimo.core.model.ColorGradeSpec
-import com.kimo.core.model.KeyframeButtonState
-import com.kimo.core.timeline.TimelineEngine
-import com.kimo.design.components.KimoLiveFilterTile
 import com.kimo.design.components.StudioIconButton
+import com.kimo.design.components.StudioSlider
 import com.kimo.design.components.kimoPressScale
+import com.kimo.design.components.resolveOnboardingPreviewDrawable
 import com.kimo.design.tokens.KimoDesign
 import com.kimo.design.tokens.KimoHaptics
 import com.kimo.design.tokens.KimoSpacing
 import com.kimo.features.studio.motion.KimoBezierCurveEditor
+import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.sin
+
+private enum class MotionBrowserCategory(val label: String) {
+    ALL("All"),
+    PRESETS("Presets"),
+    KINETIC_TEXT("Kinetic Text"),
+    CAMERA_25D("2.5D Camera"),
+    UI_MOCKUPS("UI Mockups"),
+    DATA_AUDIO("Data & Audio"),
+    TRANSITIONS("Transitions")
+}
+
+private enum class MotionBrowserFilter(val label: String) {
+    ALL("All Items"),
+    APPLIED_ONLY("Applied Only"),
+    HIGH_INTENSITY("High Intensity"),
+    SUBTLE_CLEAN("Subtle & Clean")
+}
+
+private enum class LooksFilterMode(val label: String) {
+    ALL("All Looks"),
+    APPLIED_ONLY("Applied Only"),
+    COLOR_TONE("Warm & Cool"),
+    MONO_AND_BLUR("Noir & Soft Blur")
+}
 
 private data class KeyframePropertyChoice(
     val property: KeyframeProperty,
@@ -121,6 +152,8 @@ fun StudioMotionPanel(
     previewModel: Any? = null,
     showMotionSection: Boolean = true,
     showEffectsSection: Boolean = true,
+    onApplyMotionRecipe: (String?) -> Unit = {},
+    onUpdateMotionRecipeParams: (Float, Float) -> Unit = { _, _ -> },
     onPreviewMotionClip: ((Long) -> Unit)? = null,
     onSeekToUs: ((Long) -> Unit)? = null,
     onToggleKeyframeAtPlayhead: (() -> Unit)? = null,
@@ -128,7 +161,7 @@ fun StudioMotionPanel(
     onPasteKeyframesAtPlayhead: (() -> Unit)? = null,
     onDeleteKeyframeById: ((String) -> Unit)? = null,
     onResetKeyframeProperty: ((KeyframeProperty) -> Unit)? = null,
-    onUpdateClipTransitions: ((com.kimo.core.model.ClipTransitionSpec, com.kimo.core.model.ClipTransitionSpec) -> Unit)? = null,
+    onUpdateClipTransitions: ((ClipTransitionSpec, ClipTransitionSpec) -> Unit)? = null,
     copiedKeyframesCount: Int = 0
 ) {
     if (selectedClip == null) {
@@ -141,6 +174,7 @@ fun StudioMotionPanel(
         return
     }
 
+    val view = LocalView.current
     val detectedPreset = remember(selectedClip.id, selectedClip.keyframes) {
         MotionPresetEngine.detectAppliedPreset(selectedClip.keyframes)
     }
@@ -149,7 +183,7 @@ fun StudioMotionPanel(
     val initialCurve = remember(selectedClip.id, selectedClip.keyframes) {
         val clipEasing = selectedClip.keyframes.firstOrNull()?.easing
         MotionCurveEvaluator.namedCurves.firstOrNull { it.easing == clipEasing }
-            ?: MotionCurveEvaluator.namedCurves[1] // Ease Out default
+            ?: MotionCurveEvaluator.namedCurves[1]
     }
     var selectedCurve by remember(selectedClip.id, initialCurve.id) { mutableStateOf(initialCurve) }
     var activeEasingSpec by remember(selectedClip.id, initialCurve.id) {
@@ -167,74 +201,345 @@ fun StudioMotionPanel(
         selectedClip.keyframes.any { abs(it.timeOffsetUs - localTimeUs) <= 180_000L }
     }
 
+    val motionPreviewTransition = rememberInfiniteTransition(label = "motion_tiles_loop")
+    val motionPhase by motionPreviewTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "motion_tile_phase"
+    )
+
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(KimoSpacing.sm)
     ) {
         if (showMotionSection) {
-            // 1. One-tap Motion Presets
+            var activeCategory by rememberSaveable { mutableStateOf(MotionBrowserCategory.ALL) }
+            var activeFilter by rememberSaveable { mutableStateOf(MotionBrowserFilter.ALL) }
+            var showFilterMenu by remember { mutableStateOf(false) }
+
+            val activeRecipeSpec = remember(selectedClip.motionRecipeId) {
+                MotionRecipeCatalog.findById(selectedClip.motionRecipeId)
+            }
+
+            // Header + Filter dropdown button
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "Motion Style",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = if (selectedClip.keyframes.isEmpty()) "No motion" else "${selectedClip.keyframes.size} motion point(s)",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    maxLines = 1,
-                    softWrap = false
-                )
-            }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Motion & 60 Recipes",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = activeRecipeSpec?.name
+                            ?: if (selectedClip.keyframes.isEmpty()) "No motion active" else "${selectedClip.keyframes.size} keyframe(s)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
 
-            val motionPreviewTransition = rememberInfiniteTransition(label = "motion_tiles_loop")
-            val motionPhase by motionPreviewTransition.animateFloat(
-                initialValue = 0f,
-                targetValue = 1f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(durationMillis = 2200, easing = LinearEasing),
-                    repeatMode = RepeatMode.Restart
-                ),
-                label = "motion_tile_phase"
-            )
-            val view = LocalView.current
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                MotionPresetId.entries.forEach { preset ->
-                    LiveMotionPresetPreviewTile(
-                        preset = preset,
-                        previewModel = previewModel,
-                        phase = motionPhase,
-                        selected = selectedPreset == preset,
+                Box {
+                    val hasFilter = activeFilter != MotionBrowserFilter.ALL
+                    Surface(
                         onClick = {
                             KimoHaptics.performSnapTick(view, hapticsEnabled)
-                            selectedPreset = preset
-                            onApplyMotionPreset(preset)
-                            if (preset != MotionPresetId.NONE) {
-                                onPreviewMotionClip?.invoke(selectedClip.timelineStartUs)
-                            }
+                            showFilterMenu = true
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (hasFilter) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(
+                            1.dp,
+                            if (hasFilter) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                        ),
+                        modifier = Modifier
+                            .defaultMinSize(minWidth = 48.dp, minHeight = 40.dp)
+                            .testTag("motion_filter_menu_button")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                        ) {
+                            Icon(
+                                imageVector = AppIcons.Filter,
+                                contentDescription = "Filter motion effects",
+                                tint = if (hasFilter) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = if (hasFilter) activeFilter.label else "Filter",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (hasFilter) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                            )
                         }
-                    )
+                    }
+
+                    DropdownMenu(
+                        expanded = showFilterMenu,
+                        onDismissRequest = { showFilterMenu = false }
+                    ) {
+                        MotionBrowserFilter.entries.forEach { option ->
+                            DropdownMenuItem(
+                                text = { Text(option.label) },
+                                trailingIcon = if (activeFilter == option) {
+                                    {
+                                        Icon(
+                                            imageVector = AppIcons.Check,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                } else null,
+                                onClick = {
+                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                    activeFilter = option
+                                    showFilterMenu = false
+                                },
+                                modifier = Modifier.testTag("motion_filter_option_${option.name.lowercase()}")
+                            )
+                        }
+                        DropdownMenuItem(
+                            text = { Text("Reset Filters") },
+                            onClick = {
+                                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                activeFilter = MotionBrowserFilter.ALL
+                                activeCategory = MotionBrowserCategory.ALL
+                                showFilterMenu = false
+                            },
+                            modifier = Modifier.testTag("motion_filter_option_reset")
+                        )
+                    }
                 }
             }
 
-            // 1b. Multi-Track Clip Transitions (In / Out) with live animated previews
-            if (onUpdateClipTransitions != null) {
+            val visibleCategories = remember(onUpdateClipTransitions) {
+                if (onUpdateClipTransitions != null) {
+                    MotionBrowserCategory.entries
+                } else {
+                    MotionBrowserCategory.entries.filter { it != MotionBrowserCategory.TRANSITIONS }
+                }
+            }
+            EditsUnderlineTabRow(
+                items = visibleCategories,
+                selectedItem = activeCategory,
+                labelProvider = { it.label },
+                onSelect = { activeCategory = it },
+                darkChrome = false,
+                hapticsEnabled = hapticsEnabled,
+                testTagPrefix = "motion_cat"
+            )
+
+            // Active recipe quick customization controls
+            if (activeRecipeSpec != null) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${activeRecipeSpec.name} • ${activeRecipeSpec.category.label}",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            StudioBorderlessButton(
+                                text = "Clear",
+                                onClick = { onApplyMotionRecipe(null) },
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "motion_recipe_clear_button"
+                            )
+                        }
+                        StudioSlider(
+                            label = "Intensity",
+                            valueText = "${(selectedClip.motionRecipeIntensity * 100).toInt()}%",
+                            value = selectedClip.motionRecipeIntensity.coerceIn(0.15f, 1.5f),
+                            valueRange = 0.15f..1.5f,
+                            compact = true,
+                            onValueChange = { nextIntensity ->
+                                onUpdateMotionRecipeParams(nextIntensity, selectedClip.motionRecipeSpeed)
+                            },
+                            hapticsEnabled = hapticsEnabled,
+                            testTag = "motion_recipe_intensity_slider"
+                        )
+                        StudioSlider(
+                            label = "Speed",
+                            valueText = String.format(Locale.US, "%.2fx", selectedClip.motionRecipeSpeed),
+                            value = selectedClip.motionRecipeSpeed.coerceIn(0.35f, 2.5f),
+                            valueRange = 0.35f..2.5f,
+                            compact = true,
+                            onValueChange = { nextSpeed ->
+                                onUpdateMotionRecipeParams(selectedClip.motionRecipeIntensity, nextSpeed)
+                            },
+                            hapticsEnabled = hapticsEnabled,
+                            testTag = "motion_recipe_speed_slider"
+                        )
+                    }
+                }
+            }
+
+            // Section A: One-tap Motion Presets (2-column vertical grid)
+            val showPresetsGrid = activeCategory == MotionBrowserCategory.ALL || activeCategory == MotionBrowserCategory.PRESETS
+            if (showPresetsGrid) {
+                val filteredPresets = remember(activeFilter, selectedPreset) {
+                    MotionPresetId.entries.filter { preset ->
+                        when (activeFilter) {
+                            MotionBrowserFilter.ALL -> true
+                            MotionBrowserFilter.APPLIED_ONLY -> preset == selectedPreset
+                            MotionBrowserFilter.HIGH_INTENSITY -> preset == MotionPresetId.ZOOM_IN_FOCUS || preset == MotionPresetId.SPRING_POP || preset == MotionPresetId.PULSE_SPOTLIGHT
+                            MotionBrowserFilter.SUBTLE_CLEAN -> preset == MotionPresetId.NONE || preset == MotionPresetId.KEN_BURNS || preset == MotionPresetId.TILT_FLOAT || preset == MotionPresetId.ZOOM_OUT_REVEAL
+                        }
+                    }
+                }
+                if (activeCategory == MotionBrowserCategory.ALL && filteredPresets.isNotEmpty()) {
+                    Text(
+                        text = "Quick Presets",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (filteredPresets.isNotEmpty()) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        filteredPresets.chunked(2).forEach { pair ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                pair.forEach { preset ->
+                                    LiveMotionPresetPreviewTile(
+                                        preset = preset,
+                                        previewModel = previewModel,
+                                        phase = motionPhase,
+                                        selected = selectedPreset == preset,
+                                        onClick = {
+                                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                            selectedPreset = preset
+                                            onApplyMotionPreset(preset)
+                                            if (preset != MotionPresetId.NONE) {
+                                                onPreviewMotionClip?.invoke(selectedClip.timelineStartUs)
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                if (pair.size == 1) {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Section B: 60 Named Motion Recipes (2-column bounded vertical live grid)
+            val recipeCategoryFilter: MotionRecipeCategory? = when (activeCategory) {
+                MotionBrowserCategory.KINETIC_TEXT -> MotionRecipeCategory.KINETIC_TEXT
+                MotionBrowserCategory.CAMERA_25D -> MotionRecipeCategory.CAMERA_25D
+                MotionBrowserCategory.UI_MOCKUPS -> MotionRecipeCategory.UI_MOCKUPS
+                MotionBrowserCategory.DATA_AUDIO -> MotionRecipeCategory.DATA_MATH_AUDIO
+                MotionBrowserCategory.ALL -> null
+                MotionBrowserCategory.PRESETS, MotionBrowserCategory.TRANSITIONS -> null
+            }
+            val showRecipesGrid = activeCategory != MotionBrowserCategory.PRESETS && activeCategory != MotionBrowserCategory.TRANSITIONS
+            if (showRecipesGrid) {
+                val filteredRecipes = remember(recipeCategoryFilter, activeFilter, selectedClip.motionRecipeId) {
+                    MotionRecipeCatalog.allRecipes.filter { recipe ->
+                        val catMatch = recipeCategoryFilter == null || recipe.category == recipeCategoryFilter
+                        val filterMatch = when (activeFilter) {
+                            MotionBrowserFilter.ALL -> true
+                            MotionBrowserFilter.APPLIED_ONLY -> recipe.id == selectedClip.motionRecipeId
+                            MotionBrowserFilter.HIGH_INTENSITY -> recipe.defaultIntensity >= 0.86f
+                            MotionBrowserFilter.SUBTLE_CLEAN -> recipe.defaultIntensity < 0.86f
+                        }
+                        catMatch && filterMatch
+                    }
+                }
+
+                if (activeCategory == MotionBrowserCategory.ALL) {
+                    Text(
+                        text = "Motion Recipes (${filteredRecipes.size})",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                if (filteredRecipes.isEmpty()) {
+                    Text(
+                        text = "No recipes match the current filter.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 8.dp)
+                    )
+                } else {
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(2),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 210.dp, max = 360.dp)
+                            .testTag("motion_recipes_grid"),
+                        contentPadding = PaddingValues(vertical = 2.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(filteredRecipes, key = { it.id }) { recipe ->
+                            val isSelected = selectedClip.motionRecipeId == recipe.id
+                            LiveMotionRecipeGridCard(
+                                recipe = recipe,
+                                previewModel = previewModel,
+                                phase = motionPhase,
+                                selected = isSelected,
+                                onClick = {
+                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                    val nextId = if (isSelected) null else recipe.id
+                                    onApplyMotionRecipe(nextId)
+                                    if (nextId != null) {
+                                        onPreviewMotionClip?.invoke(selectedClip.timelineStartUs)
+                                    }
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Section C: Multi-Track Clip Transitions (2-column vertical live grid)
+            val showTransitionsGrid = onUpdateClipTransitions != null &&
+                (activeCategory == MotionBrowserCategory.ALL || activeCategory == MotionBrowserCategory.TRANSITIONS)
+            if (showTransitionsGrid && onUpdateClipTransitions != null) {
                 var editingOutTransition by remember(selectedClip.id) { mutableStateOf(false) }
                 val activeSpec = if (editingOutTransition) selectedClip.outTransition else selectedClip.inTransition
-                val activeType = com.kimo.core.motion.TimelineTransitionType.fromId(activeSpec.type)
-                val previewBmp = previewModel as? androidx.compose.ui.graphics.ImageBitmap
-                val previewAsync = previewModel.takeUnless { it is androidx.compose.ui.graphics.ImageBitmap }
+                val activeType = TimelineTransitionType.fromId(activeSpec.type)
+                val previewBmp = previewModel as? ImageBitmap
+                val previewAsync = previewModel.takeUnless { it is ImageBitmap }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -247,14 +552,14 @@ fun StudioMotionPanel(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        com.kimo.design.components.StudioBorderlessButton(
+                        StudioBorderlessButton(
                             text = "In",
                             selected = !editingOutTransition,
                             onClick = { editingOutTransition = false },
                             hapticsEnabled = hapticsEnabled,
                             testTag = "transition_mode_in"
                         )
-                        com.kimo.design.components.StudioBorderlessButton(
+                        StudioBorderlessButton(
                             text = "Out",
                             selected = editingOutTransition,
                             onClick = { editingOutTransition = true },
@@ -264,36 +569,57 @@ fun StudioMotionPanel(
                     }
                 }
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                val filteredTransitions = remember(activeFilter, activeType) {
+                    TimelineTransitionType.entries.filter { tr ->
+                        when (activeFilter) {
+                            MotionBrowserFilter.ALL -> true
+                            MotionBrowserFilter.APPLIED_ONLY -> tr == activeType
+                            MotionBrowserFilter.HIGH_INTENSITY -> tr != TimelineTransitionType.NONE
+                            MotionBrowserFilter.SUBTLE_CLEAN -> tr == TimelineTransitionType.NONE || tr == TimelineTransitionType.CROSS_DISSOLVE || tr == TimelineTransitionType.DIP_TO_BLACK
+                        }
+                    }
+                }
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    com.kimo.core.motion.TimelineTransitionType.entries.forEach { trType ->
-                        com.kimo.core.motion.TimelineTransitionPreviewTile(
-                            transition = trType,
-                            liveBitmap = previewBmp,
-                            previewModel = previewAsync,
-                            phase = motionPhase,
-                            selected = activeType == trType,
-                            onClick = {
-                                KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                val nextSpec = activeSpec.copy(type = trType.id)
-                                if (editingOutTransition) {
-                                    onUpdateClipTransitions(selectedClip.inTransition, nextSpec)
-                                } else {
-                                    onUpdateClipTransitions(nextSpec, selectedClip.outTransition)
-                                }
-                                if (trType != com.kimo.core.motion.TimelineTransitionType.NONE) {
-                                    onPreviewMotionClip?.invoke(selectedClip.timelineStartUs)
-                                }
+                    filteredTransitions.chunked(2).forEach { pair ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            pair.forEach { trType ->
+                                TimelineTransitionPreviewTile(
+                                    transition = trType,
+                                    liveBitmap = previewBmp,
+                                    previewModel = previewAsync,
+                                    phase = motionPhase,
+                                    selected = activeType == trType,
+                                    fallbackDrawableRes = resolveOnboardingPreviewDrawable(trType.ordinal),
+                                    tileWidth = Dp.Unspecified,
+                                    onClick = {
+                                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                        val nextSpec = activeSpec.copy(type = trType.id)
+                                        if (editingOutTransition) {
+                                            onUpdateClipTransitions(selectedClip.inTransition, nextSpec)
+                                        } else {
+                                            onUpdateClipTransitions(nextSpec, selectedClip.outTransition)
+                                        }
+                                        if (trType != TimelineTransitionType.NONE) {
+                                            onPreviewMotionClip?.invoke(selectedClip.timelineStartUs)
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                )
                             }
-                        )
+                            if (pair.size == 1) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
                     }
                 }
 
-                if (activeType != com.kimo.core.motion.TimelineTransitionType.NONE) {
+                if (activeType != TimelineTransitionType.NONE) {
                     StudioSlider(
                         label = "Duration",
                         valueText = "${activeSpec.durationMs} ms",
@@ -314,7 +640,7 @@ fun StudioMotionPanel(
                 }
             }
 
-            // 2. Dedicated Keyframe Inspector (Property list, mini keyframe timeline, prev/next, copy/paste, delete, reset)
+            // Section D: Keyframe Inspector + Interpolation Curve Editor
             var showAdvancedCurve by remember(selectedClip.id) { mutableStateOf(false) }
             val propKeyframes = remember(selectedClip.keyframes, selectedPropertyChoice.property) {
                 selectedClip.keyframes
@@ -359,7 +685,6 @@ fun StudioMotionPanel(
                 testTagPrefix = "kf_property"
             )
 
-            // Mini Keyframe Timeline Strip for selected property
             Surface(
                 shape = RoundedCornerShape(10.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLowest,
@@ -584,7 +909,6 @@ fun StudioMotionPanel(
                 }
             }
 
-            // 3. Interpolation Selector + Optional Collapsible Advanced Curve Controls
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -634,100 +958,10 @@ fun StudioMotionPanel(
         }
 
         if (showEffectsSection) {
-            // 4. GL Looks & Shaders + Live Intensity Sliders
-        Spacer(modifier = Modifier.height(2.dp))
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Icon(
-                imageVector = AppIcons.Sparkle,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.secondary,
-                modifier = Modifier.size(16.dp)
-            )
-            Text(
-                text = stringResource(R.string.studio_effects_title),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-        }
+            var looksFilter by rememberSaveable { mutableStateOf(LooksFilterMode.ALL) }
+            var showLooksFilterMenu by remember { mutableStateOf(false) }
 
-        val effectsView = LocalView.current
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            VisualEffectPresetId.entries.forEach { preset ->
-                val isActive = selectedClip.effects.any { it.effectType == preset.effectType && it.enabled }
-                LiveVisualEffectPreviewTile(
-                    preset = preset,
-                    previewModel = previewModel,
-                    selected = isActive,
-                    onClick = {
-                        KimoHaptics.performSnapTick(effectsView, hapticsEnabled)
-                        onToggleEffect(preset)
-                    }
-                )
-            }
-        }
-
-        val activePresetEffects = selectedClip.effects.filter { spec ->
-            spec.enabled && VisualEffectPresetId.entries.any { it.effectType == spec.effectType }
-        }
-        if (activePresetEffects.isNotEmpty()) {
-            activePresetEffects.forEach { effect ->
-                val presetName = VisualEffectPresetId.entries
-                    .firstOrNull { it.effectType == effect.effectType }
-                    ?.label ?: effect.effectType
-                StudioSlider(
-                    label = "$presetName Strength",
-                    valueText = "${(effect.intensity * 100).toInt()}%",
-                    value = effect.intensity.coerceIn(0.05f, 1f),
-                    valueRange = 0.05f..1f,
-                    onValueChange = { onUpdateEffectIntensity(effect.effectType, it) },
-                    testTag = "effect_slider_${effect.effectType}"
-                )
-            }
-        }
-        }
-    }
-}
-
-@Composable
-private fun MotionCurveGraphCard(
-    curve: NamedMotionCurve,
-    modifier: Modifier = Modifier
-) {
-    val points = remember(curve.id) {
-        MotionCurveEvaluator.sampleCurve(curve.easing, samples = 44)
-    }
-    val transition = rememberInfiniteTransition(label = "curve_preview_dot")
-    val animProgress by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1600, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "curve_dot_t"
-    )
-    val easedDotY = remember(curve.id, animProgress) {
-        MotionCurveEvaluator.evaluateEasing(curve.easing, animProgress)
-    }
-    val primaryColor = MaterialTheme.colorScheme.primary
-    val secondaryColor = MaterialTheme.colorScheme.secondary
-    val gridColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
-
-    Surface(
-        shape = MaterialTheme.shapes.medium,
-        color = KimoDesign.colors.mediaStageBackground,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)),
-        modifier = modifier.testTag("motion_curve_graph")
-    ) {
-        Column(modifier = Modifier.padding(KimoSpacing.sm)) {
+            Spacer(modifier = Modifier.height(2.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -738,99 +972,273 @@ private fun MotionCurveGraphCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Icon(
-                        imageVector = EditorIcons.Motion,
+                        imageVector = AppIcons.Sparkle,
                         contentDescription = null,
-                        tint = primaryColor,
-                        modifier = Modifier.size(15.dp)
+                        tint = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = curve.label,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = KimoDesign.colors.mediaStageOnSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        text = stringResource(R.string.studio_effects_title),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                 }
-                Box(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(primaryColor.copy(alpha = 0.14f))
-                        .padding(horizontal = 8.dp, vertical = 2.dp)
-                ) {
-                    Text(
-                        text = curve.easing.type.name.replace('_', ' '),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = primaryColor,
-                        maxLines = 1,
-                        softWrap = false
+
+                Box {
+                    val hasFilter = looksFilter != LooksFilterMode.ALL
+                    Surface(
+                        onClick = {
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            showLooksFilterMenu = true
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (hasFilter) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(
+                            1.dp,
+                            if (hasFilter) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                        ),
+                        modifier = Modifier
+                            .defaultMinSize(minWidth = 48.dp, minHeight = 40.dp)
+                            .testTag("effects_filter_menu_button")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                        ) {
+                            Icon(
+                                imageVector = AppIcons.Filter,
+                                contentDescription = "Filter looks",
+                                tint = if (hasFilter) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = if (hasFilter) looksFilter.label else "Filter",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (hasFilter) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+
+                    DropdownMenu(
+                        expanded = showLooksFilterMenu,
+                        onDismissRequest = { showLooksFilterMenu = false }
+                    ) {
+                        LooksFilterMode.entries.forEach { option ->
+                            DropdownMenuItem(
+                                text = { Text(option.label) },
+                                trailingIcon = if (looksFilter == option) {
+                                    {
+                                        Icon(
+                                            imageVector = AppIcons.Check,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                } else null,
+                                onClick = {
+                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                    looksFilter = option
+                                    showLooksFilterMenu = false
+                                },
+                                modifier = Modifier.testTag("effects_filter_option_${option.name.lowercase()}")
+                            )
+                        }
+                    }
+                }
+            }
+
+            val filteredLooks = remember(looksFilter, selectedClip.effects) {
+                VisualEffectPresetId.entries.filter { preset ->
+                    val isActive = selectedClip.effects.any { it.effectType == preset.effectType && it.enabled }
+                    when (looksFilter) {
+                        LooksFilterMode.ALL -> true
+                        LooksFilterMode.APPLIED_ONLY -> isActive
+                        LooksFilterMode.COLOR_TONE -> preset == VisualEffectPresetId.VIVID_POP || preset == VisualEffectPresetId.WARM_BLOOM || preset == VisualEffectPresetId.COOL_STUDIO
+                        LooksFilterMode.MONO_AND_BLUR -> preset == VisualEffectPresetId.MONO_NOIR || preset == VisualEffectPresetId.CINEMA_CONTRAST || preset == VisualEffectPresetId.SOFT_BLUR
+                    }
+                }
+            }
+
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                filteredLooks.chunked(2).forEach { pair ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        pair.forEach { preset ->
+                            val isActive = selectedClip.effects.any { it.effectType == preset.effectType && it.enabled }
+                            LiveVisualEffectPreviewTile(
+                                preset = preset,
+                                previewModel = previewModel,
+                                selected = isActive,
+                                onClick = {
+                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                    onToggleEffect(preset)
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        if (pair.size == 1) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+
+            val activePresetEffects = selectedClip.effects.filter { spec ->
+                spec.enabled && VisualEffectPresetId.entries.any { it.effectType == spec.effectType }
+            }
+            if (activePresetEffects.isNotEmpty()) {
+                activePresetEffects.forEach { effect ->
+                    val presetName = VisualEffectPresetId.entries
+                        .firstOrNull { it.effectType == effect.effectType }
+                        ?.label ?: effect.effectType
+                    StudioSlider(
+                        label = "$presetName Strength",
+                        valueText = "${(effect.intensity * 100).toInt()}%",
+                        value = effect.intensity.coerceIn(0.05f, 1f),
+                        valueRange = 0.05f..1f,
+                        onValueChange = { onUpdateEffectIntensity(effect.effectType, it) },
+                        testTag = "effect_slider_${effect.effectType}"
                     )
                 }
             }
-            Spacer(modifier = Modifier.height(6.dp))
-            Canvas(
+        }
+    }
+}
+
+@Composable
+private fun LiveMotionRecipeGridCard(
+    recipe: MotionRecipeSpec,
+    previewModel: Any?,
+    phase: Float,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val state = remember(recipe.id, phase) {
+        MotionRecipeEngine.evaluateRecipeFrame(
+            recipeId = recipe.id,
+            progress = phase,
+            intensity = recipe.defaultIntensity,
+            speed = recipe.defaultSpeed
+        )
+    }
+    val interactionSource = remember { MutableInteractionSource() }
+
+    Surface(
+        onClick = onClick,
+        interactionSource = interactionSource,
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(
+            width = if (selected) 2.dp else 1.dp,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)
+        ),
+        modifier = modifier
+            .fillMaxWidth()
+            .kimoPressScale(interactionSource = interactionSource, pressedScale = 0.95f)
+            .testTag("motion_recipe_${recipe.id}")
+    ) {
+        Column {
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(92.dp)
+                    .clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp))
+                    .background(KimoDesign.colors.mediaStageBackground)
             ) {
-                val padX = 14.dp.toPx()
-                val padY = 18.dp.toPx()
-                val plotW = (size.width - padX * 2f).coerceAtLeast(1f)
-                val plotH = (size.height - padY * 2f).coerceAtLeast(1f)
+                KimoGpuFilteredPreviewFrame(
+                    gradeSpec = ColorGradeSpec(enabled = false),
+                    contentDescription = recipe.name,
+                    previewModel = previewModel,
+                    fallbackDrawableRes = resolveOnboardingPreviewDrawable(recipe.index),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = state.scaleX
+                            scaleY = state.scaleY
+                            translationX = state.translateXFraction * size.width
+                            translationY = state.translateYFraction * size.height
+                            rotationZ = state.rotationDegrees
+                            alpha = state.alpha
+                        }
+                        .then(if (state.blurDp > 0.2f) Modifier.blur((state.blurDp * 0.45f).dp) else Modifier)
+                )
 
-                fun mapX(nx: Float): Float = padX + nx * plotW
-                fun mapY(ny: Float): Float = padY + (1f - ny) * plotH
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    with(MotionRecipeEngine) {
+                        drawMotionRecipeOverlay(
+                            state = state,
+                            intensity = recipe.defaultIntensity,
+                            label = recipe.name
+                        )
+                    }
+                }
 
-                // Reference baseline (y=0, y=0.5, y=1) and diagonal linear reference
-                listOf(0f, 0.5f, 1f).forEach { yNorm ->
-                    val yPx = mapY(yNorm)
-                    drawLine(
-                        color = gridColor,
-                        start = Offset(padX, yPx),
-                        end = Offset(padX + plotW, yPx),
-                        strokeWidth = 1.dp.toPx()
+                // Category badge cleanly anchored at TopStart (never overlaps centered artwork)
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.56f),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(6.dp)
+                ) {
+                    Text(
+                        text = "#${recipe.index} ${recipe.badge}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                     )
                 }
-                drawLine(
-                    color = gridColor,
-                    start = Offset(mapX(0f), mapY(0f)),
-                    end = Offset(mapX(1f), mapY(1f)),
-                    strokeWidth = 1.dp.toPx()
-                )
 
-                val path = Path()
-                points.forEachIndexed { idx, (px, py) ->
-                    val cx = mapX(px)
-                    val cy = mapY(py)
-                    if (idx == 0) path.moveTo(cx, cy) else path.lineTo(cx, cy)
+                if (selected) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(6.dp)
+                            .size(18.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = AppIcons.Check,
+                                contentDescription = "Selected recipe",
+                                tint = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(12.dp)
+                            )
+                        }
+                    }
                 }
-                drawPath(
-                    path = path,
-                    color = primaryColor,
-                    style = Stroke(
-                        width = 2.8.dp.toPx(),
-                        cap = StrokeCap.Round,
-                        join = StrokeJoin.Round
-                    )
-                )
+            }
 
-                // Start & End anchor dots
-                drawCircle(
-                    color = gridColor.copy(alpha = 0.75f),
-                    radius = 3.5.dp.toPx(),
-                    center = Offset(mapX(0f), mapY(0f))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 6.dp)
+            ) {
+                Text(
+                    text = recipe.name,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
-                drawCircle(
-                    color = gridColor.copy(alpha = 0.75f),
-                    radius = 3.5.dp.toPx(),
-                    center = Offset(mapX(1f), mapY(1f))
-                )
-
-                // Animated traversal dot showing curve velocity
-                drawCircle(
-                    color = secondaryColor,
-                    radius = 5.5.dp.toPx(),
-                    center = Offset(mapX(animProgress), mapY(easedDotY))
+                Text(
+                    text = recipe.subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
@@ -843,10 +1251,11 @@ private fun LiveMotionPresetPreviewTile(
     previewModel: Any?,
     phase: Float,
     selected: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val wave = sin(phase * 2.0 * PI).toFloat()
-    val smoothT = (1f - kotlin.math.cos(phase * PI).toFloat()) * 0.5f
+    val smoothT = (1f - cos(phase * PI).toFloat()) * 0.5f
 
     val animScale = when (preset) {
         MotionPresetId.KEN_BURNS -> 1.0f + 0.20f * smoothT
@@ -887,8 +1296,7 @@ private fun LiveMotionPresetPreviewTile(
             width = if (selected) 2.dp else 1.dp,
             color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.32f)
         ),
-        modifier = Modifier
-            .width(72.dp)
+        modifier = modifier
             .kimoPressScale(interactionSource = interactionSource, pressedScale = 0.95f)
             .testTag("motion_preset_${preset.label}")
     ) {
@@ -896,15 +1304,16 @@ private fun LiveMotionPresetPreviewTile(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(96.dp)
+                    .height(84.dp)
                     .clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp))
                     .background(KimoDesign.colors.mediaStageBackground),
                 contentAlignment = Alignment.Center
             ) {
-                com.kimo.design.components.KimoGpuFilteredPreviewFrame(
+                KimoGpuFilteredPreviewFrame(
                     gradeSpec = ColorGradeSpec(enabled = false),
                     contentDescription = preset.label,
                     previewModel = previewModel,
+                    fallbackDrawableRes = resolveOnboardingPreviewDrawable(preset.ordinal),
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
@@ -923,8 +1332,8 @@ private fun LiveMotionPresetPreviewTile(
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(4.dp)
-                            .size(16.dp)
+                            .padding(6.dp)
+                            .size(18.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
@@ -941,11 +1350,11 @@ private fun LiveMotionPresetPreviewTile(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 5.dp, vertical = 5.dp)
+                    .padding(horizontal = 8.dp, vertical = 6.dp)
             ) {
                 Text(
                     text = preset.label,
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
@@ -968,7 +1377,8 @@ private fun LiveVisualEffectPreviewTile(
     preset: VisualEffectPresetId,
     previewModel: Any?,
     selected: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val gradeSpec = remember(preset) {
         when (preset) {
@@ -985,10 +1395,12 @@ private fun LiveVisualEffectPreviewTile(
         gradeSpec = gradeSpec,
         selected = selected,
         previewModel = previewModel,
-        tileWidth = 72.dp,
-        previewHeight = 96.dp,
+        tileWidth = Dp.Unspecified,
+        previewHeight = 88.dp,
         blurRadius = if (preset == VisualEffectPresetId.SOFT_BLUR) 3.dp else 0.dp,
+        fallbackDrawableRes = resolveOnboardingPreviewDrawable(preset.ordinal),
         onClick = onClick,
+        modifier = modifier,
         testTag = "effect_chip_${preset.effectType}"
     )
 }
