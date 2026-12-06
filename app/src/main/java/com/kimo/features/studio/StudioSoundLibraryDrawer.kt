@@ -186,7 +186,6 @@ fun StudioSoundLibraryDrawer(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 620.dp)
                 .padding(bottom = KimoSpacing.md)
                 .testTag("studio_sound_library_drawer"),
             verticalArrangement = Arrangement.spacedBy(10.dp)

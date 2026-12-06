@@ -24,6 +24,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -36,6 +37,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -73,6 +75,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -637,6 +640,23 @@ fun StudioCollapsibleHapticDrawer(
     }
 }
 
+const val STUDIO_DRAWER_MAX_HEIGHT_FRACTION: Float = 0.70f
+
+/**
+ * Pure height calculation for app-wide resizable drawers capped strictly at [maxFraction] (default 70%)
+ * of the available window height.
+ */
+internal fun computeDrawerTargetHeightDp(
+    windowHeightDp: Float,
+    currentHeightDp: Float,
+    dragDeltaDp: Float,
+    minHeightDp: Float = 180f,
+    maxFraction: Float = STUDIO_DRAWER_MAX_HEIGHT_FRACTION
+): Float {
+    val maxDp = (windowHeightDp * maxFraction).coerceAtLeast(minHeightDp)
+    return (currentHeightDp - dragDeltaDp).coerceIn(minHeightDp, maxDp)
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StudioBottomDrawer(
@@ -644,23 +664,103 @@ fun StudioBottomDrawer(
     modifier: Modifier = Modifier,
     containerColor: Color = MaterialTheme.colorScheme.surface,
     contentColor: Color = MaterialTheme.colorScheme.onSurface,
+    maxHeightFraction: Float = STUDIO_DRAWER_MAX_HEIGHT_FRACTION,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+    val windowHeightPx = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.height
+    val windowHeightDp = remember(windowHeightPx, configuration.screenHeightDp, density) {
+        if (windowHeightPx > 0) with(density) { windowHeightPx.toDp().value }
+        else configuration.screenHeightDp.toFloat().coerceAtLeast(640f)
+    }
+    val maxDrawerDp = (windowHeightDp * maxHeightFraction.coerceIn(0.45f, 0.85f)).coerceAtLeast(260f)
+    val minDrawerDp = 180f
+    var measuredContentHeightDp by remember { mutableStateOf((maxDrawerDp * 0.62f).coerceAtLeast(260f)) }
+    var draggedHeightDp by remember { mutableStateOf<Float?>(null) }
+    val latestOnDismiss by rememberUpdatedState(onDismiss)
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        dragHandle = null,
         containerColor = containerColor,
         contentColor = contentColor,
         modifier = modifier
     ) {
+        val sheetHeightModifier = draggedHeightDp?.let { explicit ->
+            Modifier.height(explicit.coerceIn(minDrawerDp, maxDrawerDp).dp)
+        } ?: Modifier.heightIn(max = maxDrawerDp.dp)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = KimoSpacing.md),
-            content = content
-        )
+                .then(sheetHeightModifier)
+                .onSizeChanged { size ->
+                    if (draggedHeightDp == null && size.height > 0) {
+                        measuredContentHeightDp = with(density) { size.height.toDp().value }
+                    }
+                }
+        ) {
+            // App-wide zero-resistance top drag handle: pull UP to expand to 70% screen height, pull DOWN to shrink/dismiss, tap to toggle 70%
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(28.dp)
+                    .pointerInput(maxDrawerDp, density) {
+                        var workingDp = draggedHeightDp ?: measuredContentHeightDp
+                        detectVerticalDragGestures(
+                            onDragStart = {
+                                workingDp = (draggedHeightDp ?: measuredContentHeightDp).coerceIn(minDrawerDp, maxDrawerDp)
+                            },
+                            onVerticalDrag = { change, dragAmountPx ->
+                                change.consume()
+                                val deltaDp = with(density) { dragAmountPx.toDp().value }
+                                workingDp = (workingDp - deltaDp).coerceIn(96f, maxDrawerDp)
+                                draggedHeightDp = workingDp.coerceIn(minDrawerDp, maxDrawerDp)
+                            },
+                            onDragEnd = {
+                                if (workingDp < 132f) {
+                                    latestOnDismiss()
+                                } else {
+                                    draggedHeightDp = workingDp.coerceIn(minDrawerDp, maxDrawerDp)
+                                }
+                            }
+                        )
+                    }
+                    .pointerInput(maxDrawerDp) {
+                        detectTapGestures(
+                            onTap = {
+                                val current = draggedHeightDp ?: measuredContentHeightDp
+                                draggedHeightDp = if (current >= maxDrawerDp - 24f) {
+                                    null
+                                } else {
+                                    maxDrawerDp
+                                }
+                            }
+                        )
+                    }
+                    .testTag("studio_bottom_drawer_drag_handle")
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(42.dp)
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.42f))
+                )
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = draggedHeightDp != null)
+                    .padding(horizontal = KimoSpacing.md),
+                content = content
+            )
+        }
     }
 }
 

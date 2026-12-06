@@ -149,4 +149,58 @@ class CameraLiveRenderAndStudioCubeTest {
         composeRule.waitForIdle()
         assertEquals(StudioPortraitMode.CONTOUR_LIGHT, selected)
     }
+
+    @Test
+    fun `dynamic timeline ruler matches short clips under 6s with no 10s floor`() {
+        val shortClip = com.kimo.features.studio.computeDynamicTimelineRulerSpec(
+            totalDurationUs = 4_200_000L,
+            timelineZoom = 1f
+        )
+        assertEquals(4.2f, shortClip.contentDurationSec, 0.01f)
+        assertEquals(4.2f, shortClip.canvasDurationSec, 0.01f)
+        assertEquals(5, shortClip.rulerEndSec)
+        assertEquals(1, shortClip.majorStepSec)
+        assertTrue(shortClip.showHalfSecondTicks)
+
+        val tinyClip = com.kimo.features.studio.computeDynamicTimelineRulerSpec(
+            totalDurationUs = 2_600_000L,
+            timelineZoom = 1f
+        )
+        assertEquals(2.6f, tinyClip.canvasDurationSec, 0.01f)
+        assertEquals(3, tinyClip.rulerEndSec)
+        assertTrue("Short clip ruler must never be padded to 10s", tinyClip.rulerEndSec < 6)
+
+        val emptyProject = com.kimo.features.studio.computeDynamicTimelineRulerSpec(
+            totalDurationUs = 0L,
+            timelineZoom = 1f
+        )
+        assertEquals(3, emptyProject.rulerEndSec)
+    }
+
+    @Test
+    fun `canvas timeline split handle collapses to hidden below 14 percent and caps at 70 percent`() {
+        assertEquals(0f, com.kimo.features.studio.snapTimelineHeightFraction(0.08f), 0.001f)
+        assertEquals(0f, com.kimo.features.studio.snapTimelineHeightFraction(0.13f), 0.001f)
+        assertEquals(0.18f, com.kimo.features.studio.snapTimelineHeightFraction(0.15f), 0.001f)
+        assertEquals(0.52f, com.kimo.features.studio.snapTimelineHeightFraction(0.52f), 0.001f)
+        assertEquals(0.70f, com.kimo.features.studio.snapTimelineHeightFraction(0.92f), 0.001f)
+    }
+
+    @Test
+    fun `app-wide drawer height calculation allows smooth pull up capped strictly at 70 percent`() {
+        val expanded = com.kimo.design.components.computeDrawerTargetHeightDp(
+            windowHeightDp = 800f,
+            currentHeightDp = 360f,
+            dragDeltaDp = -400f
+        )
+        assertEquals(560f, expanded, 0.1f) // 70% of 800dp
+
+        val shrunk = com.kimo.design.components.computeDrawerTargetHeightDp(
+            windowHeightDp = 800f,
+            currentHeightDp = 360f,
+            dragDeltaDp = 300f
+        )
+        assertEquals(180f, shrunk, 0.1f)
+    }
 }
+

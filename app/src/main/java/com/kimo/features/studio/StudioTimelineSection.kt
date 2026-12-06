@@ -135,6 +135,50 @@ internal fun computeVerticalCenterPadDp(
     contentHeightDp: Float
 ): Float = ((viewportHeightDp - contentHeightDp) * 0.5f).coerceAtLeast(0f)
 
+internal data class DynamicTimelineRulerSpec(
+    val contentDurationSec: Float,
+    val canvasDurationSec: Float,
+    val rulerEndSec: Int,
+    val majorStepSec: Int,
+    val showHalfSecondTicks: Boolean
+)
+
+/**
+ * Computes a truly dynamic timeline ruler range derived strictly from [totalDurationUs].
+ * Never pads short clips (< 6s) out to a fixed 8s/10s floor, so a 4.2s clip renders a crisp
+ * 0s..5s ruler and stops scrolling/playing at the exact clip end.
+ */
+internal fun computeDynamicTimelineRulerSpec(
+    totalDurationUs: Long,
+    timelineZoom: Float
+): DynamicTimelineRulerSpec {
+    if (totalDurationUs <= 0L) {
+        return DynamicTimelineRulerSpec(
+            contentDurationSec = 0f,
+            canvasDurationSec = 3f,
+            rulerEndSec = 3,
+            majorStepSec = 1,
+            showHalfSecondTicks = true
+        )
+    }
+    val contentSec = (totalDurationUs / 1_000_000f).coerceAtLeast(0.25f)
+    val endSec = kotlin.math.ceil(contentSec.toDouble()).toInt().coerceAtLeast(1)
+    val majorStep = when {
+        contentSec <= 6f -> 1
+        timelineZoom >= 1.8f -> 1
+        timelineZoom >= 0.90f -> 2
+        else -> 5
+    }
+    val halfTicks = timelineZoom >= 1.15f || contentSec <= 6f
+    return DynamicTimelineRulerSpec(
+        contentDurationSec = contentSec,
+        canvasDurationSec = contentSec,
+        rulerEndSec = endSec,
+        majorStepSec = majorStep,
+        showHalfSecondTicks = halfTicks
+    )
+}
+
 @Composable
 private fun trackAccentColor(type: TrackType): Color = when (type) {
     TrackType.VIDEO -> KimoDesign.colors.trackVideo
@@ -241,8 +285,10 @@ fun StudioTimelineSection(
         }
     }
 
-    val minCanvasSec = 8f
-    val totalSec = (totalDurationUs / 1_000_000f).coerceAtLeast(minCanvasSec)
+    val rulerSpec = remember(totalDurationUs, timelineZoom) {
+        computeDynamicTimelineRulerSpec(totalDurationUs = totalDurationUs, timelineZoom = timelineZoom)
+    }
+    val totalSec = rulerSpec.canvasDurationSec
 
     val selectedClip = remember(project.tracks, selectedTrackId, selectedClipId) {
         project.tracks.firstOrNull { it.id == selectedTrackId }
@@ -404,7 +450,7 @@ fun StudioTimelineSection(
                         val leadOffsetDp = halfViewportDp
                         val trailOffsetDp = halfViewportDp
                         val trackCanvasWidthDp: Dp = leadOffsetDp +
-                            (pxPerSecDp * (totalSec + 1.5f)).coerceAtLeast(180.dp) +
+                            (pxPerSecDp * totalSec).coerceAtLeast(24.dp) +
                             trailOffsetDp
 
                         Box(
@@ -439,13 +485,10 @@ fun StudioTimelineSection(
                                     .padding(vertical = verticalCenterPadDp)
                             ) {
                                 Column(verticalArrangement = Arrangement.spacedBy(TRACK_ROW_SPACING)) {
-                                    // Draggable Seconds Ruler: mutually exclusive with Playhead Position Bar
-                                    val stepCount = (totalSec + 2).toInt().coerceAtLeast(10)
-                                    val majorStepSec = when {
-                                        timelineZoom >= 2.0f -> 1
-                                        timelineZoom >= 0.95f -> 2
-                                        else -> 5
-                                    }
+                                    // Dynamic Seconds Ruler: scales strictly to actual project duration (no fixed 10s floor!)
+                                    val stepCount = rulerSpec.rulerEndSec
+                                    val majorStepSec = rulerSpec.majorStepSec
+                                    val showHalfTicks = rulerSpec.showHalfSecondTicks
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -520,11 +563,13 @@ fun StudioTimelineSection(
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             for (sec in 0..stepCount) {
+                                                val isLastTick = sec == stepCount
+                                                val slotWidthDp = if (isLastTick) 28.dp else pxPerSecDp
                                                 Box(
-                                                    modifier = Modifier.width(pxPerSecDp),
+                                                    modifier = Modifier.width(slotWidthDp),
                                                     contentAlignment = Alignment.CenterStart
                                                 ) {
-                                                    if (sec % majorStepSec == 0) {
+                                                    if (sec % majorStepSec == 0 || isLastTick) {
                                                         Text(
                                                             text = "${sec}s",
                                                             style = MaterialTheme.typography.labelSmall,
@@ -542,6 +587,15 @@ fun StudioTimelineSection(
                                                                 .size(2.5.dp)
                                                                 .clip(CircleShape)
                                                                 .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f))
+                                                        )
+                                                    }
+                                                    if (!isLastTick && showHalfTicks && sec + 0.5f <= totalSec + 0.15f) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .align(Alignment.Center)
+                                                                .size(2.dp)
+                                                                .clip(CircleShape)
+                                                                .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.32f))
                                                         )
                                                     }
                                                 }

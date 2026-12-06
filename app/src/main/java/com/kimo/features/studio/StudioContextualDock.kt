@@ -14,6 +14,8 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -40,16 +42,26 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.kimo.design.components.STUDIO_DRAWER_MAX_HEIGHT_FRACTION
 import com.kimo.core.model.TrackType
 import com.kimo.design.components.StudioIconButton
 import com.kimo.design.tokens.KimoHaptics
@@ -341,6 +353,20 @@ fun StudioFloatingToolOverlay(
     testTag: String = "studio_floating_tool_overlay",
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val density = LocalDensity.current
+    val configuration = LocalConfiguration.current
+    val windowHeightPx = LocalWindowInfo.current.containerSize.height
+    val windowHeightDp = remember(windowHeightPx, configuration.screenHeightDp, density) {
+        if (windowHeightPx > 0) with(density) { windowHeightPx.toDp().value }
+        else configuration.screenHeightDp.toFloat().coerceAtLeast(640f)
+    }
+    val maxPanelHeightDp = (windowHeightDp * STUDIO_DRAWER_MAX_HEIGHT_FRACTION).coerceAtLeast(320f)
+    val defaultMaxContentDp = (windowHeightDp * 0.34f).coerceIn(220f, 300f)
+    val minPanelContentDp = 150f
+    var expandedContentHeightDp by remember(title, visible) { mutableStateOf<Float?>(null) }
+    val latestOnDismiss by rememberUpdatedState(onDismiss)
+    val view = LocalView.current
+
     AnimatedVisibility(
         visible = visible,
         enter = slideInVertically(
@@ -353,8 +379,9 @@ fun StudioFloatingToolOverlay(
         ) + fadeOut(),
         modifier = modifier
     ) {
+        val maxContentAreaDp = (maxPanelHeightDp - 78f).coerceAtLeast(240f)
         Surface(
-            shape = RoundedCornerShape(18.dp),
+            shape = RoundedCornerShape(20.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             tonalElevation = 0.dp,
             shadowElevation = 0.dp,
@@ -368,18 +395,55 @@ fun StudioFloatingToolOverlay(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 7.dp)
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
             ) {
-                // Top floating handle pill
+                // Interactive top drag handle: drag UP smoothly to 70% screen height, drag DOWN to shrink/dismiss, tap to toggle 70%
                 Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .align(Alignment.CenterHorizontally)
-                        .width(30.dp)
-                        .height(3.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.42f))
-                )
-                Spacer(modifier = Modifier.height(4.dp))
+                        .fillMaxWidth()
+                        .height(24.dp)
+                        .pointerInput(maxContentAreaDp, density) {
+                            var workingDp = expandedContentHeightDp ?: defaultMaxContentDp
+                            detectVerticalDragGestures(
+                                onDragStart = {
+                                    workingDp = expandedContentHeightDp ?: defaultMaxContentDp
+                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                },
+                                onVerticalDrag = { change, dragAmountPx ->
+                                    change.consume()
+                                    val deltaDp = with(density) { dragAmountPx.toDp().value }
+                                    workingDp = (workingDp - deltaDp).coerceIn(72f, maxContentAreaDp)
+                                    expandedContentHeightDp = workingDp.coerceIn(minPanelContentDp, maxContentAreaDp)
+                                },
+                                onDragEnd = {
+                                    if (workingDp < 112f) {
+                                        latestOnDismiss()
+                                    } else {
+                                        expandedContentHeightDp = workingDp.coerceIn(minPanelContentDp, maxContentAreaDp)
+                                    }
+                                }
+                            )
+                        }
+                        .pointerInput(maxContentAreaDp) {
+                            detectTapGestures(
+                                onTap = {
+                                    val cur = expandedContentHeightDp ?: defaultMaxContentDp
+                                    expandedContentHeightDp = if (cur >= maxContentAreaDp - 24f) null else maxContentAreaDp
+                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                }
+                            )
+                        }
+                        .testTag("studio_floating_panel_drag_handle")
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(40.dp)
+                            .height(4.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.52f))
+                    )
+                }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -433,10 +497,13 @@ fun StudioFloatingToolOverlay(
 
                 Spacer(modifier = Modifier.height(5.dp))
 
+                val contentHeightModifier = expandedContentHeightDp?.let { explicit ->
+                    Modifier.height(explicit.coerceIn(minPanelContentDp, maxContentAreaDp).dp)
+                } ?: Modifier.heightIn(max = defaultMaxContentDp.dp)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 200.dp)
+                        .then(contentHeightModifier)
                         .verticalScroll(rememberScrollState()),
                     content = content
                 )

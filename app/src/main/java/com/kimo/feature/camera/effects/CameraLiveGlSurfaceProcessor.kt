@@ -518,6 +518,9 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
     @Volatile
     private var lastTileSampleMs: Long = 0L
 
+    @Volatile
+    private var effectErrorCallback: ((Throwable) -> Unit)? = null
+
     // EGL / GL state — accessed exclusively on glThread (nullable for safe lifecycle + JVM tests)
     private var eglDisplay: EGLDisplay? = null
     private var eglContext: EGLContext? = null
@@ -648,19 +651,19 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
      * Uploads a custom Green Screen photo backdrop once on the GL thread (zero per-frame uploads).
      */
     fun setGreenScreenPhotoBackdrop(bitmap: Bitmap?) {
-        val copy = if (bitmap != null && !bitmap.isRecycled) {
-            runCatching { bitmap.copy(Bitmap.Config.ARGB_8888, false) }.getOrNull()
-        } else null
+        if (bitmap == null || bitmap.isRecycled) {
+            if (!hasBgPhoto && bgPhotoTexId == 0) return
+            val h = glHandler ?: return
+            h.post { hasBgPhoto = false }
+            return
+        }
+        val copy = runCatching { bitmap.copy(Bitmap.Config.ARGB_8888, false) }.getOrNull() ?: return
         executor.execute {
             if (!ensureEglInitialized()) {
-                copy?.recycle()
+                copy.recycle()
                 return@execute
             }
             makeCurrent(pbufferSurface)
-            if (copy == null) {
-                hasBgPhoto = false
-                return@execute
-            }
             try {
                 if (bgPhotoTexId == 0) {
                     val tex = IntArray(1)
@@ -711,13 +714,16 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
     }
 
     fun clearGreenScreenVideoBackdrop() {
-        executor.execute {
+        if (!hasBgVideo && bgVideoTexId == 0) return
+        val h = glHandler ?: return
+        h.post {
             hasBgVideo = false
             bgVideoFrameDirty = false
         }
     }
 
     fun createCameraEffect(onError: (Throwable) -> Unit): CameraEffect {
+        effectErrorCallback = onError
         ensureThreadStarted()
         return LivePreviewGlCameraEffect(
             executor = executor,
@@ -729,6 +735,9 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
     override fun onInputSurface(request: SurfaceRequest) {
         if (released.get() || !ensureEglInitialized()) {
             request.willNotProvideSurface()
+            if (!released.get()) {
+                effectErrorCallback?.invoke(IllegalStateException("Live preview EGL initialization unavailable"))
+            }
             return
         }
         makeCurrent(pbufferSurface)
@@ -756,6 +765,9 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
     override fun onOutputSurface(surfaceOutput: SurfaceOutput) {
         if (released.get() || !ensureEglInitialized()) {
             surfaceOutput.close()
+            if (!released.get()) {
+                effectErrorCallback?.invoke(IllegalStateException("Live preview EGL output initialization unavailable"))
+            }
             return
         }
         closeCurrentOutputSurface()
@@ -787,8 +799,10 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
             0
         )
         if (eglSurface == null || eglSurface == EGL14.EGL_NO_SURFACE) {
-            Log.w(TAG, "eglCreateWindowSurface failed: 0x${Integer.toHexString(EGL14.eglGetError())}")
+            val errCode = EGL14.eglGetError()
+            Log.w(TAG, "eglCreateWindowSurface failed: 0x${Integer.toHexString(errCode)}")
             closeCurrentOutputSurface()
+            effectErrorCallback?.invoke(IllegalStateException("eglCreateWindowSurface failed: 0x${Integer.toHexString(errCode)}"))
             return
         }
         outputEglSurface = eglSurface
@@ -1067,18 +1081,30 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
             EGL14.EGL_GREEN_SIZE, 8,
             EGL14.EGL_BLUE_SIZE, 8,
             EGL14.EGL_ALPHA_SIZE, 8,
+            EGL14.EGL_SURFACE_TYPE, EGL14.EGL_WINDOW_BIT or EGL14.EGL_PBUFFER_BIT,
+            EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
+            EGL14.EGL_NONE
+        )
+        val fallbackAttribs = intArrayOf(
+            EGL14.EGL_RED_SIZE, 8,
+            EGL14.EGL_GREEN_SIZE, 8,
+            EGL14.EGL_BLUE_SIZE, 8,
+            EGL14.EGL_ALPHA_SIZE, 8,
             EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
             EGL14.EGL_NONE
         )
         val configs = arrayOfNulls<EGLConfig>(1)
         val numConfigs = IntArray(1)
-        if (!EGL14.eglChooseConfig(display, attribs, 0, configs, 0, 1, numConfigs, 0) || numConfigs[0] <= 0) {
-            return false
-        }
+        val chosen = EGL14.eglChooseConfig(display, attribs, 0, configs, 0, 1, numConfigs, 0) && numConfigs[0] > 0 ||
+            (EGL14.eglChooseConfig(display, fallbackAttribs, 0, configs, 0, 1, numConfigs, 0) && numConfigs[0] > 0)
+        if (!chosen) return false
         val cfg = configs[0] ?: return false
         val ctxAttribs = intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE)
         val context = EGL14.eglCreateContext(display, cfg, EGL14.EGL_NO_CONTEXT, ctxAttribs, 0)
-        if (context == null || context == EGL14.EGL_NO_CONTEXT) return false
+        if (context == null || context == EGL14.EGL_NO_CONTEXT) {
+            Log.w(TAG, "eglCreateContext failed: 0x${Integer.toHexString(EGL14.eglGetError())}")
+            return false
+        }
 
         val pbufAttribs = intArrayOf(EGL14.EGL_WIDTH, 1, EGL14.EGL_HEIGHT, 1, EGL14.EGL_NONE)
         val pbuf = EGL14.eglCreatePbufferSurface(display, cfg, pbufAttribs, 0)
@@ -1288,11 +1314,14 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
                     pbufferSurface = null
                 }
                 EGL14.eglDestroyContext(display, ctx)
-                EGL14.eglTerminate(display)
+                // NEVER call EGL14.eglTerminate(display) on EGL_DEFAULT_DISPLAY — it is shared
+                // process-wide with RenderThread, Compose/Skia, and CameraX and causes 0x3003 EGL_BAD_ALLOC!
+                EGL14.eglReleaseThread()
             }
             eglContext = null
             eglDisplay = null
             eglConfig = null
+            effectErrorCallback = null
             tileReadBuffer = null
             tileIntPixels = null
             t.quitSafely()

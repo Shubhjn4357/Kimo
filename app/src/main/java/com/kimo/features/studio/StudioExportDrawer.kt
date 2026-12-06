@@ -224,7 +224,6 @@ fun StudioExportDrawer(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 660.dp)
                 .verticalScroll(rememberScrollState())
         ) {
             Text(

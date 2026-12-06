@@ -5,7 +5,10 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -484,6 +487,19 @@ fun CameraActiveToolSheet(
     val activeTool = state.activeTool ?: return
     if (activeTool == CameraTool.MUSIC || activeTool == CameraTool.TELEPROMPTER) return
 
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+    val windowHeightPx = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.height
+    val windowHeightDp = remember(windowHeightPx, configuration.screenHeightDp, density) {
+        if (windowHeightPx > 0) with(density) { windowHeightPx.toDp().value }
+        else configuration.screenHeightDp.toFloat().coerceAtLeast(640f)
+    }
+    val maxSheetHeightDp = (windowHeightDp * com.kimo.design.components.STUDIO_DRAWER_MAX_HEIGHT_FRACTION).coerceAtLeast(320f)
+    val defaultMaxHeightDp = 316f.coerceAtMost(maxSheetHeightDp)
+    val minSheetHeightDp = 180f
+    var draggedSheetHeightDp by remember(activeTool) { mutableStateOf<Float?>(null) }
+    val latestOnDismiss by androidx.compose.runtime.rememberUpdatedState(onDismiss)
+
     Surface(
         shape = RoundedCornerShape(22.dp),
         color = KimoPalette.CameraTraySurface.copy(alpha = 0.94f),
@@ -493,14 +509,61 @@ fun CameraActiveToolSheet(
             .padding(horizontal = 12.dp)
             .testTag("camera_tool_sheet_${activeTool.name.lowercase()}")
     ) {
+        val sheetHeightModifier = draggedSheetHeightDp?.let { explicit ->
+            Modifier.height(explicit.coerceIn(minSheetHeightDp, maxSheetHeightDp).dp)
+        } ?: Modifier.heightIn(max = defaultMaxHeightDp.dp)
         Column(
-            verticalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 316.dp)
-                .verticalScroll(rememberScrollState())
-                .padding(14.dp)
+                .then(sheetHeightModifier)
+                .padding(horizontal = 14.dp, vertical = 6.dp)
         ) {
+            // Draggable top grip bar: pull UP to 70% screen height, pull DOWN to shrink/dismiss, tap to toggle 70%
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(24.dp)
+                    .pointerInput(maxSheetHeightDp, density) {
+                        var workingDp = draggedSheetHeightDp ?: defaultMaxHeightDp
+                        detectVerticalDragGestures(
+                            onDragStart = {
+                                workingDp = draggedSheetHeightDp ?: defaultMaxHeightDp
+                            },
+                            onVerticalDrag = { change, dragAmountPx ->
+                                change.consume()
+                                val deltaDp = with(density) { dragAmountPx.toDp().value }
+                                workingDp = (workingDp - deltaDp).coerceIn(88f, maxSheetHeightDp)
+                                draggedSheetHeightDp = workingDp.coerceIn(minSheetHeightDp, maxSheetHeightDp)
+                            },
+                            onDragEnd = {
+                                if (workingDp < 126f) {
+                                    latestOnDismiss()
+                                } else {
+                                    draggedSheetHeightDp = workingDp.coerceIn(minSheetHeightDp, maxSheetHeightDp)
+                                }
+                            }
+                        )
+                    }
+                    .pointerInput(maxSheetHeightDp) {
+                        detectTapGestures(
+                            onTap = {
+                                val cur = draggedSheetHeightDp ?: defaultMaxHeightDp
+                                draggedSheetHeightDp = if (cur >= maxSheetHeightDp - 24f) null else maxSheetHeightDp
+                            }
+                        )
+                    }
+                    .testTag("camera_tool_sheet_drag_handle")
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(40.dp)
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.42f))
+                )
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -521,6 +584,15 @@ fun CameraActiveToolSheet(
                     testTag = "camera_tool_sheet_close"
                 )
             }
+
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = draggedSheetHeightDp != null)
+                    .verticalScroll(rememberScrollState())
+                    .padding(bottom = 8.dp)
+            ) {
 
             when (activeTool) {
                 CameraTool.GREEN_SCREEN -> GreenScreenToolContent(
@@ -572,6 +644,7 @@ fun CameraActiveToolSheet(
                     onOpenAiModels = onOpenAiModels
                 )
                 CameraTool.MUSIC, CameraTool.TELEPROMPTER -> Unit
+            }
             }
         }
     }

@@ -66,7 +66,7 @@ fun StudioTransitionsDrawer(
     }
 
     val infiniteTransition = rememberInfiniteTransition(label = "transition_preview_loop")
-    val previewPhase by infiniteTransition.animateFloat(
+    val previewPhaseState = infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
@@ -75,12 +75,12 @@ fun StudioTransitionsDrawer(
         ),
         label = "transition_phase"
     )
+    val phaseProvider = remember(previewPhaseState) { { previewPhaseState.value } }
 
     StudioBottomDrawer(onDismiss = onDismiss) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 580.dp)
                 .padding(bottom = KimoSpacing.md)
                 .testTag("studio_transitions_drawer"),
             verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -123,7 +123,7 @@ fun StudioTransitionsDrawer(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f, fill = false)
-                    .heightIn(max = 320.dp)
+                    .heightIn(min = 180.dp)
                     .testTag("transitions_grid")
             ) {
                 items(transitions, key = { it.id }) { transition ->
@@ -131,7 +131,8 @@ fun StudioTransitionsDrawer(
                         transition = transition,
                         liveBitmap = liveBitmap,
                         previewModel = previewModel,
-                        phase = previewPhase,
+                        phase = 0f,
+                        phaseProvider = phaseProvider,
                         selected = selectedTypeId == transition.id,
                         onClick = {
                             selectedTypeId = transition.id

@@ -517,7 +517,7 @@ fun StudioFontPickerDrawer(
                 columns = GridCells.Fixed(2),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 240.dp, max = 380.dp)
+                    .heightIn(min = 220.dp, max = 560.dp)
                     .testTag("font_picker_list"),
                 contentPadding = PaddingValues(vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),

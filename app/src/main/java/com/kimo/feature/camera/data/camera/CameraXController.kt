@@ -86,6 +86,9 @@ class CameraXController(
         private set
 
     @Volatile
+    private var glEffectDisabledForSession: Boolean = false
+
+    @Volatile
     private var analysisCallback: ((Bitmap) -> Unit)? = null
 
     private var zoomObserver: Observer<ZoomState>? = null
@@ -424,6 +427,10 @@ class CameraXController(
 
                 val viewPort = previewView.viewPort
                 var glEffectBound = false
+                var activeVideoCapture: VideoCapture<Recorder>? = boundVideoCapture
+                var activeImageCapture: ImageCapture? = boundImageCapture
+                var activeAnalysis: ImageAnalysis? = boundAnalysis
+
                 val primaryUseCases = buildList {
                     add(preview)
                     add(boundVideoCapture)
@@ -433,67 +440,179 @@ class CameraXController(
                         add(boundImageCapture)
                     }
                 }
-                val boundCamera = runCatching {
-                    // Primary path: zero-copy OpenGL ES 2.0 SurfaceProcessor directly into hardware SurfaceView
-                    val glEffect = liveGlProcessor.createCameraEffect {
-                        isGlPreviewEffectActive = false
-                        mainExecutor.execute { onGlProcessorActiveChanged(false) }
-                    }
-                    val gb = UseCaseGroup.Builder()
-                    if (viewPort != null) gb.setViewPort(viewPort)
-                    primaryUseCases.forEach { gb.addUseCase(it) }
-                    gb.addEffect(glEffect)
-                    provider.bindToLifecycle(lifecycleOwner, selector, gb.build()).also {
-                        glEffectBound = true
-                    }
-                }.getOrElse {
-                    // Fallback 1: bind without CameraEffect if OEM Camera2 HAL rejects SurfaceProcessor
-                    provider.unbindAll()
-                    runCatching {
-                        if (viewPort != null) {
-                            val baseGroup = UseCaseGroup.Builder()
-                                .addUseCase(preview)
-                                .addUseCase(boundVideoCapture)
-                                .addUseCase(boundImageCapture)
-                                .setViewPort(viewPort)
-                                .build()
-                            provider.bindToLifecycle(lifecycleOwner, baseSelector, baseGroup)
-                        } else {
-                            provider.bindToLifecycle(
-                                lifecycleOwner,
-                                baseSelector,
-                                preview,
-                                boundVideoCapture,
-                                boundImageCapture
-                            )
+
+                // Helper to create a clean SDR Preview & VideoCapture with NO HLG_10_BIT / NO ViewPort / NO StreamSharing
+                // so CameraX never instantiates DefaultSurfaceProcessor (OpenGlRenderer -> eglCreateContext) on constrained GPUs/emulators.
+                fun buildDirectSdrPreview(): Preview {
+                    previewView.implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+                    return Preview.Builder()
+                        .setResolutionSelector(previewResSelector)
+                        .build()
+                        .apply {
+                            surfaceProvider = previewView.surfaceProvider
                         }
-                    }.getOrElse {
-                        provider.unbindAll()
-                        if (viewPort != null) {
-                            val fallbackGroup = UseCaseGroup.Builder()
-                                .addUseCase(preview)
-                                .addUseCase(boundVideoCapture)
-                                .setViewPort(viewPort)
-                                .build()
-                            provider.bindToLifecycle(lifecycleOwner, baseSelector, fallbackGroup)
-                        } else {
-                            provider.bindToLifecycle(
-                                lifecycleOwner,
-                                baseSelector,
-                                preview,
-                                boundVideoCapture
-                            )
-                        }
-                    }
                 }
+
+                fun buildDirectSdrVideoCapture(): VideoCapture<Recorder> {
+                    val plainRecorder = Recorder.Builder()
+                        .setQualitySelector(qualitySelector)
+                        .build()
+                    return VideoCapture.Builder(plainRecorder).build()
+                }
+
+                val tier1Camera = if (!glEffectDisabledForSession) {
+                    runCatching {
+                        // Tier 1: zero-copy OpenGL ES 2.0 SurfaceProcessor directly into hardware SurfaceView
+                        previewView.implementationMode = PreviewView.ImplementationMode.PERFORMANCE
+                        preview.surfaceProvider = previewView.surfaceProvider
+                        val glEffect = liveGlProcessor.createCameraEffect {
+                            if (!glEffectDisabledForSession) {
+                                glEffectDisabledForSession = true
+                                isGlPreviewEffectActive = false
+                                val failedProc = liveGlProcessor
+                                liveGlProcessor = com.kimo.feature.camera.effects.CameraLiveGlSurfaceProcessor()
+                                failedProc.release()
+                                mainExecutor.execute {
+                                    onGlProcessorActiveChanged(false)
+                                    val req = lastBindRequest
+                                    if (req != null) {
+                                        lastBindSignature = null
+                                        bindCamera(
+                                            lifecycleOwner = req.lifecycleOwner,
+                                            previewView = req.previewView,
+                                            lensFacing = req.lensFacing,
+                                            qualityConfig = req.qualityConfig,
+                                            flashMode = req.flashMode,
+                                            captureMode = req.captureMode,
+                                            enableFrameAnalysis = req.enableFrameAnalysis,
+                                            onAnalysisFrame = req.onAnalysisFrame,
+                                            onCapabilitiesReady = req.onCapabilitiesReady,
+                                            onZoomChanged = req.onZoomChanged,
+                                            onGlProcessorActiveChanged = req.onGlProcessorActiveChanged,
+                                            onReady = req.onReady,
+                                            onError = req.onError
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        val gb = UseCaseGroup.Builder()
+                        if (viewPort != null) gb.setViewPort(viewPort)
+                        primaryUseCases.forEach { gb.addUseCase(it) }
+                        gb.addEffect(glEffect)
+                        provider.bindToLifecycle(lifecycleOwner, selector, gb.build()).also {
+                            glEffectBound = true
+                        }
+                    }.getOrNull()
+                } else {
+                    null
+                }
+
+                val boundCamera = tier1Camera ?: run {
+                        // Tier 1 unavailable or failed (e.g. StreamSharing / EGL 0x3003): release GL processor first
+                        // so zero extra EGL contexts compete with CameraX or hardware surfaces.
+                        glEffectDisabledForSession = true
+                        val failedProc = liveGlProcessor
+                        liveGlProcessor = com.kimo.feature.camera.effects.CameraLiveGlSurfaceProcessor()
+                        failedProc.release()
+                        provider.unbindAll()
+
+                        // Tier 2: 3 use cases without CameraEffect (with ViewPort)
+                        runCatching {
+                            previewView.implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+                            preview.surfaceProvider = previewView.surfaceProvider
+                            activeVideoCapture = boundVideoCapture
+                            activeImageCapture = boundImageCapture
+                            activeAnalysis = null
+                            if (viewPort != null) {
+                                val baseGroup = UseCaseGroup.Builder()
+                                    .addUseCase(preview)
+                                    .addUseCase(boundVideoCapture)
+                                    .addUseCase(boundImageCapture)
+                                    .setViewPort(viewPort)
+                                    .build()
+                                provider.bindToLifecycle(lifecycleOwner, baseSelector, baseGroup)
+                            } else {
+                                provider.bindToLifecycle(
+                                    lifecycleOwner,
+                                    baseSelector,
+                                    preview,
+                                    boundVideoCapture,
+                                    boundImageCapture
+                                )
+                            }
+                        }.getOrElse {
+                            // Tier 3: Direct SDR Preview + VideoCapture + ImageCapture WITHOUT ViewPort
+                            // (bypasses CameraX VideoCapture/StreamSharing DefaultSurfaceProcessor eglCreateContext)
+                            provider.unbindAll()
+                            val directPreview = buildDirectSdrPreview()
+                            val directVideo = buildDirectSdrVideoCapture()
+                            runCatching {
+                                activeVideoCapture = directVideo
+                                activeImageCapture = boundImageCapture
+                                activeAnalysis = null
+                                provider.bindToLifecycle(
+                                    lifecycleOwner,
+                                    baseSelector,
+                                    directPreview,
+                                    directVideo,
+                                    boundImageCapture
+                                )
+                            }.getOrElse {
+                                // Tier 4: Pure 2-stream direct hardware SDR Preview + VideoCapture
+                                // (mathematically zero StreamSharing and zero DefaultSurfaceProcessor EGL contexts)
+                                provider.unbindAll()
+                                val directPreview2 = buildDirectSdrPreview()
+                                val directVideo2 = buildDirectSdrVideoCapture()
+                                runCatching {
+                                    activeVideoCapture = directVideo2
+                                    activeImageCapture = null
+                                    activeAnalysis = null
+                                    provider.bindToLifecycle(
+                                        lifecycleOwner,
+                                        baseSelector,
+                                        directPreview2,
+                                        directVideo2
+                                    )
+                                }.getOrElse {
+                                    // Tier 5: Direct SDR Preview + ImageCapture
+                                    provider.unbindAll()
+                                    val directPreview3 = buildDirectSdrPreview()
+                                    runCatching {
+                                        activeVideoCapture = null
+                                        activeImageCapture = boundImageCapture
+                                        activeAnalysis = null
+                                        provider.bindToLifecycle(
+                                            lifecycleOwner,
+                                            baseSelector,
+                                            directPreview3,
+                                            boundImageCapture
+                                        )
+                                    }.getOrElse {
+                                        // Tier 6: Bare minimum guaranteed viewfinder (Direct SDR Preview only)
+                                        provider.unbindAll()
+                                        val directPreview4 = buildDirectSdrPreview()
+                                        activeVideoCapture = null
+                                        activeImageCapture = null
+                                        activeAnalysis = null
+                                        provider.bindToLifecycle(
+                                            lifecycleOwner,
+                                            baseSelector,
+                                            directPreview4
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
 
                 isGlPreviewEffectActive = glEffectBound
                 onGlProcessorActiveChanged(glEffectBound)
 
                 camera = boundCamera
-                videoCapture = boundVideoCapture
-                imageCapture = boundImageCapture
-                imageAnalysis = boundAnalysis
+                videoCapture = activeVideoCapture
+                imageCapture = activeImageCapture
+                imageAnalysis = activeAnalysis
                 lastBindSignature = signature
                 applyFlashMode(flashMode, lensFacing)
 
@@ -1065,6 +1184,25 @@ class CameraXController(
     ) {
         val ic = imageCapture
         if (ic == null) {
+            // 2-stream hardware fallback (Preview + VideoCapture): save crisp preview frame as JPEG
+            val snap = snapshotPreviewBitmap(lastBindRequest?.previewView)
+            if (snap != null && !snap.isRecycled) {
+                analysisExecutor.execute {
+                    val saved = runCatching {
+                        outputFile.parentFile?.mkdirs()
+                        outputFile.outputStream().use { out ->
+                            snap.compress(Bitmap.CompressFormat.JPEG, 95, out)
+                        }
+                        outputFile
+                    }.getOrNull()
+                    if (!snap.isRecycled) snap.recycle()
+                    mainExecutor.execute {
+                        if (saved != null) onCaptured(saved, null)
+                        else onCaptured(null, "Photo capture failed.")
+                    }
+                }
+                return
+            }
             onCaptured(null, "Photo capture is not ready yet.")
             return
         }

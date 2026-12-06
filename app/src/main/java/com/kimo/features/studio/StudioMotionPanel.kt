@@ -202,7 +202,7 @@ fun StudioMotionPanel(
     }
 
     val motionPreviewTransition = rememberInfiniteTransition(label = "motion_tiles_loop")
-    val motionPhase by motionPreviewTransition.animateFloat(
+    val motionPhaseState = motionPreviewTransition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
@@ -211,6 +211,7 @@ fun StudioMotionPanel(
         ),
         label = "motion_tile_phase"
     )
+    val phaseProvider = remember(motionPhaseState) { { motionPhaseState.value } }
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -437,7 +438,7 @@ fun StudioMotionPanel(
                                     LiveMotionPresetPreviewTile(
                                         preset = preset,
                                         previewModel = previewModel,
-                                        phase = motionPhase,
+                                        phaseProvider = phaseProvider,
                                         selected = selectedPreset == preset,
                                         onClick = {
                                             KimoHaptics.performSnapTick(view, hapticsEnabled)
@@ -504,7 +505,7 @@ fun StudioMotionPanel(
                         columns = GridCells.Fixed(2),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 210.dp, max = 360.dp)
+                            .heightIn(min = 240.dp, max = 480.dp)
                             .testTag("motion_recipes_grid"),
                         contentPadding = PaddingValues(vertical = 2.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -515,7 +516,7 @@ fun StudioMotionPanel(
                             LiveMotionRecipeGridCard(
                                 recipe = recipe,
                                 previewModel = previewModel,
-                                phase = motionPhase,
+                                phaseProvider = phaseProvider,
                                 selected = isSelected,
                                 onClick = {
                                     KimoHaptics.performSnapTick(view, hapticsEnabled)
@@ -593,7 +594,8 @@ fun StudioMotionPanel(
                                     transition = trType,
                                     liveBitmap = previewBmp,
                                     previewModel = previewAsync,
-                                    phase = motionPhase,
+                                    phase = 0f,
+                                    phaseProvider = phaseProvider,
                                     selected = activeType == trType,
                                     fallbackDrawableRes = resolveOnboardingPreviewDrawable(trType.ordinal),
                                     tileWidth = Dp.Unspecified,
@@ -1117,19 +1119,11 @@ fun StudioMotionPanel(
 private fun LiveMotionRecipeGridCard(
     recipe: MotionRecipeSpec,
     previewModel: Any?,
-    phase: Float,
+    phaseProvider: () -> Float,
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val state = remember(recipe.id, phase) {
-        MotionRecipeEngine.evaluateRecipeFrame(
-            recipeId = recipe.id,
-            progress = phase,
-            intensity = recipe.defaultIntensity,
-            speed = recipe.defaultSpeed
-        )
-    }
     val interactionSource = remember { MutableInteractionSource() }
 
     Surface(
@@ -1162,6 +1156,12 @@ private fun LiveMotionRecipeGridCard(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
+                            val state = MotionRecipeEngine.evaluateRecipeFrame(
+                                recipeId = recipe.id,
+                                progress = phaseProvider(),
+                                intensity = recipe.defaultIntensity,
+                                speed = recipe.defaultSpeed
+                            )
                             scaleX = state.scaleX
                             scaleY = state.scaleY
                             translationX = state.translateXFraction * size.width
@@ -1169,10 +1169,15 @@ private fun LiveMotionRecipeGridCard(
                             rotationZ = state.rotationDegrees
                             alpha = state.alpha
                         }
-                        .then(if (state.blurDp > 0.2f) Modifier.blur((state.blurDp * 0.45f).dp) else Modifier)
                 )
 
                 Canvas(modifier = Modifier.fillMaxSize()) {
+                    val state = MotionRecipeEngine.evaluateRecipeFrame(
+                        recipeId = recipe.id,
+                        progress = phaseProvider(),
+                        intensity = recipe.defaultIntensity,
+                        speed = recipe.defaultSpeed
+                    )
                     with(MotionRecipeEngine) {
                         drawMotionRecipeOverlay(
                             state = state,
@@ -1249,42 +1254,11 @@ private fun LiveMotionRecipeGridCard(
 private fun LiveMotionPresetPreviewTile(
     preset: MotionPresetId,
     previewModel: Any?,
-    phase: Float,
+    phaseProvider: () -> Float,
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val wave = sin(phase * 2.0 * PI).toFloat()
-    val smoothT = (1f - cos(phase * PI).toFloat()) * 0.5f
-
-    val animScale = when (preset) {
-        MotionPresetId.KEN_BURNS -> 1.0f + 0.20f * smoothT
-        MotionPresetId.ZOOM_IN_FOCUS -> 1.0f + 0.28f * smoothT
-        MotionPresetId.ZOOM_OUT_REVEAL -> 1.28f - 0.26f * smoothT
-        MotionPresetId.PAN_LEFT -> 1.18f
-        MotionPresetId.SPRING_POP -> if (phase < 0.4f) 0.72f + (phase / 0.4f) * 0.36f else 1.0f + 0.04f * wave
-        MotionPresetId.TILT_FLOAT -> 1.12f
-        MotionPresetId.PULSE_SPOTLIGHT -> 1.04f + 0.12f * abs(wave)
-        MotionPresetId.NONE -> 1.0f
-    }
-    val animTxPx = when (preset) {
-        MotionPresetId.KEN_BURNS -> -8f + 16f * smoothT
-        MotionPresetId.PAN_LEFT -> 12f - 24f * smoothT
-        else -> 0f
-    }
-    val animTyPx = when (preset) {
-        MotionPresetId.KEN_BURNS -> 4f - 8f * smoothT
-        MotionPresetId.TILT_FLOAT -> 5f * wave
-        else -> 0f
-    }
-    val animRot = when (preset) {
-        MotionPresetId.TILT_FLOAT -> 4.5f * wave
-        else -> 0f
-    }
-    val animAlpha = if (preset == MotionPresetId.SPRING_POP && phase < 0.25f) {
-        (phase / 0.25f).coerceIn(0.2f, 1f)
-    } else 1f
-
     val interactionSource = remember { MutableInteractionSource() }
 
     Surface(
@@ -1317,12 +1291,35 @@ private fun LiveMotionPresetPreviewTile(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
+                            val phase = phaseProvider()
+                            val wave = sin(phase * 2.0 * PI).toFloat()
+                            val smoothT = (1f - cos(phase * PI).toFloat()) * 0.5f
+                            val animScale = when (preset) {
+                                MotionPresetId.KEN_BURNS -> 1.0f + 0.20f * smoothT
+                                MotionPresetId.ZOOM_IN_FOCUS -> 1.0f + 0.28f * smoothT
+                                MotionPresetId.ZOOM_OUT_REVEAL -> 1.28f - 0.26f * smoothT
+                                MotionPresetId.PAN_LEFT -> 1.18f
+                                MotionPresetId.SPRING_POP -> if (phase < 0.4f) 0.72f + (phase / 0.4f) * 0.36f else 1.0f + 0.04f * wave
+                                MotionPresetId.TILT_FLOAT -> 1.12f
+                                MotionPresetId.PULSE_SPOTLIGHT -> 1.04f + 0.12f * abs(wave)
+                                MotionPresetId.NONE -> 1.0f
+                            }
                             scaleX = animScale
                             scaleY = animScale
-                            translationX = animTxPx
-                            translationY = animTyPx
-                            rotationZ = animRot
-                            alpha = animAlpha
+                            translationX = when (preset) {
+                                MotionPresetId.KEN_BURNS -> -8f + 16f * smoothT
+                                MotionPresetId.PAN_LEFT -> 12f - 24f * smoothT
+                                else -> 0f
+                            }
+                            translationY = when (preset) {
+                                MotionPresetId.KEN_BURNS -> 4f - 8f * smoothT
+                                MotionPresetId.TILT_FLOAT -> 5f * wave
+                                else -> 0f
+                            }
+                            rotationZ = if (preset == MotionPresetId.TILT_FLOAT) 4.5f * wave else 0f
+                            alpha = if (preset == MotionPresetId.SPRING_POP && phase < 0.25f) {
+                                (phase / 0.25f).coerceIn(0.2f, 1f)
+                            } else 1f
                         }
                 )
 

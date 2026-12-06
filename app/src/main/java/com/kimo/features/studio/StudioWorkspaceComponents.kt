@@ -7,6 +7,7 @@ import com.kimo.core.ui.icons.MediaIcons
 import androidx.annotation.OptIn
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -907,9 +908,26 @@ private fun formatClockUs(us: Long): String {
     return String.format(Locale.US, "%02d:%02d", mins, secs)
 }
 
+internal const val TIMELINE_COLLAPSED_FRACTION = 0.0f
+internal const val TIMELINE_MIN_OPEN_FRACTION = 0.18f
+internal const val TIMELINE_DEFAULT_FRACTION = 0.46f
+internal const val TIMELINE_MAX_FRACTION = 0.70f
+
 /**
- * Single continuous horizontal drag handle that resizes the multi-track timeline without chevrons.
- * Drag up to expand timeline, drag down to collapse, double-tap to reset to 46%.
+ * Snaps a dragged canvas/timeline split fraction cleanly to hidden (0f) when dragged below 14%,
+ * otherwise keeps the user's exact height clamped within [TIMELINE_MIN_OPEN_FRACTION..TIMELINE_MAX_FRACTION].
+ */
+internal fun snapTimelineHeightFraction(rawFraction: Float): Float = when {
+    rawFraction < 0.14f -> TIMELINE_COLLAPSED_FRACTION
+    else -> rawFraction.coerceIn(TIMELINE_MIN_OPEN_FRACTION, TIMELINE_MAX_FRACTION)
+}
+
+/**
+ * Tactile horizontal drag handle docked directly between the Preview Canvas and Timeline.
+ * - Drag DOWN past 14% -> smoothly collapses/hides the timeline so canvas fills the screen.
+ * - Drag UP -> smoothly expands the timeline up to 70% of the workspace height.
+ * - Tap when hidden -> restores the timeline cleanly to 46%.
+ * - Double-tap when open -> toggles between balanced (46%) and expanded (70%).
  */
 @Composable
 fun StudioTimelineResizeHandle(
@@ -925,52 +943,100 @@ fun StudioTimelineResizeHandle(
     val latestFraction = androidx.compose.runtime.rememberUpdatedState(currentFraction)
     val latestOnFractionChange = androidx.compose.runtime.rememberUpdatedState(onFractionChange)
     val latestOnCommitFraction = androidx.compose.runtime.rememberUpdatedState(onCommitFraction)
+    val isHidden = currentFraction <= 0.01f
+
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .fillMaxWidth()
-            .height(20.dp)
-            .background(Color(0xFF0A0B0E))
-            .semantics { contentDescription = "Resize timeline" }
+            .height(28.dp)
+            .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
+            .background(Color(0xFF101319))
+            .border(
+                width = 0.8.dp,
+                color = Color.White.copy(alpha = if (isHidden) 0.16f else 0.08f),
+                shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
+            )
+            .semantics {
+                contentDescription = if (isHidden) "Show timeline" else "Drag to resize or hide timeline"
+            }
             .pointerInput(workspaceHeightPx) {
                 val safeHeight = workspaceHeightPx.coerceAtLeast(240f)
                 var workingFraction = latestFraction.value
+                var crossedHiddenDetent = workingFraction <= 0.01f
                 detectVerticalDragGestures(
                     onDragStart = {
                         workingFraction = latestFraction.value
+                        crossedHiddenDetent = workingFraction <= 0.01f
                         KimoHaptics.performSnapTick(view, hapticsEnabled)
                     },
                     onVerticalDrag = { change, dragAmount ->
                         change.consume()
                         val deltaFraction = -dragAmount / safeHeight
-                        workingFraction = (workingFraction + deltaFraction).coerceIn(0.30f, 0.72f)
+                        workingFraction = (workingFraction + deltaFraction)
+                            .coerceIn(TIMELINE_COLLAPSED_FRACTION, TIMELINE_MAX_FRACTION)
+                        val nowNearHidden = workingFraction < 0.14f
+                        if (nowNearHidden != crossedHiddenDetent) {
+                            crossedHiddenDetent = nowNearHidden
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                        }
                         latestOnFractionChange.value(workingFraction)
                     },
                     onDragEnd = {
-                        latestOnCommitFraction.value(workingFraction.coerceIn(0.30f, 0.72f))
+                        val snapped = snapTimelineHeightFraction(workingFraction)
+                        latestOnFractionChange.value(snapped)
+                        latestOnCommitFraction.value(snapped)
                     },
                     onDragCancel = {
-                        latestOnCommitFraction.value(workingFraction.coerceIn(0.30f, 0.72f))
+                        val snapped = snapTimelineHeightFraction(workingFraction)
+                        latestOnFractionChange.value(snapped)
+                        latestOnCommitFraction.value(snapped)
                     }
                 )
             }
             .pointerInput(Unit) {
                 detectTapGestures(
+                    onTap = {
+                        if (latestFraction.value <= 0.01f) {
+                            latestOnFractionChange.value(TIMELINE_DEFAULT_FRACTION)
+                            latestOnCommitFraction.value(TIMELINE_DEFAULT_FRACTION)
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                        }
+                    },
                     onDoubleTap = {
-                        latestOnFractionChange.value(0.46f)
-                        latestOnCommitFraction.value(0.46f)
+                        val next = if (latestFraction.value >= 0.60f || latestFraction.value <= 0.01f) {
+                            TIMELINE_DEFAULT_FRACTION
+                        } else {
+                            TIMELINE_MAX_FRACTION
+                        }
+                        latestOnFractionChange.value(next)
+                        latestOnCommitFraction.value(next)
                         KimoHaptics.performSnapTick(view, hapticsEnabled)
                     }
                 )
             }
             .testTag(testTag)
     ) {
-        Box(
-            modifier = Modifier
-                .width(40.dp)
-                .height(4.dp)
-                .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.36f))
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(44.dp)
+                    .height(4.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = if (isHidden) 0.56f else 0.42f))
+            )
+            if (isHidden) {
+                Text(
+                    text = "Timeline",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.72f),
+                    maxLines = 1
+                )
+            }
+        }
     }
 }
+

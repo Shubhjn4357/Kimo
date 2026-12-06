@@ -365,12 +365,19 @@ fun StudioShellScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     var isFullscreenPreview by rememberSaveable { mutableStateOf(false) }
     var timelineHeightFraction by rememberSaveable {
-        mutableFloatStateOf(initialTimelineHeightFraction.coerceIn(0.30f, 0.72f))
+        mutableFloatStateOf(
+            if (initialTimelineHeightFraction <= 0.01f) TIMELINE_COLLAPSED_FRACTION
+            else initialTimelineHeightFraction.coerceIn(TIMELINE_MIN_OPEN_FRACTION, TIMELINE_MAX_FRACTION)
+        )
     }
     var hasUserResizedTimeline by remember { mutableStateOf(false) }
     LaunchedEffect(initialTimelineHeightFraction) {
         if (!hasUserResizedTimeline) {
-            timelineHeightFraction = initialTimelineHeightFraction.coerceIn(0.30f, 0.72f)
+            timelineHeightFraction = if (initialTimelineHeightFraction <= 0.01f) {
+                TIMELINE_COLLAPSED_FRACTION
+            } else {
+                initialTimelineHeightFraction.coerceIn(TIMELINE_MIN_OPEN_FRACTION, TIMELINE_MAX_FRACTION)
+            }
         }
     }
     var showVoiceoverRecordBar by rememberSaveable { mutableStateOf(false) }
@@ -749,7 +756,7 @@ fun StudioShellScreen(
                         val startMs = (clip.sourceStartUs / 1000L).coerceAtLeast(0L)
                         val endMs = (clip.sourceEndUs / 1000L).coerceAtLeast(startMs + 250L)
                         val assetDurationMs = ((asset.durationUs ?: 0L) / 1000L).coerceAtLeast(0L)
-                        val needsClipping = startMs > 40L || (assetDurationMs > 0L && endMs < assetDurationMs - 80L)
+                        val needsClipping = startMs > 16L || (assetDurationMs > 0L && endMs < assetDurationMs - 16L)
                         val mediaItemBuilder = MediaItem.Builder().setUri(uri)
                         if (needsClipping) {
                             mediaItemBuilder.setClippingConfiguration(
@@ -789,6 +796,15 @@ fun StudioShellScreen(
 
                 val timelineSnapshot = remember(project.tracks, project.assets, playheadUs) {
                     StudioCompositionFactory.resolveTimelineSnapshot(project, playheadUs)
+                }
+                val latestTotalDurationUs by androidx.compose.runtime.rememberUpdatedState(timelineSnapshot.totalDurationUs)
+                // Keep playhead strictly within actual content duration if user trims or deletes clips
+                LaunchedEffect(timelineSnapshot.totalDurationUs) {
+                    val maxUs = timelineSnapshot.totalDurationUs.coerceAtLeast(0L)
+                    if (playheadUs > maxUs) {
+                        playheadUs = maxUs
+                        if (isPlaying) isPlaying = false
+                    }
                 }
                 val selectedTrack = remember(project.tracks, selectedTrackId) {
                     project.tracks.firstOrNull { it.id == selectedTrackId }
@@ -897,7 +913,7 @@ fun StudioShellScreen(
                                 if (atLastSlice) {
                                     isPlaying = false
                                     player?.pause()
-                                    playheadUs = timelineSnapshot.totalDurationUs.coerceAtLeast(playheadUs)
+                                    playheadUs = latestTotalDurationUs.coerceAtLeast(0L)
                                 }
                             }
                         }
@@ -1380,10 +1396,18 @@ fun StudioShellScreen(
                         runCatching { voiceoverAudioPlayer?.pause() }
                         return@LaunchedEffect
                     }
-                    val totalUs = timelineSnapshot.totalDurationUs.coerceAtLeast(1_000_000L)
+                    val totalUs = timelineSnapshot.totalDurationUs
+                    if (totalUs <= 0L) {
+                        isPlaying = false
+                        runCatching { player?.pause() }
+                        runCatching { secondaryAudioPlayer?.pause() }
+                        runCatching { voiceoverAudioPlayer?.pause() }
+                        return@LaunchedEffect
+                    }
                     if (isVisualTimelinePureVideo && player != null && !playerErrorOccurred && previewSlices.isNotEmpty()) {
-                        if (player.playbackState == Player.STATE_ENDED) {
+                        if (player.playbackState == Player.STATE_ENDED || playheadUs >= totalUs - 20_000L) {
                             runCatching { player.seekTo(0, 0L) }
+                            playheadUs = 0L
                         }
                         if (!player.playWhenReady) {
                             runCatching { player.play() }
@@ -1396,10 +1420,20 @@ fun StudioShellScreen(
                             val posUs = (runCatching { player.currentPosition }.getOrDefault(0L).coerceAtLeast(0L)) * 1000L
                             val currentPlayhead = (slice.timelineStartUs + posUs.coerceIn(0L, slice.durationUs))
                                 .coerceIn(0L, totalUs)
+                            val reachedEnd = player.playbackState == Player.STATE_ENDED ||
+                                (idx >= slicesNow.lastIndex && posUs >= slice.durationUs - 16_000L && currentPlayhead >= totalUs - 16_000L)
+                            if (reachedEnd) {
+                                playheadUs = totalUs
+                                isPlaying = false
+                                runCatching { player.pause() }
+                                runCatching { secondaryAudioPlayer?.pause() }
+                                runCatching { voiceoverAudioPlayer?.pause() }
+                                break
+                            }
                             playheadUs = currentPlayhead
                             syncAuxiliaryPlayerToPlayhead(secondaryAudioPlayer, secondaryAudioSlices, currentPlayhead, true)
                             syncAuxiliaryPlayerToPlayhead(voiceoverAudioPlayer, secondaryVoiceoverSlices, currentPlayhead, true)
-                            delay(33L)
+                            delay(24L)
                         }
                     } else {
                         var lastTickMs = System.currentTimeMillis()
@@ -1485,7 +1519,8 @@ fun StudioShellScreen(
                         runCatching { voiceoverAudioPlayer?.pause() }
                     } else {
                         val totalUs = timelineSnapshot.totalDurationUs
-                        if ((totalUs > 0L && playheadUs >= totalUs - 60_000L) ||
+                        if (totalUs <= 0L) return
+                        if (playheadUs >= totalUs - 60_000L ||
                             player?.playbackState == Player.STATE_ENDED
                         ) {
                             seekToUs(0L)
@@ -1963,8 +1998,9 @@ fun StudioShellScreen(
                                 }
                             }
 
-                            val timelineWeight = timelineHeightFraction.coerceIn(0.30f, 0.72f)
-                            val previewWeight = (1f - timelineWeight).coerceIn(0.28f, 0.70f)
+                            val isTimelineHidden = timelineHeightFraction <= 0.01f
+                            val timelineWeight = timelineHeightFraction.coerceIn(0.14f, TIMELINE_MAX_FRACTION)
+                            val previewWeight = (1f - timelineWeight).coerceIn(1f - TIMELINE_MAX_FRACTION, 0.86f)
 
                             // Adaptive Studio Workspace: Side-by-side on wide screens/tablets, weighted vertical split on phones
                             BoxWithConstraints(
@@ -2316,7 +2352,7 @@ fun StudioShellScreen(
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .weight(0.54f),
+                                                .weight(if (isTimelineHidden) 1f else previewWeight),
                                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                                         ) {
                                             CanvasPreviewBlock(
@@ -2346,15 +2382,31 @@ fun StudioShellScreen(
                                                 )
                                             }
                                         }
-                                        TransportStripBlock()
-                                        TimelineBlock(
-                                            timelineModifier = Modifier
-                                                .fillMaxWidth()
-                                                .weight(0.46f)
+                                        StudioTimelineResizeHandle(
+                                            workspaceHeightPx = workspaceHeightPx,
+                                            currentFraction = timelineHeightFraction,
+                                            hapticsEnabled = hapticsEnabled,
+                                            onFractionChange = { next ->
+                                                hasUserResizedTimeline = true
+                                                timelineHeightFraction = next
+                                            },
+                                            onCommitFraction = { committed ->
+                                                hasUserResizedTimeline = true
+                                                timelineHeightFraction = committed
+                                                onTimelineHeightFractionChange(committed)
+                                            }
                                         )
+                                        TransportStripBlock()
+                                        if (!isTimelineHidden) {
+                                            TimelineBlock(
+                                                timelineModifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .weight(timelineWeight)
+                                            )
+                                        }
                                     }
                                 } else {
-                                    // Phone portrait layout matching reference: clean full preview canvas + seamless flat transport + full-bleed multi-track timeline
+                                    // Phone portrait layout: Canvas -> Top Drag Handle (drag down to hide, up to 70%) -> Transport -> Timeline
                                     Column(
                                         modifier = Modifier.fillMaxSize(),
                                         verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -2362,12 +2414,10 @@ fun StudioShellScreen(
                                         CanvasPreviewBlock(
                                             canvasModifier = Modifier
                                                 .fillMaxWidth()
-                                                .weight(previewWeight)
+                                                .weight(if (isTimelineHidden) 1f else previewWeight)
                                                 .padding(horizontal = 10.dp)
-                                                .heightIn(min = 128.dp)
+                                                .heightIn(min = 112.dp)
                                         )
-
-                                        TransportStripBlock()
 
                                         StudioTimelineResizeHandle(
                                             workspaceHeightPx = workspaceHeightPx,
@@ -2384,12 +2434,15 @@ fun StudioShellScreen(
                                             }
                                         )
 
-                                        TimelineBlock(
-                                            timelineModifier = Modifier
-                                                .fillMaxWidth()
-                                                .weight(timelineWeight)
-                                                .heightIn(min = 148.dp)
-                                        )
+                                        TransportStripBlock()
+
+                                        if (!isTimelineHidden) {
+                                            TimelineBlock(
+                                                timelineModifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .weight(timelineWeight)
+                                            )
+                                        }
                                     }
                                 }
                             }

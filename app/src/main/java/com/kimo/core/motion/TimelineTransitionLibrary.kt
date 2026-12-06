@@ -419,12 +419,9 @@ fun TimelineTransitionPreviewTile(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     fallbackDrawableRes: Int = R.drawable.img_onboarding_hero,
-    tileWidth: Dp = 86.dp
+    tileWidth: Dp = 86.dp,
+    phaseProvider: (() -> Float)? = null
 ) {
-    // Animate transition in during first 60% of loop, hold clean during remaining 40%
-    val progress = if (phase < 0.62f) (phase / 0.62f).coerceIn(0f, 1f) else 1f
-    val tr = TimelineTransitionLibrary.evaluateSingle(transition, progress, isExit = false)
-
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
@@ -449,6 +446,9 @@ fun TimelineTransitionPreviewTile(
                 val frameMod = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
+                        val p = phaseProvider?.invoke() ?: phase
+                        val progress = if (p < 0.62f) (p / 0.62f).coerceIn(0f, 1f) else 1f
+                        val tr = TimelineTransitionLibrary.evaluateSingle(transition, progress, isExit = false)
                         alpha = tr.alpha
                         translationX = tr.translateXFraction * size.width
                         translationY = tr.translateYFraction * size.height
@@ -456,7 +456,6 @@ fun TimelineTransitionPreviewTile(
                         scaleY = tr.scaleY
                         rotationZ = tr.rotationDegrees
                     }
-                    .then(if (tr.blurDp > 0.3f) Modifier.blur((tr.blurDp * 0.45f).dp) else Modifier)
 
                 when {
                     liveBitmap != null -> {
@@ -485,12 +484,13 @@ fun TimelineTransitionPreviewTile(
                     }
                 }
 
-                if (tr.flashAlpha > 0.02f) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(Color.White.copy(alpha = tr.flashAlpha))
-                    )
+                androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
+                    val p = phaseProvider?.invoke() ?: phase
+                    val progress = if (p < 0.62f) (p / 0.62f).coerceIn(0f, 1f) else 1f
+                    val tr = TimelineTransitionLibrary.evaluateSingle(transition, progress, isExit = false)
+                    if (tr.flashAlpha > 0.02f) {
+                        drawRect(color = Color.White.copy(alpha = tr.flashAlpha))
+                    }
                 }
 
                 if (selected) {

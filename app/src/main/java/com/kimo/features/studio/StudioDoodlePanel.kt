@@ -154,7 +154,7 @@ fun StudioDoodlePanel(
     var activeTab by rememberSaveable { mutableStateOf(DoodlePanelTab.BRUSHES) }
 
     val infiniteTransition = rememberInfiniteTransition(label = "doodle_tile_clock")
-    val previewClockSec by infiniteTransition.animateFloat(
+    val previewClockState = infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = 6f,
         animationSpec = infiniteRepeatable(
@@ -163,7 +163,6 @@ fun StudioDoodlePanel(
         ),
         label = "doodle_preview_sec"
     )
-    val previewLocalUs = (previewClockSec * 1_000_000f).toLong()
 
     Column(
         modifier = modifier
@@ -846,6 +845,7 @@ fun StudioDoodlePanel(
                                                     .fillMaxSize()
                                                     .padding(horizontal = 12.dp, vertical = 10.dp)
                                             ) {
+                                                val previewLocalUs = (previewClockState.value * 1_000_000f).toLong()
                                                 with(StudioDoodleEngine) {
                                                     drawAnimatedDoodleLayer(
                                                         spec = previewSpec,
