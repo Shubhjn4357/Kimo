@@ -121,7 +121,7 @@ fun CameraModeCarousel(
     val latestOnSelectMode by rememberUpdatedState(onSelectMode)
     val latestHaptics by rememberUpdatedState(hapticsEnabled)
 
-    val slotWidthDp = 64.dp
+    val slotWidthDp = 76.dp
     val slotWidthPx = with(density) { slotWidthDp.toPx() }
     val dragOffsetPx = remember { Animatable(0f) }
     var lastHapticPreviewIdx by remember { mutableIntStateOf(activeIdx) }
@@ -246,10 +246,10 @@ fun CameraModeCarousel(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier.clip(CircleShape)
             ) {
-                // Fixed dead-center frosted active spotlight pill
+                // Fixed dead-center frosted active spotlight pill (sized generously for SLOW-MO / STUDIO / ACTION)
                 Box(
                     modifier = Modifier
-                        .width(68.dp)
+                        .width(80.dp)
                         .height(28.dp)
                         .clip(CircleShape)
                         .background(Color.White.copy(alpha = 0.16f))
@@ -263,11 +263,14 @@ fun CameraModeCarousel(
                         slotWidthPx = slotWidthPx,
                         liveDragPx = currentLiveDragPx
                     )
-                    val distFromCenter = (abs(offsetX) / slotWidthPx).coerceIn(0f, 1.5f)
+                    val distFromCenter = (abs(offsetX) / slotWidthPx).coerceIn(0f, 2f)
                     val focusWeight = (1f - distFromCenter).coerceIn(0f, 1f)
-                    val itemScale = 0.88f + 0.14f * focusWeight
-                    val itemAlpha = (0.42f + 0.58f * focusWeight).coerceIn(0.28f, 1f)
-                    val labelColor = lerp(Color.White.copy(alpha = 0.85f), KimoPalette.FocusGold, focusWeight)
+                    val edgeFade = if (distFromCenter > 1.15f) {
+                        (1f - (distFromCenter - 1.15f) / 0.65f).coerceIn(0f, 1f)
+                    } else 1f
+                    val itemScale = 0.88f + 0.12f * focusWeight
+                    val itemAlpha = ((0.44f + 0.56f * focusWeight) * edgeFade).coerceIn(0f, 1f)
+                    val labelColor = lerp(Color.White.copy(alpha = 0.86f), KimoPalette.FocusGold, focusWeight)
 
                     Box(
                         contentAlignment = Alignment.Center,

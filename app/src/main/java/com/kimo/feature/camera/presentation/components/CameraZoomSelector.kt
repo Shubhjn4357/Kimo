@@ -292,17 +292,17 @@ fun CameraZoomSelector(
         // Layer 1: Clean Concentric Curved Crescent Pill hugging the shutter ring (zero center line)
         if (expandProgress < 0.98f) {
             val stopCount = stops.size
-            // True concentric radius hugging the 78dp shutter circle right beneath the crescent
             val arcRadiusDp = when {
-                stopCount >= 5 -> 76.dp
-                stopCount == 4 -> 70.dp
-                else -> 68.dp
+                stopCount >= 5 -> 104.dp
+                stopCount == 4 -> 96.dp
+                stopCount == 3 -> 88.dp
+                else -> 82.dp
             }
             val halfSpanDeg = when {
-                stopCount >= 5 -> 44f
-                stopCount == 4 -> 36f
-                stopCount == 3 -> 25f
-                stopCount == 2 -> 15f
+                stopCount >= 5 -> 46f
+                stopCount == 4 -> 38f
+                stopCount == 3 -> 27f
+                stopCount == 2 -> 16f
                 else -> 0f
             }
             val startDeg = -halfSpanDeg
@@ -311,8 +311,8 @@ fun CameraZoomSelector(
 
             BoxWithConstraints(
                 modifier = Modifier
-                    .width(224.dp)
-                    .height(64.dp)
+                    .width(256.dp)
+                    .height(66.dp)
                     .offset(y = (10f * (1f - expandProgress)).dp)
                     .graphicsLayer {
                         val inv = 1f - expandProgress

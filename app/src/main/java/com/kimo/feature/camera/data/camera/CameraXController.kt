@@ -77,6 +77,15 @@ class CameraXController(
     private val analysisExecutor = Executors.newSingleThreadExecutor()
 
     @Volatile
+    var liveGlProcessor: com.kimo.feature.camera.effects.CameraLiveGlSurfaceProcessor =
+        com.kimo.feature.camera.effects.CameraLiveGlSurfaceProcessor()
+        private set
+
+    @Volatile
+    var isGlPreviewEffectActive: Boolean = false
+        private set
+
+    @Volatile
     private var analysisCallback: ((Bitmap) -> Unit)? = null
 
     private var zoomObserver: Observer<ZoomState>? = null
@@ -110,6 +119,7 @@ class CameraXController(
         val onAnalysisFrame: ((Bitmap) -> Unit)?,
         val onCapabilitiesReady: (CameraCapabilities) -> Unit,
         val onZoomChanged: (Float) -> Unit,
+        val onGlProcessorActiveChanged: (Boolean) -> Unit,
         val onReady: () -> Unit,
         val onError: (String) -> Unit
     )
@@ -117,6 +127,16 @@ class CameraXController(
     private var isInitializing = false
     private var lastBindSignature: String? = null
     private var pendingRebind: (() -> Unit)? = null
+
+    /**
+     * Groups capture modes by actual CameraX hardware session requirements so switching between
+     * VIDEO, PHOTO, and STUDIO happens instantaneously with zero camera unbind/rebind flicker.
+     */
+    internal fun hardwareSessionGroup(captureMode: CameraCaptureMode): String = when (captureMode) {
+        CameraCaptureMode.SLOW_MO -> "SLOW_MO"
+        CameraCaptureMode.ACTION -> "ACTION"
+        CameraCaptureMode.VIDEO, CameraCaptureMode.PHOTO, CameraCaptureMode.STUDIO -> "STANDARD"
+    }
 
     fun bindCamera(
         lifecycleOwner: LifecycleOwner,
@@ -129,6 +149,7 @@ class CameraXController(
         onAnalysisFrame: ((Bitmap) -> Unit)? = null,
         onCapabilitiesReady: (CameraCapabilities) -> Unit,
         onZoomChanged: (Float) -> Unit,
+        onGlProcessorActiveChanged: (Boolean) -> Unit = {},
         onReady: () -> Unit,
         onError: (String) -> Unit
     ) {
@@ -147,15 +168,18 @@ class CameraXController(
             onAnalysisFrame = onAnalysisFrame,
             onCapabilitiesReady = onCapabilitiesReady,
             onZoomChanged = onZoomChanged,
+            onGlProcessorActiveChanged = onGlProcessorActiveChanged,
             onReady = onReady,
             onError = onError
         )
         val previewIdentity = System.identityHashCode(previewView)
         val uwFlag = if (activeUsingPhysicalUltraWide && lensFacing == CameraLensFacing.BACK) "UW" else "MAIN"
         val analysisFlag = if (enableFrameAnalysis) "AN1" else "AN0"
-        val signature = "$previewIdentity|${lensFacing.name}|$uwFlag|$analysisFlag|${captureMode.name}|${qualityConfig.resolution.name}|${qualityConfig.fps}|${qualityConfig.colorMode.name}|${qualityConfig.videoStabilizationEnabled}"
+        val sessionGroup = hardwareSessionGroup(captureMode)
+        val signature = "$previewIdentity|${lensFacing.name}|$uwFlag|$analysisFlag|$sessionGroup|${qualityConfig.resolution.name}|${qualityConfig.fps}|${qualityConfig.colorMode.name}|${qualityConfig.videoStabilizationEnabled}"
         if (cameraProvider != null && lastBindSignature == signature && camera != null) {
             applyFlashMode(flashMode, lensFacing)
+            onGlProcessorActiveChanged(isGlPreviewEffectActive)
             onReady()
             return
         }
@@ -173,6 +197,7 @@ class CameraXController(
                     onAnalysisFrame = onAnalysisFrame,
                     onCapabilitiesReady = onCapabilitiesReady,
                     onZoomChanged = onZoomChanged,
+                    onGlProcessorActiveChanged = onGlProcessorActiveChanged,
                     onReady = onReady,
                     onError = onError
                 )
@@ -284,14 +309,25 @@ class CameraXController(
                 cameraInfo?.let { Preview.getPreviewCapabilities(it).isStabilizationSupported } ?: false
             }.getOrDefault(false)
 
-            // 4:3 preserves full physical sensor readout instead of cropping 16:9
+            // Display-matched 4:3 preview resolution (1440x1080) avoids 12MP/48MP ISP & GPU preview bandwidth bloat
+            val previewResSelector = ResolutionSelector.Builder()
+                .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+                .setResolutionStrategy(
+                    ResolutionStrategy(
+                        AndroidSize(1440, 1080),
+                        ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
+                    )
+                )
+                .build()
+
+            // Full physical sensor readout strictly for high-resolution still ImageCapture
             val highResSelector = ResolutionSelector.Builder()
                 .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
                 .setResolutionStrategy(ResolutionStrategy.HIGHEST_AVAILABLE_STRATEGY)
                 .build()
 
             val previewBuilder = Preview.Builder()
-                .setResolutionSelector(highResSelector)
+                .setResolutionSelector(previewResSelector)
                 .setTargetFrameRate(bestFpsRange)
             if (useHdr) {
                 previewBuilder.setDynamicRange(DynamicRange.HLG_10_BIT)
@@ -387,25 +423,31 @@ class CameraXController(
                 provider.unbindAll()
 
                 val viewPort = previewView.viewPort
-                val boundCamera = runCatching {
-                    val primaryUseCases = buildList {
-                        add(preview)
-                        add(boundVideoCapture)
-                        if (boundAnalysis != null) {
-                            add(boundAnalysis)
-                        } else {
-                            add(boundImageCapture)
-                        }
-                    }
-                    if (viewPort != null) {
-                        val gb = UseCaseGroup.Builder().setViewPort(viewPort)
-                        primaryUseCases.forEach { gb.addUseCase(it) }
-                        provider.bindToLifecycle(lifecycleOwner, selector, gb.build())
+                var glEffectBound = false
+                val primaryUseCases = buildList {
+                    add(preview)
+                    add(boundVideoCapture)
+                    if (boundAnalysis != null) {
+                        add(boundAnalysis)
                     } else {
-                        provider.bindToLifecycle(lifecycleOwner, selector, *primaryUseCases.toTypedArray())
+                        add(boundImageCapture)
+                    }
+                }
+                val boundCamera = runCatching {
+                    // Primary path: zero-copy OpenGL ES 2.0 SurfaceProcessor directly into hardware SurfaceView
+                    val glEffect = liveGlProcessor.createCameraEffect {
+                        isGlPreviewEffectActive = false
+                        mainExecutor.execute { onGlProcessorActiveChanged(false) }
+                    }
+                    val gb = UseCaseGroup.Builder()
+                    if (viewPort != null) gb.setViewPort(viewPort)
+                    primaryUseCases.forEach { gb.addUseCase(it) }
+                    gb.addEffect(glEffect)
+                    provider.bindToLifecycle(lifecycleOwner, selector, gb.build()).also {
+                        glEffectBound = true
                     }
                 }.getOrElse {
-                    // Graceful fallback: retry base selector with Preview + Video + ImageCapture
+                    // Fallback 1: bind without CameraEffect if OEM Camera2 HAL rejects SurfaceProcessor
                     provider.unbindAll()
                     runCatching {
                         if (viewPort != null) {
@@ -444,6 +486,9 @@ class CameraXController(
                         }
                     }
                 }
+
+                isGlPreviewEffectActive = glEffectBound
+                onGlProcessorActiveChanged(glEffectBound)
 
                 camera = boundCamera
                 videoCapture = boundVideoCapture
@@ -562,39 +607,34 @@ class CameraXController(
             )
             val c2Info = cameraInfo?.let { runCatching { Camera2CameraInfo.from(it) }.getOrNull() }
 
-            // Clean ISP denoise + sharpening + accurate color pipeline (avoids muddy/grainy budget-sensor look)
+            // Real-time FAST ISP modes on Preview guarantee zero HAL frame-rate throttling at 60/120fps
+            // (HIGH_QUALITY multi-frame ISP processing is reserved strictly for ImageCapture still shots).
             val availNr = c2Info?.getCameraCharacteristic(CameraCharacteristics.NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES)
-            val nrMode = when {
-                availNr != null && CaptureRequest.NOISE_REDUCTION_MODE_HIGH_QUALITY in availNr ->
-                    CaptureRequest.NOISE_REDUCTION_MODE_HIGH_QUALITY
-                else -> CaptureRequest.NOISE_REDUCTION_MODE_FAST
+            if (availNr != null && CaptureRequest.NOISE_REDUCTION_MODE_FAST in availNr) {
+                extender.setCaptureRequestOption(CaptureRequest.NOISE_REDUCTION_MODE, CaptureRequest.NOISE_REDUCTION_MODE_FAST)
             }
-            extender.setCaptureRequestOption(CaptureRequest.NOISE_REDUCTION_MODE, nrMode)
 
             val availEdge = c2Info?.getCameraCharacteristic(CameraCharacteristics.EDGE_AVAILABLE_EDGE_MODES)
-            val edgeMode = when {
-                availEdge != null && CaptureRequest.EDGE_MODE_HIGH_QUALITY in availEdge ->
-                    CaptureRequest.EDGE_MODE_HIGH_QUALITY
-                else -> CaptureRequest.EDGE_MODE_FAST
+            if (availEdge != null && CaptureRequest.EDGE_MODE_FAST in availEdge) {
+                extender.setCaptureRequestOption(CaptureRequest.EDGE_MODE, CaptureRequest.EDGE_MODE_FAST)
             }
-            extender.setCaptureRequestOption(CaptureRequest.EDGE_MODE, edgeMode)
 
             extender.setCaptureRequestOption(
                 CaptureRequest.COLOR_CORRECTION_MODE,
-                CaptureRequest.COLOR_CORRECTION_MODE_HIGH_QUALITY
+                CaptureRequest.COLOR_CORRECTION_MODE_FAST
             )
             val availAberration = c2Info?.getCameraCharacteristic(CameraCharacteristics.COLOR_CORRECTION_AVAILABLE_ABERRATION_MODES)
-            if (availAberration != null && CaptureRequest.COLOR_CORRECTION_ABERRATION_MODE_HIGH_QUALITY in availAberration) {
+            if (availAberration != null && CaptureRequest.COLOR_CORRECTION_ABERRATION_MODE_FAST in availAberration) {
                 extender.setCaptureRequestOption(
                     CaptureRequest.COLOR_CORRECTION_ABERRATION_MODE,
-                    CaptureRequest.COLOR_CORRECTION_ABERRATION_MODE_HIGH_QUALITY
+                    CaptureRequest.COLOR_CORRECTION_ABERRATION_MODE_FAST
                 )
             }
             val availTonemap = c2Info?.getCameraCharacteristic(CameraCharacteristics.TONEMAP_AVAILABLE_TONE_MAP_MODES)
-            if (availTonemap != null && CaptureRequest.TONEMAP_MODE_HIGH_QUALITY in availTonemap) {
+            if (availTonemap != null && CaptureRequest.TONEMAP_MODE_FAST in availTonemap) {
                 extender.setCaptureRequestOption(
                     CaptureRequest.TONEMAP_MODE,
-                    CaptureRequest.TONEMAP_MODE_HIGH_QUALITY
+                    CaptureRequest.TONEMAP_MODE_FAST
                 )
             }
 
@@ -836,6 +876,7 @@ class CameraXController(
                     onAnalysisFrame = req.onAnalysisFrame,
                     onCapabilitiesReady = req.onCapabilitiesReady,
                     onZoomChanged = req.onZoomChanged,
+                    onGlProcessorActiveChanged = req.onGlProcessorActiveChanged,
                     onReady = req.onReady,
                     onError = req.onError
                 )
@@ -854,6 +895,7 @@ class CameraXController(
                     onAnalysisFrame = req.onAnalysisFrame,
                     onCapabilitiesReady = req.onCapabilitiesReady,
                     onZoomChanged = req.onZoomChanged,
+                    onGlProcessorActiveChanged = req.onGlProcessorActiveChanged,
                     onReady = req.onReady,
                     onError = req.onError
                 )
@@ -1050,7 +1092,12 @@ class CameraXController(
         runCatching { imageAnalysis?.clearAnalyzer() }
         imageAnalysis = null
         pendingRebind = null
+        isGlPreviewEffectActive = false
+        val oldProcessor = liveGlProcessor
+        liveGlProcessor = com.kimo.feature.camera.effects.CameraLiveGlSurfaceProcessor()
+        oldProcessor.setLiveTileSampling(false, null)
         runCatching { cameraProvider?.unbindAll() }
+        oldProcessor.release()
         camera = null
         videoCapture = null
         imageCapture = null

@@ -452,6 +452,7 @@ fun CameraMusicBottomDrawer(
 fun CameraActiveToolSheet(
     state: CameraUiState,
     liveTileBitmap: ImageBitmap? = null,
+    liveTileBitmapProvider: () -> ImageBitmap? = { liveTileBitmap },
     onDismiss: () -> Unit,
     onUpdateGreenScreen: ((GreenScreenConfig) -> GreenScreenConfig) -> Unit,
     onSetGreenScreenColor: (GreenScreenKeyColor) -> Unit,
@@ -549,7 +550,7 @@ fun CameraActiveToolSheet(
                     activeId = state.activeFilterId,
                     intensity = state.filterIntensity,
                     favorites = state.favoriteFilterIds,
-                    liveTileBitmap = liveTileBitmap,
+                    liveTileBitmapProvider = liveTileBitmapProvider,
                     onSelect = onSelectFilter,
                     onIntensity = onSetFilterIntensity,
                     onToggleFavorite = onToggleFavoriteFilter,
@@ -562,7 +563,7 @@ fun CameraActiveToolSheet(
                 )
                 CameraTool.EFFECTS -> EffectsToolContent(
                     state = state,
-                    liveTileBitmap = liveTileBitmap,
+                    liveTileBitmapProvider = liveTileBitmapProvider,
                     onSelect = onSelectEffect,
                     onSelectOpener = onSelectOpener,
                     onOpenOpenerEditDrawer = onOpenOpenerEditDrawer,
@@ -823,7 +824,7 @@ private fun FiltersToolContent(
     activeId: String,
     intensity: Float,
     favorites: Set<String>,
-    liveTileBitmap: ImageBitmap?,
+    liveTileBitmapProvider: () -> ImageBitmap?,
     onSelect: (String) -> Unit,
     onIntensity: (Float) -> Unit,
     onToggleFavorite: (String) -> Unit,
@@ -876,11 +877,11 @@ private fun FiltersToolContent(
         }
     }
 
-    // Ref-1 Live GPU Filter Strip (real live camera frame filtered via GPU ColorMatrix, zero onboarding placeholders)
+    // Ref-1 Live GPU Filter Strip (real live camera frame filtered via GPU ColorMatrix, isolated recomposition)
     com.kimo.design.components.KimoProFilterStrip(
         items = proItems,
         selectedId = activeId,
-        liveBitmap = liveTileBitmap,
+        liveBitmap = liveTileBitmapProvider(),
         onSelect = { item -> onSelect(item.id) },
         onToggleFavorite = { item -> if (!item.isNone) onToggleFavorite(item.id) },
         testTagPrefix = "camera_filter"
@@ -1011,7 +1012,7 @@ private fun RetouchToolContent(
 @Composable
 private fun EffectsToolContent(
     state: CameraUiState,
-    liveTileBitmap: ImageBitmap?,
+    liveTileBitmapProvider: () -> ImageBitmap?,
     onSelect: (CameraEffectKind) -> Unit,
     onSelectOpener: (String?) -> Unit,
     onOpenOpenerEditDrawer: (Boolean) -> Unit,
@@ -1032,6 +1033,7 @@ private fun EffectsToolContent(
     )
 
     if (selectedTab == 0) {
+        val currentLiveTile = liveTileBitmapProvider()
         LazyRow(
             modifier = Modifier.fillMaxWidth(),
             contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp),
@@ -1050,7 +1052,7 @@ private fun EffectsToolContent(
                 KimoLiveFilterTile(
                     label = if (unavailableAi) "Get Blur" else kind.label,
                     gradeSpec = gradeSpec,
-                    liveBitmap = liveTileBitmap,
+                    liveBitmap = currentLiveTile,
                     selected = selected,
                     blurRadius = if (kind == CameraEffectKind.BG_BLUR) 2.5.dp else 0.dp,
                     grainAmount = if (kind == CameraEffectKind.SUBTLE_GRAIN) 0.55f else 0f,

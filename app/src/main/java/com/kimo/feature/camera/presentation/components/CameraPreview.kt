@@ -108,6 +108,7 @@ import com.kimo.feature.camera.domain.model.CameraUiState
 import com.kimo.feature.camera.domain.model.FocusTapIndicator
 import com.kimo.feature.camera.domain.model.GreenScreenConfig
 import com.kimo.feature.camera.domain.model.StudioPortraitMode
+import com.kimo.feature.camera.effects.LiveCameraRenderParams
 import com.kimo.feature.camera.sensors.CameraOrientationSensor
 import com.kimo.feature.camera.sensors.HorizonRollTrack
 import kotlinx.coroutines.Dispatchers
@@ -233,11 +234,12 @@ fun CameraPreview(
     var previewViewRef by remember { mutableStateOf<PreviewView?>(null) }
     var containerSize by remember { mutableStateOf(IntSize(1, 1)) }
     var isStreaming by remember { mutableStateOf(false) }
+    var glProcessorActive by remember { mutableStateOf(true) }
 
     // Track last applied GPU RenderEffect signature so AndroidView.update NEVER rebuilds RenderThread needlessly
     var lastAppliedEffectSignature by remember { mutableStateOf<String?>(null) }
 
-    // Single consolidated sensor state read inside graphicsLayer / HorizonLevelOverlay without recomposing PreviewView
+    // Single consolidated sensor state read strictly in draw phase / GL thread (zero CameraPreview recompositions!)
     val continuousRollDeg = remember { mutableFloatStateOf(0f) }
     val shakeOffsetXNorm = remember { mutableFloatStateOf(0f) }
     val shakeOffsetYNorm = remember { mutableFloatStateOf(0f) }
@@ -279,7 +281,7 @@ fun CameraPreview(
 
     // Single consolidated CameraOrientationSensor for 360° Horizontal Lock, gyro shake damping, HUD Level, and UI rotation
     val orientationSensor = remember(context) { CameraOrientationSensor(context) }
-    DisposableEffect(orientationSensor) {
+    DisposableEffect(orientationSensor, controller) {
         var lastCardinal = 0f
         orientationSensor.start { orientation ->
             horizonLevelDeg.floatValue = orientation.rollDegrees
@@ -288,11 +290,23 @@ fun CameraPreview(
                 continuousRollDeg.floatValue = orientation.unwrappedRollDegrees
                 shakeOffsetXNorm.floatValue = orientation.shakeOffsetX
                 shakeOffsetYNorm.floatValue = orientation.shakeOffsetY
+                controller.liveGlProcessor.updateMotionTransform(
+                    horizonLockEnabled = true,
+                    rollDegrees = orientation.unwrappedRollDegrees,
+                    shakeOffsetX = orientation.shakeOffsetX,
+                    shakeOffsetY = orientation.shakeOffsetY
+                )
                 latestOnHorizonRollChanged(orientation.rollDegrees)
             } else {
                 if (abs(continuousRollDeg.floatValue) > 0.05f) continuousRollDeg.floatValue = 0f
                 if (abs(shakeOffsetXNorm.floatValue) > 0.001f) shakeOffsetXNorm.floatValue = 0f
                 if (abs(shakeOffsetYNorm.floatValue) > 0.001f) shakeOffsetYNorm.floatValue = 0f
+                controller.liveGlProcessor.updateMotionTransform(
+                    horizonLockEnabled = false,
+                    rollDegrees = 0f,
+                    shakeOffsetX = 0f,
+                    shakeOffsetY = 0f
+                )
             }
             if (orientation.cardinalRotationDegrees != lastCardinal) {
                 lastCardinal = orientation.cardinalRotationDegrees
@@ -378,18 +392,18 @@ fun CameraPreview(
         }
     }
 
-    // Rebind CameraX whenever permission, lens/mode/quality, or neural frame-analysis flag changes
+    // Rebind CameraX ONLY when hardware session inputs genuinely change (never on Horizon Lock or Video/Photo/Studio switches!)
     val lastAnalysisTs = remember { java.util.concurrent.atomic.AtomicLong(0L) }
+    val hardwareSessionGroup = controller.hardwareSessionGroup(state.captureMode)
     LaunchedEffect(
         state.cameraPermissionGranted,
         state.cameraAvailable,
         state.lensFacing,
-        state.captureMode,
+        hardwareSessionGroup,
         state.quality.resolution,
         state.quality.fps,
         state.quality.colorMode,
         state.quality.videoStabilizationEnabled,
-        state.quality.horizontalLockEnabled,
         useNeuralPersonCutout,
         previewViewRef
     ) {
@@ -426,16 +440,34 @@ fun CameraPreview(
                 } else null,
                 onCapabilitiesReady = onCapabilitiesReady,
                 onZoomChanged = onZoomObserved,
+                onGlProcessorActiveChanged = { active -> glProcessorActive = active },
                 onReady = onReady,
                 onError = onError
             )
         }
     }
 
-    // Throttled live tile frame sampler (~10fps, 160px downscaled off main thread, recycles raw frame cleanly)
-    LaunchedEffect(sampleLiveTiles, state.cameraPermissionGranted, state.cameraAvailable, previewViewRef) {
-        if (!sampleLiveTiles || !state.cameraPermissionGranted || !state.cameraAvailable) {
-            latestOnLiveTileFrame(null)
+    // Zero-stall live filter/effect tile thumbnail feed:
+    // Primary path reads tiny 128x160 FBO directly on the GL thread (~4.5fps, ZERO Main-thread getBitmap() blocking!).
+    // Fallback path (only if CameraEffect unavailable) throttles gently to ~4fps.
+    DisposableEffect(sampleLiveTiles, glProcessorActive, state.cameraPermissionGranted, state.cameraAvailable, controller) {
+        if (sampleLiveTiles && glProcessorActive && state.cameraPermissionGranted && state.cameraAvailable) {
+            controller.liveGlProcessor.setLiveTileSampling(true) { tileImg ->
+                latestOnLiveTileFrame(tileImg)
+            }
+        } else {
+            controller.liveGlProcessor.setLiveTileSampling(false, null)
+            if (!sampleLiveTiles) {
+                latestOnLiveTileFrame(null)
+            }
+        }
+        onDispose {
+            controller.liveGlProcessor.setLiveTileSampling(false, null)
+        }
+    }
+
+    LaunchedEffect(sampleLiveTiles, glProcessorActive, state.cameraPermissionGranted, state.cameraAvailable, previewViewRef) {
+        if (glProcessorActive || !sampleLiveTiles || !state.cameraPermissionGranted || !state.cameraAvailable) {
             return@LaunchedEffect
         }
         while (isActive) {
@@ -444,7 +476,7 @@ fun CameraPreview(
                 val raw = controller.snapshotPreviewBitmap(pv)
                 if (raw != null && !raw.isRecycled) {
                     val scaledImg = withContext(Dispatchers.Default) {
-                        HardwarePreviewBuffer.downsampleCameraBitmap(raw, targetWidthPx = 160)
+                        HardwarePreviewBuffer.downsampleCameraBitmap(raw, targetWidthPx = 140)
                     }
                     raw.recycle()
                     if (scaledImg != null) {
@@ -452,12 +484,64 @@ fun CameraPreview(
                     }
                 }
             }
-            delay(100L)
+            delay(250L)
         }
     }
 
-    // Legacy pre-API 33 fallback compositor (API 33+ runs 60fps real-time GPU AGSL Chroma Key when not using Neural Cutout)
+    // Push custom Green Screen Photo backdrop into GPU texture once (zero per-frame uploads)
+    LaunchedEffect(cachedCustomBgBitmap, state.greenScreen.enabled, state.greenScreen.backgroundIsVideo, glProcessorActive) {
+        if (glProcessorActive && state.greenScreen.enabled && !state.greenScreen.backgroundIsVideo && !useNeuralPersonCutout) {
+            controller.liveGlProcessor.setGreenScreenPhotoBackdrop(cachedCustomBgBitmap)
+        } else {
+            controller.liveGlProcessor.setGreenScreenPhotoBackdrop(null)
+        }
+    }
+
+    // Zero-copy ExoPlayer looping Video backdrop routed directly into CameraLiveGlSurfaceProcessor's OES texture
+    val glVideoBackdropPath = state.greenScreen.backgroundLocalPath?.takeIf {
+        glProcessorActive &&
+            state.greenScreen.enabled &&
+            state.greenScreen.backgroundIsVideo &&
+            !useNeuralPersonCutout &&
+            File(it).exists()
+    }
+    DisposableEffect(glVideoBackdropPath, controller) {
+        if (glVideoBackdropPath == null) {
+            controller.liveGlProcessor.clearGreenScreenVideoBackdrop()
+            onDispose { }
+        } else {
+            val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+            val player = ExoPlayer.Builder(context).build().apply {
+                setMediaItem(MediaItem.fromUri(Uri.fromFile(File(glVideoBackdropPath))))
+                repeatMode = Player.REPEAT_MODE_ALL
+                volume = 0f
+                playWhenReady = true
+            }
+            var disposed = false
+            controller.liveGlProcessor.acquireGreenScreenVideoSurface { surface ->
+                mainHandler.post {
+                    if (!disposed && surface != null && surface.isValid) {
+                        runCatching {
+                            player.setVideoSurface(surface)
+                            player.prepare()
+                        }
+                    }
+                }
+            }
+            onDispose {
+                disposed = true
+                controller.liveGlProcessor.clearGreenScreenVideoBackdrop()
+                runCatching {
+                    player.clearVideoSurface()
+                    player.release()
+                }
+            }
+        }
+    }
+
+    // Legacy pre-API 33 fallback compositor (ONLY runs if both GL SurfaceProcessor AND AGSL are unavailable)
     LaunchedEffect(
+        glProcessorActive,
         state.greenScreen.enabled,
         state.greenScreen.backgroundLocalPath,
         state.greenScreen.backgroundIsVideo,
@@ -468,7 +552,7 @@ fun CameraPreview(
         useGpuAgslChromaKey,
         useNeuralPersonCutout
     ) {
-        if (useNeuralPersonCutout || useGpuAgslChromaKey || !state.greenScreen.enabled || !state.cameraPermissionGranted || !state.cameraAvailable) {
+        if (glProcessorActive || useNeuralPersonCutout || useGpuAgslChromaKey || !state.greenScreen.enabled || !state.cameraPermissionGranted || !state.cameraAvailable) {
             greenScreenPreviewBitmap = null
             return@LaunchedEffect
         }
@@ -576,6 +660,36 @@ fun CameraPreview(
         }
     }
 
+    // Push single-pass live GPU shader uniforms atomically to CameraLiveGlSurfaceProcessor (0 rebinds, 0 allocations per frame)
+    val liveGlParams = remember(
+        activeGrade,
+        activeFilter.id,
+        state.filterIntensity,
+        state.retouch,
+        state.activeEffect,
+        state.captureMode,
+        state.studioPortraitMode,
+        state.studioBlurIntensity,
+        state.greenScreen,
+        useNeuralPersonCutout
+    ) {
+        LiveCameraRenderParams.fromCameraState(
+            activeGrade = activeGrade,
+            activeFilter = activeFilter,
+            filterIntensity = state.filterIntensity,
+            retouch = state.retouch,
+            activeEffect = state.activeEffect,
+            captureMode = state.captureMode,
+            studioPortraitMode = state.studioPortraitMode,
+            studioBlurIntensity = state.studioBlurIntensity,
+            greenScreen = state.greenScreen,
+            useNeuralPersonCutout = useNeuralPersonCutout
+        )
+    }
+    LaunchedEffect(liveGlParams, controller) {
+        controller.liveGlProcessor.updateRenderParams(liveGlParams)
+    }
+
     val transitionVeilAlpha by animateFloatAsState(
         targetValue = if (!isStreaming && state.cameraPermissionGranted && state.cameraAvailable) 0.48f else 0f,
         animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing),
@@ -603,26 +717,26 @@ fun CameraPreview(
             )
         } else {
             val hidingRawForNeuralCutout = useNeuralPersonCutout && neuralCutoutBitmap != null
-            val applyPhotographicGrade = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                activeFilter.saturation > 0.25f &&
-                !hidingRawForNeuralCutout
-            val applyChromaInShader = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            // Fallback-only AGSL RenderEffect (disabled completely when zero-copy GL SurfaceProcessor is active OR when unfiltered!)
+            val applyChromaInShader = !glProcessorActive &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                 state.greenScreen.enabled &&
                 !useNeuralPersonCutout
-            val applyGradeInShader = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            val applyGradeInShader = !glProcessorActive &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                 activeGrade != null &&
                 !hidingRawForNeuralCutout
 
-            val unifiedShader = remember {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val unifiedShader = remember(glProcessorActive) {
+                if (!glProcessorActive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     RuntimeShader(UNIFIED_CAMERA_LIVE_SHADER)
                 } else null
             }
 
-            // Single cached Compose RenderEffect — NEVER reallocated inside graphicsLayer on 60/120fps sensor ticks!
+            // Single cached Compose RenderEffect — ONLY allocated in fallback mode when a grade or chroma key is actually active!
             val cachedUnifiedRenderEffect = remember(
+                glProcessorActive,
                 unifiedShader,
-                applyPhotographicGrade,
                 applyGradeInShader,
                 activeGrade,
                 applyChromaInShader,
@@ -633,12 +747,12 @@ fun CameraPreview(
                 state.greenScreen.spillSuppression,
                 hidingRawForNeuralCutout
             ) {
-                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || unifiedShader == null || hidingRawForNeuralCutout) {
+                if (glProcessorActive || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || unifiedShader == null || hidingRawForNeuralCutout) {
                     null
-                } else if (!applyPhotographicGrade && !applyGradeInShader && !applyChromaInShader) {
+                } else if (!applyGradeInShader && !applyChromaInShader) {
                     null
                 } else {
-                    unifiedShader.setFloatUniform("uApplyPhotoFinish", if (applyPhotographicGrade) 1f else 0f)
+                    unifiedShader.setFloatUniform("uApplyPhotoFinish", 0f)
                     if (applyGradeInShader && activeGrade != null) {
                         val m = com.kimo.core.color.ColorGradingEngine.computeColorMatrixArray(activeGrade)
                         unifiedShader.setFloatUniform("uApplyGrade", 1f)
@@ -669,10 +783,10 @@ fun CameraPreview(
                 }
             }
 
-            // On API 33+, PreviewView only needs a native RenderEffect when blur is active (color grade & chroma key run in unifiedShader!)
-            val pvNativeEffectSignature = remember(activeGrade, blurRadiusPx, hidingRawForNeuralCutout) {
+            // Native PreviewView RenderEffect is ALWAYS null when zero-copy GL SurfaceProcessor is active
+            val pvNativeEffectSignature = remember(glProcessorActive, activeGrade, blurRadiusPx, hidingRawForNeuralCutout) {
                 when {
-                    hidingRawForNeuralCutout -> "none"
+                    glProcessorActive || hidingRawForNeuralCutout -> "none"
                     Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> {
                         if (blurRadiusPx > 0.05f) "blur_${(blurRadiusPx * 10f).roundToInt()}" else "none"
                     }
@@ -680,8 +794,8 @@ fun CameraPreview(
                 }
             }
 
-            // Layer 0 (Green Screen Backdrop): Chroma Green (#00B140), studio presets, solid color, Photo, OR looping ExoPlayer Video
-            if (state.greenScreen.enabled && (useNeuralPersonCutout || useGpuAgslChromaKey)) {
+            // Fallback AGSL Chroma Key backdrop sits behind PreviewView ONLY when GL SurfaceProcessor is inactive
+            if (!glProcessorActive && state.greenScreen.enabled && useGpuAgslChromaKey && !useNeuralPersonCutout) {
                 GreenScreenBackdropLayer(
                     config = state.greenScreen,
                     customPhotoBitmap = cachedCustomBgBitmap,
@@ -692,9 +806,11 @@ fun CameraPreview(
             AndroidView(
                 factory = { ctx ->
                     PreviewView(ctx).apply {
-                        // COMPATIBLE (TextureView) enables real-time GPU RenderEffect filters & AGSL Green Screen
-                        implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+                        // PERFORMANCE (hardware SurfaceView) feeds our zero-copy OpenGL ES 2.0 SurfaceProcessor
+                        // directly via Hardware Composer with zero TextureView blending or UI RenderThread stalls.
+                        implementationMode = PreviewView.ImplementationMode.PERFORMANCE
                         scaleType = PreviewView.ScaleType.FILL_CENTER
+                        clipToOutline = true
                         previewViewRef = this
                     }
                 },
@@ -702,6 +818,14 @@ fun CameraPreview(
                     if (previewViewRef !== pv) {
                         previewViewRef = pv
                         lastAppliedEffectSignature = null
+                    }
+                    val desiredMode = if (glProcessorActive) {
+                        PreviewView.ImplementationMode.PERFORMANCE
+                    } else {
+                        PreviewView.ImplementationMode.COMPATIBLE
+                    }
+                    if (pv.implementationMode != desiredMode) {
+                        pv.implementationMode = desiredMode
                     }
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && lastAppliedEffectSignature != pvNativeEffectSignature) {
                         lastAppliedEffectSignature = pvNativeEffectSignature
@@ -726,40 +850,49 @@ fun CameraPreview(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        // When real MediaPipe SelfieSegmenter cutout is compositing on top, keep PreviewView alive at near-zero alpha
-                        alpha = if (hidingRawForNeuralCutout) 0.001f else 1f
-                        renderEffect = cachedUnifiedRenderEffect
-
-                        // Always explicitly assign every transform property so toggling Horizon Lock / Green Screen / Flip resets cleanly!
-                        val flip = lensFlipAnim.value
-                        rotationY = if (abs(flip) > 0.05f) flip else 0f
-                        cameraDistance = 14f * density
-
-                        val gsSubjectScale = if (state.greenScreen.enabled) state.greenScreen.subjectScale.coerceIn(0.5f, 2.2f) else 1f
-                        val baseTx = if (state.greenScreen.enabled) state.greenScreen.subjectOffsetX * size.width else 0f
-                        val baseTy = if (state.greenScreen.enabled) state.greenScreen.subjectOffsetY * size.height else 0f
-
-                        if (latestHorizonLock) {
-                            val roll = continuousRollDeg.floatValue
-                            val aspect = if (size.height > 1f) size.width / size.height else (9f / 16f)
-                            // Extra 6% stabilization margin absorbs gyro micro-shake translation with zero black corners
-                            val adaptiveScale = HorizonRollTrack.computeAdaptiveCropScale(roll, aspect) * 1.06f * gsSubjectScale
-                            rotationZ = -roll
-                            scaleX = adaptiveScale
-                            scaleY = adaptiveScale
-                            translationX = baseTx + shakeOffsetXNorm.floatValue * size.width
-                            translationY = baseTy + shakeOffsetYNorm.floatValue * size.height
-                        } else {
+                        if (glProcessorActive) {
+                            // Zero-copy SurfaceView path: all color/chroma/blur/horizon transforms execute on GL thread!
+                            alpha = 1f
+                            renderEffect = null
                             rotationZ = 0f
-                            val s = if (abs(flip) > 0.05f) {
-                                (1f - (abs(flip) / 14f) * 0.04f) * gsSubjectScale
+                            rotationY = 0f
+                            scaleX = 1f
+                            scaleY = 1f
+                            translationX = 0f
+                            translationY = 0f
+                        } else {
+                            alpha = if (hidingRawForNeuralCutout) 0.001f else 1f
+                            renderEffect = cachedUnifiedRenderEffect
+
+                            val flip = lensFlipAnim.value
+                            rotationY = if (abs(flip) > 0.05f) flip else 0f
+                            cameraDistance = 14f * density
+
+                            val gsSubjectScale = if (state.greenScreen.enabled) state.greenScreen.subjectScale.coerceIn(0.5f, 2.2f) else 1f
+                            val baseTx = if (state.greenScreen.enabled) state.greenScreen.subjectOffsetX * size.width else 0f
+                            val baseTy = if (state.greenScreen.enabled) state.greenScreen.subjectOffsetY * size.height else 0f
+
+                            if (latestHorizonLock) {
+                                val roll = continuousRollDeg.floatValue
+                                val aspect = if (size.height > 1f) size.width / size.height else (9f / 16f)
+                                val adaptiveScale = HorizonRollTrack.computeAdaptiveCropScale(roll, aspect) * 1.06f * gsSubjectScale
+                                rotationZ = -roll
+                                scaleX = adaptiveScale
+                                scaleY = adaptiveScale
+                                translationX = baseTx + shakeOffsetXNorm.floatValue * size.width
+                                translationY = baseTy + shakeOffsetYNorm.floatValue * size.height
                             } else {
-                                gsSubjectScale
+                                rotationZ = 0f
+                                val s = if (abs(flip) > 0.05f) {
+                                    (1f - (abs(flip) / 14f) * 0.04f) * gsSubjectScale
+                                } else {
+                                    gsSubjectScale
+                                }
+                                scaleX = s
+                                scaleY = s
+                                translationX = baseTx
+                                translationY = baseTy
                             }
-                            scaleX = s
-                            scaleY = s
-                            translationX = baseTx
-                            translationY = baseTy
                         }
                     }
                     // Stable keys: NEVER key on zoomRatio so pinch gestures stay uninterrupted at 120Hz!
@@ -800,9 +933,14 @@ fun CameraPreview(
                     }
             )
 
-            // Real MediaPipe SelfieSegmenter foreground person cutout layer over Green Screen Backdrop
+            // Real MediaPipe SelfieSegmenter foreground person cutout layer (+ opaque backdrop drawn cleanly over SurfaceView)
             val neuralImg = neuralCutoutBitmap
             if (useNeuralPersonCutout && neuralImg != null) {
+                GreenScreenBackdropLayer(
+                    config = state.greenScreen,
+                    customPhotoBitmap = cachedCustomBgBitmap,
+                    modifier = Modifier.fillMaxSize()
+                )
                 val neuralColorFilter = remember(activeGrade) {
                     activeGrade?.let { HardwarePreviewBuffer.getOrBuildColorFilter(it) }
                 }
@@ -887,8 +1025,9 @@ fun CameraPreview(
                 )
             }
 
-            // Fallback color wash on pre-Android 12 devices
-            val showLegacyLookTint = Build.VERSION.SDK_INT < Build.VERSION_CODES.S &&
+            // Fallback color wash on pre-Android 12 devices ONLY when GL SurfaceProcessor is inactive
+            val showLegacyLookTint = !glProcessorActive &&
+                Build.VERSION.SDK_INT < Build.VERSION_CODES.S &&
                 activeFilter.id != CameraFilterCatalog.NONE.id && state.filterIntensity > 0.05f
             if (showLegacyLookTint) {
                 Box(
@@ -900,8 +1039,8 @@ fun CameraPreview(
                 )
             }
 
-            // Studio Portrait radial depth & stage lighting spotlight falloff
-            if (state.captureMode == CameraCaptureMode.STUDIO) {
+            // Studio Portrait radial depth & stage lighting spotlight falloff (rendered inside GL shader when active — 0 overdraw!)
+            if (!glProcessorActive && state.captureMode == CameraCaptureMode.STUDIO) {
                 val sp = state.studioPortraitMode
                 val falloffAlpha = (sp.spotlightFalloff + state.studioBlurIntensity * 0.22f).coerceIn(0.10f, 0.92f)
                 Canvas(modifier = Modifier.fillMaxSize()) {
@@ -935,12 +1074,12 @@ fun CameraPreview(
                 }
             }
 
-            // Optical edge vignette + pre-baked GPU film grain + Creator Frame overlay
-            val vignetteStrength = (activeFilter.vignette * state.filterIntensity) +
+            // Optical edge vignette + film grain run inside single-pass GL shader when active (0 full-screen Canvas overdraw!)
+            val vignetteStrength = if (glProcessorActive) 0f else (activeFilter.vignette * state.filterIntensity) +
                 if (state.activeEffect.enabled && state.activeEffect.kind == CameraEffectKind.SOFT_VIGNETTE) {
                     state.activeEffect.intensity * 0.48f
                 } else 0f
-            val showGrain = state.activeEffect.enabled && state.activeEffect.kind == CameraEffectKind.SUBTLE_GRAIN
+            val showGrain = !glProcessorActive && state.activeEffect.enabled && state.activeEffect.kind == CameraEffectKind.SUBTLE_GRAIN
             val showCreatorFrame = state.activeEffect.enabled && state.activeEffect.kind == CameraEffectKind.STUDIO_FRAME
             if (vignetteStrength > 0.04f || showGrain || showCreatorFrame) {
                 CameraOpticalOverlay(
@@ -1062,11 +1201,11 @@ fun CameraPreview(
                 }
             }
 
-            // Consolidated Horizon Level Overlay (reads shared CameraOrientationSensor — zero duplicate listeners!)
+            // Consolidated Horizon Level Overlay — reads sensor state in draw phase only (0 CameraPreview recompositions!)
             if (state.quality.showLevelIndicator) {
                 HorizonLevelOverlay(
-                    rollDegrees = horizonLevelDeg.floatValue,
-                    isLevel = horizonIsLevel.value,
+                    rollDegreesProvider = { horizonLevelDeg.floatValue },
+                    isLevelProvider = { horizonIsLevel.value },
                     modifier = Modifier
                         .align(Alignment.Center)
                         .size(width = 144.dp, height = 28.dp)
@@ -1400,16 +1539,18 @@ private fun GreenScreenBackdropLayer(
 }
 
 /**
- * Shared-sensor Horizon Level indicator (driven by [CameraOrientationSensor] — zero duplicate listeners).
+ * Shared-sensor Horizon Level indicator — reads roll/level strictly inside Canvas draw phase
+ * so 60/120Hz IMU updates trigger ZERO Compose recompositions.
  */
 @Composable
 private fun HorizonLevelOverlay(
-    rollDegrees: Float,
-    isLevel: Boolean,
+    rollDegreesProvider: () -> Float,
+    isLevelProvider: () -> Boolean,
     modifier: Modifier = Modifier
 ) {
-    val levelColor = if (isLevel) KimoPalette.ActiveEmerald else Color.White.copy(alpha = 0.84f)
     Canvas(modifier = modifier.testTag("camera_horizon_level_overlay")) {
+        val rollDegrees = rollDegreesProvider()
+        val levelColor = if (isLevelProvider()) KimoPalette.ActiveEmerald else Color.White.copy(alpha = 0.84f)
         val midY = size.height / 2f
         val tiltRad = Math.toRadians(rollDegrees.toDouble())
         val dx = (size.width * 0.36f * cos(tiltRad)).toFloat()

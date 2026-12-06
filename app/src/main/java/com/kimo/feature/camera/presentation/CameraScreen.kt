@@ -121,7 +121,8 @@ fun CameraScreen(
 
     var railExpanded by remember { mutableStateOf(true) }
     var railInteractionToken by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    var liveTileBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
+    // Held as State<ImageBitmap?> (never read inside CameraScreen) so live filter thumbnails cause 0 parent recompositions
+    val liveTileBitmapState = remember { mutableStateOf<ImageBitmap?>(null) }
     var sensorUiRotationDeg by remember { mutableFloatStateOf(0f) }
     var previewContainerSize by remember { mutableStateOf(IntSize.Zero) }
 
@@ -246,7 +247,7 @@ fun CameraScreen(
                 .background(Color.Black)
                 .onSizeChanged { previewContainerSize = it }
         ) {
-            // Stream throttled (~10fps, 160px off-thread) live camera frame into GPU filter & effect preview tiles
+            // Stream throttled (~4.5fps, 128x160 FBO off-main-thread) live camera frame into GPU filter & effect tiles
             val shouldSampleLiveTiles = state.activeTool == CameraTool.FILTERS || state.activeTool == CameraTool.EFFECTS
 
             CameraPreview(
@@ -254,7 +255,7 @@ fun CameraScreen(
                 controller = viewModel.cameraController,
                 sampleLiveTiles = shouldSampleLiveTiles,
                 hapticsEnabled = hapticsEnabled,
-                onLiveTileFrame = { liveTileBitmap = it },
+                onLiveTileFrame = { liveTileBitmapState.value = it },
                 onRequestCameraPermission = { cameraPermissionLauncher.launch(Manifest.permission.CAMERA) },
                 onOpenAppSettings = {
                     runCatching { context.startActivity(CameraPermissionManager.buildAppSettingsIntent(context)) }
@@ -441,7 +442,7 @@ fun CameraScreen(
                     if (tool != null) {
                         CameraActiveToolSheet(
                             state = state,
-                            liveTileBitmap = liveTileBitmap,
+                            liveTileBitmapProvider = { liveTileBitmapState.value },
                             onDismiss = { viewModel.selectTool(null) },
                             onUpdateGreenScreen = viewModel::updateGreenScreen,
                             onSetGreenScreenColor = viewModel::setGreenScreenColor,
