@@ -173,6 +173,9 @@ fun StudioShellScreen(
     timelineZoom: Float,
     initialTimelineHeightFraction: Float = 0.46f,
     onTimelineHeightFractionChange: (Float) -> Unit = {},
+    optimizeForFasterEditing: Boolean = true,
+    previewFrameRateCap: Int = 60,
+    showTimelineWaveforms: Boolean = true,
     notification: StudioNotificationMessage?,
     exportState: ExportState,
     deviceCodecProfile: DeviceCodecProfile,
@@ -672,17 +675,26 @@ fun StudioShellScreen(
                     )
                 }
 
-                LaunchedEffect(playheadUs, isPlaying, project.subtitles) {
-                    onPlayheadChanged(playheadUs)
-                    timelineViewModel.updatePlaybackPosition(playheadUs, project.subtitles)
+                LaunchedEffect(isPlaying) {
                     timelineViewModel.setPlaying(isPlaying)
+                }
+                LaunchedEffect(project.id, project.subtitles) {
+                    var lastSyncAtMs = 0L
+                    androidx.compose.runtime.snapshotFlow { playheadUs }.collect { currentUs ->
+                        val now = System.currentTimeMillis()
+                        if (!isPlaying || (now - lastSyncAtMs) >= 80L) {
+                            lastSyncAtMs = now
+                            onPlayheadChanged(currentUs)
+                            timelineViewModel.updatePlaybackPosition(currentUs, project.subtitles)
+                        }
+                    }
                 }
 
                 val assetMap = remember(project.assets) { project.assets.associateBy { it.id } }
 
                 // Structural playlist signature: ignores non-structural edits (text drag, filters,
                 // keyframes, subtitles) so ExoPlayer NEVER resets/re-buffers during editing.
-                val previewPlaylistSignature = remember(project.tracks, assetMap, missingAssetIds) {
+                val previewPlaylistSignature = remember(project.tracks, assetMap, missingAssetIds, optimizeForFasterEditing) {
                     val baseVideoClips = project.tracks
                         .filter { it.type == TrackType.VIDEO && it.visible }
                         .flatMap { it.clips }
@@ -708,7 +720,10 @@ fun StudioShellScreen(
 
                     sourceClips.mapNotNull { clip ->
                         val asset = assetMap[clip.assetId] ?: return@mapNotNull null
-                        val localFile = asset.localPath?.let(::File)?.takeIf { it.exists() && it.length() > 0L }
+                        val proxyFile = if (optimizeForFasterEditing && asset.mediaType == MediaType.VIDEO) {
+                            asset.proxyPath?.let(::File)?.takeIf { it.exists() && it.length() > 0L }
+                        } else null
+                        val localFile = proxyFile ?: asset.localPath?.let(::File)?.takeIf { it.exists() && it.length() > 0L }
                         val uriStr = localFile?.let { Uri.fromFile(it).toString() } ?: asset.uri
                         if (uriStr.isBlank()) return@mapNotNull null
                         listOf(
@@ -750,7 +765,10 @@ fun StudioShellScreen(
 
                     sourceClips.mapNotNull { clip ->
                         val asset = assetMap[clip.assetId] ?: return@mapNotNull null
-                        val localFile = asset.localPath?.let(::File)?.takeIf { it.exists() && it.length() > 0L }
+                        val proxyFile = if (optimizeForFasterEditing && asset.mediaType == MediaType.VIDEO) {
+                            asset.proxyPath?.let(::File)?.takeIf { it.exists() && it.length() > 0L }
+                        } else null
+                        val localFile = proxyFile ?: asset.localPath?.let(::File)?.takeIf { it.exists() && it.length() > 0L }
                         val uri = localFile?.let(Uri::fromFile) ?: runCatching { Uri.parse(asset.uri) }.getOrNull()
                             ?: return@mapNotNull null
                         val startMs = (clip.sourceStartUs / 1000L).coerceAtLeast(0L)
@@ -1433,7 +1451,7 @@ fun StudioShellScreen(
                             playheadUs = currentPlayhead
                             syncAuxiliaryPlayerToPlayhead(secondaryAudioPlayer, secondaryAudioSlices, currentPlayhead, true)
                             syncAuxiliaryPlayerToPlayhead(voiceoverAudioPlayer, secondaryVoiceoverSlices, currentPlayhead, true)
-                            delay(24L)
+                            delay(if (previewFrameRateCap <= 30) 33L else 18L)
                         }
                     } else {
                         var lastTickMs = System.currentTimeMillis()
@@ -1465,7 +1483,7 @@ fun StudioShellScreen(
                             }
                             syncAuxiliaryPlayerToPlayhead(secondaryAudioPlayer, secondaryAudioSlices, playheadUs, true)
                             syncAuxiliaryPlayerToPlayhead(voiceoverAudioPlayer, secondaryVoiceoverSlices, playheadUs, true)
-                            delay(24L)
+                            delay(if (previewFrameRateCap <= 30) 33L else 18L)
                             val nowMs = System.currentTimeMillis()
                             val deltaUs = ((nowMs - lastTickMs).coerceIn(1L, 120L)) * 1000L
                             lastTickMs = nowMs
@@ -1567,10 +1585,17 @@ fun StudioShellScreen(
                         playheadUs.coerceAtLeast(0L)
                     }
                 }
+                val needsLiveBitmapPreview = !isPlaying && activeTool in setOf(
+                    StudioToolOption.MOTION,
+                    StudioToolOption.LOOKS,
+                    StudioToolOption.COLOR,
+                    StudioToolOption.TRANSFORM
+                )
                 val liveClipPreviewBitmap = com.kimo.core.rendering.rememberStudioLivePreviewBitmap(
                     asset = activePreviewAsset,
                     sourceTimeUs = activeSourceTimeUs,
-                    fallbackThumbPath = activeThumbPath
+                    fallbackThumbPath = activeThumbPath,
+                    enabled = needsLiveBitmapPreview
                 )
 
                 val leadPreviewModel: Any? = remember(leadVisualAsset, thumbnailsByAssetId, liveClipPreviewBitmap) {
@@ -2270,7 +2295,7 @@ fun StudioShellScreen(
                                         timelineZoom = timelineZoom,
                                         thumbnailsByAssetId = thumbnailsByAssetId,
                                         isPlaying = isPlaying,
-                                        waveformsByKey = waveformsByKey,
+                                        waveformsByKey = if (showTimelineWaveforms) waveformsByKey else emptyMap(),
                                         coverPreviewModel = coverPreviewModel,
                                         onOpenCoverOptions = {
                                             player?.pause()
@@ -2804,6 +2829,7 @@ fun StudioShellScreen(
                                     onResetKeyframeProperty = onResetKeyframeProperty,
                                     onUpdateClipTransitions = onUpdateSelectedClipTransitions,
                                     copiedKeyframesCount = copiedKeyframesCount,
+                                    animateLiveTiles = !isPlaying,
                                     onPreviewMotionClip = { clipStartUs ->
                                         seekToUs(clipStartUs)
                                         if (!isPlaying) {
@@ -3044,7 +3070,8 @@ fun StudioShellScreen(
                                     onUpdateEffectIntensity = onUpdateVisualEffectIntensity,
                                     previewModel = selectedClipPreviewModel,
                                     showMotionSection = false,
-                                    showEffectsSection = true
+                                    showEffectsSection = true,
+                                    animateLiveTiles = !isPlaying
                                 )
                                 Spacer(modifier = Modifier.height(8.dp))
                                 Row(

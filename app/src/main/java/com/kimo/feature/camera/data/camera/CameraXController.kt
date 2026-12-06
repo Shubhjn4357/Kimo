@@ -335,7 +335,7 @@ class CameraXController(
             if (useHdr) {
                 previewBuilder.setDynamicRange(DynamicRange.HLG_10_BIT)
             }
-            val wantsStab = qualityConfig.videoStabilizationEnabled || captureMode == CameraCaptureMode.ACTION
+            val wantsStab = (qualityConfig.videoStabilizationEnabled || captureMode == CameraCaptureMode.ACTION) && targetFps < 120
             if (wantsStab && supportsPreviewStab) {
                 previewBuilder.setPreviewStabilizationEnabled(true)
             }
@@ -1133,9 +1133,13 @@ class CameraXController(
             pending = pending.withAudioEnabled()
         }
 
+        liveGlProcessor.setRecordingActive(true)
         activeRecording = pending.start(mainExecutor) { event ->
             when (event) {
-                is VideoRecordEvent.Start -> onStarted()
+                is VideoRecordEvent.Start -> {
+                    liveGlProcessor.setRecordingActive(true)
+                    onStarted()
+                }
                 is VideoRecordEvent.Pause -> onPaused()
                 is VideoRecordEvent.Resume -> onResumed()
                 is VideoRecordEvent.Status -> {
@@ -1146,6 +1150,7 @@ class CameraXController(
                     }
                 }
                 is VideoRecordEvent.Finalize -> {
+                    liveGlProcessor.setRecordingActive(false)
                     activeRecording = null
                     if (event.hasError()) {
                         val validPartial = outputFile.exists() && outputFile.length() > 16_384L &&
@@ -1174,6 +1179,7 @@ class CameraXController(
     }
 
     fun stopRecording() {
+        liveGlProcessor.setRecordingActive(false)
         runCatching { activeRecording?.stop() }
         activeRecording = null
     }

@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -38,6 +39,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.kimo.BuildConfig
 import com.kimo.R
 import com.kimo.core.database.AccentPalette
 import com.kimo.core.database.AppSettings
@@ -46,15 +48,18 @@ import com.kimo.core.model.AspectRatioPreset
 import com.kimo.core.model.ExportResolution
 import com.kimo.core.model.NoiseCleanPreset
 import com.kimo.core.ui.icons.AppIcons
+import com.kimo.design.components.GlassMaterialVariant
 import com.kimo.design.components.KIMO_EDITS_SUGGESTED_COLORS
 import com.kimo.design.components.KimoEditsColorPanel
 import com.kimo.design.components.KimoRulerSlider
+import com.kimo.design.components.LiquidGlassSpec
 import com.kimo.design.components.StudioBorderlessButton
 import com.kimo.design.components.StudioExpressiveButtonGroup
 import com.kimo.design.components.StudioSelectableChip
 import com.kimo.design.components.StudioSettingSwitchRow
 import com.kimo.design.components.StudioSlider
 import com.kimo.design.components.StudioSurfaceCard
+import com.kimo.design.components.kimoLiquidGlassSurface
 import com.kimo.design.tokens.KimoSpacing
 import kotlin.math.roundToInt
 
@@ -82,12 +87,18 @@ private fun CollapsibleSettingsCard(
     testTag: String,
     content: @Composable () -> Unit
 ) {
-    Surface(
-        shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        modifier = Modifier.fillMaxWidth()
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .kimoLiquidGlassSurface(
+                spec = LiquidGlassSpec(
+                    variant = GlassMaterialVariant.SUBTLE,
+                    cornerRadius = 22.dp
+                ),
+                shape = RoundedCornerShape(22.dp)
+            )
+            .padding(horizontal = 16.dp, vertical = 14.dp)
     ) {
-        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -129,7 +140,6 @@ private fun CollapsibleSettingsCard(
                 }
             }
         }
-    }
 }
 
 @Composable
@@ -160,6 +170,12 @@ fun SettingsScreen(
     onCameraShutterSoundChange: (Boolean) -> Unit = {},
     onCameraRecordSoundChange: (Boolean) -> Unit = {},
     onCameraCountdownSoundChange: (Boolean) -> Unit = {},
+    onOptimizeForFasterEditingChange: (Boolean) -> Unit = {},
+    onAutoSaveExportsToGalleryChange: (Boolean) -> Unit = {},
+    onShowTimelineWaveformsChange: (Boolean) -> Unit = {},
+    onPreviewFrameRateCapChange: (Int) -> Unit = {},
+    onOpenHelp: () -> Unit = {},
+    onOpenAbout: () -> Unit = {},
     cacheUsageMb: Long = 0L,
     onCacheLimitChange: (Int) -> Unit = {},
     onClearTemporaryCache: () -> Unit = {},
@@ -167,7 +183,7 @@ fun SettingsScreen(
 ) {
     var expandAppearance by rememberSaveable { mutableStateOf(true) }
     var expandModels by rememberSaveable { mutableStateOf(true) }
-    var expandEditor by rememberSaveable { mutableStateOf(false) }
+    var expandEditor by rememberSaveable { mutableStateOf(true) }
     var expandCameraSounds by rememberSaveable { mutableStateOf(false) }
     var expandAudio by rememberSaveable { mutableStateOf(false) }
     var expandPrivacy by rememberSaveable { mutableStateOf(false) }
@@ -342,6 +358,45 @@ fun SettingsScreen(
                     testTagPrefix = "settings_fps"
                 )
                 Spacer(modifier = Modifier.height(KimoSpacing.sm))
+                StudioSettingSwitchRow(
+                    title = stringResource(R.string.settings_optimize_faster_editing_title),
+                    subtitle = stringResource(R.string.settings_optimize_faster_editing_subtitle),
+                    checked = settings.optimizeForFasterEditing,
+                    hapticsEnabled = settings.hapticsEnabled,
+                    onCheckedChange = onOptimizeForFasterEditingChange,
+                    testTag = "settings_optimize_faster_editing_switch"
+                )
+                Spacer(modifier = Modifier.height(KimoSpacing.xs))
+                Text(
+                    text = stringResource(R.string.settings_preview_fps_title),
+                    style = MaterialTheme.typography.labelMedium
+                )
+                Spacer(modifier = Modifier.height(KimoSpacing.xs))
+                StudioExpressiveButtonGroup(
+                    items = listOf(30, 60),
+                    selectedItem = if (settings.previewFrameRateCap <= 30) 30 else 60,
+                    labelFor = { "$it fps" },
+                    onSelect = onPreviewFrameRateCapChange,
+                    hapticsEnabled = settings.hapticsEnabled,
+                    testTagPrefix = "settings_preview_fps"
+                )
+                Spacer(modifier = Modifier.height(KimoSpacing.xs))
+                StudioSettingSwitchRow(
+                    title = stringResource(R.string.settings_show_waveforms_title),
+                    subtitle = stringResource(R.string.settings_show_waveforms_subtitle),
+                    checked = settings.showTimelineWaveforms,
+                    hapticsEnabled = settings.hapticsEnabled,
+                    onCheckedChange = onShowTimelineWaveformsChange,
+                    testTag = "settings_show_waveforms_switch"
+                )
+                StudioSettingSwitchRow(
+                    title = stringResource(R.string.settings_auto_save_gallery_title),
+                    subtitle = stringResource(R.string.settings_auto_save_gallery_subtitle),
+                    checked = settings.autoSaveExportsToGallery,
+                    hapticsEnabled = settings.hapticsEnabled,
+                    onCheckedChange = onAutoSaveExportsToGalleryChange,
+                    testTag = "settings_auto_save_gallery_switch"
+                )
                 StudioSettingSwitchRow(
                     title = "Snap clips while dragging",
                     subtitle = "Line up clips neatly with the playhead and edges",
@@ -530,8 +585,70 @@ fun SettingsScreen(
                 )
             }
 
+            // Support, Help & Legal Information
+            SettingsLinkGlassCard(
+                title = stringResource(R.string.help_title),
+                subtitle = stringResource(R.string.help_subtitle),
+                onClick = onOpenHelp,
+                testTag = "settings_help_row"
+            )
+            SettingsLinkGlassCard(
+                title = stringResource(R.string.about_title),
+                subtitle = "v${BuildConfig.VERSION_NAME} • Terms, Third-Party Notices & Privacy",
+                onClick = onOpenAbout,
+                testTag = "settings_about_row"
+            )
+
             Spacer(modifier = Modifier.height(104.dp))
         }
+    }
+}
+
+@Composable
+private fun SettingsLinkGlassCard(
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 60.dp)
+            .kimoLiquidGlassSurface(
+                spec = LiquidGlassSpec(
+                    variant = GlassMaterialVariant.SUBTLE,
+                    cornerRadius = 22.dp
+                ),
+                shape = RoundedCornerShape(22.dp)
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp)
+            .testTag(testTag),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Icon(
+            imageVector = AppIcons.ChevronRight,
+            contentDescription = title,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(20.dp)
+        )
     }
 }
 

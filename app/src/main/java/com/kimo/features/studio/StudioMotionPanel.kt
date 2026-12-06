@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -162,7 +163,8 @@ fun StudioMotionPanel(
     onDeleteKeyframeById: ((String) -> Unit)? = null,
     onResetKeyframeProperty: ((KeyframeProperty) -> Unit)? = null,
     onUpdateClipTransitions: ((ClipTransitionSpec, ClipTransitionSpec) -> Unit)? = null,
-    copiedKeyframesCount: Int = 0
+    copiedKeyframesCount: Int = 0,
+    animateLiveTiles: Boolean = true
 ) {
     if (selectedClip == null) {
         Text(
@@ -201,17 +203,21 @@ fun StudioMotionPanel(
         selectedClip.keyframes.any { abs(it.timeOffsetUs - localTimeUs) <= 180_000L }
     }
 
-    val motionPreviewTransition = rememberInfiniteTransition(label = "motion_tiles_loop")
-    val motionPhaseState = motionPreviewTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2200, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "motion_tile_phase"
-    )
-    val phaseProvider = remember(motionPhaseState) { { motionPhaseState.value } }
+    val phaseProvider: () -> Float = if (showMotionSection && animateLiveTiles) {
+        val motionPreviewTransition = rememberInfiniteTransition(label = "motion_tiles_loop")
+        val motionPhaseState = motionPreviewTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 2400, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "motion_tile_phase"
+        )
+        remember(motionPhaseState) { { motionPhaseState.value } }
+    } else {
+        remember { { 0.36f } }
+    }
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -501,7 +507,12 @@ fun StudioMotionPanel(
                         modifier = Modifier.padding(vertical = 8.dp)
                     )
                 } else {
+                    val recipeGridState = rememberLazyGridState()
+                    val gridPhaseProvider = remember(phaseProvider, recipeGridState) {
+                        { if (recipeGridState.isScrollInProgress) 0.36f else phaseProvider() }
+                    }
                     LazyVerticalGrid(
+                        state = recipeGridState,
                         columns = GridCells.Fixed(2),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -516,7 +527,7 @@ fun StudioMotionPanel(
                             LiveMotionRecipeGridCard(
                                 recipe = recipe,
                                 previewModel = previewModel,
-                                phaseProvider = phaseProvider,
+                                phaseProvider = gridPhaseProvider,
                                 selected = isSelected,
                                 onClick = {
                                     KimoHaptics.performSnapTick(view, hapticsEnabled)

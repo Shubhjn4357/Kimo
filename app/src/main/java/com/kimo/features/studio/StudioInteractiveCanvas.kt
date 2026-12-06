@@ -560,7 +560,7 @@ fun StudioInteractiveCanvas(
                     baseRestyleId,
                     baseRestyleInt,
                     baseCutout,
-                    (baseKeyframedBlur * 4f).roundToInt()
+                    (baseKeyframedBlur * 2f).roundToInt()
                 ) {
                     buildCanvasVisualLook(
                         effects = baseVideoLayer?.clip?.effects.orEmpty(),

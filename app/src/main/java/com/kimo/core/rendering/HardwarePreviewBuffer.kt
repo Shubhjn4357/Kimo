@@ -147,6 +147,9 @@ object HardwarePreviewBuffer {
     private val gradeColorFilterCache = object : LruCache<Int, ColorFilter>(MAX_COLOR_FILTER_CACHE_ENTRIES) {}
     private val frameBitmapCache = object : LruCache<String, ImageBitmap>(MAX_FRAME_CACHE_ENTRIES) {}
 
+    /** Global lock serializing hardware MediaMetadataRetriever instances across import, thumbnails, and preview. */
+    val sharedRetrieverLock = Any()
+
     fun getOrBuildColorFilter(gradeSpec: ColorGradeSpec): ColorFilter {
         val key = gradeSpec.hashCode()
         gradeColorFilterCache.get(key)?.let { return it }
@@ -594,17 +597,35 @@ object HardwarePreviewBuffer {
         asset: MediaAsset,
         timeUs: Long,
         targetWidthPx: Int
-    ): ImageBitmap? {
+    ): ImageBitmap? = synchronized(sharedRetrieverLock) {
         val retriever = MediaMetadataRetriever()
-        return runCatching {
-            val localFile = asset.localPath?.let(::File)?.takeIf { it.exists() && it.length() > 0L }
-            if (localFile != null) {
-                retriever.setDataSource(localFile.absolutePath)
+        return try {
+            val proxyFile = asset.proxyPath?.let(::File)?.takeIf { it.exists() && it.length() > 0L }
+            val localFile = proxyFile ?: asset.localPath?.let(::File)?.takeIf { it.exists() && it.length() > 0L }
+            val sourceReady = if (localFile != null) {
+                runCatching {
+                    retriever.setDataSource(localFile.absolutePath)
+                    true
+                }.getOrDefault(false)
             } else {
                 val uri = asset.uri.takeIf { it.isNotBlank() }?.let { runCatching { Uri.parse(it) }.getOrNull() }
-                    ?: return@runCatching null
-                retriever.setDataSource(context, uri)
+                if (uri == null) {
+                    false
+                } else {
+                    val direct = runCatching {
+                        retriever.setDataSource(context, uri)
+                        true
+                    }.getOrDefault(false)
+                    direct || runCatching {
+                        context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                            retriever.setDataSource(pfd.fileDescriptor)
+                            true
+                        } ?: false
+                    }.getOrDefault(false)
+                }
             }
+            if (!sourceReady) return null
+
             val rawBmp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
                 retriever.getScaledFrameAtTime(
                     timeUs,
@@ -634,7 +655,9 @@ object HardwarePreviewBuffer {
                 }
                 out.asImageBitmap()
             }
-        }.getOrNull().also {
+        } catch (_: Throwable) {
+            null
+        } finally {
             runCatching { retriever.release() }
         }
     }
@@ -696,7 +719,8 @@ object HardwarePreviewBuffer {
 fun rememberStudioLivePreviewBitmap(
     asset: MediaAsset?,
     sourceTimeUs: Long,
-    fallbackThumbPath: String?
+    fallbackThumbPath: String?,
+    enabled: Boolean = true
 ): ImageBitmap? {
     val context = LocalContext.current
     val timeBucketUs = if (asset?.mediaType == MediaType.VIDEO) {
@@ -706,9 +730,22 @@ fun rememberStudioLivePreviewBitmap(
     }
     var bitmap by remember(asset?.id) { mutableStateOf<ImageBitmap?>(null) }
 
-    LaunchedEffect(asset?.id, asset?.localPath, asset?.uri, timeBucketUs, fallbackThumbPath) {
+    LaunchedEffect(enabled, asset?.id, asset?.proxyPath, asset?.localPath, asset?.uri, timeBucketUs, fallbackThumbPath) {
         if (asset == null || asset.mediaType == MediaType.AUDIO) {
             bitmap = null
+            return@LaunchedEffect
+        }
+        if (!enabled) {
+            // Avoid expensive MediaMetadataRetriever decodes during active playback unless we don't even have a fallback thumbnail yet.
+            if (bitmap == null && fallbackThumbPath != null) {
+                val thumbBmp = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val f = File(fallbackThumbPath)
+                        if (f.exists() && f.length() > 0L) BitmapFactory.decodeFile(f.absolutePath)?.asImageBitmap() else null
+                    }.getOrNull()
+                }
+                if (thumbBmp != null) bitmap = thumbBmp
+            }
             return@LaunchedEffect
         }
         val decoded = HardwarePreviewBuffer.decodePreviewFrame(

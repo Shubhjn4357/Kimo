@@ -57,6 +57,10 @@ data class AppSettings(
     val cameraShutterSoundEnabled: Boolean = true,
     val cameraRecordSoundEnabled: Boolean = true,
     val cameraCountdownSoundEnabled: Boolean = true,
+    val optimizeForFasterEditing: Boolean = true,
+    val autoSaveExportsToGallery: Boolean = false,
+    val showTimelineWaveforms: Boolean = true,
+    val previewFrameRateCap: Int = 60,
     // Strictly null by default: nothing auto-defaults to Whisper or any single Vision model.
     val selectedAsrModelId: String? = null,
     val selectedVisionModelId: String? = null
@@ -87,6 +91,10 @@ class SettingsRepository(private val context: Context) {
         val CAMERA_SHUTTER_SOUND_ENABLED = booleanPreferencesKey("camera_shutter_sound_enabled")
         val CAMERA_RECORD_SOUND_ENABLED = booleanPreferencesKey("camera_record_sound_enabled")
         val CAMERA_COUNTDOWN_SOUND_ENABLED = booleanPreferencesKey("camera_countdown_sound_enabled")
+        val OPTIMIZE_FOR_FASTER_EDITING = booleanPreferencesKey("optimize_for_faster_editing")
+        val AUTO_SAVE_EXPORTS_TO_GALLERY = booleanPreferencesKey("auto_save_exports_to_gallery")
+        val SHOW_TIMELINE_WAVEFORMS = booleanPreferencesKey("show_timeline_waveforms")
+        val PREVIEW_FRAME_RATE_CAP = intPreferencesKey("preview_frame_rate_cap")
         val SELECTED_ASR_MODEL_ID = stringPreferencesKey("selected_asr_model_id")
         val SELECTED_VISION_MODEL_ID = stringPreferencesKey("selected_vision_model_id")
     }
@@ -104,7 +112,7 @@ class SettingsRepository(private val context: Context) {
             defaultNoiseCleanEnabled = prefs[Keys.NOISE_CLEAN_DEFAULT] ?: true,
             defaultNoiseCleanPreset = prefs[Keys.NOISE_CLEAN_PRESET]?.let { runCatching { NoiseCleanPreset.valueOf(it) }.getOrNull() } ?: NoiseCleanPreset.STUDIO_SPEECH,
             timelineSnapEnabled = prefs[Keys.TIMELINE_SNAP] ?: true,
-            timelineHeightFraction = (prefs[Keys.TIMELINE_HEIGHT_FRACTION] ?: 0.46f).coerceIn(0.30f, 0.72f),
+            timelineHeightFraction = (prefs[Keys.TIMELINE_HEIGHT_FRACTION] ?: 0.46f).coerceIn(0f, 0.70f),
             hapticsEnabled = prefs[Keys.HAPTICS] ?: true,
             reducedMotion = prefs[Keys.REDUCED_MOTION] ?: false,
             wifiOnlyDownloads = prefs[Keys.WIFI_ONLY] ?: true,
@@ -115,6 +123,10 @@ class SettingsRepository(private val context: Context) {
             cameraShutterSoundEnabled = prefs[Keys.CAMERA_SHUTTER_SOUND_ENABLED] ?: true,
             cameraRecordSoundEnabled = prefs[Keys.CAMERA_RECORD_SOUND_ENABLED] ?: true,
             cameraCountdownSoundEnabled = prefs[Keys.CAMERA_COUNTDOWN_SOUND_ENABLED] ?: true,
+            optimizeForFasterEditing = prefs[Keys.OPTIMIZE_FOR_FASTER_EDITING] ?: true,
+            autoSaveExportsToGallery = prefs[Keys.AUTO_SAVE_EXPORTS_TO_GALLERY] ?: false,
+            showTimelineWaveforms = prefs[Keys.SHOW_TIMELINE_WAVEFORMS] ?: true,
+            previewFrameRateCap = (prefs[Keys.PREVIEW_FRAME_RATE_CAP] ?: 60).let { if (it <= 30) 30 else 60 },
             selectedAsrModelId = prefs[Keys.SELECTED_ASR_MODEL_ID]?.takeIf { it.isNotBlank() },
             selectedVisionModelId = prefs[Keys.SELECTED_VISION_MODEL_ID]?.takeIf { it.isNotBlank() }
         )
@@ -175,7 +187,7 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setTimelineHeightFraction(fraction: Float) {
         context.settingsDataStore.edit {
-            it[Keys.TIMELINE_HEIGHT_FRACTION] = fraction.coerceIn(0.30f, 0.72f)
+            it[Keys.TIMELINE_HEIGHT_FRACTION] = fraction.coerceIn(0f, 0.70f)
         }
     }
 
@@ -217,6 +229,22 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setCameraCountdownSoundEnabled(enabled: Boolean) {
         context.settingsDataStore.edit { it[Keys.CAMERA_COUNTDOWN_SOUND_ENABLED] = enabled }
+    }
+
+    suspend fun setOptimizeForFasterEditing(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.OPTIMIZE_FOR_FASTER_EDITING] = enabled }
+    }
+
+    suspend fun setAutoSaveExportsToGallery(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.AUTO_SAVE_EXPORTS_TO_GALLERY] = enabled }
+    }
+
+    suspend fun setShowTimelineWaveforms(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.SHOW_TIMELINE_WAVEFORMS] = enabled }
+    }
+
+    suspend fun setPreviewFrameRateCap(fps: Int) {
+        context.settingsDataStore.edit { it[Keys.PREVIEW_FRAME_RATE_CAP] = if (fps <= 30) 30 else 60 }
     }
 
     suspend fun setSelectedAsrModelId(modelId: String?) {

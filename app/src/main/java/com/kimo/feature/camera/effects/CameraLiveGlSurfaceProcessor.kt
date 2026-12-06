@@ -258,9 +258,9 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
 
     companion object {
         private const val TAG = "KimoCameraLiveGL"
-        private const val TILE_WIDTH = 128
-        private const val TILE_HEIGHT = 160
-        private const val TILE_SAMPLE_INTERVAL_MS = 220L
+        private const val TILE_WIDTH = 96
+        private const val TILE_HEIGHT = 120
+        private const val TILE_SAMPLE_INTERVAL_MS = 560L
 
         private val FULLSCREEN_QUAD_POS = floatArrayOf(
             -1f, -1f,
@@ -519,6 +519,9 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
     private var lastTileSampleMs: Long = 0L
 
     @Volatile
+    private var recordingActive: Boolean = false
+
+    @Volatile
     private var effectErrorCallback: ((Throwable) -> Unit)? = null
 
     // EGL / GL state — accessed exclusively on glThread (nullable for safe lifecycle + JVM tests)
@@ -645,6 +648,10 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
         if (enabled) {
             lastTileSampleMs = 0L
         }
+    }
+
+    fun setRecordingActive(active: Boolean) {
+        recordingActive = active
     }
 
     /**
@@ -858,8 +865,9 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
         }
         EGL14.eglSwapBuffers(display, targetSurface)
 
-        // Throttled zero-stall live thumbnail readback right on the GL thread (~4.5fps, 128x160px)
-        if (tileSamplingEnabled && tileCallback != null) {
+        // Throttled zero-stall live thumbnail readback right on the GL thread (~1.8fps, 96x120px)
+        // Suspended automatically during active recording so video frames never contend with glReadPixels.
+        if (tileSamplingEnabled && !recordingActive && tileCallback != null) {
             val now = SystemClock.uptimeMillis()
             if (now - lastTileSampleMs >= TILE_SAMPLE_INTERVAL_MS) {
                 lastTileSampleMs = now
@@ -898,13 +906,18 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
         GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, cameraTexId)
         GLES20.glUniform1i(uniSamplerLoc, 0)
 
-        GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, bgPhotoTexId)
-        GLES20.glUniform1i(uniBgPhotoLoc, 1)
-
-        GLES20.glActiveTexture(GLES20.GL_TEXTURE2)
-        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, if (hasBgVideo && bgVideoTexId != 0) bgVideoTexId else cameraTexId)
-        GLES20.glUniform1i(uniBgVideoLoc, 2)
+        if (params.chromaEnabled) {
+            if (hasBgPhoto && bgPhotoTexId != 0) {
+                GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, bgPhotoTexId)
+                GLES20.glUniform1i(uniBgPhotoLoc, 1)
+            }
+            if (hasBgVideo && bgVideoTexId != 0) {
+                GLES20.glActiveTexture(GLES20.GL_TEXTURE2)
+                GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, bgVideoTexId)
+                GLES20.glUniform1i(uniBgVideoLoc, 2)
+            }
+        }
 
         GLES20.glUniformMatrix4fv(uniTexMatLoc, 1, false, matrix, 0)
         GLES20.glUniformMatrix4fv(uniBgVidMatLoc, 1, false, bgVideoMatrix, 0)

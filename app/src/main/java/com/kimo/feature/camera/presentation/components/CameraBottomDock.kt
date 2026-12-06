@@ -29,6 +29,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kimo.core.ui.icons.AppIconSize
 import com.kimo.core.ui.icons.NavigationIcons
+import com.kimo.design.components.GlassMaterialVariant
+import com.kimo.design.components.LiquidGlassSpec
+import com.kimo.design.components.kimoLiquidGlassSurface
 import com.kimo.design.tokens.KimoDesign
 import com.kimo.design.tokens.KimoHaptics
 
@@ -57,22 +60,33 @@ fun CameraBottomDock(
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
-    val containerColor = if (darkCameraStyle) {
-        KimoDesign.colors.cameraTrayBackground.copy(alpha = 0.94f)
+    val scheme = MaterialTheme.colorScheme
+    val containerTint = if (darkCameraStyle) {
+        KimoDesign.colors.cameraTrayBackground.copy(alpha = 0.78f)
     } else {
-        MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.96f)
+        scheme.surfaceContainer.copy(alpha = 0.80f)
     }
-    val activeColor = if (darkCameraStyle) Color.White else MaterialTheme.colorScheme.primary
+    val activeColor = if (darkCameraStyle) Color.White else scheme.primary
     val inactiveColor = if (darkCameraStyle) {
-        Color.White.copy(alpha = 0.56f)
+        Color.White.copy(alpha = 0.62f)
     } else {
-        MaterialTheme.colorScheme.onSurfaceVariant
+        scheme.onSurfaceVariant
     }
 
-    Surface(
-        color = containerColor,
-        tonalElevation = if (darkCameraStyle) 0.dp else 3.dp,
-        modifier = modifier.fillMaxWidth()
+    androidx.compose.foundation.layout.Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .kimoLiquidGlassSurface(
+                spec = LiquidGlassSpec(
+                    variant = GlassMaterialVariant.SUBTLE,
+                    cornerRadius = 0.dp,
+                    tintColor = containerTint,
+                    darkBackdrop = if (darkCameraStyle) true else null,
+                    interactive = false,
+                    rimLightStrength = 0.55f
+                ),
+                shape = androidx.compose.ui.graphics.RectangleShape
+            )
     ) {
         Row(
             modifier = Modifier
@@ -84,16 +98,28 @@ fun CameraBottomDock(
         ) {
             CreatorStudioTab.entries.forEach { tab ->
                 val isSelected = tab == selectedTab
+                val itemModifier = Modifier
+                    .weight(1f)
+                    .minimumInteractiveComponentSize()
+                    .then(
+                        if (isSelected) {
+                            Modifier.kimoLiquidGlassSurface(
+                                spec = com.kimo.design.components.LiquidGlassSpec(
+                                    variant = com.kimo.design.components.GlassMaterialVariant.TINTED,
+                                    cornerRadius = 16.dp,
+                                    tintColor = activeColor.copy(alpha = 0.16f),
+                                    darkBackdrop = if (darkCameraStyle) true else null
+                                ),
+                                shape = RoundedCornerShape(16.dp)
+                            )
+                        } else {
+                            Modifier.clip(RoundedCornerShape(16.dp))
+                        }
+                    )
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(2.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(
-                            if (isSelected) activeColor.copy(alpha = 0.12f) else Color.Transparent
-                        )
+                    modifier = itemModifier
                         .clickable {
                             KimoHaptics.performSnapTick(view, hapticsEnabled)
                             onSelectTab(tab)

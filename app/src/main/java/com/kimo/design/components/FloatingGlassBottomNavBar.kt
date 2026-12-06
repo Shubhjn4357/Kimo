@@ -74,15 +74,18 @@ fun FloatingGlassBottomNavBar(
     val hasSelection = selectedIndex in items.indices
 
     val trayBackground = if (forceDarkChrome) KimoDesign.colors.cameraTrayBackground else scheme.background
-    val capsuleBackground = if (forceDarkChrome) KimoDesign.colors.cameraTraySurface else scheme.surfaceContainerHigh
-    val capsuleBorder = if (forceDarkChrome) {
-        scheme.primary.copy(alpha = 0.22f)
+    val capsuleTint = if (forceDarkChrome) {
+        KimoDesign.colors.cameraTraySurface.copy(alpha = 0.72f)
     } else {
-        scheme.outlineVariant.copy(alpha = 0.50f)
+        scheme.surfaceContainerHigh.copy(alpha = 0.74f)
     }
-    val activeIndicatorColor = if (forceDarkChrome) scheme.primary else scheme.primaryContainer
+    val activeIndicatorTint = if (forceDarkChrome) {
+        scheme.primary.copy(alpha = 0.86f)
+    } else {
+        scheme.primaryContainer.copy(alpha = 0.88f)
+    }
     val activeIconColor = if (forceDarkChrome) scheme.onPrimary else scheme.onPrimaryContainer
-    val inactiveIconColor = if (forceDarkChrome) Color.White.copy(alpha = 0.70f) else scheme.onSurfaceVariant
+    val inactiveIconColor = if (forceDarkChrome) Color.White.copy(alpha = 0.72f) else scheme.onSurfaceVariant
 
     Box(
         modifier = modifier
@@ -96,10 +99,17 @@ fun FloatingGlassBottomNavBar(
             modifier = Modifier
                 .widthIn(max = 460.dp)
                 .fillMaxWidth()
-                .height(54.dp)
-                .clip(CircleShape)
-                .background(capsuleBackground)
-                .border(0.75.dp, capsuleBorder, CircleShape)
+                .height(56.dp)
+                .kimoLiquidGlassSurface(
+                    spec = LiquidGlassSpec(
+                        variant = GlassMaterialVariant.REGULAR,
+                        cornerRadius = 999.dp,
+                        tintColor = capsuleTint,
+                        darkBackdrop = if (forceDarkChrome) true else null,
+                        rimLightStrength = 0.92f
+                    ),
+                    shape = CircleShape
+                )
                 .padding(4.dp)
                 .testTag("floating_glass_bottom_nav")
         ) {
@@ -119,15 +129,24 @@ fun FloatingGlassBottomNavBar(
                     label = "bottom_nav_pill_alpha"
                 )
 
-                // Sliding rounded pill indicator
+                // Sliding Liquid Glass lens indicator pill
                 Box(
                     modifier = Modifier
                         .offset(x = animatedOffset)
                         .width(slotWidth)
                         .fillMaxHeight()
                         .graphicsLayer { alpha = indicatorAlpha }
-                        .clip(CircleShape)
-                        .background(activeIndicatorColor)
+                        .kimoLiquidGlassSurface(
+                            spec = LiquidGlassSpec(
+                                variant = GlassMaterialVariant.TINTED,
+                                cornerRadius = 999.dp,
+                                tintColor = activeIndicatorTint,
+                                darkBackdrop = if (forceDarkChrome) true else null,
+                                interactive = false,
+                                rimLightStrength = 1.15f
+                            ),
+                            shape = CircleShape
+                        )
                         .testTag("floating_glass_active_pill")
                 )
 

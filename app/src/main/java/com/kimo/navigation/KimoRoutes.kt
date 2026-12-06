@@ -43,3 +43,18 @@ data class StudioRoute(val projectId: String)
 
 @Serializable
 data class ThumbnailStudioRoute(val projectId: String, val playheadUs: Long = 0L)
+
+@Serializable
+data object HelpRoute
+
+@Serializable
+data object AboutRoute
+
+@Serializable
+data object TermsOfUseRoute
+
+@Serializable
+data object ThirdPartyNoticesRoute
+
+@Serializable
+data object PrivacyPolicyRoute

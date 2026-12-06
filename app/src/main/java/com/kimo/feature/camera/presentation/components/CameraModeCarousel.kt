@@ -40,6 +40,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kimo.design.components.GlassMaterialVariant
+import com.kimo.design.components.LiquidGlassSpec
+import com.kimo.design.components.kimoLiquidGlassSurface
 import com.kimo.design.tokens.KimoHaptics
 import com.kimo.design.tokens.KimoPalette
 import com.kimo.feature.camera.domain.model.CameraCaptureMode
@@ -171,15 +174,22 @@ fun CameraModeCarousel(
             )
         }
 
-        // Centered, Live-Draggable Frosted Mode Capsule (fixed centered spotlight pill + live gliding track)
-        Surface(
-            shape = CircleShape,
-            color = Color.Black.copy(alpha = 0.46f),
-            border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.16f)),
+        // Centered, Live-Draggable Liquid Glass Mode Capsule
+        Box(
+            contentAlignment = Alignment.Center,
             modifier = Modifier
                 .width(248.dp)
-                .height(36.dp)
-                .clip(CircleShape)
+                .height(38.dp)
+                .kimoLiquidGlassSurface(
+                    spec = LiquidGlassSpec(
+                        variant = GlassMaterialVariant.CLEAR,
+                        cornerRadius = 999.dp,
+                        tintColor = Color(0xFF141820).copy(alpha = 0.52f),
+                        darkBackdrop = true,
+                        rimLightStrength = 1.05f
+                    ),
+                    shape = CircleShape
+                )
                 .pointerInput(slotWidthPx, modes.size) {
                     detectHorizontalDragGestures(
                         onDragStart = {
@@ -246,13 +256,22 @@ fun CameraModeCarousel(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier.clip(CircleShape)
             ) {
-                // Fixed dead-center frosted active spotlight pill (sized generously for SLOW-MO / STUDIO / ACTION)
+                // Fixed dead-center Liquid Glass spotlight pill (sized generously for SLOW-MO / STUDIO / ACTION)
                 Box(
                     modifier = Modifier
-                        .width(80.dp)
-                        .height(28.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.16f))
+                        .width(82.dp)
+                        .height(30.dp)
+                        .kimoLiquidGlassSurface(
+                            spec = LiquidGlassSpec(
+                                variant = GlassMaterialVariant.TINTED,
+                                cornerRadius = 999.dp,
+                                tintColor = Color.White.copy(alpha = 0.22f),
+                                darkBackdrop = true,
+                                interactive = false,
+                                rimLightStrength = 1.20f
+                            ),
+                            shape = CircleShape
+                        )
                 )
 
                 val currentLiveDragPx = dragOffsetPx.value

@@ -45,6 +45,9 @@ import com.kimo.core.ui.icons.AppIcons
 import com.kimo.core.ui.icons.AudioIcons
 import com.kimo.core.ui.icons.CameraIcons
 import com.kimo.core.ui.icons.EditorIcons
+import com.kimo.design.components.GlassMaterialVariant
+import com.kimo.design.components.LiquidGlassSpec
+import com.kimo.design.components.kimoLiquidGlassSurface
 import com.kimo.design.tokens.KimoHaptics
 import com.kimo.feature.camera.domain.model.CameraCaptureMode
 import com.kimo.feature.camera.domain.model.CameraColorMode
@@ -287,8 +290,17 @@ fun CameraToolsOptionWindow(
                 .widthIn(max = 396.dp)
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp)
-                .clip(RoundedCornerShape(22.dp))
-                .background(TOOLS_GRID_BG)
+                .kimoLiquidGlassSurface(
+                    spec = LiquidGlassSpec(
+                        variant = GlassMaterialVariant.REGULAR,
+                        cornerRadius = 22.dp,
+                        tintColor = TOOLS_GRID_BG,
+                        darkBackdrop = true,
+                        interactive = false,
+                        rimLightStrength = 0.95f
+                    ),
+                    shape = RoundedCornerShape(22.dp)
+                )
                 .testTag("camera_mode_hold_options")
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {

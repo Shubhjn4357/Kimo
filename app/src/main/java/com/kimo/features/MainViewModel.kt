@@ -209,6 +209,7 @@ class MainViewModel(
 
     private var audioExtractionJob: Job? = null
     private var thumbnailRefreshJob: Job? = null
+    private var proxyGenerationJob: Job? = null
 
     private val _fillerRemovalUiState = MutableStateFlow(com.kimo.features.studio.FillerRemovalUiState())
     val fillerRemovalUiState: StateFlow<com.kimo.features.studio.FillerRemovalUiState> =
@@ -493,6 +494,7 @@ class MainViewModel(
                 _projectCheckpoints.value = container.projectRecoveryManager.listCheckpoints(loaded.id)
                 refreshAssetsAndThumbnails(loaded)
                 scheduleAudioExtractionAndWaveforms(loaded.id)
+                enqueueProxyGenerationForProject(loaded.id)
             } else {
                 _activeProjectState.value = ProjectLoadState.Error("Project file could not be opened.")
             }
@@ -530,6 +532,8 @@ class MainViewModel(
         audioExtractionJob = null
         thumbnailRefreshJob?.cancel()
         thumbnailRefreshJob = null
+        proxyGenerationJob?.cancel()
+        proxyGenerationJob = null
         commandStack.clear()
         syncUndoRedoFlags()
         _pendingRecoveryDraft.value = null
@@ -1388,6 +1392,7 @@ class MainViewModel(
                 _uploadProcessingState.value = UploadProcessingState.Idle
                 refreshAssetsAndThumbnails(updated)
                 scheduleAudioExtractionAndWaveforms(updated.id)
+                enqueueProxyGenerationForProject(updated.id)
                 if (autoEditMode) {
                     showStudioNotification(
                         message = "Clip Video complete: effects, noise clean & ${updated.subtitles.size} subtitle cue(s) ready to edit.",
@@ -1540,6 +1545,7 @@ class MainViewModel(
                 _uploadProcessingState.value = UploadProcessingState.Idle
                 refreshAssetsAndThumbnails(updated)
                 scheduleAudioExtractionAndWaveforms(updated.id)
+                enqueueProxyGenerationForProject(updated.id)
                 val modeLabel = when {
                     autoEditMode -> "auto-clipped with effects & subtitles"
                     stackAsNewLayer -> "stacked on a new layer"
@@ -1856,6 +1862,7 @@ class MainViewModel(
                 pruneStaleTimelineSelection(updated)
                 container.projectRepository.saveProject(updated)
                 refreshAssetsAndThumbnails(updated)
+                enqueueProxyGenerationForProject(updated.id)
                 showStudioNotification(
                     "Added ${imported.size} file(s) to Project Media. Select items to preview or add to timeline.",
                     StudioNotificationType.SUCCESS
@@ -5291,6 +5298,56 @@ class MainViewModel(
     fun setCameraShutterSoundEnabled(enabled: Boolean) = viewModelScope.launch { container.settingsRepository.setCameraShutterSoundEnabled(enabled) }
     fun setCameraRecordSoundEnabled(enabled: Boolean) = viewModelScope.launch { container.settingsRepository.setCameraRecordSoundEnabled(enabled) }
     fun setCameraCountdownSoundEnabled(enabled: Boolean) = viewModelScope.launch { container.settingsRepository.setCameraCountdownSoundEnabled(enabled) }
+    fun setOptimizeForFasterEditing(enabled: Boolean) {
+        viewModelScope.launch { container.settingsRepository.setOptimizeForFasterEditing(enabled) }
+        if (enabled) {
+            (_activeProjectState.value as? ProjectLoadState.Ready)?.project?.id?.let { projectId ->
+                enqueueProxyGenerationForProject(projectId)
+            }
+        }
+    }
+    fun setAutoSaveExportsToGallery(enabled: Boolean) = viewModelScope.launch { container.settingsRepository.setAutoSaveExportsToGallery(enabled) }
+    fun setShowTimelineWaveforms(enabled: Boolean) = viewModelScope.launch { container.settingsRepository.setShowTimelineWaveforms(enabled) }
+    fun setPreviewFrameRateCap(fps: Int) = viewModelScope.launch { container.settingsRepository.setPreviewFrameRateCap(fps) }
+
+    fun enqueueProxyGenerationForProject(projectId: String) {
+        if (!settings.value.optimizeForFasterEditing) return
+        proxyGenerationJob?.cancel()
+        proxyGenerationJob = viewModelScope.launch(container.dispatchers.io) {
+            // Wait until initial ExoPlayer setup & thumbnail strip generation settle
+            delay(1400L)
+            val snapshot = (_activeProjectState.value as? ProjectLoadState.Ready)
+                ?.project
+                ?.takeIf { it.id == projectId }
+                ?: return@launch
+
+            for (asset in snapshot.assets) {
+                ensureActive()
+                if (!settings.value.optimizeForFasterEditing) break
+                if (!container.proxyMediaManager.shouldGenerateProxy(asset)) continue
+                val generatedPath = runCatching {
+                    container.proxyMediaManager.ensureProxyGenerated(asset)
+                }.getOrNull() ?: continue
+
+                val latest = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: break
+                if (latest.id != projectId) break
+                val updated = latest.copy(
+                    assets = latest.assets.map { cur ->
+                        if (cur.id == asset.id && cur.proxyPath != generatedPath) {
+                            cur.copy(proxyPath = generatedPath)
+                        } else {
+                            cur
+                        }
+                    }
+                )
+                if (updated != latest) {
+                    _activeProjectState.value = ProjectLoadState.Ready(updated)
+                    runCatching { container.projectRepository.saveProject(updated) }
+                }
+            }
+        }
+    }
+
     val kimoContainer: KimoContainer get() = container
 
     fun setInferenceThreads(threads: Int) = viewModelScope.launch { container.settingsRepository.setInferenceThreads(threads) }

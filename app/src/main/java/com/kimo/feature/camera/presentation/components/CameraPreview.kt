@@ -466,8 +466,10 @@ fun CameraPreview(
         }
     }
 
-    LaunchedEffect(sampleLiveTiles, glProcessorActive, state.cameraPermissionGranted, state.cameraAvailable, previewViewRef) {
-        if (glProcessorActive || !sampleLiveTiles || !state.cameraPermissionGranted || !state.cameraAvailable) {
+    LaunchedEffect(sampleLiveTiles, glProcessorActive, state.cameraPermissionGranted, state.cameraAvailable, previewViewRef, state.recordingPhase) {
+        if (glProcessorActive || !sampleLiveTiles || !state.cameraPermissionGranted || !state.cameraAvailable ||
+            state.recordingPhase == com.kimo.feature.camera.domain.model.RecordingPhase.RECORDING
+        ) {
             return@LaunchedEffect
         }
         while (isActive) {
@@ -476,7 +478,7 @@ fun CameraPreview(
                 val raw = controller.snapshotPreviewBitmap(pv)
                 if (raw != null && !raw.isRecycled) {
                     val scaledImg = withContext(Dispatchers.Default) {
-                        HardwarePreviewBuffer.downsampleCameraBitmap(raw, targetWidthPx = 140)
+                        HardwarePreviewBuffer.downsampleCameraBitmap(raw, targetWidthPx = 112)
                     }
                     raw.recycle()
                     if (scaledImg != null) {
@@ -484,7 +486,7 @@ fun CameraPreview(
                     }
                 }
             }
-            delay(250L)
+            delay(520L)
         }
     }
 

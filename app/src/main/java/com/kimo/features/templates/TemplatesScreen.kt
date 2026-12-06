@@ -11,6 +11,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.annotation.OptIn
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -40,6 +41,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -52,6 +54,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -78,6 +82,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -89,9 +94,20 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.compose.PlayerSurface
+import androidx.media3.ui.compose.SURFACE_TYPE_TEXTURE_VIEW
 import com.kimo.R
 import com.kimo.core.model.MotionTemplatePreset
 import com.kimo.design.tokens.KimoDesign
+import com.kimo.design.components.GlassMaterialVariant
+import com.kimo.design.components.LiquidGlassSpec
+import com.kimo.design.components.LiquidGlassSurface
 import com.kimo.design.components.StudioBottomDrawer
 import com.kimo.design.components.StudioBorderlessButton
 import com.kimo.design.components.StudioExpressiveButtonGroup
@@ -99,6 +115,7 @@ import com.kimo.design.components.StudioIconButton
 import com.kimo.design.components.StudioPrimaryPillButton
 import com.kimo.design.components.StudioSurfaceCard
 import com.kimo.design.components.cameraFilterToColorGradeSpec
+import com.kimo.design.components.kimoLiquidGlassSurface
 import com.kimo.design.components.kimoPressScale
 import com.kimo.core.color.ColorGradingEngine
 import com.kimo.design.tokens.KimoHaptics
@@ -211,6 +228,30 @@ private enum class TemplateHubSection(val label: String) {
     COLORS("Color Looks")
 }
 
+private val CURATED_TEMPLATE_WEB_CLIPS: List<String> = listOf(
+    "https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4",
+    "https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4",
+    "https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerFun.mp4",
+    "https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerJoy.mp4",
+    "https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerMeltdowns.mp4",
+    "https://storage.googleapis.com/gtv-videos-bucket/sample/WeAreGoingOnBullrun.mp4",
+    "https://storage.googleapis.com/exoplayer-test-media-1/mp4/dizzy-with-untrimmed-audio.mp4"
+)
+
+internal fun resolveWebPreviewUrlForPreset(preset: MotionTemplatePreset): String {
+    val categoryKey = preset.category.lowercase()
+    val idx = when {
+        categoryKey.contains("cinema") || categoryKey.contains("film") -> 0
+        categoryKey.contains("travel") || categoryKey.contains("vlog") -> 1
+        categoryKey.contains("music") || categoryKey.contains("rhythm") || categoryKey.contains("beat") -> 2
+        categoryKey.contains("creator") || categoryKey.contains("social") || categoryKey.contains("reel") -> 3
+        categoryKey.contains("action") || categoryKey.contains("sport") -> 4
+        categoryKey.contains("product") || categoryKey.contains("brand") -> 5
+        else -> abs(preset.id.hashCode()) % CURATED_TEMPLATE_WEB_CLIPS.size
+    }
+    return CURATED_TEMPLATE_WEB_CLIPS[idx % CURATED_TEMPLATE_WEB_CLIPS.size]
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun TemplatesScreen(
@@ -269,11 +310,17 @@ fun TemplatesScreen(
             val activeCtxPreset = ctxPreset
             val activeCtxColor = ctxColorId?.let { id -> CameraFilterCatalog.presets.firstOrNull { it.id == id } }
             if (activeCtxPreset != null || activeCtxColor != null) {
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .kimoLiquidGlassSurface(
+                            spec = LiquidGlassSpec(
+                                variant = GlassMaterialVariant.TINTED,
+                                cornerRadius = 20.dp,
+                                tintColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
+                            ),
+                            shape = RoundedCornerShape(20.dp)
+                        )
                         .testTag("templates_contextual_header")
                 ) {
                     Row(
@@ -485,17 +532,24 @@ fun TemplatesScreen(
                             val isSelectedLook = ctxColorId == look.id
                             val lookInteraction = remember { MutableInteractionSource() }
                             val gradeSpec = remember(look.id) { cameraFilterToColorGradeSpec(look, 1f) }
-                            Surface(
-                                shape = MaterialTheme.shapes.large,
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(
-                                    width = if (isSelectedLook) 2.dp else 1.dp,
-                                    color = if (isSelectedLook) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.24f)
-                                ),
+                            Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .kimoPressScale(lookInteraction, pressedScale = 0.965f)
-                                    .clip(MaterialTheme.shapes.large)
+                                    .kimoLiquidGlassSurface(
+                                        spec = LiquidGlassSpec(
+                                            variant = if (isSelectedLook) GlassMaterialVariant.TINTED else GlassMaterialVariant.SUBTLE,
+                                            cornerRadius = 20.dp,
+                                            tintColor = if (isSelectedLook) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f) else null
+                                        ),
+                                        shape = MaterialTheme.shapes.large,
+                                        interactionSource = lookInteraction
+                                    )
+                                    .border(
+                                        width = if (isSelectedLook) 2.dp else 0.dp,
+                                        color = if (isSelectedLook) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                        shape = MaterialTheme.shapes.large
+                                    )
                                     .combinedClickable(
                                         interactionSource = lookInteraction,
                                         indication = androidx.compose.material3.ripple(),
@@ -617,7 +671,22 @@ fun TemplatesScreen(
 
                     Spacer(modifier = Modifier.height(KimoSpacing.sm))
 
+                    val gridState = rememberLazyGridState()
+                    val activeWebVideoIds by remember(inspectedPreset) {
+                        derivedStateOf {
+                            if (inspectedPreset != null || gridState.isScrollInProgress) {
+                                emptySet()
+                            } else {
+                                gridState.layoutInfo.visibleItemsInfo
+                                    .take(2)
+                                    .mapNotNull { it.key as? String }
+                                    .toSet()
+                            }
+                        }
+                    }
+
                     LazyVerticalGrid(
+                        state = gridState,
                         columns = GridCells.Fixed(if (columns == 2) 3 else 2),
                         verticalArrangement = Arrangement.spacedBy(KimoSpacing.sm),
                         horizontalArrangement = Arrangement.spacedBy(KimoSpacing.sm),
@@ -627,17 +696,24 @@ fun TemplatesScreen(
                         items(visiblePresets, key = { it.id }) { preset ->
                             val isSelectedTpl = ctxPreset?.id == preset.id
                             val tplInteraction = remember { MutableInteractionSource() }
-                            Surface(
-                                shape = MaterialTheme.shapes.large,
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(
-                                    width = if (isSelectedTpl) 2.dp else 1.dp,
-                                    color = if (isSelectedTpl) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.24f)
-                                ),
+                            Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .kimoPressScale(tplInteraction, pressedScale = 0.965f)
-                                    .clip(MaterialTheme.shapes.large)
+                                    .kimoLiquidGlassSurface(
+                                        spec = LiquidGlassSpec(
+                                            variant = if (isSelectedTpl) GlassMaterialVariant.TINTED else GlassMaterialVariant.SUBTLE,
+                                            cornerRadius = 20.dp,
+                                            tintColor = if (isSelectedTpl) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f) else null
+                                        ),
+                                        shape = MaterialTheme.shapes.large,
+                                        interactionSource = tplInteraction
+                                    )
+                                    .border(
+                                        width = if (isSelectedTpl) 2.dp else 0.dp,
+                                        color = if (isSelectedTpl) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                        shape = MaterialTheme.shapes.large
+                                    )
                                     .combinedClickable(
                                         interactionSource = tplInteraction,
                                         indication = androidx.compose.material3.ripple(),
@@ -654,11 +730,12 @@ fun TemplatesScreen(
                                     .testTag("template_card_${preset.id}")
                             ) {
                                 Column(modifier = Modifier.padding(10.dp)) {
-                        // Live GPU-rendered motion preview (uses user's media if available or animated motion stage)
+                        // Live GPU-rendered motion preview + pooled live web footage when visible & idle
                         AnimatedTemplatePreview(
                             preset = preset,
                             isLarge = false,
                             previewModel = userPreviewModel,
+                            enableWebVideo = preset.id in activeWebVideoIds,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .aspectRatio(0.75f)
@@ -822,6 +899,7 @@ fun TemplatesScreen(
                         preset = activePreset,
                         isLarge = true,
                         previewModel = userPreviewModel,
+                        enableWebVideo = true,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(210.dp)
@@ -968,13 +1046,16 @@ private fun templateVisualStyleFor(preset: MotionTemplatePreset): TemplateVisual
     )
 }
 
+@OptIn(UnstableApi::class)
 @Composable
 private fun AnimatedTemplatePreview(
     preset: MotionTemplatePreset,
     isLarge: Boolean,
     previewModel: Any? = null,
+    enableWebVideo: Boolean = isLarge,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val style = templateVisualStyleFor(preset)
     val gradeSpec = remember(preset.colorPresetId) {
         ColorGradingEngine.builtInPresets
@@ -982,6 +1063,54 @@ private fun AnimatedTemplatePreview(
             ?.grade
             ?: com.kimo.core.model.ColorGradeSpec(enabled = true, contrast = 0.14f)
     }
+    val webPreviewUrl = remember(preset.id) { resolveWebPreviewUrlForPreset(preset) }
+    var hasRenderedWebFrame by remember(preset.id, enableWebVideo) { mutableStateOf(false) }
+    var webVideoError by remember(preset.id, enableWebVideo) { mutableStateOf(false) }
+
+    val webPlayer = remember(preset.id, enableWebVideo) {
+        if (enableWebVideo && previewModel == null) {
+            runCatching {
+                val loadControl = DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(1200, 3500, 400, 800)
+                    .build()
+                ExoPlayer.Builder(context)
+                    .setLoadControl(loadControl)
+                    .build()
+                    .apply {
+                        setMediaItem(MediaItem.fromUri(webPreviewUrl))
+                        repeatMode = Player.REPEAT_MODE_ALL
+                        volume = 0f
+                        playWhenReady = true
+                        prepare()
+                    }
+            }.getOrNull()
+        } else {
+            null
+        }
+    }
+
+    DisposableEffect(webPlayer) {
+        if (webPlayer != null) {
+            val listener = object : Player.Listener {
+                override fun onRenderedFirstFrame() {
+                    hasRenderedWebFrame = true
+                    webVideoError = false
+                }
+
+                override fun onPlayerError(error: PlaybackException) {
+                    webVideoError = true
+                }
+            }
+            webPlayer.addListener(listener)
+            onDispose {
+                webPlayer.removeListener(listener)
+                runCatching { webPlayer.release() }
+            }
+        } else {
+            onDispose {}
+        }
+    }
+
     // Smooth GPU motion loop on both cards (subtle ambient motion) and full drawer inspection
     val infinite = rememberInfiniteTransition(label = "tpl_gpu_motion_${preset.id}")
     val animPhase by infinite.animateFloat(
@@ -1017,13 +1146,13 @@ private fun AnimatedTemplatePreview(
             .background(KimoDesign.colors.mediaStageBackground)
             .border(1.dp, style.primary.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
     ) {
-        // Real user media preview (when present) OR live GPU-graded onboarding photography
+        // Real user media preview OR GPU-graded onboarding photography (immediate + offline/buffering fallback)
         com.kimo.design.components.KimoGpuFilteredPreviewFrame(
             gradeSpec = gradeSpec,
             contentDescription = preset.name,
             previewModel = previewModel,
             accentHintColor = style.primary,
-            fallbackDrawableRes = com.kimo.design.components.resolveOnboardingPreviewDrawable(kotlin.math.abs(preset.id.hashCode())),
+            fallbackDrawableRes = com.kimo.design.components.resolveOnboardingPreviewDrawable(abs(preset.id.hashCode())),
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
@@ -1034,6 +1163,23 @@ private fun AnimatedTemplatePreview(
                 }
         )
 
+        // Live streaming web video footage layered once first frame decodes cleanly
+        if (webPlayer != null && !webVideoError) {
+            PlayerSurface(
+                player = webPlayer,
+                surfaceType = SURFACE_TYPE_TEXTURE_VIEW,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        alpha = if (hasRenderedWebFrame) 1f else 0f
+                        scaleX = motionScale
+                        scaleY = motionScale
+                        translationX = motionShiftX
+                        rotationZ = motionRotation
+                    }
+            )
+        }
+
         // Subtle animated cinematic scrim + kinetic motion framing lines
         Canvas(modifier = Modifier.fillMaxSize()) {
             val pad = if (isLarge) 14.dp.toPx() else 8.dp.toPx()
@@ -1041,7 +1187,6 @@ private fun AnimatedTemplatePreview(
             val strokeW = 1.4.dp.toPx()
             val bracketAlpha = 0.28f + 0.35f * animPhase
             val bracketColor = Color.White.copy(alpha = bracketAlpha)
-            // Top-left & bottom-right camera motion framing brackets
             drawLine(bracketColor, Offset(pad, pad), Offset(pad + cornerLen, pad), strokeWidth = strokeW)
             drawLine(bracketColor, Offset(pad, pad), Offset(pad, pad + cornerLen), strokeWidth = strokeW)
             drawLine(
@@ -1073,10 +1218,12 @@ private fun AnimatedTemplatePreview(
                 )
         )
 
-        // Minimal format badge in top-start
-        Surface(
+        // Minimal Liquid Glass format badge in top-start
+        LiquidGlassSurface(
+            cornerRadius = 999.dp,
             shape = CircleShape,
-            color = Color.Black.copy(alpha = 0.64f),
+            variant = GlassMaterialVariant.CLEAR,
+            darkBackdrop = true,
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .padding(8.dp)
@@ -1091,14 +1238,28 @@ private fun AnimatedTemplatePreview(
             )
         }
 
-        // Compact live motion badge in top-end
+        // Live footage status badge top-end
         Row(
-            horizontalArrangement = Arrangement.spacedBy(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .padding(8.dp)
         ) {
+            if (hasRenderedWebFrame && !webVideoError) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.56f)
+                ) {
+                    Text(
+                        text = "LIVE",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = style.primary,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+            }
             Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(style.primary))
             Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.85f)))
         }
@@ -1123,7 +1284,6 @@ private fun AnimatedTemplatePreview(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            // Live word-highlight caption bar preview
             val words = remember(preset.id) { style.captionWords.take(3) }
             val activeWordIdx = ((animPhase * words.size).toInt()).coerceIn(0, (words.size - 1).coerceAtLeast(0))
             Text(

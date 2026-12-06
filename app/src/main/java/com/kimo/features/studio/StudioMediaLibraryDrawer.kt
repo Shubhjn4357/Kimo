@@ -4,6 +4,7 @@ import com.kimo.core.ui.icons.AudioIcons
 import com.kimo.core.ui.icons.EditorIcons
 import com.kimo.core.ui.icons.MediaIcons
 
+import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -50,6 +51,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,15 +73,19 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.compose.PlayerSurface
 import androidx.media3.ui.compose.SURFACE_TYPE_TEXTURE_VIEW
 import coil.compose.AsyncImage
+import com.kimo.core.media.MediaImportEngine
 import com.kimo.core.model.EditorClip
 import com.kimo.core.model.EditorProject
 import com.kimo.core.model.MediaAsset
 import com.kimo.core.model.MediaType
+import com.kimo.design.components.GlassMaterialVariant
+import com.kimo.design.components.LiquidGlassSpec
 import com.kimo.design.components.StudioAlertDialog
 import com.kimo.design.components.StudioBorderlessButton
 import com.kimo.design.components.StudioBottomDrawer
 import com.kimo.design.components.StudioPrimaryPillButton
 import com.kimo.design.components.StudioSecondaryButton
+import com.kimo.design.components.kimoLiquidGlassSurface
 import com.kimo.design.tokens.KimoDesign
 import com.kimo.design.tokens.KimoHaptics
 import com.kimo.design.tokens.KimoSpacing
@@ -88,6 +94,7 @@ import com.kimo.features.PreviewSelectionState
 import com.kimo.features.SelectedMediaState
 import java.io.File
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 import com.kimo.design.components.EditsSearchPill
 import com.kimo.design.components.EditsSheetHeader
@@ -161,6 +168,9 @@ fun StudioMediaLibraryDrawer(
         }
     }
 
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
     val visualPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia()
     ) { uris ->
@@ -173,7 +183,31 @@ fun StudioMediaLibraryDrawer(
         contract = ActivityResultContracts.OpenMultipleDocuments()
     ) { uris ->
         if (uris.isNotEmpty()) {
+            uris.forEach { uri ->
+                runCatching {
+                    context.contentResolver.takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                }
+            }
             onImportUrisToLibrary(uris)
+        }
+    }
+
+    val folderTreePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+        if (treeUri != null) {
+            scope.launch {
+                val engine = MediaImportEngine(context)
+                engine.takePersistableReadPermission(treeUri)
+                val items = runCatching { engine.scanStorageFolder(treeUri, maxItems = 40) }.getOrDefault(emptyList())
+                val uris = items.mapNotNull { runCatching { Uri.parse(it.uriString) }.getOrNull() }
+                if (uris.isNotEmpty()) {
+                    onImportUrisToLibrary(uris)
+                }
+            }
         }
     }
 
@@ -239,7 +273,7 @@ fun StudioMediaLibraryDrawer(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     MediaStartQuickTile(
-                        label = "Photos & Video",
+                        label = "Google Photos & Gallery",
                         icon = MediaIcons.Gallery,
                         highlighted = true,
                         onClick = {
@@ -257,15 +291,30 @@ fun StudioMediaLibraryDrawer(
                         testTag = "media_library_import_button"
                     )
                     MediaStartQuickTile(
-                        label = "Audio Files",
-                        icon = AudioIcons.AudioFile,
+                        label = "Drive, Files & Downloads",
+                        icon = MediaIcons.CloudUpload,
                         onClick = {
                             KimoHaptics.performSnapTick(view, hapticsEnabled)
                             runCatching {
-                                filesPickerLauncher.launch(arrayOf("audio/*", "video/*", "image/*"))
+                                filesPickerLauncher.launch(arrayOf("video/*", "image/*", "audio/*"))
                             }
                         },
                         testTag = "media_library_import_files_button"
+                    )
+                    MediaStartQuickTile(
+                        label = "SD Card & USB Drives",
+                        icon = MediaIcons.Document,
+                        onClick = {
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            runCatching {
+                                folderTreePickerLauncher.launch(null)
+                            }.onFailure {
+                                runCatching {
+                                    filesPickerLauncher.launch(arrayOf("video/*", "image/*", "audio/*"))
+                                }
+                            }
+                        },
+                        testTag = "media_library_import_sd_usb_button"
                     )
                     MediaStartQuickTile(
                         label = "Assets",
@@ -923,31 +972,39 @@ private fun MediaStartQuickTile(
     onClick: () -> Unit,
     testTag: String
 ) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(14.dp),
-        color = if (highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = if (highlighted) null else BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+    val scheme = MaterialTheme.colorScheme
+    val fg = if (highlighted) scheme.onPrimary else scheme.onSurface
+    Box(
+        contentAlignment = Alignment.Center,
         modifier = Modifier
-            .height(52.dp)
+            .height(50.dp)
+            .kimoLiquidGlassSurface(
+                spec = LiquidGlassSpec(
+                    variant = if (highlighted) GlassMaterialVariant.TINTED else GlassMaterialVariant.REGULAR,
+                    cornerRadius = 999.dp,
+                    tintColor = if (highlighted) scheme.primary else null
+                ),
+                shape = CircleShape
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp)
             .testTag(testTag)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 14.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = label,
-                tint = if (highlighted) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                tint = fg,
                 modifier = Modifier.size(18.dp)
             )
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Medium,
-                color = if (highlighted) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                color = fg,
                 maxLines = 1,
                 softWrap = false
             )

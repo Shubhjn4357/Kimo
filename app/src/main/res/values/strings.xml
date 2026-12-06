@@ -189,4 +189,19 @@
     <string name="ideas_editor_title_edit">Edit Idea</string>
     <string name="ideas_collection_all">All</string>
     <string name="ideas_saved_vault_subtitle">Camera takes, teleprompter scripts, favorites, and smart clips</string>
+
+    <!-- Settings Expansion, Help & Legal -->
+    <string name="settings_optimize_faster_editing_title">Optimize for faster editing</string>
+    <string name="settings_optimize_faster_editing_subtitle">Creates smooth 540p editing proxies while original quality is preserved for export</string>
+    <string name="settings_preview_fps_title">Preview frame rate</string>
+    <string name="settings_show_waveforms_title">Show timeline waveforms</string>
+    <string name="settings_show_waveforms_subtitle">Render audio waveform bars inside timeline clips</string>
+    <string name="settings_auto_save_gallery_title">Auto-save exports to Gallery</string>
+    <string name="settings_auto_save_gallery_subtitle">Automatically copy finished videos to your device Gallery after export</string>
+    <string name="help_title">Help &amp; Guides</string>
+    <string name="help_subtitle">Faster editing proxies, media imports, timeline &amp; camera tips</string>
+    <string name="about_title">About</string>
+    <string name="legal_terms_title">Terms of Use</string>
+    <string name="legal_third_party_title">Third-Party Notices</string>
+    <string name="legal_privacy_title">Privacy Policy</string>
 </resources>

@@ -44,6 +44,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kimo.core.ui.icons.AppIcons
 import com.kimo.core.ui.icons.CameraIcons
+import com.kimo.design.components.GlassMaterialVariant
+import com.kimo.design.components.LiquidGlassSpec
+import com.kimo.design.components.kimoLiquidGlassSurface
 import com.kimo.design.tokens.KimoHaptics
 import com.kimo.design.tokens.KimoPalette
 import com.kimo.feature.camera.domain.model.CameraCaptureMode
@@ -185,8 +188,15 @@ fun CameraToolRail(
                             }
                         )
                     }
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(Color.Black.copy(alpha = 0.36f))
+                    .kimoLiquidGlassSurface(
+                        spec = LiquidGlassSpec(
+                            variant = GlassMaterialVariant.CLEAR,
+                            cornerRadius = 14.dp,
+                            tintColor = Color(0xFF151821).copy(alpha = 0.46f),
+                            darkBackdrop = true
+                        ),
+                        shape = RoundedCornerShape(14.dp)
+                    )
                     .clickable {
                         KimoHaptics.performSnapTick(view, hapticsEnabled)
                         onSetExpanded(true)
@@ -216,8 +226,8 @@ private fun CameraRailIconTile(
     testTag: String,
     onClick: () -> Unit
 ) {
-    val tileBg by animateColorAsState(
-        targetValue = if (selected) Color.White else Color.Transparent,
+    val tileTint by animateColorAsState(
+        targetValue = if (selected) Color.White.copy(alpha = 0.90f) else Color(0xFF141820).copy(alpha = 0.34f),
         label = "rail_tile_bg"
     )
     val contentTint by animateColorAsState(
@@ -230,8 +240,16 @@ private fun CameraRailIconTile(
         modifier = Modifier
             .minimumInteractiveComponentSize()
             .size(38.dp)
-            .clip(RoundedCornerShape(11.dp))
-            .background(tileBg)
+            .kimoLiquidGlassSurface(
+                spec = LiquidGlassSpec(
+                    variant = if (selected) GlassMaterialVariant.REGULAR else GlassMaterialVariant.CLEAR,
+                    cornerRadius = 11.dp,
+                    tintColor = tileTint,
+                    darkBackdrop = !selected,
+                    rimLightStrength = if (selected) 1.15f else 0.65f
+                ),
+                shape = RoundedCornerShape(11.dp)
+            )
             .clickable(onClick = onClick)
             .semantics { contentDescription = contentLabel }
             .testTag(testTag)

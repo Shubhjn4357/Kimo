@@ -54,6 +54,9 @@ class KimoContainer(context: Context) {
     val mediaImportEngine: MediaImportEngine by lazy {
         MediaImportEngine(appContext)
     }
+    val proxyMediaManager: com.kimo.core.media.ProxyMediaManager by lazy {
+        com.kimo.core.media.ProxyMediaManager(appContext)
+    }
     val basicMediaExporter: BasicMediaExporter by lazy {
         BasicMediaExporter(appContext)
     }

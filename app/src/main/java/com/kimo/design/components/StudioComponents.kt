@@ -136,20 +136,33 @@ fun StudioPrimaryPillButton(
 ) {
     val view = LocalView.current
     val interactionSource = remember { MutableInteractionSource() }
-    val containerColor = MaterialTheme.colorScheme.primary.copy(alpha = if (enabled) 1f else 0.38f)
-    Surface(
-        onClick = {
-            KimoHaptics.performPrimaryAction(view, hapticsEnabled)
-            onClick()
-        },
-        enabled = enabled,
-        interactionSource = interactionSource,
-        shape = CircleShape,
-        color = containerColor,
+    val scheme = MaterialTheme.colorScheme
+    val fgColor = if (enabled) scheme.onPrimary else scheme.onPrimary.copy(alpha = 0.55f)
+    Box(
+        contentAlignment = Alignment.Center,
         modifier = modifier
             .kimoPressScale(interactionSource, pressedScale = 0.96f, enabled = enabled)
             .defaultMinSize(minHeight = 52.dp)
-            .clip(CircleShape)
+            .kimoLiquidGlassSurface(
+                spec = LiquidGlassSpec(
+                    variant = GlassMaterialVariant.TINTED,
+                    cornerRadius = 999.dp,
+                    tintColor = scheme.primary.copy(alpha = if (enabled) 0.90f else 0.36f),
+                    rimLightStrength = 1.15f
+                ),
+                shape = CircleShape,
+                enabled = enabled,
+                interactionSource = interactionSource
+            )
+            .clickable(
+                enabled = enabled,
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(bounded = true, color = fgColor),
+                onClick = {
+                    KimoHaptics.performPrimaryAction(view, hapticsEnabled)
+                    onClick()
+                }
+            )
             .testTag(testTag)
     ) {
         Row(
@@ -162,7 +175,7 @@ fun StudioPrimaryPillButton(
                 Icon(
                     imageVector = leadingIcon,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimary,
+                    tint = fgColor,
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(modifier = Modifier.width(KimoSpacing.xs))
@@ -171,7 +184,7 @@ fun StudioPrimaryPillButton(
                 text = text,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onPrimary,
+                color = fgColor,
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis
@@ -192,29 +205,35 @@ fun StudioSecondaryButton(
 ) {
     val view = LocalView.current
     val interactionSource = remember { MutableInteractionSource() }
-    val bgColor = if (enabled) {
-        MaterialTheme.colorScheme.surfaceVariant
-    } else {
-        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-    }
     val fgColor = if (enabled) {
         MaterialTheme.colorScheme.onSurface
     } else {
         MaterialTheme.colorScheme.onSurface.copy(alpha = 0.42f)
     }
-    Surface(
-        onClick = {
-            KimoHaptics.performSnapTick(view, hapticsEnabled)
-            onClick()
-        },
-        enabled = enabled,
-        interactionSource = interactionSource,
-        shape = CircleShape,
-        color = bgColor,
+    Box(
+        contentAlignment = Alignment.Center,
         modifier = modifier
             .kimoPressScale(interactionSource, pressedScale = 0.955f, enabled = enabled)
             .defaultMinSize(minHeight = KimoSpacing.minTouchTarget)
-            .clip(CircleShape)
+            .kimoLiquidGlassSurface(
+                spec = LiquidGlassSpec(
+                    variant = GlassMaterialVariant.REGULAR,
+                    cornerRadius = 999.dp,
+                    tintColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (enabled) 0.68f else 0.34f)
+                ),
+                shape = CircleShape,
+                enabled = enabled,
+                interactionSource = interactionSource
+            )
+            .clickable(
+                enabled = enabled,
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(bounded = true, color = fgColor),
+                onClick = {
+                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                    onClick()
+                }
+            )
             .testTag(testTag)
     ) {
         Row(
@@ -244,7 +263,7 @@ fun StudioSecondaryButton(
 }
 
 /**
- * Clean, borderless Material 3 Expressive pill action button that never wraps labels.
+ * iOS Liquid Glass capsule action pill that refracts edge light and keeps labels razor sharp.
  */
 @Composable
 fun StudioBorderlessButton(
@@ -262,9 +281,9 @@ fun StudioBorderlessButton(
     val interactionSource = remember { MutableInteractionSource() }
     val bgColor by animateColorAsState(
         targetValue = when {
-            !enabled -> Color.Transparent
-            selected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-            else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+            !enabled -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.16f)
+            selected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)
+            else -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.52f)
         },
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "borderless_bg"
@@ -274,18 +293,31 @@ fun StudioBorderlessButton(
     } else {
         MaterialTheme.colorScheme.onSurface
     }
-    Surface(
-        onClick = {
-            KimoHaptics.performSnapTick(view, hapticsEnabled)
-            onClick()
-        },
-        enabled = enabled,
-        interactionSource = interactionSource,
-        shape = CircleShape,
-        color = bgColor,
+    Box(
+        contentAlignment = Alignment.Center,
         modifier = modifier
             .kimoPressScale(interactionSource, pressedScale = 0.95f, enabled = enabled)
             .defaultMinSize(minHeight = KimoSpacing.minTouchTarget)
+            .kimoLiquidGlassSurface(
+                spec = LiquidGlassSpec(
+                    variant = if (selected) GlassMaterialVariant.TINTED else GlassMaterialVariant.CLEAR,
+                    cornerRadius = 999.dp,
+                    tintColor = bgColor,
+                    rimLightStrength = if (selected) 1.10f else 0.72f
+                ),
+                shape = CircleShape,
+                enabled = enabled,
+                interactionSource = interactionSource
+            )
+            .clickable(
+                enabled = enabled,
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(bounded = true, color = contentColor),
+                onClick = {
+                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                    onClick()
+                }
+            )
             .testTag(testTag)
     ) {
         Row(
@@ -315,8 +347,8 @@ fun StudioBorderlessButton(
 }
 
 /**
- * Material 3 Expressive connected button group with animated pill/rounded-rect morphing,
- * scrollable horizontal overflow so chips never wrap, and integrated haptic tick.
+ * Liquid Glass segmented button group with animated capsule morphing, scrollable overflow,
+ * specular gravity rim highlight, and tactile haptics.
  */
 @Composable
 fun <T> StudioExpressiveButtonGroup(
@@ -338,21 +370,21 @@ fun <T> StudioExpressiveButtonGroup(
     }
     Row(
         modifier = rowModifier,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         items.forEachIndexed { index, item ->
             val selected = item == selectedItem
             val cornerRadius by animateDpAsState(
-                targetValue = if (selected) 24.dp else 10.dp,
+                targetValue = if (selected) 24.dp else 14.dp,
                 animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
                 label = "expr_corner_$index"
             )
             val containerColor by animateColorAsState(
                 targetValue = if (selected) {
-                    MaterialTheme.colorScheme.primary
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.88f)
                 } else {
-                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
+                    MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.56f)
                 },
                 label = "expr_bg_$index"
             )
@@ -362,17 +394,29 @@ fun <T> StudioExpressiveButtonGroup(
                 MaterialTheme.colorScheme.onSurfaceVariant
             }
             val itemInteraction = remember { MutableInteractionSource() }
-            Surface(
-                onClick = {
-                    KimoHaptics.performSegmentSelect(view, hapticsEnabled)
-                    onSelect(item)
-                },
-                interactionSource = itemInteraction,
-                shape = RoundedCornerShape(cornerRadius),
-                color = containerColor,
+            Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .kimoPressScale(itemInteraction, pressedScale = 0.94f)
                     .defaultMinSize(minHeight = KimoSpacing.minTouchTarget)
+                    .kimoLiquidGlassSurface(
+                        spec = LiquidGlassSpec(
+                            variant = if (selected) GlassMaterialVariant.TINTED else GlassMaterialVariant.SUBTLE,
+                            cornerRadius = cornerRadius,
+                            tintColor = containerColor,
+                            rimLightStrength = if (selected) 1.15f else 0.72f
+                        ),
+                        shape = RoundedCornerShape(cornerRadius),
+                        interactionSource = itemInteraction
+                    )
+                    .clickable(
+                        interactionSource = itemInteraction,
+                        indication = androidx.compose.material3.ripple(bounded = true, color = contentColor),
+                        onClick = {
+                            KimoHaptics.performSegmentSelect(view, hapticsEnabled)
+                            onSelect(item)
+                        }
+                    )
                     .testTag("${testTagPrefix}_$index")
             ) {
                 Row(
@@ -411,37 +455,46 @@ fun StudioIconButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    containerColor: Color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f),
+    containerColor: Color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.64f),
     tint: Color = MaterialTheme.colorScheme.onSurface,
     hapticsEnabled: Boolean = true,
     testTag: String = "studio_icon_button"
 ) {
     val view = LocalView.current
     val interactionSource = remember { MutableInteractionSource() }
-    Surface(
-        shape = CircleShape,
-        color = if (enabled) containerColor else containerColor.copy(alpha = 0.35f),
+    Box(
+        contentAlignment = Alignment.Center,
         modifier = modifier
             .kimoPressScale(interactionSource, pressedScale = 0.90f, enabled = enabled)
             .minimumInteractiveComponentSize()
             .size(44.dp)
+            .kimoLiquidGlassSurface(
+                spec = LiquidGlassSpec(
+                    variant = GlassMaterialVariant.REGULAR,
+                    cornerRadius = 999.dp,
+                    tintColor = if (enabled) containerColor else containerColor.copy(alpha = 0.30f)
+                ),
+                shape = CircleShape,
+                enabled = enabled,
+                interactionSource = interactionSource
+            )
+            .clickable(
+                enabled = enabled,
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(bounded = true, color = tint),
+                onClick = {
+                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                    onClick()
+                }
+            )
             .testTag(testTag)
     ) {
-        IconButton(
-            enabled = enabled,
-            interactionSource = interactionSource,
-            onClick = {
-                KimoHaptics.performSnapTick(view, hapticsEnabled)
-                onClick()
-            }
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = contentDescription,
-                tint = if (enabled) tint else tint.copy(alpha = 0.38f),
-                modifier = Modifier.size(20.dp)
-            )
-        }
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = if (enabled) tint else tint.copy(alpha = 0.38f),
+            modifier = Modifier.size(20.dp)
+        )
     }
 }
 
@@ -461,36 +514,45 @@ fun StudioSelectableChip(
     val interactionSource = remember { MutableInteractionSource() }
     val bgColor by animateColorAsState(
         targetValue = when {
-            darkChrome && selected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
-            darkChrome -> Color.White.copy(alpha = if (enabled) 0.10f else 0.04f)
-            selected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-            else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (enabled) 0.5f else 0.25f)
+            darkChrome && selected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.36f)
+            darkChrome -> Color(0xFF1A202B).copy(alpha = if (enabled) 0.56f else 0.25f)
+            selected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)
+            else -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (enabled) 0.58f else 0.25f)
         },
         label = "chip_bg"
     )
     val contentColor = when {
         darkChrome && selected -> Color.White
-        darkChrome -> Color.White.copy(alpha = if (enabled) 0.78f else 0.35f)
+        darkChrome -> Color.White.copy(alpha = if (enabled) 0.84f else 0.35f)
         selected -> MaterialTheme.colorScheme.primary
         else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else 0.42f)
     }
-    Surface(
-        onClick = {
-            KimoHaptics.performSnapTick(view, hapticsEnabled)
-            onClick()
-        },
-        enabled = enabled,
-        interactionSource = interactionSource,
-        shape = CircleShape,
-        color = bgColor,
-        border = if (darkChrome && selected) {
-            BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.85f))
-        } else if (darkChrome) {
-            BorderStroke(1.dp, Color.White.copy(alpha = 0.16f))
-        } else null,
+    Box(
+        contentAlignment = Alignment.Center,
         modifier = modifier
             .kimoPressScale(interactionSource, pressedScale = 0.94f, enabled = enabled)
             .defaultMinSize(minHeight = KimoSpacing.minTouchTarget)
+            .kimoLiquidGlassSurface(
+                spec = LiquidGlassSpec(
+                    variant = if (selected) GlassMaterialVariant.TINTED else GlassMaterialVariant.REGULAR,
+                    cornerRadius = 999.dp,
+                    tintColor = bgColor,
+                    darkBackdrop = if (darkChrome) true else null,
+                    rimLightStrength = if (selected) 1.15f else 0.72f
+                ),
+                shape = CircleShape,
+                enabled = enabled,
+                interactionSource = interactionSource
+            )
+            .clickable(
+                enabled = enabled,
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(bounded = true, color = contentColor),
+                onClick = {
+                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                    onClick()
+                }
+            )
             .testTag(testTag)
     ) {
         Row(
@@ -511,6 +573,7 @@ fun StudioSelectableChip(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,
                 color = contentColor,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis
@@ -529,7 +592,6 @@ fun StudioSurfaceCard(
     val cardModifier = if (onClick != null) {
         modifier
             .kimoPressScale(interactionSource, pressedScale = 0.975f)
-            .clip(MaterialTheme.shapes.large)
             .clickable(
                 interactionSource = interactionSource,
                 indication = androidx.compose.material3.ripple(),
@@ -538,17 +600,22 @@ fun StudioSurfaceCard(
     } else {
         modifier
     }
-    Surface(
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.24f)),
+    Column(
         modifier = cardModifier
-    ) {
-        Column(
-            modifier = Modifier.padding(KimoSpacing.md),
-            content = content
-        )
-    }
+            .kimoLiquidGlassSurface(
+                spec = LiquidGlassSpec(
+                    variant = GlassMaterialVariant.SUBTLE,
+                    cornerRadius = 22.dp,
+                    tintColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.76f),
+                    interactive = onClick != null,
+                    rimLightStrength = 0.78f
+                ),
+                shape = MaterialTheme.shapes.large,
+                interactionSource = if (onClick != null) interactionSource else null
+            )
+            .padding(KimoSpacing.md),
+        content = content
+    )
 }
 
 /**

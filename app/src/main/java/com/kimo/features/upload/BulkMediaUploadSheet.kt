@@ -15,6 +15,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,9 +30,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -51,6 +56,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -62,16 +68,21 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.kimo.R
 import com.kimo.core.media.AutoClipPipelineEngine
+import com.kimo.core.media.GrantedStorageFolder
 import com.kimo.core.media.StagedMediaItem
 import com.kimo.core.media.UploadActionMode
 import com.kimo.core.media.UploadProcessingState
 import com.kimo.core.model.MediaType
+import com.kimo.design.components.GlassMaterialVariant
+import com.kimo.design.components.LiquidGlassChip
+import com.kimo.design.components.LiquidGlassSpec
 import com.kimo.design.components.StudioBorderlessButton
 import com.kimo.design.components.StudioBottomDrawer
 import com.kimo.design.components.StudioPrimaryPillButton
 import com.kimo.design.components.StudioProgressBar
 import com.kimo.design.components.StudioSecondaryButton
 import com.kimo.design.components.StudioSurfaceCard
+import com.kimo.design.components.kimoLiquidGlassSurface
 import com.kimo.design.tokens.KimoDesign
 import com.kimo.design.tokens.KimoHaptics
 import com.kimo.design.tokens.KimoSpacing
@@ -104,9 +115,17 @@ fun BulkMediaUploadSheet(
     onReorderStagedItem: (fromIndex: Int, toIndex: Int) -> Unit = { _, _ -> },
     onClearStaged: () -> Unit,
     onConfirmUpload: (autoEditMode: Boolean) -> Unit,
-    onCancelProcessing: () -> Unit
+    onCancelProcessing: () -> Unit,
+    grantedFolders: List<GrantedStorageFolder> = emptyList(),
+    activeFolderTreeUri: String? = null,
+    folderMediaItems: List<StagedMediaItem> = emptyList(),
+    isScanningFolder: Boolean = false,
+    onFolderPermissionGranted: (Uri) -> Unit = {},
+    onSelectGrantedFolder: (String) -> Unit = {},
+    onStageFolderItems: (List<StagedMediaItem>) -> Unit = {}
 ) {
     val view = LocalView.current
+    val context = LocalContext.current
     val isProcessing = processingState is UploadProcessingState.Processing
 
     // Two-tap removal state: 1st tap on an item reveals its hidden trash button; 2nd tap on trash deletes it.
@@ -135,7 +154,31 @@ fun BulkMediaUploadSheet(
         pickerErrorMessage = null
         if (uris.isNotEmpty()) {
             armedDeleteUri = null
+            uris.forEach { uri ->
+                runCatching {
+                    context.contentResolver.takePersistableUriPermission(
+                        uri,
+                        android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                }
+            }
             onPickMultipleMediaUris(uris)
+        }
+    }
+
+    val folderTreeLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+        pickerErrorMessage = null
+        if (treeUri != null) {
+            armedDeleteUri = null
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    treeUri,
+                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            onFolderPermissionGranted(treeUri)
         }
     }
 
@@ -188,6 +231,20 @@ fun BulkMediaUploadSheet(
         }
     }
 
+    fun launchSafeFolderTreePicker() {
+        pickerErrorMessage = null
+        val launched = runCatching {
+            folderTreeLauncher.launch(null)
+            true
+        }.getOrElse {
+            launchSafeFilesPicker()
+            true
+        }
+        if (!launched) {
+            pickerErrorMessage = "No external folder or USB document provider available."
+        }
+    }
+
     StudioBottomDrawer(
         onDismiss = {
             if (!isProcessing) onDismiss()
@@ -197,6 +254,7 @@ fun BulkMediaUploadSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(bottom = KimoSpacing.md)
         ) {
             // Minimal, clean sheet header
@@ -213,7 +271,7 @@ fun BulkMediaUploadSheet(
                     )
                     Text(
                         text = if (stagedItems.isEmpty()) {
-                            "Pick one or multiple videos, photos, or audio clips"
+                            "Import from Google Photos, Google Drive, Downloads, SD cards, or USB drives"
                         } else {
                             "${stagedItems.size} file${if (stagedItems.size == 1) "" else "s"} ready • Import directly or auto-clip"
                         },
@@ -258,6 +316,126 @@ fun BulkMediaUploadSheet(
                         launchSafeFilesPicker()
                     }
                 )
+
+                Spacer(modifier = Modifier.height(KimoSpacing.sm))
+
+                // Quick multi-source Liquid Glass pills (Google Photos, Google Drive & Downloads, SD Card & USB)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    UploadSourceGlassPill(
+                        label = "Google Photos & Gallery",
+                        icon = MediaIcons.Gallery,
+                        highlighted = true,
+                        onClick = {
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            armedDeleteUri = null
+                            launchSafeVisualPicker()
+                        },
+                        testTag = "upload_source_photos"
+                    )
+                    UploadSourceGlassPill(
+                        label = "Drive, Files & Downloads",
+                        icon = MediaIcons.CloudUpload,
+                        onClick = {
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            armedDeleteUri = null
+                            launchSafeFilesPicker()
+                        },
+                        testTag = "upload_source_drive_files"
+                    )
+                    UploadSourceGlassPill(
+                        label = "SD Card & USB Drives",
+                        icon = MediaIcons.Document,
+                        onClick = {
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            armedDeleteUri = null
+                            launchSafeFolderTreePicker()
+                        },
+                        testTag = "upload_source_sd_usb"
+                    )
+                }
+
+                // Connected External Folders / SD Cards / USB Drives strip
+                if (grantedFolders.isNotEmpty() || isScanningFolder) {
+                    Spacer(modifier = Modifier.height(KimoSpacing.sm))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        grantedFolders.forEach { folder ->
+                            val isSelectedFolder = folder.treeUri == activeFolderTreeUri
+                            LiquidGlassChip(
+                                label = folder.displayName,
+                                selected = isSelectedFolder,
+                                onClick = {
+                                    armedDeleteUri = null
+                                    onSelectGrantedFolder(folder.treeUri)
+                                },
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "upload_granted_folder_${folder.displayName}"
+                            )
+                        }
+                        if (isScanningFolder) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp
+                            )
+                        }
+                    }
+
+                    if (folderMediaItems.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${folderMediaItems.size} media files in folder",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            StudioBorderlessButton(
+                                text = "Stage All",
+                                leadingIcon = AppIcons.Add,
+                                selected = true,
+                                onClick = {
+                                    armedDeleteUri = null
+                                    onStageFolderItems(folderMediaItems)
+                                },
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "upload_stage_all_folder"
+                            )
+                        }
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            contentPadding = PaddingValues(vertical = 4.dp)
+                        ) {
+                            items(folderMediaItems, key = { it.uriString }) { folderItem ->
+                                val alreadyStaged = stagedItems.any { it.uriString == folderItem.uriString }
+                                LiquidGlassChip(
+                                    label = folderItem.displayName,
+                                    selected = alreadyStaged,
+                                    onClick = {
+                                        if (!alreadyStaged) {
+                                            onStageFolderItems(listOf(folderItem))
+                                        }
+                                    },
+                                    hapticsEnabled = hapticsEnabled,
+                                    testTag = "upload_folder_item_${folderItem.id}"
+                                )
+                            }
+                        }
+                    }
+                }
 
                 // Feedback banner if user cancelled or hit an error
                 if (pickerErrorMessage != null) {
@@ -414,10 +592,16 @@ private fun DashedUploadDropCard(
         modifier = Modifier
             .fillMaxWidth()
             .height(cardHeight)
-            .clip(RoundedCornerShape(22.dp))
-            .background(fillColor)
+            .kimoLiquidGlassSurface(
+                spec = LiquidGlassSpec(
+                    variant = GlassMaterialVariant.SUBTLE,
+                    cornerRadius = 22.dp,
+                    tintColor = fillColor
+                ),
+                shape = RoundedCornerShape(22.dp)
+            )
             .drawBehind {
-                val strokeWidth = 2.dp.toPx()
+                val strokeWidth = 1.8.dp.toPx()
                 val dash = PathEffect.dashPathEffect(floatArrayOf(18f, 12f), 0f)
                 drawRoundRect(
                     color = borderColor,
@@ -871,5 +1055,53 @@ private fun UploadProcessingProgressCard(
             modifier = Modifier.fillMaxWidth(),
             testTag = "upload_processing_cancel_button"
         )
+    }
+}
+
+@Composable
+private fun UploadSourceGlassPill(
+    label: String,
+    icon: ImageVector,
+    highlighted: Boolean = false,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    val scheme = MaterialTheme.colorScheme
+    val fg = if (highlighted) scheme.onPrimary else scheme.onSurface
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .height(48.dp)
+            .kimoLiquidGlassSurface(
+                spec = LiquidGlassSpec(
+                    variant = if (highlighted) GlassMaterialVariant.TINTED else GlassMaterialVariant.REGULAR,
+                    cornerRadius = 999.dp,
+                    tintColor = if (highlighted) scheme.primary else null
+                ),
+                shape = CircleShape
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp)
+            .testTag(testTag)
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = fg,
+                modifier = Modifier.size(17.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Medium,
+                color = fg,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
     }
 }

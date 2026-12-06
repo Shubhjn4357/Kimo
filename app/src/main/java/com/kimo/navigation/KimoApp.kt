@@ -54,7 +54,12 @@ import com.kimo.features.models.OnDemandModelDownloadSheet
 import com.kimo.features.onboarding.ModelSetupScreen
 import com.kimo.features.onboarding.OnboardingScreen
 import com.kimo.features.projects.ProjectsScreen
+import com.kimo.features.settings.AboutScreen
+import com.kimo.features.settings.HelpScreen
+import com.kimo.features.settings.PrivacyPolicyScreen
 import com.kimo.features.settings.SettingsScreen
+import com.kimo.features.settings.TermsOfUseScreen
+import com.kimo.features.settings.ThirdPartyNoticesScreen
 import com.kimo.feature.camera.presentation.CameraScreen
 import com.kimo.feature.camera.presentation.CameraSettingsScreen
 import com.kimo.feature.camera.presentation.CameraViewModel
@@ -731,6 +736,12 @@ fun KimoApp(viewModel: MainViewModel) {
                             onCameraShutterSoundChange = viewModel::setCameraShutterSoundEnabled,
                             onCameraRecordSoundChange = viewModel::setCameraRecordSoundEnabled,
                             onCameraCountdownSoundChange = viewModel::setCameraCountdownSoundEnabled,
+                            onOptimizeForFasterEditingChange = viewModel::setOptimizeForFasterEditing,
+                            onAutoSaveExportsToGalleryChange = viewModel::setAutoSaveExportsToGallery,
+                            onShowTimelineWaveformsChange = viewModel::setShowTimelineWaveforms,
+                            onPreviewFrameRateCapChange = viewModel::setPreviewFrameRateCap,
+                            onOpenHelp = { navController.navigate(HelpRoute) { launchSingleTop = true } },
+                            onOpenAbout = { navController.navigate(AboutRoute) { launchSingleTop = true } },
                             cacheUsageMb = cacheUsageMb,
                             onCacheLimitChange = { limit ->
                                 viewModel.setCacheLimitMb(limit)
@@ -740,6 +751,44 @@ fun KimoApp(viewModel: MainViewModel) {
                                 viewModel.clearTemporaryCache { cacheUsageMb = viewModel.currentCacheUsageMb() }
                             },
                             modifier = Modifier.statusBarsPadding()
+                        )
+                    }
+
+                    composable<HelpRoute> {
+                        HelpScreen(
+                            hapticsEnabled = settings.hapticsEnabled,
+                            onBack = { navController.popBackStack() }
+                        )
+                    }
+
+                    composable<AboutRoute> {
+                        AboutScreen(
+                            hapticsEnabled = settings.hapticsEnabled,
+                            onOpenTerms = { navController.navigate(TermsOfUseRoute) { launchSingleTop = true } },
+                            onOpenThirdPartyNotices = { navController.navigate(ThirdPartyNoticesRoute) { launchSingleTop = true } },
+                            onOpenPrivacyPolicy = { navController.navigate(PrivacyPolicyRoute) { launchSingleTop = true } },
+                            onBack = { navController.popBackStack() }
+                        )
+                    }
+
+                    composable<TermsOfUseRoute> {
+                        TermsOfUseScreen(
+                            hapticsEnabled = settings.hapticsEnabled,
+                            onBack = { navController.popBackStack() }
+                        )
+                    }
+
+                    composable<ThirdPartyNoticesRoute> {
+                        ThirdPartyNoticesScreen(
+                            hapticsEnabled = settings.hapticsEnabled,
+                            onBack = { navController.popBackStack() }
+                        )
+                    }
+
+                    composable<PrivacyPolicyRoute> {
+                        PrivacyPolicyScreen(
+                            hapticsEnabled = settings.hapticsEnabled,
+                            onBack = { navController.popBackStack() }
                         )
                     }
 
@@ -758,6 +807,9 @@ fun KimoApp(viewModel: MainViewModel) {
                             timelineZoom = timelineZoom,
                             initialTimelineHeightFraction = settings.timelineHeightFraction,
                             onTimelineHeightFractionChange = viewModel::setTimelineHeightFraction,
+                            optimizeForFasterEditing = settings.optimizeForFasterEditing,
+                            previewFrameRateCap = settings.previewFrameRateCap,
+                            showTimelineWaveforms = settings.showTimelineWaveforms,
                             notification = studioNotification,
                             exportState = exportState,
                             deviceCodecProfile = viewModel.deviceCodecProfile,
@@ -984,6 +1036,12 @@ fun KimoApp(viewModel: MainViewModel) {
             }
         }
 
+        androidx.compose.runtime.LaunchedEffect(showBulkUploadSheet) {
+            if (showBulkUploadSheet) {
+                viewModel.refreshGrantedFolders()
+            }
+        }
+
         if (showBulkUploadSheet) {
             BulkMediaUploadSheet(
                 stagedItems = stagedMedia,
@@ -998,6 +1056,13 @@ fun KimoApp(viewModel: MainViewModel) {
                 onReorderStagedItem = viewModel::reorderStagedItem,
                 onClearStaged = viewModel::clearStagedMedia,
                 onCancelProcessing = viewModel::cancelUploadProcessing,
+                grantedFolders = grantedFolders,
+                activeFolderTreeUri = activeFolderTreeUri,
+                folderMediaItems = folderMediaItems,
+                isScanningFolder = isScanningFolder,
+                onFolderPermissionGranted = viewModel::onFolderPermissionGranted,
+                onSelectGrantedFolder = viewModel::selectGrantedFolder,
+                onStageFolderItems = viewModel::stageFolderSelection,
                 onConfirmUpload = { autoEditMode ->
                     when (val target = uploadTargetContext) {
                         UploadTargetContext.HomeNewProject -> {

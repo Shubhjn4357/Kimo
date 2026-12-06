@@ -8,11 +8,13 @@ import android.graphics.Matrix
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
+import android.os.StatFs
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.util.Log
 import android.util.LruCache
 import androidx.exifinterface.media.ExifInterface
+import com.kimo.core.rendering.HardwarePreviewBuffer
 import com.kimo.core.model.AudioEnhancementSpec
 import com.kimo.core.model.CreationMode
 import com.kimo.core.model.EasingSpec
@@ -50,8 +52,8 @@ class MediaImportEngine(private val context: Context) {
     }
 
     private val thumbnailStripMemoryCache = LruCache<String, List<String>>(48)
-    // Serialize MediaMetadataRetriever access so concurrent video imports never starve hardware video codecs
-    private val retrieverLock = Any()
+    // Shared global MediaMetadataRetriever lock so imports, thumbnails, and preview never starve hardware codecs
+    private val retrieverLock: Any get() = HardwarePreviewBuffer.sharedRetrieverLock
 
     fun takePersistableReadPermission(uri: Uri) {
         runCatching {
@@ -157,16 +159,15 @@ class MediaImportEngine(private val context: Context) {
         runCatching {
             takePersistableReadPermission(uri)
             if (uri.scheme == "content" || uri.scheme == "file") {
-                val stream = try {
-                    context.contentResolver.openInputStream(uri)
-                } catch (err: Exception) {
-                    Log.w(TAG, "Cannot open stream for URI: $uri", err)
-                    null
-                }
-                if (stream == null) {
+                val readable = runCatching {
+                    context.contentResolver.openInputStream(uri)?.use { true }
+                        ?: context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { true }
+                        ?: false
+                }.getOrDefault(false)
+                if (!readable) {
+                    Log.w(TAG, "Cannot open stream or FD for URI: $uri")
                     return@runCatching null
                 }
-                stream.close()
             }
             val mime = runCatching { context.contentResolver.getType(uri).orEmpty() }.getOrDefault("")
             val (name, size) = queryNameAndSize(uri)
@@ -176,8 +177,9 @@ class MediaImportEngine(private val context: Context) {
             var width: Int? = null
             var height: Int? = null
             var rotation = 0
+            var preGeneratedVideoThumb: String? = null
 
-            // Fallback probe for extensionless Photo Picker URIs whose MIME is null/generic
+            // Fallback probe for extensionless Photo Picker / Google Drive / USB URIs whose MIME is null/generic
             if (mediaType == null) {
                 val probedBounds = readImageBounds(uri)
                 if (probedBounds.first != null && probedBounds.second != null) {
@@ -186,7 +188,8 @@ class MediaImportEngine(private val context: Context) {
                     height = probedBounds.second
                     rotation = readExifRotation(uri)
                 } else {
-                    val probedMeta = readMediaMetadata(uri)
+                    val outThumb = File(stagedThumbsDir, "stg_${uri.toString().hashCode().toUInt()}.jpg")
+                    val probedMeta = readMediaMetadata(uri, captureThumbOutFile = outThumb)
                     if (probedMeta.durationUs != null) {
                         mediaType = if (probedMeta.width != null && probedMeta.width > 0) {
                             MediaType.VIDEO
@@ -197,6 +200,7 @@ class MediaImportEngine(private val context: Context) {
                         width = probedMeta.width
                         height = probedMeta.height
                         rotation = probedMeta.rotation
+                        preGeneratedVideoThumb = probedMeta.savedThumbPath
                     }
                 }
             } else {
@@ -207,8 +211,17 @@ class MediaImportEngine(private val context: Context) {
                         height = bounds.second
                         rotation = readExifRotation(uri)
                     }
-                    MediaType.VIDEO, MediaType.AUDIO -> {
-                        val meta = readMediaMetadata(uri)
+                    MediaType.VIDEO -> {
+                        val outThumb = File(stagedThumbsDir, "stg_${uri.toString().hashCode().toUInt()}.jpg")
+                        val meta = readMediaMetadata(uri, captureThumbOutFile = outThumb)
+                        durationUs = meta.durationUs
+                        width = meta.width
+                        height = meta.height
+                        rotation = meta.rotation
+                        preGeneratedVideoThumb = meta.savedThumbPath
+                    }
+                    MediaType.AUDIO -> {
+                        val meta = readMediaMetadata(uri, captureThumbOutFile = null)
                         durationUs = meta.durationUs
                         width = meta.width
                         height = meta.height
@@ -218,7 +231,7 @@ class MediaImportEngine(private val context: Context) {
             }
 
             val resolvedType = mediaType ?: return@runCatching null
-            val previewPath = generateStagedPreviewThumbnail(uri, resolvedType)
+            val previewPath = preGeneratedVideoThumb ?: generateStagedPreviewThumbnail(uri, resolvedType)
             StagedMediaItem(
                 id = "stg_${UUID.randomUUID().toString().take(8)}",
                 uriString = uri.toString(),
@@ -238,6 +251,40 @@ class MediaImportEngine(private val context: Context) {
         }.getOrNull()
     }
 
+    private fun setRetrieverDataSourceSafely(
+        retriever: MediaMetadataRetriever,
+        uri: Uri,
+        localFile: File? = null
+    ): Boolean {
+        if (localFile != null && localFile.exists() && localFile.length() > 0L) {
+            return runCatching {
+                retriever.setDataSource(localFile.absolutePath)
+                true
+            }.getOrDefault(false)
+        }
+        if (uri.scheme == "file" && !uri.path.isNullOrBlank()) {
+            val file = File(uri.path!!)
+            if (file.exists() && file.length() > 0L) {
+                return runCatching {
+                    retriever.setDataSource(file.absolutePath)
+                    true
+                }.getOrDefault(false)
+            }
+        }
+        val directOk = runCatching {
+            retriever.setDataSource(context, uri)
+            true
+        }.getOrDefault(false)
+        if (directOk) return true
+
+        return runCatching {
+            context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                retriever.setDataSource(pfd.fileDescriptor)
+                true
+            } ?: false
+        }.getOrDefault(false)
+    }
+
     private fun generateStagedPreviewThumbnail(uri: Uri, mediaType: MediaType): String? {
         if (mediaType == MediaType.AUDIO) return null
         val outFile = File(stagedThumbsDir, "stg_${uri.toString().hashCode().toUInt()}.jpg")
@@ -248,7 +295,7 @@ class MediaImportEngine(private val context: Context) {
                 synchronized(retrieverLock) {
                     val retriever = MediaMetadataRetriever()
                     try {
-                        retriever.setDataSource(context, uri)
+                        if (!setRetrieverDataSourceSafely(retriever, uri)) return@synchronized null
                         val bmp = extractScaledVideoFrame(retriever, 250_000L)
                             ?: extractScaledVideoFrame(retriever, 0L)
                         if (bmp != null) {
@@ -359,6 +406,18 @@ class MediaImportEngine(private val context: Context) {
         )
     }
 
+    private fun hasEnoughStorageForCopy(expectedBytes: Long): Boolean {
+        return runCatching {
+            val needed = expectedBytes.coerceAtLeast(0L) + 64L * 1024L * 1024L
+            val stats = StatFs(importedMediaDir.absolutePath)
+            when {
+                stats.totalBytes > 0L -> stats.availableBytes > needed
+                importedMediaDir.totalSpace > 0L -> importedMediaDir.usableSpace > needed
+                else -> true
+            }
+        }.getOrDefault(true)
+    }
+
     private fun copyStreamLocallyIfSafe(
         uri: Uri,
         assetId: String,
@@ -368,41 +427,47 @@ class MediaImportEngine(private val context: Context) {
         knownSizeBytes: Long
     ): File? {
         if (knownSizeBytes > MAX_LOCAL_MEDIA_COPY_BYTES) return null
+        if (!hasEnoughStorageForCopy(knownSizeBytes)) return null
         val ext = resolveExtension(displayName, mimeType, mediaType)
         val outFile = File(importedMediaDir, "$assetId.$ext")
         val tmpFile = File(importedMediaDir, "$assetId.$ext.tmp")
-        return runCatching {
+        return try {
             val copiedBytes = context.contentResolver.openInputStream(uri)?.use { input ->
                 FileOutputStream(tmpFile).use { output ->
                     val buffer = ByteArray(64 * 1024)
                     var total = 0L
                     while (true) {
+                        if (Thread.currentThread().isInterrupted) {
+                            tmpFile.delete()
+                            return null
+                        }
                         val read = input.read(buffer)
                         if (read <= 0) break
                         total += read
                         if (total > MAX_LOCAL_MEDIA_COPY_BYTES) {
                             tmpFile.delete()
-                            return@runCatching null
+                            return null
                         }
                         output.write(buffer, 0, read)
                     }
                     output.flush()
                     total
                 }
-            } ?: return@runCatching null
+            } ?: return null
 
             if (copiedBytes <= 0L) {
                 tmpFile.delete()
-                return@runCatching null
+                return null
             }
             if (!tmpFile.renameTo(outFile)) {
                 tmpFile.copyTo(outFile, overwrite = true)
                 tmpFile.delete()
             }
             outFile.takeIf { it.exists() && it.length() > 0L }
-        }.onFailure {
-            tmpFile.delete()
-        }.getOrNull()
+        } catch (_: Throwable) {
+            runCatching { tmpFile.delete() }
+            null
+        }
     }
 
     private fun resolveExtension(displayName: String, mimeType: String, mediaType: MediaType): String {
@@ -515,7 +580,8 @@ class MediaImportEngine(private val context: Context) {
                 return@withContext cachedPaths
             }
         }
-        val localFile = asset.localPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
+        val proxyFile = asset.proxyPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
+        val localFile = proxyFile ?: asset.localPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
         val uri = localFile?.let { Uri.fromFile(it) }
             ?: asset.uri.takeIf { it.isNotBlank() }?.let { runCatching { Uri.parse(it) }.getOrNull() }
             ?: return@withContext emptyList()
@@ -555,10 +621,8 @@ class MediaImportEngine(private val context: Context) {
         synchronized(retrieverLock) {
             val retriever = MediaMetadataRetriever()
             try {
-                if (localFile != null) {
-                    retriever.setDataSource(localFile.absolutePath)
-                } else {
-                    retriever.setDataSource(context, uri)
+                if (!setRetrieverDataSourceSafely(retriever, uri, localFile)) {
+                    return@synchronized
                 }
                 val durationUs = asset.durationUs
                     ?: retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
@@ -673,27 +737,49 @@ class MediaImportEngine(private val context: Context) {
         val durationUs: Long?,
         val width: Int?,
         val height: Int?,
-        val rotation: Int
+        val rotation: Int,
+        val savedThumbPath: String? = null
     )
 
-    private fun readMediaMetadata(uri: Uri): RetrieverMeta {
+    private fun readMediaMetadata(
+        uri: Uri,
+        captureThumbOutFile: File? = null
+    ): RetrieverMeta {
         return synchronized(retrieverLock) {
             val retriever = MediaMetadataRetriever()
             try {
-                if (uri.scheme == "file" && !uri.path.isNullOrBlank()) {
-                    retriever.setDataSource(uri.path)
-                } else {
-                    retriever.setDataSource(context, uri)
+                if (!setRetrieverDataSourceSafely(retriever, uri)) {
+                    return@synchronized RetrieverMeta(null, null, null, 0)
                 }
                 val durMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
                 val w = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull()
                 val h = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull()
                 val rot = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+                var savedPath: String? = null
+                if (captureThumbOutFile != null && (w ?: 0) > 0) {
+                    if (captureThumbOutFile.exists() && captureThumbOutFile.length() > 0L) {
+                        savedPath = captureThumbOutFile.absolutePath
+                    } else {
+                        val bmp = extractScaledVideoFrame(retriever, 250_000L)
+                            ?: extractScaledVideoFrame(retriever, 0L)
+                        if (bmp != null) {
+                            val ok = runCatching {
+                                FileOutputStream(captureThumbOutFile).use { fos ->
+                                    bmp.compress(Bitmap.CompressFormat.JPEG, 78, fos)
+                                }
+                                captureThumbOutFile.exists() && captureThumbOutFile.length() > 0L
+                            }.getOrDefault(false)
+                            bmp.recycle()
+                            if (ok) savedPath = captureThumbOutFile.absolutePath
+                        }
+                    }
+                }
                 RetrieverMeta(
                     durationUs = durMs?.times(1000L),
                     width = w,
                     height = h,
-                    rotation = rot
+                    rotation = rot,
+                    savedThumbPath = savedPath
                 )
             } catch (_: Throwable) {
                 RetrieverMeta(null, null, null, 0)
@@ -774,7 +860,7 @@ class MediaImportEngine(private val context: Context) {
 
     companion object {
         private const val TAG = "KimoMediaImport"
-        private const val MAX_LOCAL_MEDIA_COPY_BYTES = 300L * 1024L * 1024L
+        private const val MAX_LOCAL_MEDIA_COPY_BYTES = 1536L * 1024L * 1024L
         const val DEFAULT_IMAGE_AUTO_DURATION_US = 3_500_000L
         const val DEFAULT_IMAGE_MANUAL_DURATION_US = 4_000_000L
         const val DEFAULT_FALLBACK_VIDEO_DURATION_US = 5_000_000L

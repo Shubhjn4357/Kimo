@@ -52,6 +52,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kimo.design.components.GlassMaterialVariant
+import com.kimo.design.components.LiquidGlassSpec
+import com.kimo.design.components.kimoLiquidGlassSurface
 import com.kimo.design.tokens.KimoHaptics
 import com.kimo.design.tokens.KimoPalette
 import com.kimo.feature.camera.domain.model.CameraZoomStop
@@ -384,8 +387,22 @@ fun CameraZoomSelector(
                                 scaleX = pillScale
                                 scaleY = pillScale
                             }
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (isSelected) Color.White else Color.Transparent)
+                            .then(
+                                if (isSelected) {
+                                    Modifier.kimoLiquidGlassSurface(
+                                        spec = LiquidGlassSpec(
+                                            variant = GlassMaterialVariant.REGULAR,
+                                            cornerRadius = 12.dp,
+                                            tintColor = Color.White.copy(alpha = 0.92f),
+                                            darkBackdrop = false,
+                                            rimLightStrength = 1.15f
+                                        ),
+                                        shape = RoundedCornerShape(12.dp)
+                                    )
+                                } else {
+                                    Modifier.clip(RoundedCornerShape(12.dp))
+                                }
+                            )
                             .clickable(enabled = !dialExpanded) {
                                 KimoHaptics.performSnapTick(view, latestHaptics)
                                 activeZoom = stop.ratio
@@ -426,8 +443,16 @@ fun CameraZoomSelector(
                 val activeFocalMm = (displayedZoom * 26f).roundToInt().coerceAtLeast(10)
                 Box(
                     modifier = Modifier
-                        .clip(CircleShape)
-                        .background(Color(0xD91A1E24))
+                        .kimoLiquidGlassSurface(
+                            spec = LiquidGlassSpec(
+                                variant = GlassMaterialVariant.REGULAR,
+                                cornerRadius = 999.dp,
+                                tintColor = Color(0xD91A1E24),
+                                darkBackdrop = true,
+                                rimLightStrength = 0.95f
+                            ),
+                            shape = CircleShape
+                        )
                         .clickable { dialExpanded = false }
                         .padding(horizontal = 12.dp, vertical = 4.dp)
                 ) {

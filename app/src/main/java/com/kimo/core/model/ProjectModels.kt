@@ -378,7 +378,8 @@ data class MediaAsset(
     val durationUs: Long? = null,
     val width: Int? = null,
     val height: Int? = null,
-    val rotation: Int = 0
+    val rotation: Int = 0,
+    val proxyPath: String? = null
 )
 
 @Serializable
