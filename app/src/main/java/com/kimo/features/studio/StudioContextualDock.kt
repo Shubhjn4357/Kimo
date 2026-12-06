@@ -72,6 +72,7 @@ import com.kimo.design.components.STUDIO_DRAWER_MAX_HEIGHT_FRACTION
 import com.kimo.design.components.computeDrawerRubberBandHeightDp
 import com.kimo.core.model.TrackType
 import com.kimo.design.components.StudioIconButton
+import com.kimo.design.components.StudioLiveLedDot
 import com.kimo.design.tokens.KimoHaptics
 import com.kimo.design.tokens.KimoSpacing
 
@@ -210,7 +211,8 @@ fun StudioContextualBottomBar(
     hapticsEnabled: Boolean,
     onToggleGlobalTools: () -> Unit,
     onSelectTool: (StudioToolOption) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    modifiedTools: Set<StudioToolOption> = emptySet()
 ) {
     val view = LocalView.current
     Surface(
@@ -320,6 +322,7 @@ fun StudioContextualBottomBar(
                             ),
                             label = "ctx_dock_bar_${tool.name}"
                         )
+                        val isModified = tool in modifiedTools
                         Surface(
                             onClick = {
                                 KimoHaptics.performSegmentSelect(view, hapticsEnabled)
@@ -331,40 +334,52 @@ fun StudioContextualBottomBar(
                                 .defaultMinSize(minWidth = 56.dp, minHeight = 48.dp)
                                 .testTag(tool.testTag)
                         ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Center,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = tool.icon,
-                                    contentDescription = tool.label,
-                                    tint = contentColor,
-                                    modifier = Modifier
-                                        .size(21.dp)
-                                        .graphicsLayer {
-                                            scaleX = iconScale
-                                            scaleY = iconScale
-                                        }
-                                )
-                                Spacer(modifier = Modifier.height(3.dp))
-                                Text(
-                                    text = tool.label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                    color = labelColor,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Box(
-                                    modifier = Modifier
-                                        .width(indicatorW)
-                                        .height(2.dp)
-                                        .clip(CircleShape)
-                                        .background(if (tool.isDestructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
-                                )
+                            Box {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = tool.icon,
+                                        contentDescription = tool.label,
+                                        tint = contentColor,
+                                        modifier = Modifier
+                                            .size(21.dp)
+                                            .graphicsLayer {
+                                                scaleX = iconScale
+                                                scaleY = iconScale
+                                            }
+                                    )
+                                    Spacer(modifier = Modifier.height(3.dp))
+                                    Text(
+                                        text = tool.label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = labelColor,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .width(indicatorW)
+                                            .height(2.dp)
+                                            .clip(CircleShape)
+                                            .background(if (tool.isDestructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+                                    )
+                                }
+                                if (isModified && !tool.isDestructive) {
+                                    StudioLiveLedDot(
+                                        active = true,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        dotSize = 4.5.dp,
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(top = 3.dp, end = 5.dp)
+                                    )
+                                }
                             }
                         }
                     }

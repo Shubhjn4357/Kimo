@@ -15,7 +15,13 @@ enum class CameraCaptureMode(val label: String) {
     SLOW_MO("Slow-Mo"),
     VIDEO("Video"),
     PHOTO("Photo"),
-    STUDIO("Studio")
+    PORTRAIT("Portrait");
+
+    val isPortraitOrStudio: Boolean
+        get() = this == PORTRAIT
+
+    val isStillCaptureMode: Boolean
+        get() = this == PHOTO || this == PORTRAIT
 }
 
 @Serializable
@@ -27,14 +33,23 @@ enum class StudioPortraitMode(
     val highKey: Boolean = false,
     val warmth: Float = 0f,
     val contrastBoost: Float = 0f,
-    val spotlightFalloff: Float = 0f
+    val spotlightFalloff: Float = 0f,
+    val stageBlackBackdrop: Boolean = false,
+    val cutoutBackdrop: Boolean = false,
+    val colorPopSubject: Boolean = false,
+    val cinematicBokehDiscs: Boolean = false,
+    val rimGlowHalo: Boolean = false
 ) {
-    NATURAL("Natural", "NAT", "Soft portrait depth blur"),
-    STUDIO_LIGHT("Studio", "STU", "Balanced studio fill light", contrastBoost = 0.08f, spotlightFalloff = 0.22f),
-    CONTOUR_LIGHT("Contour", "CON", "Sculpted directional highlights", contrastBoost = 0.16f, spotlightFalloff = 0.44f),
-    STAGE_MONO("Stage Mono", "MONO", "B&W subject over darkroom backdrop", monochrome = true, contrastBoost = 0.24f, spotlightFalloff = 0.78f),
-    HIGH_KEY_MONO("High-Key", "HI-KEY", "Editorial high-key monochrome", monochrome = true, highKey = true, contrastBoost = 0.14f, spotlightFalloff = 0.18f),
-    DARKROOM_FOCUS("Darkroom", "DARK", "Warm editorial mono focus blur", monochrome = true, warmth = 0.12f, contrastBoost = 0.18f, spotlightFalloff = 0.60f)
+    NATURAL("Natural", "NAT", "Natural optical depth bokeh"),
+    STUDIO_LIGHT("Studio", "STU", "Balanced bright studio key fill", contrastBoost = 0.08f, spotlightFalloff = 0.22f),
+    CONTOUR_LIGHT("Contour", "CON", "Sculpted directional highlights & jaw shadow", contrastBoost = 0.16f, spotlightFalloff = 0.44f),
+    STAGE_LIGHT("Stage", "STAGE", "Full-color subject spotlight on pure black stage", contrastBoost = 0.14f, spotlightFalloff = 0.88f, stageBlackBackdrop = true),
+    STAGE_MONO("Stage Mono", "MONO", "Classic B&W subject on pure black stage", monochrome = true, contrastBoost = 0.24f, spotlightFalloff = 0.90f, stageBlackBackdrop = true),
+    HIGH_KEY_MONO("High-Key", "HI-KEY", "Editorial monochrome on luminous white backdrop", monochrome = true, highKey = true, contrastBoost = 0.14f, spotlightFalloff = 0.20f),
+    STUDIO_CUTOUT("Cutout", "CUT", "Clean isolated subject over studio color backdrop", contrastBoost = 0.06f, cutoutBackdrop = true),
+    COLOR_POP("Color Pop", "POP", "Full-color subject over monochrome cinema backdrop", contrastBoost = 0.10f, colorPopSubject = true),
+    CINEMATIC_BOKEH("Bokeh", "BOKEH", "Creamy anamorphic bokeh with specular highlight discs", warmth = 0.06f, contrastBoost = 0.06f, cinematicBokehDiscs = true),
+    DARKROOM_FOCUS("Rim Glow", "RIM", "Warm editorial rim glow & darkroom depth focus", warmth = 0.12f, contrastBoost = 0.16f, spotlightFalloff = 0.56f, rimGlowHalo = true)
 }
 
 enum class CameraFlashMode(val label: String) {
@@ -557,6 +572,22 @@ data class FocusTapIndicator(
     val isAeAfLocked: Boolean = false
 )
 
+/**
+ * iPhone-inspired 2D Photographic Style control pad state:
+ * - [tone]: Y-axis (-1f deep moody shadows .. +1f airy bright midtones)
+ * - [color]: X-axis (-1f muted editorial .. +1f rich vibrant undertone)
+ * - [skinProtection]: attenuates saturation/undertone shifts on YCbCr-detected skin pixels (0..1)
+ */
+@androidx.compose.runtime.Immutable
+data class PhotographicStylePadConfig(
+    val tone: Float = 0f,
+    val color: Float = 0f,
+    val skinProtection: Float = 0.72f
+) {
+    val isActive: Boolean
+        get() = kotlin.math.abs(tone) > 0.02f || kotlin.math.abs(color) > 0.02f
+}
+
 data class CameraUiState(
     val cameraPermissionGranted: Boolean = false,
     val cameraPermissionPermanentlyDenied: Boolean = false,
@@ -587,6 +618,7 @@ data class CameraUiState(
     val speedMode: CameraSpeedMode = CameraSpeedMode.NORMAL_1X,
     val activeFilterId: String = CameraFilterCatalog.NONE.id,
     val filterIntensity: Float = 0.85f,
+    val photographicStyle: PhotographicStylePadConfig = PhotographicStylePadConfig(),
     val favoriteFilterIds: Set<String> = emptySet(),
     val retouch: RetouchConfig = RetouchConfig(),
     val activeEffect: CameraEffectSpec = CameraEffectSpec(),
@@ -625,7 +657,8 @@ data class CameraUiState(
     val captureMode: CameraCaptureMode = CameraCaptureMode.VIDEO,
     val slowMoTargetFps: Int = 60,
     val studioPortraitMode: StudioPortraitMode = StudioPortraitMode.NATURAL,
-    val studioBlurIntensity: Float = 0.65f,
+    val studioBlurIntensity: Float = 0.62f,
+    val studioCutoutBackdropHex: Long = 0xFF1A2436L,
     val preActionQualitySnapshot: CameraQualityConfig? = null,
     val preActionZoomSnapshot: Float? = null,
     val soundConfig: CameraSoundConfig = CameraSoundConfig(),

@@ -471,6 +471,11 @@ fun CameraScreen(
                             onSetSpeedMode = viewModel::setSpeedMode,
                             onSelectFilter = viewModel::selectFilter,
                             onSetFilterIntensity = viewModel::setFilterIntensity,
+                            onUpdatePhotographicStyle = viewModel::updatePhotographicStyle,
+                            onLiveDragPhotographicStyle = { tone, color, skinProtect ->
+                                viewModel.cameraController.liveGlProcessor.updateStyleUniforms(tone, color, skinProtect)
+                            },
+                            onResetPhotographicStyle = viewModel::resetPhotographicStyle,
                             onToggleFavoriteFilter = viewModel::toggleFavoriteFilter,
                             onResetFilter = viewModel::resetFilter,
                             onUpdateRetouch = viewModel::updateRetouch,
@@ -555,13 +560,15 @@ fun CameraScreen(
                                 }
                             }
 
-                            if (state.captureMode == CameraCaptureMode.STUDIO) {
+                            if (state.captureMode.isPortraitOrStudio) {
                                 CameraStudioDialSelector(
                                     selectedMode = state.studioPortraitMode,
                                     blurIntensity = state.studioBlurIntensity,
+                                    cutoutBackdropHex = state.studioCutoutBackdropHex,
                                     hapticsEnabled = hapticsEnabled,
                                     onSelectMode = viewModel::selectStudioPortraitMode,
-                                    onChangeBlur = viewModel::setStudioBlurIntensity
+                                    onChangeBlur = viewModel::setStudioBlurIntensity,
+                                    onSelectCutoutBackdropHex = viewModel::setStudioCutoutBackdropHex
                                 )
                             } else {
                                 CameraZoomSelector(
@@ -596,8 +603,7 @@ fun CameraScreen(
                         ) {
                             legacyGalleryWriteLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
                         }
-                        if (state.captureMode != CameraCaptureMode.PHOTO &&
-                            state.captureMode != CameraCaptureMode.STUDIO &&
+                        if (!state.captureMode.isStillCaptureMode &&
                             state.recordingPhase == RecordingPhase.IDLE &&
                             state.quality.recordAudio &&
                             !state.audioPermissionGranted
@@ -681,16 +687,17 @@ fun CameraScreen(
                             }
                         )
 
-                        // Right slot: Flip Camera button with smooth 360-degree spin
+                        // Right slot: Flip Camera button with mechanical 180° 3D Y-axis coin flip
                         FrostedCameraCircleIcon(
                             icon = CameraIcons.FlipCamera,
                             contentDescription = "Switch front and rear camera",
                             enabled = state.capabilities.hasFrontCamera && state.capabilities.hasBackCamera,
                             iconRotation = flipRotation,
+                            flip3DYAxis = true,
                             testTag = "camera_flip_button",
                             onClick = {
                                 KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                flipSpinDeg += 360f
+                                flipSpinDeg += 180f
                                 viewModel.toggleLensFacing()
                             }
                         )

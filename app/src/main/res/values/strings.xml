@@ -69,7 +69,7 @@
     <!-- Templates / Inspiration -->
     <string name="templates_title">Inspiration</string>
     <string name="templates_subtitle">Video templates, camera presets, storyboards, and color looks.</string>
-    <string name="templates_use_preset">Use Style</string>
+    <string name="templates_use_preset">Use</string>
 
     <!-- Models Catalog -->
     <string name="models_title">Offline AI Packs</string>
@@ -112,7 +112,7 @@
     <string name="studio_export_cancel">Cancel</string>
     <string name="studio_export_share">Share Video</string>
     <string name="studio_export_save_gallery">Save to Gallery</string>
-    <string name="templates_preview_label">Live Motion Preview</string>
+    <string name="templates_preview_label">Preview</string>
     <string name="templates_details_heading">Style Details</string>
 
     <!-- M4 Motion Engine & Brand Kit -->

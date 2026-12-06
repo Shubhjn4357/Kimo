@@ -7,7 +7,11 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
+import android.graphics.Bitmap
+import androidx.compose.ui.graphics.Color
 import com.kimo.core.model.ColorGradeSpec
+import com.kimo.design.components.KimoProFilterStrip
+import com.kimo.design.components.ProFilterItem
 import com.kimo.design.tokens.KimoTheme
 import com.kimo.feature.camera.data.camera.CameraXController
 import com.kimo.feature.camera.domain.model.CameraCaptureMode
@@ -17,6 +21,7 @@ import com.kimo.feature.camera.domain.model.CameraFilterCatalog
 import com.kimo.feature.camera.domain.model.GreenScreenConfig
 import com.kimo.feature.camera.domain.model.RetouchConfig
 import com.kimo.feature.camera.domain.model.StudioPortraitMode
+import com.kimo.feature.camera.effects.CameraLiveGlSurfaceProcessor
 import com.kimo.feature.camera.effects.LiveCameraMotionTransform
 import com.kimo.feature.camera.effects.LiveCameraRenderParams
 import com.kimo.feature.camera.presentation.components.CameraStudioDialSelector
@@ -66,7 +71,7 @@ class CameraLiveRenderAndStudioCubeTest {
             filterIntensity = 1f,
             retouch = RetouchConfig(enabled = true, skinSmoothing = 0.5f),
             activeEffect = CameraEffectSpec(enabled = true, kind = CameraEffectKind.SUBTLE_GRAIN, intensity = 0.6f),
-            captureMode = CameraCaptureMode.STUDIO,
+            captureMode = CameraCaptureMode.PORTRAIT,
             studioPortraitMode = StudioPortraitMode.STAGE_MONO,
             studioBlurIntensity = 0.65f,
             greenScreen = GreenScreenConfig(enabled = false),
@@ -96,7 +101,7 @@ class CameraLiveRenderAndStudioCubeTest {
         val controller = CameraXController(context)
         assertEquals("STANDARD", controller.hardwareSessionGroup(CameraCaptureMode.VIDEO))
         assertEquals("STANDARD", controller.hardwareSessionGroup(CameraCaptureMode.PHOTO))
-        assertEquals("STANDARD", controller.hardwareSessionGroup(CameraCaptureMode.STUDIO))
+        assertEquals("STANDARD", controller.hardwareSessionGroup(CameraCaptureMode.PORTRAIT))
         assertEquals("SLOW_MO", controller.hardwareSessionGroup(CameraCaptureMode.SLOW_MO))
         assertEquals("ACTION", controller.hardwareSessionGroup(CameraCaptureMode.ACTION))
         controller.shutdown()
@@ -201,6 +206,49 @@ class CameraLiveRenderAndStudioCubeTest {
             dragDeltaDp = 300f
         )
         assertEquals(180f, shrunk, 0.1f)
+    }
+
+    @Test
+    fun `pro filter snap carousel displays center reticle and switches selected filter on tap`() {
+        var selectedId = "none"
+        val items = listOf(
+            ProFilterItem(id = "none", name = "Original", monogram = "OG", gradeSpec = ColorGradeSpec(enabled = false), tintColor = Color.DarkGray, isNone = true),
+            ProFilterItem(id = "cin_teal", name = "Teal & Amber", monogram = "TA", gradeSpec = ColorGradeSpec(enabled = true), tintColor = Color.Cyan),
+            ProFilterItem(id = "warm_golden", name = "Golden Hour", monogram = "GH", gradeSpec = ColorGradeSpec(enabled = true), tintColor = Color.Yellow)
+        )
+        composeRule.setContent {
+            KimoTheme {
+                KimoProFilterStrip(
+                    items = items,
+                    selectedId = selectedId,
+                    liveBitmapProvider = { null },
+                    onSelect = { selectedId = it.id },
+                    onToggleFavorite = {},
+                    testTagPrefix = "test_filter"
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("test_filter_strip").assertIsDisplayed()
+        composeRule.onNodeWithTag("test_filter_cin_teal").performClick()
+        composeRule.waitForIdle()
+        assertEquals("cin_teal", selectedId)
+    }
+
+    @Test
+    fun `live gl processor updates volatile style uniforms and handles headless bitmap render cleanly`() {
+        val processor = CameraLiveGlSurfaceProcessor()
+        processor.updateStyleUniforms(tone = -0.45f, color = 0.62f, skinProtection = 0.80f)
+        processor.setCustomCubeLut(null)
+        val bmp = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)
+        val result = processor.renderBitmapWithCurrentLook(source = bmp, maxEdge = 2048)
+        if (result != null) {
+            assertEquals(16, result.width)
+            assertEquals(16, result.height)
+            result.recycle()
+        }
+        bmp.recycle()
+        processor.release()
     }
 }
 

@@ -495,7 +495,7 @@ class CameraViewModel(
                     )
                 }
             }
-            CameraCaptureMode.STUDIO -> {
+            CameraCaptureMode.PORTRAIT -> {
                 val restoredFps = if (state.captureMode == CameraCaptureMode.SLOW_MO && restoredBaseQuality.fps > 60) {
                     if (60 in caps.supportedFps) 60 else 30
                 } else {
@@ -510,7 +510,7 @@ class CameraViewModel(
                         zoomRatio = restoredBaseZoom,
                         preActionQualitySnapshot = clearedActionSnapshotQuality,
                         preActionZoomSnapshot = clearedActionSnapshotZoom,
-                        statusBanner = "Studio • ${it.studioPortraitMode.label}"
+                        statusBanner = "Portrait • ${it.studioPortraitMode.label}"
                     )
                 }
             }
@@ -573,13 +573,17 @@ class CameraViewModel(
         _uiState.update {
             it.copy(
                 studioPortraitMode = mode,
-                statusBanner = "Studio • ${mode.label}"
+                statusBanner = "Portrait • ${mode.label}"
             )
         }
     }
 
     fun setStudioBlurIntensity(intensity: Float) {
-        _uiState.update { it.copy(studioBlurIntensity = intensity.coerceIn(0.15f, 1.0f)) }
+        _uiState.update { it.copy(studioBlurIntensity = intensity.coerceIn(0f, 1.0f)) }
+    }
+
+    fun setStudioCutoutBackdropHex(colorHex: Long) {
+        _uiState.update { it.copy(studioCutoutBackdropHex = colorHex) }
     }
 
     fun updateDeviceTilt(degrees: Float) {
@@ -691,8 +695,36 @@ class CameraViewModel(
         viewModelScope.launch { repository.saveFavoriteFilters(next) }
     }
 
+    fun updatePhotographicStyle(
+        tone: Float = _uiState.value.photographicStyle.tone,
+        color: Float = _uiState.value.photographicStyle.color,
+        skinProtection: Float = _uiState.value.photographicStyle.skinProtection
+    ) {
+        _uiState.update {
+            it.copy(
+                photographicStyle = com.kimo.feature.camera.domain.model.PhotographicStylePadConfig(
+                    tone = tone.coerceIn(-1f, 1f),
+                    color = color.coerceIn(-1f, 1f),
+                    skinProtection = skinProtection.coerceIn(0f, 1f)
+                )
+            )
+        }
+    }
+
+    fun resetPhotographicStyle() {
+        _uiState.update {
+            it.copy(photographicStyle = com.kimo.feature.camera.domain.model.PhotographicStylePadConfig())
+        }
+    }
+
     fun resetFilter() {
-        _uiState.update { it.copy(activeFilterId = CameraFilterCatalog.NONE.id, filterIntensity = 0.85f) }
+        _uiState.update {
+            it.copy(
+                activeFilterId = CameraFilterCatalog.NONE.id,
+                filterIntensity = 0.85f,
+                photographicStyle = com.kimo.feature.camera.domain.model.PhotographicStylePadConfig()
+            )
+        }
     }
 
     fun updateRetouch(transform: (RetouchConfig) -> RetouchConfig) {
@@ -1208,7 +1240,7 @@ class CameraViewModel(
                     return
                 }
                 val timerSec = state.effectiveTimerSeconds
-                val isStillMode = state.captureMode == CameraCaptureMode.PHOTO || state.captureMode == CameraCaptureMode.STUDIO
+                val isStillMode = state.captureMode.isStillCaptureMode
                 if (timerSec > 0) {
                     startCountdownThenCapture(timerSec, onTickHaptic)
                 } else if (isStillMode) {
@@ -1232,7 +1264,7 @@ class CameraViewModel(
             }
             _uiState.update { it.copy(countdownRemainingSec = 0, recordingPhase = RecordingPhase.IDLE) }
             val mode = _uiState.value.captureMode
-            if (mode == CameraCaptureMode.PHOTO || mode == CameraCaptureMode.STUDIO) {
+            if (mode.isStillCaptureMode) {
                 capturePhoto()
             } else {
                 beginHardwareRecording()
@@ -1278,7 +1310,9 @@ class CameraViewModel(
                         studioBlurIntensity = state.studioBlurIntensity,
                         filter = state.activeFilter,
                         filterIntensity = state.filterIntensity,
-                        retouch = state.retouch
+                        retouch = state.retouch,
+                        photographicStyle = state.photographicStyle,
+                        liveGlProcessor = cameraController.liveGlProcessor
                     )
                     _uiState.update {
                         it.copy(
@@ -1434,7 +1468,7 @@ class CameraViewModel(
         val effectiveBakeSpeed = when (snapshot.captureMode) {
             CameraCaptureMode.SLOW_MO -> if (snapshot.slowMoTargetFps >= 120) CameraSpeedMode.SLOW_0_25X else CameraSpeedMode.SLOW_0_5X
             CameraCaptureMode.VIDEO -> snapshot.speedMode
-            CameraCaptureMode.ACTION, CameraCaptureMode.PHOTO, CameraCaptureMode.STUDIO -> CameraSpeedMode.NORMAL_1X
+            CameraCaptureMode.ACTION, CameraCaptureMode.PHOTO, CameraCaptureMode.PORTRAIT -> CameraSpeedMode.NORMAL_1X
         }
         viewModelScope.launch {
             val take = runCatching {

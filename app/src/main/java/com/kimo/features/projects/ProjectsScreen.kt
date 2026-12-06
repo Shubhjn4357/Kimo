@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -34,19 +35,24 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.expandVertically
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -88,6 +94,7 @@ import com.kimo.design.components.StudioIconButton
 import com.kimo.design.components.StudioPrimaryPillButton
 import com.kimo.design.components.StudioSecondaryButton
 import com.kimo.design.components.StudioSelectableChip
+import com.kimo.design.components.StudioStaggeredReveal
 import com.kimo.design.components.StudioSurfaceCard
 import com.kimo.design.components.kimoPressScale
 import com.kimo.design.tokens.KimoDesign
@@ -358,14 +365,17 @@ fun ProjectsScreen(
             } else {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = stringResource(R.string.projects_title),
                         style = MaterialTheme.typography.headlineMedium,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onBackground
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -378,12 +388,15 @@ fun ProjectsScreen(
                                 backupImportLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
                             },
                             hapticsEnabled = hapticsEnabled,
+                            modifier = Modifier.defaultMinSize(minWidth = 88.dp, minHeight = 44.dp),
                             testTag = "projects_import_backup_button"
                         )
                         Text(
                             text = "${filtered.size} saved",
                             style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }
@@ -568,48 +581,50 @@ fun ProjectsScreen(
                         contentPadding = PaddingValues(bottom = 84.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
-                        items(filtered, key = { it.id }) { project ->
+                        itemsIndexed(filtered, key = { _, p -> p.id }) { index, project ->
                             val isCtxSelected = contextProject?.id == project.id
-                            ProjectListCard(
-                                project = project,
-                                selected = isCtxSelected,
-                                hapticsEnabled = hapticsEnabled,
-                                onOpen = {
-                                    if (contextProject != null) {
+                            StudioStaggeredReveal(index = index) {
+                                ProjectListCard(
+                                    project = project,
+                                    selected = isCtxSelected,
+                                    hapticsEnabled = hapticsEnabled,
+                                    onOpen = {
+                                        if (contextProject != null) {
+                                            selectedProjectForActions = if (isCtxSelected) null else project
+                                        } else {
+                                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                            onOpenProject(project.id)
+                                        }
+                                    },
+                                    onLongPress = {
+                                        KimoHaptics.performPrimaryAction(view, hapticsEnabled)
                                         selectedProjectForActions = if (isCtxSelected) null else project
-                                    } else {
+                                    },
+                                    onOpenThumbnailStudio = { onOpenThumbnailStudio(project.id) },
+                                    onToggleFavorite = {
                                         KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                        onOpenProject(project.id)
-                                    }
-                                },
-                                onLongPress = {
-                                    KimoHaptics.performPrimaryAction(view, hapticsEnabled)
-                                    selectedProjectForActions = if (isCtxSelected) null else project
-                                },
-                                onOpenThumbnailStudio = { onOpenThumbnailStudio(project.id) },
-                                onToggleFavorite = {
-                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                    onToggleFavorite(project.id)
-                                },
-                                onRename = {
-                                    renameTarget = project
-                                    renameText = project.name
-                                },
-                                onDuplicate = {
-                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                    onDuplicateProject(project.id)
-                                },
-                                onMoveToFolder = {
-                                    folderTarget = project
-                                    folderInputText = project.folderName
-                                },
-                                onBackup = {
-                                    pendingBackupProjectId = project.id
-                                    val safe = project.name.replace(Regex("[^A-Za-z0-9_-]"), "_").ifBlank { "project" }
-                                    backupExportLauncher.launch("${safe}.kimo.json")
-                                },
-                                onDelete = { deleteTarget = project }
-                            )
+                                        onToggleFavorite(project.id)
+                                    },
+                                    onRename = {
+                                        renameTarget = project
+                                        renameText = project.name
+                                    },
+                                    onDuplicate = {
+                                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                        onDuplicateProject(project.id)
+                                    },
+                                    onMoveToFolder = {
+                                        folderTarget = project
+                                        folderInputText = project.folderName
+                                    },
+                                    onBackup = {
+                                        pendingBackupProjectId = project.id
+                                        val safe = project.name.replace(Regex("[^A-Za-z0-9_-]"), "_").ifBlank { "project" }
+                                        backupExportLauncher.launch("${safe}.kimo.json")
+                                    },
+                                    onDelete = { deleteTarget = project }
+                                )
+                            }
                         }
                     }
                 }
@@ -638,8 +653,16 @@ fun ProjectsScreen(
         ) {
             AnimatedVisibility(
                 visible = fabMenuExpanded,
-                enter = fadeIn() + expandVertically(expandFrom = Alignment.Bottom),
-                exit = fadeOut() + shrinkVertically(shrinkTowards = Alignment.Bottom)
+                enter = scaleIn(
+                    animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium),
+                    initialScale = 0.86f,
+                    transformOrigin = TransformOrigin(1f, 1f)
+                ) + fadeIn(tween(140)),
+                exit = scaleOut(
+                    animationSpec = tween(110),
+                    targetScale = 0.90f,
+                    transformOrigin = TransformOrigin(1f, 1f)
+                ) + fadeOut(tween(110))
             ) {
                 Surface(
                     shape = RoundedCornerShape(22.dp),
@@ -651,56 +674,70 @@ fun ProjectsScreen(
                     Column(
                         modifier = Modifier.padding(vertical = 8.dp)
                     ) {
-                        ProjectsFabMenuItem(
-                            label = stringResource(R.string.projects_menu_prompt),
-                            icon = AppIcons.Edit,
-                            onClick = {
-                                fabMenuExpanded = false
-                                onOpenPromptDrawer()
-                            },
-                            testTag = "projects_menu_prompt"
-                        )
-                        ProjectsFabMenuItem(
-                            label = stringResource(R.string.projects_menu_templates),
-                            icon = NavigationIcons.Inspiration,
-                            onClick = {
-                                fabMenuExpanded = false
-                                onOpenTemplates()
-                            },
-                            testTag = "projects_menu_templates"
-                        )
+                        StudioStaggeredReveal(index = 0) {
+                            ProjectsFabMenuItem(
+                                label = stringResource(R.string.projects_menu_prompt),
+                                icon = AppIcons.Edit,
+                                onClick = {
+                                    fabMenuExpanded = false
+                                    onOpenPromptDrawer()
+                                },
+                                testTag = "projects_menu_prompt"
+                            )
+                        }
+                        StudioStaggeredReveal(index = 1) {
+                            ProjectsFabMenuItem(
+                                label = stringResource(R.string.projects_menu_templates),
+                                icon = NavigationIcons.Inspiration,
+                                onClick = {
+                                    fabMenuExpanded = false
+                                    onOpenTemplates()
+                                },
+                                testTag = "projects_menu_templates"
+                            )
+                        }
                         Text(
                             text = "Video",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(start = 18.dp, top = 8.dp, bottom = 4.dp)
                         )
-                        ProjectsFabMenuItem(
-                            label = stringResource(R.string.projects_menu_camera),
-                            icon = CameraIcons.Camera,
-                            onClick = {
-                                fabMenuExpanded = false
-                                onOpenCamera()
-                            },
-                            testTag = "projects_menu_camera"
-                        )
-                        ProjectsFabMenuItem(
-                            label = stringResource(R.string.projects_menu_upload),
-                            icon = MediaIcons.Gallery,
-                            highlighted = true,
-                            onClick = {
-                                fabMenuExpanded = false
-                                onOpenUploadDrawer()
-                            },
-                            testTag = "projects_menu_upload"
-                        )
+                        StudioStaggeredReveal(index = 2) {
+                            ProjectsFabMenuItem(
+                                label = stringResource(R.string.projects_menu_camera),
+                                icon = CameraIcons.Camera,
+                                onClick = {
+                                    fabMenuExpanded = false
+                                    onOpenCamera()
+                                },
+                                testTag = "projects_menu_camera"
+                            )
+                        }
+                        StudioStaggeredReveal(index = 3) {
+                            ProjectsFabMenuItem(
+                                label = stringResource(R.string.projects_menu_upload),
+                                icon = MediaIcons.Gallery,
+                                highlighted = true,
+                                onClick = {
+                                    fabMenuExpanded = false
+                                    onOpenUploadDrawer()
+                                },
+                                testTag = "projects_menu_upload"
+                            )
+                        }
                     }
                 }
             }
 
             val fabRot by animateFloatAsState(
                 targetValue = if (fabMenuExpanded) 45f else 0f,
+                animationSpec = spring(dampingRatio = 0.65f, stiffness = 500f),
                 label = "projects_fab_rot"
+            )
+            val fabCorner by animateDpAsState(
+                targetValue = if (fabMenuExpanded) 27.dp else 16.dp,
+                animationSpec = spring(dampingRatio = 0.72f, stiffness = 520f),
+                label = "projects_fab_corner"
             )
             val fabInteraction = remember { MutableInteractionSource() }
             Surface(
@@ -709,7 +746,7 @@ fun ProjectsScreen(
                     fabMenuExpanded = !fabMenuExpanded
                 },
                 interactionSource = fabInteraction,
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(fabCorner),
                 color = MaterialTheme.colorScheme.onBackground,
                 contentColor = MaterialTheme.colorScheme.background,
                 modifier = Modifier

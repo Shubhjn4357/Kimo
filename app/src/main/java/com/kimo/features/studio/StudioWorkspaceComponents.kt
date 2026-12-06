@@ -5,10 +5,17 @@ import com.kimo.core.ui.icons.EditorIcons
 import com.kimo.core.ui.icons.MediaIcons
 
 import androidx.annotation.OptIn
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,8 +41,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -60,9 +73,11 @@ import com.kimo.core.model.SubtitleCue
 import com.kimo.core.model.TrackType
 import com.kimo.core.translation.SubtitleDisplayMode
 import com.kimo.design.components.StudioIconButton
+import com.kimo.design.components.StudioMorphingPlayPauseIcon
 import com.kimo.design.components.StudioOdometerText
 import com.kimo.design.components.StudioPrimaryPillButton
 import com.kimo.design.components.StudioSlider
+import com.kimo.design.components.kimoPressScale
 import com.kimo.design.tokens.KimoDesign
 import com.kimo.design.tokens.KimoHaptics
 import java.util.Locale
@@ -471,10 +486,14 @@ fun StudioTransportBar(
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
+    val scope = rememberCoroutineScope()
+    val undoWhipRot = remember { Animatable(0f) }
+    val redoWhipRot = remember { Animatable(0f) }
+    val playInteraction = remember { MutableInteractionSource() }
     // Minimalist Instagram Edits-style flat transport strip (zero borders/chrome):
-    // LEFT: Crisp white Play/Pause + Stack Layer icon
+    // LEFT: Crisp white Morphing Play/Pause + Stack Layer icon
     // CENTER: Stacked 00:00 / 00:28 timecode aligned right above the vertical playhead
-    // RIGHT: Borderless Undo + Redo + More menu
+    // RIGHT: Borderless Undo (CCW whip) + Redo (CW whip) + More menu
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -484,23 +503,37 @@ fun StudioTransportBar(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // LEFT: Clean borderless Play/Pause + Stack/Layers icon
+        // LEFT: Clean borderless Morphing Play/Pause + Stack/Layers icon
         Row(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            StudioIconButton(
-                icon = if (isPlaying) EditorIcons.Pause else EditorIcons.Play,
-                contentDescription = if (isPlaying) "Pause" else "Play",
-                onClick = {
-                    KimoHaptics.performPrimaryAction(view, hapticsEnabled)
-                    onTogglePlayPause()
-                },
-                containerColor = Color.Transparent,
-                tint = Color.White,
-                hapticsEnabled = hapticsEnabled,
-                testTag = "studio_play_pause_button"
-            )
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .kimoPressScale(playInteraction, pressedScale = 0.88f)
+                    .minimumInteractiveComponentSize()
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .semantics {
+                        contentDescription = if (isPlaying) "Pause" else "Play"
+                    }
+                    .clickable(
+                        interactionSource = playInteraction,
+                        indication = androidx.compose.material3.ripple(bounded = true, color = Color.White),
+                        onClick = {
+                            KimoHaptics.performPrimaryAction(view, hapticsEnabled)
+                            onTogglePlayPause()
+                        }
+                    )
+                    .testTag("studio_play_pause_button")
+            ) {
+                StudioMorphingPlayPauseIcon(
+                    isPlaying = isPlaying,
+                    tint = Color.White,
+                    modifier = Modifier.size(21.dp)
+                )
+            }
             StudioIconButton(
                 icon = EditorIcons.Layers,
                 contentDescription = "Stack media layer on top",
@@ -546,7 +579,7 @@ fun StudioTransportBar(
             )
         }
 
-        // RIGHT: Clean monochrome Undo, Redo, and subtle More overflow
+        // RIGHT: Clean monochrome Undo (-35° CCW whip), Redo (+35° CW whip), and subtle More overflow
         Row(
             horizontalArrangement = Arrangement.spacedBy(0.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -555,7 +588,17 @@ fun StudioTransportBar(
                 icon = EditorIcons.Undo,
                 contentDescription = stringResource(R.string.studio_undo),
                 enabled = canUndo,
-                onClick = onUndo,
+                iconRotation = undoWhipRot.value,
+                onClick = {
+                    scope.launch {
+                        undoWhipRot.snapTo(-35f)
+                        undoWhipRot.animateTo(
+                            targetValue = 0f,
+                            animationSpec = spring(dampingRatio = 0.52f, stiffness = Spring.StiffnessMedium)
+                        )
+                    }
+                    onUndo()
+                },
                 containerColor = Color.Transparent,
                 tint = if (canUndo) Color.White else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.42f),
                 hapticsEnabled = hapticsEnabled,
@@ -565,7 +608,17 @@ fun StudioTransportBar(
                 icon = EditorIcons.Redo,
                 contentDescription = "Redo",
                 enabled = canRedo,
-                onClick = onRedo,
+                iconRotation = redoWhipRot.value,
+                onClick = {
+                    scope.launch {
+                        redoWhipRot.snapTo(35f)
+                        redoWhipRot.animateTo(
+                            targetValue = 0f,
+                            animationSpec = spring(dampingRatio = 0.52f, stiffness = Spring.StiffnessMedium)
+                        )
+                    }
+                    onRedo()
+                },
                 containerColor = Color.Transparent,
                 tint = if (canRedo) Color.White else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.42f),
                 hapticsEnabled = hapticsEnabled,
@@ -876,12 +929,16 @@ fun StudioFullscreenPreviewOverlay(
                             .size(48.dp)
                             .testTag("fullscreen_play_pause")
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = if (isPlaying) EditorIcons.Pause else EditorIcons.Play,
-                                contentDescription = if (isPlaying) "Pause" else "Play",
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.semantics {
+                                contentDescription = if (isPlaying) "Pause" else "Play"
+                            }
+                        ) {
+                            StudioMorphingPlayPauseIcon(
+                                isPlaying = isPlaying,
                                 tint = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.size(26.dp)
+                                modifier = Modifier.size(24.dp)
                             )
                         }
                     }
@@ -944,6 +1001,20 @@ fun StudioTimelineResizeHandle(
     val latestOnFractionChange = androidx.compose.runtime.rememberUpdatedState(onFractionChange)
     val latestOnCommitFraction = androidx.compose.runtime.rememberUpdatedState(onCommitFraction)
     val isHidden = currentFraction <= 0.01f
+    var isDraggingHandle by remember { mutableStateOf(false) }
+    val pillWidth by animateDpAsState(
+        targetValue = if (isDraggingHandle) 72.dp else 44.dp,
+        animationSpec = spring(dampingRatio = 0.70f, stiffness = Spring.StiffnessMedium),
+        label = "resize_pill_width"
+    )
+    val pillColor by animateColorAsState(
+        targetValue = when {
+            isDraggingHandle -> MaterialTheme.colorScheme.primary
+            isHidden -> Color.White.copy(alpha = 0.56f)
+            else -> Color.White.copy(alpha = 0.42f)
+        },
+        label = "resize_pill_color"
+    )
 
     Box(
         contentAlignment = Alignment.Center,
@@ -954,7 +1025,11 @@ fun StudioTimelineResizeHandle(
             .background(Color(0xFF101319))
             .border(
                 width = 0.8.dp,
-                color = Color.White.copy(alpha = if (isHidden) 0.16f else 0.08f),
+                color = when {
+                    isDraggingHandle -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                    isHidden -> Color.White.copy(alpha = 0.16f)
+                    else -> Color.White.copy(alpha = 0.08f)
+                },
                 shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
             )
             .semantics {
@@ -966,6 +1041,7 @@ fun StudioTimelineResizeHandle(
                 var crossedHiddenDetent = workingFraction <= 0.01f
                 detectVerticalDragGestures(
                     onDragStart = {
+                        isDraggingHandle = true
                         workingFraction = latestFraction.value
                         crossedHiddenDetent = workingFraction <= 0.01f
                         KimoHaptics.performSnapTick(view, hapticsEnabled)
@@ -983,11 +1059,13 @@ fun StudioTimelineResizeHandle(
                         latestOnFractionChange.value(workingFraction)
                     },
                     onDragEnd = {
+                        isDraggingHandle = false
                         val snapped = snapTimelineHeightFraction(workingFraction)
                         latestOnFractionChange.value(snapped)
                         latestOnCommitFraction.value(snapped)
                     },
                     onDragCancel = {
+                        isDraggingHandle = false
                         val snapped = snapTimelineHeightFraction(workingFraction)
                         latestOnFractionChange.value(snapped)
                         latestOnCommitFraction.value(snapped)
@@ -1023,10 +1101,10 @@ fun StudioTimelineResizeHandle(
         ) {
             Box(
                 modifier = Modifier
-                    .width(44.dp)
+                    .width(pillWidth)
                     .height(4.dp)
                     .clip(CircleShape)
-                    .background(Color.White.copy(alpha = if (isHidden) 0.56f else 0.42f))
+                    .background(pillColor)
             )
             if (isHidden) {
                 Text(

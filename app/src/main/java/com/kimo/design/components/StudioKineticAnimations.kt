@@ -381,8 +381,24 @@ fun StudioMicAmplitudeRipple(
 }
 
 /**
+ * Applies a magnetic zero-detent deadzone around `0f` for bipolar sliders/dials (e.g. `-100..100`,
+ * `-1f..1f`, `-45°..45°`) so users can lock cleanly onto exact neutral zero without pixel hunting.
+ */
+fun applyBipolarZeroDetent(
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    deadzoneFraction: Float = 0.032f
+): Float {
+    val clamped = value.coerceIn(valueRange.start, valueRange.endInclusive)
+    if (valueRange.start >= 0f || valueRange.endInclusive <= 0f) return clamped
+    val span = (valueRange.endInclusive - valueRange.start).coerceAtLeast(1e-5f)
+    return if (abs(clamped) <= span * deadzoneFraction) 0f else clamped
+}
+
+/**
  * Tactile fisheye rotary tick-mark ruler wheel for precision adjustments (Rotation, Speed,
- * Exposure, Zoom) where ticks compress perspectivally toward the edges and illuminate near center.
+ * Exposure, Zoom) where ticks compress perspectivally toward the edges, illuminate near center,
+ * and feature a magnetic Zero-Detent notch when the range spans `0`.
  */
 @Composable
 fun StudioTactileRotaryDial(
@@ -404,6 +420,7 @@ fun StudioTactileRotaryDial(
     val minV = valueRange.start
     val maxV = valueRange.endInclusive.coerceAtLeast(minV + step)
     val safeStep = step.coerceAtLeast(0.01f)
+    val isBipolar = minV < 0f && maxV > 0f
     val latestOnChange by rememberUpdatedState(onValueChange)
     val latestOnFinished by rememberUpdatedState(onValueChangeFinished)
     val latestHaptics by rememberUpdatedState(hapticsEnabled)
@@ -459,9 +476,13 @@ fun StudioTactileRotaryDial(
                 .height(36.dp)
                 .pointerInput(minV, maxV, safeStep) {
                     var lastTickIndex = ((workingValue - minV) / safeStep).roundToInt()
+                    var rawAccum = workingValue
+                    var lockedAtZero = isBipolar && abs(workingValue) < safeStep * 0.25f
                     detectHorizontalDragGestures(
                         onDragStart = {
                             isDragging = true
+                            rawAccum = workingValue
+                            lockedAtZero = isBipolar && abs(workingValue) < safeStep * 0.25f
                             lastTickIndex = ((workingValue - minV) / safeStep).roundToInt()
                         },
                         onDragEnd = {
@@ -476,10 +497,19 @@ fun StudioTactileRotaryDial(
                             change.consume()
                             val pxPerStep = 14f
                             val deltaVal = -(dragAmount / pxPerStep) * safeStep
-                            val nextVal = (workingValue + deltaVal).coerceIn(minV, maxV)
+                            rawAccum = (rawAccum + deltaVal).coerceIn(minV, maxV)
+                            val nextVal = if (isBipolar) {
+                                applyBipolarZeroDetent(rawAccum, minV..maxV, deadzoneFraction = 0.028f)
+                            } else {
+                                rawAccum
+                            }
+                            val nowLockedZero = isBipolar && nextVal == 0f
                             workingValue = nextVal
                             val nextTick = ((nextVal - minV) / safeStep).roundToInt()
-                            if (nextTick != lastTickIndex) {
+                            if (nowLockedZero && !lockedAtZero) {
+                                KimoHaptics.performConfirm(view, latestHaptics)
+                                lastTickIndex = nextTick
+                            } else if (nextTick != lastTickIndex) {
                                 lastTickIndex = nextTick
                                 if (nextTick % majorEverySteps == 0) {
                                     KimoHaptics.performSegmentSelect(view, latestHaptics)
@@ -487,12 +517,14 @@ fun StudioTactileRotaryDial(
                                     KimoHaptics.performSnapTick(view, latestHaptics)
                                 }
                             }
+                            lockedAtZero = nowLockedZero
                             latestOnChange(nextVal)
                         }
                     )
                 }
         ) {
             val tickColor = scheme.onSurface
+            val zeroStepFloat = if (isBipolar) (0f - minV) / safeStep else -9999f
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val centerX = size.width / 2f
                 val halfSpanPx = size.width * 0.46f
@@ -505,14 +537,15 @@ fun StudioTactileRotaryDial(
                 for (s in minVisibleStep..maxVisibleStep) {
                     val deltaSteps = s - currentStepFloat
                     val norm = (deltaSteps / visibleStepsEachSide.toFloat()).coerceIn(-1f, 1f)
-                    // Fisheye cylindrical projection: ticks compress gracefully near edges
                     val theta = norm * (PI.toFloat() * 0.46f)
                     val x = centerX + sin(theta) * halfSpanPx
                     val edgeFalloff = cos(theta).coerceIn(0.15f, 1f)
-                    val isMajor = s % majorEverySteps == 0
+                    val isZeroNotch = isBipolar && abs(s - zeroStepFloat) < 0.45f
+                    val isMajor = s % majorEverySteps == 0 || isZeroNotch
                     val nearCenter = abs(deltaSteps) < 0.55f
 
                     val tickHeight = when {
+                        isZeroNotch -> size.height * 0.68f
                         nearCenter -> size.height * 0.62f
                         isMajor -> size.height * 0.48f * (0.65f + 0.35f * edgeFalloff)
                         else -> size.height * 0.28f * (0.60f + 0.40f * edgeFalloff)
@@ -520,6 +553,7 @@ fun StudioTactileRotaryDial(
                     val topY = (size.height - tickHeight) / 2f
                     val color = when {
                         nearCenter -> accentColor
+                        isZeroNotch -> accentColor.copy(alpha = 0.82f * edgeFalloff)
                         isMajor -> tickColor.copy(alpha = 0.78f * edgeFalloff)
                         else -> tickColor.copy(alpha = 0.36f * edgeFalloff)
                     }
@@ -528,9 +562,16 @@ fun StudioTactileRotaryDial(
                         color = color,
                         start = Offset(x, topY),
                         end = Offset(x, topY + tickHeight),
-                        strokeWidth = if (isMajor || nearCenter) 2.dp.toPx() else 1.2.dp.toPx(),
+                        strokeWidth = if (isZeroNotch || isMajor || nearCenter) 2.dp.toPx() else 1.2.dp.toPx(),
                         cap = StrokeCap.Round
                     )
+                    if (isZeroNotch) {
+                        drawCircle(
+                            color = accentColor.copy(alpha = 0.9f * edgeFalloff),
+                            radius = 2.dp.toPx(),
+                            center = Offset(x, 3.dp.toPx())
+                        )
+                    }
                 }
 
                 // Crisp fixed center indicator hairline + soft glow
@@ -588,5 +629,190 @@ fun StudioStaggeredReveal(
         }
     ) {
         content()
+    }
+}
+
+/**
+ * Geometric Canvas morph between a crisp Play triangle (`isPlaying == false`) and two mechanical
+ * Pause bars (`isPlaying == true`) using a zero-jitter damped spring.
+ */
+@Composable
+fun StudioMorphingPlayPauseIcon(
+    isPlaying: Boolean,
+    tint: Color,
+    modifier: Modifier = Modifier.size(22.dp)
+) {
+    val morph by animateFloatAsState(
+        targetValue = if (isPlaying) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
+        label = "play_pause_morph"
+    )
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val t = morph.coerceIn(0f, 1f)
+
+        // Left bar / left half of play triangle
+        val leftX0 = w * (0.24f - 0.02f * t)
+        val leftX1 = w * (0.56f - 0.14f * t)
+        val leftTopY0 = h * (0.16f + 0.02f * t)
+        val leftBotY0 = h * (0.84f - 0.02f * t)
+        val leftTopY1 = h * (0.33f - 0.15f * t)
+        val leftBotY1 = h * (0.67f + 0.15f * t)
+
+        val leftPath = androidx.compose.ui.graphics.Path().apply {
+            moveTo(leftX0, leftTopY0)
+            lineTo(leftX1, leftTopY1)
+            lineTo(leftX1, leftBotY1)
+            lineTo(leftX0, leftBotY0)
+            close()
+        }
+        drawPath(path = leftPath, color = tint)
+
+        // Right bar / right tip of play triangle
+        val rightX0 = w * (0.55f + 0.04f * t)
+        val rightX1 = w * (0.84f - 0.05f * t)
+        val rightTopY0 = h * (0.33f - 0.15f * t)
+        val rightBotY0 = h * (0.67f + 0.15f * t)
+        val rightTopY1 = h * (0.50f - 0.32f * t)
+        val rightBotY1 = h * (0.50f + 0.32f * t)
+
+        val rightPath = androidx.compose.ui.graphics.Path().apply {
+            moveTo(rightX0, rightTopY0)
+            lineTo(rightX1, rightTopY1)
+            lineTo(rightX1, rightBotY1)
+            lineTo(rightX0, rightBotY0)
+            close()
+        }
+        drawPath(path = rightPath, color = tint)
+    }
+}
+
+/**
+ * One-shot animated checkmark draw + 6-dot radial spark burst for completed saves/exports.
+ * Strictly idle-safe (finishes cleanly to resting state after ~480ms).
+ */
+@Composable
+fun StudioCheckmarkBurst(
+    visible: Boolean,
+    color: Color,
+    modifier: Modifier = Modifier.size(28.dp)
+) {
+    val strokeProgress = remember { Animatable(if (visible) 1f else 0f) }
+    val sparkProgress = remember { Animatable(0f) }
+
+    LaunchedEffect(visible) {
+        if (visible) {
+            strokeProgress.snapTo(0f)
+            sparkProgress.snapTo(0f)
+            strokeProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing)
+            )
+            sparkProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing)
+            )
+        } else {
+            strokeProgress.snapTo(0f)
+            sparkProgress.snapTo(0f)
+        }
+    }
+
+    if (visible || strokeProgress.value > 0.01f) {
+        Canvas(modifier = modifier) {
+            val w = size.width
+            val h = size.height
+            val cx = w / 2f
+            val cy = h / 2f
+            val p = strokeProgress.value.coerceIn(0f, 1f)
+
+            // Draw animated two-segment checkmark
+            val p0 = Offset(w * 0.24f, h * 0.52f)
+            val p1 = Offset(w * 0.44f, h * 0.72f)
+            val p2 = Offset(w * 0.78f, h * 0.30f)
+            val strokeW = (size.minDimension * 0.11f).coerceAtLeast(2.dp.toPx())
+
+            if (p > 0f) {
+                val seg1 = (p / 0.42f).coerceIn(0f, 1f)
+                val mid = Offset(
+                    p0.x + (p1.x - p0.x) * seg1,
+                    p0.y + (p1.y - p0.y) * seg1
+                )
+                drawLine(color = color, start = p0, end = mid, strokeWidth = strokeW, cap = StrokeCap.Round)
+            }
+            if (p > 0.42f) {
+                val seg2 = ((p - 0.42f) / 0.58f).coerceIn(0f, 1f)
+                val end = Offset(
+                    p1.x + (p2.x - p1.x) * seg2,
+                    p1.y + (p2.y - p1.y) * seg2
+                )
+                drawLine(color = color, start = p1, end = end, strokeWidth = strokeW, cap = StrokeCap.Round)
+            }
+
+            // 6-dot radial celebration sparks that fade out cleanly
+            val sp = sparkProgress.value
+            if (sp in 0.01f..0.99f) {
+                val sparkAlpha = (1f - sp).coerceIn(0f, 1f)
+                val rMin = size.minDimension * 0.36f
+                val rMax = size.minDimension * 0.54f
+                val radius = rMin + (rMax - rMin) * sp
+                val dotR = (size.minDimension * 0.065f) * (1f - sp * 0.5f)
+                for (i in 0 until 6) {
+                    val angle = (i * 60.0 - 30.0) * PI / 180.0
+                    drawCircle(
+                        color = color.copy(alpha = sparkAlpha * 0.85f),
+                        radius = dotR.coerceAtLeast(1f),
+                        center = Offset(
+                            cx + (cos(angle) * radius).toFloat(),
+                            cy + (sin(angle) * radius).toFloat()
+                        )
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Hardware status LED indicator dot (used on modified Studio dock tools & active toggles).
+ * Spring-pops into view when [active] becomes true and stays crisp with zero background loops.
+ */
+@Composable
+fun StudioLiveLedDot(
+    active: Boolean,
+    color: Color = MaterialTheme.colorScheme.primary,
+    modifier: Modifier = Modifier,
+    dotSize: Dp = 5.5.dp
+) {
+    val scale by animateFloatAsState(
+        targetValue = if (active) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMedium),
+        label = "studio_live_led_scale"
+    )
+    if (scale > 0.02f) {
+        Canvas(
+            modifier = modifier
+                .size(dotSize + 4.dp)
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                    alpha = scale.coerceIn(0f, 1f)
+                }
+        ) {
+            val r = dotSize.toPx() / 2f
+            // Subtle LED glow ring
+            drawCircle(
+                color = color.copy(alpha = 0.32f),
+                radius = r * 1.65f,
+                center = center
+            )
+            // Solid LED core
+            drawCircle(
+                color = color,
+                radius = r,
+                center = center
+            )
+        }
     }
 }

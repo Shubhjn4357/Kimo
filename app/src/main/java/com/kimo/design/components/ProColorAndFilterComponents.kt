@@ -1,9 +1,12 @@
 package com.kimo.design.components
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -34,6 +37,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,6 +50,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
@@ -266,6 +271,19 @@ fun KimoLiveFilterTile(
                     animationSpec = spring(dampingRatio = 0.80f, stiffness = Spring.StiffnessMediumLow),
                     label = "live_filter_curtain_$label"
                 )
+                val sheenProgress = remember(label) { Animatable(0f) }
+                var prevSelected by remember(label) { mutableStateOf(selected) }
+                LaunchedEffect(selected) {
+                    if (selected && !prevSelected) {
+                        sheenProgress.snapTo(0f)
+                        sheenProgress.animateTo(
+                            targetValue = 1f,
+                            animationSpec = tween(durationMillis = 380, easing = FastOutSlowInEasing)
+                        )
+                        sheenProgress.snapTo(0f)
+                    }
+                    prevSelected = selected
+                }
                 if (curtainFraction < 0.99f) {
                     KimoGpuFilteredPreviewFrame(
                         gradeSpec = gradeSpec,
@@ -289,6 +307,25 @@ fun KimoLiveFilterTile(
                             .align(Alignment.BottomCenter)
                             .background((accentHintColor ?: scheme.primary).copy(alpha = 0.86f))
                     )
+                }
+
+                val sheen = sheenProgress.value
+                if (sheen in 0.01f..0.99f) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val bandCenter = -size.width * 0.4f + (size.width * 1.8f + size.height * 0.4f) * sheen
+                        val bandW = size.width * 0.34f
+                        drawRect(
+                            brush = Brush.linearGradient(
+                                colors = listOf(
+                                    Color.Transparent,
+                                    Color.White.copy(alpha = 0.34f * (1f - sheen * 0.35f)),
+                                    Color.Transparent
+                                ),
+                                start = Offset(bandCenter - bandW, 0f),
+                                end = Offset(bandCenter + bandW, size.height)
+                            )
+                        )
+                    }
                 }
 
                 if (showFavoriteButton && onToggleFavorite != null) {

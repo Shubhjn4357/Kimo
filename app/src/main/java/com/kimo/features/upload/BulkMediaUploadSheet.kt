@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -532,7 +533,8 @@ fun BulkMediaUploadSheet(
                 // 2 Clear Action Modes: Direct Import vs Clip Video Auto-Pipeline
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(KimoSpacing.sm)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     StudioSecondaryButton(
                         text = "Import",
@@ -543,7 +545,9 @@ fun BulkMediaUploadSheet(
                             onConfirmUpload(false)
                         },
                         hapticsEnabled = hapticsEnabled,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 48.dp),
                         testTag = "upload_confirm_import"
                     )
                     StudioPrimaryPillButton(
@@ -555,7 +559,9 @@ fun BulkMediaUploadSheet(
                             onConfirmUpload(true)
                         },
                         hapticsEnabled = hapticsEnabled,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 48.dp),
                         testTag = "upload_confirm_clip_video"
                     )
                 }

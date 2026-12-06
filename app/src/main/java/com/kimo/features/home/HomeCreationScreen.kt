@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -535,7 +536,7 @@ fun HomeCreationScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
@@ -550,8 +551,11 @@ fun HomeCreationScreen(
                     )
                     com.kimo.design.components.StudioBorderlessButton(
                         text = "Upload",
+                        leadingIcon = MediaIcons.Upload,
                         selected = true,
                         onClick = onOpenBulkUpload,
+                        hapticsEnabled = settings.hapticsEnabled,
+                        modifier = Modifier.defaultMinSize(minWidth = 98.dp, minHeight = 44.dp),
                         testTag = "home_upload_required_cta"
                     )
                 }

@@ -851,6 +851,16 @@ fun StudioTimelineSection(
                                     }
                                     .testTag("timeline_playhead_handle")
                             ) {
+                                val dotWidth by animateDpAsState(
+                                    targetValue = if (isPlayheadScrubbing) 14.dp else 8.dp,
+                                    animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
+                                    label = "playhead_dot_width"
+                                )
+                                val dotHeight by animateDpAsState(
+                                    targetValue = if (isPlayheadScrubbing) 8.dp else 4.dp,
+                                    animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
+                                    label = "playhead_dot_height"
+                                )
                                 Box(
                                     modifier = Modifier
                                         .graphicsLayer {
@@ -858,8 +868,8 @@ fun StudioTimelineSection(
                                             scaleY = handleScale
                                         }
                                         .size(
-                                            width = if (isPlayheadScrubbing) 14.dp else 8.dp,
-                                            height = if (isPlayheadScrubbing) 8.dp else 4.dp
+                                            width = dotWidth,
+                                            height = dotHeight
                                         )
                                         .clip(CircleShape)
                                         .background(playheadAccent)
@@ -1898,21 +1908,38 @@ private fun TimelineDraggableClipItem(
             // Left & Right Trim Handles when Expanded & Selected
             if (isTrackExpanded && isSelected && !trackLocked && !isDragging) {
                 var leftAccumPx by remember(clip.id) { mutableFloatStateOf(0f) }
+                var isTrimmingLeft by remember(clip.id) { mutableStateOf(false) }
+                val leftHandleWidth by animateDpAsState(
+                    targetValue = if (isTrimmingLeft) 18.dp else 14.dp,
+                    animationSpec = spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessMedium),
+                    label = "trim_left_width_${clip.id}"
+                )
+                val leftGripHeight by animateDpAsState(
+                    targetValue = if (isTrimmingLeft) 26.dp else 20.dp,
+                    animationSpec = spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessMedium),
+                    label = "trim_left_grip_${clip.id}"
+                )
                 Box(
                     modifier = Modifier
                         .align(Alignment.CenterStart)
-                        .width(14.dp)
+                        .width(leftHandleWidth)
                         .fillMaxHeight()
                         .background(laneAccent)
                         .pointerInput(clip.id, pxPerSecPx) {
                             detectHorizontalDragGestures(
                                 onDragStart = {
+                                    isTrimmingLeft = true
                                     leftAccumPx = 0f
                                     KimoHaptics.performDragStart(view, hapticsEnabled)
                                 },
                                 onDragEnd = {
+                                    isTrimmingLeft = false
                                     val deltaUs = ((leftAccumPx / pxPerSecPx) * 1_000_000f).toLong()
                                     if (deltaUs != 0L) onTrimStart(deltaUs)
+                                    leftAccumPx = 0f
+                                },
+                                onDragCancel = {
+                                    isTrimmingLeft = false
                                     leftAccumPx = 0f
                                 },
                                 onHorizontalDrag = { change, dragAmount ->
@@ -1926,28 +1953,46 @@ private fun TimelineDraggableClipItem(
                 ) {
                     Box(
                         modifier = Modifier
-                            .width(2.5.dp)
-                            .height(20.dp)
+                            .width(if (isTrimmingLeft) 3.dp else 2.5.dp)
+                            .height(leftGripHeight)
+                            .clip(CircleShape)
                             .background(MaterialTheme.colorScheme.surface)
                     )
                 }
 
                 var rightAccumPx by remember(clip.id) { mutableFloatStateOf(0f) }
+                var isTrimmingRight by remember(clip.id) { mutableStateOf(false) }
+                val rightHandleWidth by animateDpAsState(
+                    targetValue = if (isTrimmingRight) 18.dp else 14.dp,
+                    animationSpec = spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessMedium),
+                    label = "trim_right_width_${clip.id}"
+                )
+                val rightGripHeight by animateDpAsState(
+                    targetValue = if (isTrimmingRight) 26.dp else 20.dp,
+                    animationSpec = spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessMedium),
+                    label = "trim_right_grip_${clip.id}"
+                )
                 Box(
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
-                        .width(14.dp)
+                        .width(rightHandleWidth)
                         .fillMaxHeight()
                         .background(laneAccent)
                         .pointerInput(clip.id, pxPerSecPx) {
                             detectHorizontalDragGestures(
                                 onDragStart = {
+                                    isTrimmingRight = true
                                     rightAccumPx = 0f
                                     KimoHaptics.performDragStart(view, hapticsEnabled)
                                 },
                                 onDragEnd = {
+                                    isTrimmingRight = false
                                     val deltaUs = ((rightAccumPx / pxPerSecPx) * 1_000_000f).toLong()
                                     if (deltaUs != 0L) onTrimEnd(deltaUs)
+                                    rightAccumPx = 0f
+                                },
+                                onDragCancel = {
+                                    isTrimmingRight = false
                                     rightAccumPx = 0f
                                 },
                                 onHorizontalDrag = { change, dragAmount ->
@@ -1961,8 +2006,9 @@ private fun TimelineDraggableClipItem(
                 ) {
                     Box(
                         modifier = Modifier
-                            .width(2.5.dp)
-                            .height(20.dp)
+                            .width(if (isTrimmingRight) 3.dp else 2.5.dp)
+                            .height(rightGripHeight)
+                            .clip(CircleShape)
                             .background(MaterialTheme.colorScheme.surface)
                     )
                 }

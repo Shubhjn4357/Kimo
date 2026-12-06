@@ -38,7 +38,7 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                     .commit()
                 Log.d(TAG, "App Check debug secret configured successfully.")
             } else {
-                Log.w(TAG, "No debug token found in Intent extra.")
+                Log.d(TAG, "Using default DebugAppCheckProviderFactory token.")
             }
 
             FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
@@ -59,13 +59,13 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                     )
                     Log.d(TAG, "RecaptchaAppCheckProviderFactory installed.")
                 } else {
-                    Log.e(TAG, "recaptcha_site_key resource string is blank.")
+                    Log.i(TAG, "Optional recaptcha_site_key is blank; skipping App Check setup.")
                 }
             } else {
-                Log.e(TAG, "recaptcha_site_key string resource not found in package.")
+                Log.i(TAG, "Optional recaptcha_site_key not configured; running in local/offline mode.")
             }
         }
     } catch (e: Exception) {
-        Log.e(TAG, "Failed to initialize Firebase App Check", e)
+        Log.w(TAG, "Firebase App Check unavailable: ${e.message}")
     }
 }

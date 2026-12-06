@@ -257,9 +257,27 @@ private class ChromaKeyShaderProgram(
                     vec2 fgChroma = rgbToCbCr(fg.rgb);
                     vec2 keyChroma = rgbToCbCr(uKeyColor);
                     float dist = distance(fgChroma, keyChroma);
-                    mask = smoothstep(uThreshold, uThreshold + uSoftness, dist) * inBounds;
-                    float keyDominance = max(0.0, dot(fg.rgb, normalize(max(uKeyColor, vec3(0.001)))) - max(fg.r, min(fg.g, fg.b)));
-                    fgClean = mix(fgClean, vec3(dot(fgClean, vec3(0.299, 0.587, 0.114))), keyDominance * uSpill * (1.0 - mask * 0.6));
+                    float soft = max(uSoftness, 0.02);
+                    mask = smoothstep(uThreshold, uThreshold + soft, dist) * inBounds;
+                    if (uSpill > 0.01) {
+                        float edgeFactor = mix(1.0, 0.42, mask) * uSpill;
+                        float origLuma = dot(fgClean, vec3(0.299, 0.587, 0.114));
+                        if (uKeyColor.g >= uKeyColor.b && uKeyColor.g >= uKeyColor.r) {
+                            float limitG = (fgClean.r + fgClean.b) * 0.5;
+                            float spillAmt = max(0.0, fgClean.g - limitG);
+                            fgClean.g -= spillAmt * edgeFactor;
+                        } else if (uKeyColor.b >= uKeyColor.r && uKeyColor.b >= uKeyColor.g) {
+                            float limitB = (fgClean.r + fgClean.g) * 0.5;
+                            float spillAmt = max(0.0, fgClean.b - limitB);
+                            fgClean.b -= spillAmt * edgeFactor;
+                        } else {
+                            float limitR = (fgClean.g + fgClean.b) * 0.5;
+                            float spillAmt = max(0.0, fgClean.r - limitR);
+                            fgClean.r -= spillAmt * edgeFactor;
+                        }
+                        float newLuma = dot(fgClean, vec3(0.299, 0.587, 0.114));
+                        fgClean = clamp(fgClean + vec3((origLuma - newLuma) * 0.35), 0.0, 1.0);
+                    }
                 }
 
                 vec2 bgUv = (vTexSamplingCoord - vec2(0.5)) / uBgScale + vec2(0.5) - uBgOffset;

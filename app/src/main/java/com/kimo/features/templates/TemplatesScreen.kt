@@ -11,6 +11,9 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import androidx.annotation.OptIn
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -29,6 +32,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -451,13 +455,26 @@ fun TemplatesScreen(
                                 ) {
                                     Icon(CameraIcons.VideoCamera, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text(rec.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                                        Text(rec.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(
+                                            text = rec.title,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = rec.subtitle,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                     }
                                     StudioPrimaryPillButton(
                                         text = "Shoot",
                                         onClick = { onUseRecordingPreset(rec) },
                                         hapticsEnabled = hapticsEnabled,
+                                        modifier = Modifier.defaultMinSize(minWidth = 76.dp, minHeight = 44.dp),
                                         testTag = "shoot_preset_${rec.id}"
                                     )
                                 }
@@ -474,38 +491,40 @@ fun TemplatesScreen(
                         modifier = Modifier.fillMaxSize()
                     ) {
                         items(BUILT_IN_STORYBOARD_PACKS, key = { it.id }) { pack ->
+                            val totalSec = remember(pack.id) { pack.scenes.sumOf { it.third } }
                             StudioSurfaceCard(modifier = Modifier.fillMaxWidth().testTag("storyboard_pack_${pack.id}")) {
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        modifier = Modifier.fillMaxWidth()
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(CameraIcons.Storyboard, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
                                     ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            modifier = Modifier.weight(1f)
-                                        ) {
-                                            Icon(CameraIcons.Storyboard, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                            Column {
-                                                Text(pack.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                                                Text("${pack.scenes.size} scenes • ${pack.subtitle}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                            }
-                                        }
-                                        StudioPrimaryPillButton(
-                                            text = "Load",
-                                            onClick = { onUseStoryboardPack(pack) },
-                                            hapticsEnabled = hapticsEnabled,
-                                            testTag = "load_storyboard_${pack.id}"
-                                        )
-                                    }
-                                    pack.scenes.forEachIndexed { idx, (sceneTitle, _, sec) ->
                                         Text(
-                                            text = "${idx + 1}. $sceneTitle (${sec}s)",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            text = pack.title,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${pack.scenes.size} scenes • ${totalSec}s",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
+                                    StudioPrimaryPillButton(
+                                        text = "Load",
+                                        onClick = { onUseStoryboardPack(pack) },
+                                        hapticsEnabled = hapticsEnabled,
+                                        modifier = Modifier.defaultMinSize(minWidth = 76.dp, minHeight = 44.dp),
+                                        testTag = "load_storyboard_${pack.id}"
+                                    )
                                 }
                             }
                         }
@@ -597,13 +616,6 @@ fun TemplatesScreen(
                                         fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
-                                    )
-                                    StudioBorderlessButton(
-                                        text = "Try in Camera",
-                                        onClick = { onUseColorPreset(look.id) },
-                                        hapticsEnabled = hapticsEnabled,
-                                        modifier = Modifier.fillMaxWidth(),
-                                        testTag = "try_color_${look.id}"
                                     )
                                 }
                             }
@@ -710,7 +722,10 @@ fun TemplatesScreen(
                                     )
                                     .testTag("template_card_${preset.id}")
                             ) {
-                                Column(modifier = Modifier.padding(10.dp)) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
                                     // Smooth GPU-graded animated motion preview on cards; live web video streams safely inside inspection drawer
                                     AnimatedTemplatePreview(
                                         preset = preset,
@@ -722,73 +737,37 @@ fun TemplatesScreen(
                                             .aspectRatio(0.75f)
                                     )
 
-                                    Spacer(modifier = Modifier.height(KimoSpacing.sm))
-
-                                    Text(
-                                        text = preset.name,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-
-                                    Spacer(modifier = Modifier.height(3.dp))
-                                    Text(
-                                        text = preset.description,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        minLines = 2,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-
-                                    Spacer(modifier = Modifier.height(KimoSpacing.xs))
-
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .horizontalScroll(rememberScrollState()),
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        preset.tags.forEach { tag ->
-                                            Surface(
-                                                shape = CircleShape,
-                                                color = MaterialTheme.colorScheme.surfaceContainerHigh
-                                            ) {
-                                                Text(
-                                                    text = tag,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    maxLines = 1,
-                                                    softWrap = false,
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                                )
-                                            }
-                                        }
-                                    }
-
-                                    Spacer(modifier = Modifier.height(KimoSpacing.xs))
-
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        StudioBorderlessButton(
-                                            text = stringResource(R.string.templates_preview_label),
-                                            leadingIcon = EditorIcons.PlayCircle,
-                                            onClick = { inspectedPreset = preset },
-                                            hapticsEnabled = hapticsEnabled,
-                                            testTag = "preview_preset_${preset.id}"
-                                        )
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Text(
+                                                text = preset.name,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = preset.category,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                         StudioBorderlessButton(
                                             text = stringResource(R.string.templates_use_preset),
-                                            leadingIcon = MediaIcons.FilmSlate,
                                             selected = true,
                                             onClick = { onUsePreset(preset) },
                                             hapticsEnabled = hapticsEnabled,
+                                            modifier = Modifier.defaultMinSize(minWidth = 58.dp, minHeight = 40.dp),
                                             testTag = "use_preset_${preset.id}"
                                         )
                                     }
@@ -1028,9 +1007,9 @@ private fun AnimatedTemplatePreview(
     var webVideoError by remember(preset.id, enableWebVideo) { mutableStateOf(false) }
     var webPlayer by remember(preset.id, enableWebVideo) { mutableStateOf<ExoPlayer?>(null) }
 
-    // Delay live web preview creation slightly so ModalBottomSheet attaches cleanly without surface race crashes
+    // Delay live web preview creation slightly so ModalBottomSheet attaches cleanly without offline error spam
     LaunchedEffect(preset.id, enableWebVideo, previewModel) {
-        if (!enableWebVideo || previewModel != null) {
+        if (!enableWebVideo || previewModel != null || !hasActiveNetwork(context)) {
             webPlayer = null
             return@LaunchedEffect
         }
@@ -1252,26 +1231,37 @@ private fun AnimatedTemplatePreview(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            val words = remember(preset.id) { style.captionWords.take(3) }
-            val activeWordIdx = ((animPhase * words.size).toInt()).coerceIn(0, (words.size - 1).coerceAtLeast(0))
-            Text(
-                text = buildAnnotatedString {
-                    words.forEachIndexed { idx, word ->
-                        if (idx > 0) append(" • ")
-                        withStyle(
-                            SpanStyle(
-                                color = if (idx == activeWordIdx) style.accent else Color.White.copy(alpha = 0.72f),
-                                fontWeight = if (idx == activeWordIdx) FontWeight.Bold else FontWeight.Medium
-                            )
-                        ) {
-                            append(word)
+            if (isLarge) {
+                val words = remember(preset.id) { style.captionWords.take(3) }
+                val activeWordIdx = ((animPhase * words.size).toInt()).coerceIn(0, (words.size - 1).coerceAtLeast(0))
+                Text(
+                    text = buildAnnotatedString {
+                        words.forEachIndexed { idx, word ->
+                            if (idx > 0) append(" • ")
+                            withStyle(
+                                SpanStyle(
+                                    color = if (idx == activeWordIdx) style.accent else Color.White.copy(alpha = 0.72f),
+                                    fontWeight = if (idx == activeWordIdx) FontWeight.Bold else FontWeight.Medium
+                                )
+                            ) {
+                                append(word)
+                            }
                         }
-                    }
-                },
-                style = MaterialTheme.typography.labelSmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
+}
+
+private fun hasActiveNetwork(context: Context): Boolean {
+    return runCatching {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
+        val network = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(network) ?: return false
+        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }.getOrDefault(false)
 }

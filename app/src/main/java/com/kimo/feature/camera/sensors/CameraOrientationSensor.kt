@@ -26,6 +26,7 @@ data class CameraOrientationState(
     val cardinalRotationDegrees: Float = 0f,
     val shakeOffsetX: Float = 0f,
     val shakeOffsetY: Float = 0f,
+    val rollingShutterSkew: Float = 0f,
     val isLevel: Boolean = true
 )
 
@@ -157,6 +158,7 @@ class CameraOrientationSensor(
     private var initializedRoll = false
     private var shakeOffsetX = 0f
     private var shakeOffsetY = 0f
+    private var rollingShutterSkew = 0f
 
     @Volatile
     var latestState: CameraOrientationState = CameraOrientationState()
@@ -208,12 +210,15 @@ class CameraOrientationSensor(
                         } else 0f
                         lastGyroTimestampNs = event.timestamp
 
-                        // High-pass damped micro-shake counter-offset for X/Y hand tremor smoothing
+                        // High-pass damped micro-shake counter-offset + rolling-shutter scanline skew estimate (Samsung VDIS / Gyroflow style)
                         if (dtSec > 0f) {
                             val omegaX = event.values.getOrElse(0) { 0f } // pitch tremor -> vertical shake
-                            val omegaY = event.values.getOrElse(1) { 0f } // yaw tremor -> horizontal shake
-                            shakeOffsetX = ((shakeOffsetX - omegaY * dtSec * 0.42f) * 0.86f).coerceIn(-0.036f, 0.036f)
-                            shakeOffsetY = ((shakeOffsetY + omegaX * dtSec * 0.42f) * 0.86f).coerceIn(-0.036f, 0.036f)
+                            val omegaY = event.values.getOrElse(1) { 0f } // yaw pan -> horizontal shake + rolling shutter slant
+                            shakeOffsetX = ((shakeOffsetX - omegaY * dtSec * 0.44f) * 0.85f).coerceIn(-0.042f, 0.042f)
+                            shakeOffsetY = ((shakeOffsetY + omegaX * dtSec * 0.44f) * 0.85f).coerceIn(-0.042f, 0.042f)
+                            // Typical mobile CMOS readout time ~14ms: skew proportional to horizontal yaw velocity
+                            val rawSkew = (-omegaY * 0.014f).coerceIn(-0.045f, 0.045f)
+                            rollingShutterSkew = rollingShutterSkew * 0.72f + rawSkew * 0.28f
                         }
 
                         if (useSoftwareComplementary && dtSec > 0f && softwareSeeded) {
@@ -284,6 +289,7 @@ class CameraOrientationSensor(
                 if (gyroscopeSensor == null) {
                     shakeOffsetX *= 0.85f
                     shakeOffsetY *= 0.85f
+                    rollingShutterSkew *= 0.82f
                 }
 
                 lastCardinal = cardinalCandidate
@@ -295,6 +301,7 @@ class CameraOrientationSensor(
                     cardinalRotationDegrees = lastCardinal,
                     shakeOffsetX = shakeOffsetX,
                     shakeOffsetY = shakeOffsetY,
+                    rollingShutterSkew = rollingShutterSkew,
                     isLevel = levelDelta <= 1.6f
                 )
                 latestState = next
@@ -327,6 +334,7 @@ class CameraOrientationSensor(
         initializedRoll = false
         shakeOffsetX = 0f
         shakeOffsetY = 0f
+        rollingShutterSkew = 0f
     }
 
     companion object {

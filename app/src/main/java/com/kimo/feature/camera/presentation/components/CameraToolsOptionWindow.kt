@@ -36,6 +36,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -103,11 +104,19 @@ fun CameraToolsOptionWindow(
     AnimatedVisibility(
         visible = visible,
         enter = fadeIn() +
-            slideInVertically(spring(dampingRatio = 0.84f, stiffness = 460f)) { it / 4 } +
-            scaleIn(initialScale = 0.94f),
+            slideInVertically(spring(dampingRatio = 0.74f, stiffness = 480f)) { it / 5 } +
+            scaleIn(
+                initialScale = 0.86f,
+                transformOrigin = TransformOrigin(0.84f, 1.0f),
+                animationSpec = spring(dampingRatio = 0.72f, stiffness = 480f)
+            ),
         exit = fadeOut() +
-            slideOutVertically(spring(dampingRatio = 0.86f, stiffness = 480f)) { it / 4 } +
-            scaleOut(targetScale = 0.94f),
+            slideOutVertically(spring(dampingRatio = 0.88f, stiffness = 540f)) { it / 5 } +
+            scaleOut(
+                targetScale = 0.88f,
+                transformOrigin = TransformOrigin(0.84f, 1.0f),
+                animationSpec = spring(dampingRatio = 0.88f, stiffness = 540f)
+            ),
         modifier = modifier
     ) {
         val resShort = when (quality.resolution) {
@@ -248,7 +257,7 @@ fun CameraToolsOptionWindow(
                 add(settingsCell)
                 add(closeCell)
             }
-            CameraCaptureMode.PHOTO, CameraCaptureMode.STUDIO -> buildList {
+            CameraCaptureMode.PHOTO, CameraCaptureMode.PORTRAIT -> buildList {
                 add(flashCell)
                 add(timerCell)
                 if (supportsHdr) add(hdrCell)

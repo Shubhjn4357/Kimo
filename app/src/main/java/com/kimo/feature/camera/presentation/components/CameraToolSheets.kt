@@ -5,6 +5,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
@@ -50,6 +51,7 @@ import com.kimo.design.components.StudioSelectableChip
 import com.kimo.design.components.StudioSlider
 import com.kimo.design.tokens.KimoPalette
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -96,6 +98,7 @@ import com.kimo.feature.camera.domain.model.GreenScreenKeyColor
 import com.kimo.feature.camera.domain.model.RetouchConfig
 import com.kimo.feature.camera.domain.model.TimerCountdownMode
 import com.kimo.feature.camera.domain.model.TitleCardSpec
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 /**
@@ -475,6 +478,9 @@ fun CameraActiveToolSheet(
     onSetSpeedMode: (CameraSpeedMode) -> Unit,
     onSelectFilter: (String) -> Unit,
     onSetFilterIntensity: (Float) -> Unit,
+    onUpdatePhotographicStyle: (tone: Float, color: Float, skinProtection: Float) -> Unit = { _, _, _ -> },
+    onLiveDragPhotographicStyle: (tone: Float, color: Float, skinProtection: Float) -> Unit = { _, _, _ -> },
+    onResetPhotographicStyle: () -> Unit = {},
     onToggleFavoriteFilter: (String) -> Unit,
     onResetFilter: () -> Unit,
     onUpdateRetouch: ((RetouchConfig) -> RetouchConfig) -> Unit,
@@ -624,10 +630,14 @@ fun CameraActiveToolSheet(
                 CameraTool.FILTERS -> FiltersToolContent(
                     activeId = state.activeFilterId,
                     intensity = state.filterIntensity,
+                    photographicStyle = state.photographicStyle,
                     favorites = state.favoriteFilterIds,
                     liveTileBitmapProvider = liveTileBitmapProvider,
                     onSelect = onSelectFilter,
                     onIntensity = onSetFilterIntensity,
+                    onUpdatePhotographicStyle = onUpdatePhotographicStyle,
+                    onLiveDragPhotographicStyle = onLiveDragPhotographicStyle,
+                    onResetPhotographicStyle = onResetPhotographicStyle,
                     onToggleFavorite = onToggleFavoriteFilter,
                     onReset = onResetFilter
                 )
@@ -912,14 +922,19 @@ private fun SpeedToolContent(
 private fun FiltersToolContent(
     activeId: String,
     intensity: Float,
+    photographicStyle: com.kimo.feature.camera.domain.model.PhotographicStylePadConfig,
     favorites: Set<String>,
     liveTileBitmapProvider: () -> ImageBitmap?,
     onSelect: (String) -> Unit,
     onIntensity: (Float) -> Unit,
+    onUpdatePhotographicStyle: (tone: Float, color: Float, skinProtection: Float) -> Unit,
+    onLiveDragPhotographicStyle: (tone: Float, color: Float, skinProtection: Float) -> Unit,
+    onResetPhotographicStyle: () -> Unit,
     onToggleFavorite: (String) -> Unit,
     onReset: () -> Unit
 ) {
     var selectedCategory by remember { mutableStateOf<CameraFilterCategory?>(null) }
+    var showStylePad by remember { mutableStateOf(photographicStyle.isActive) }
 
     Row(
         modifier = Modifier
@@ -927,6 +942,13 @@ private fun FiltersToolContent(
             .horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
+        StudioSelectableChip(
+            label = if (photographicStyle.isActive) "Style Pad •" else "Style Pad",
+            selected = showStylePad,
+            darkChrome = true,
+            onClick = { showStylePad = !showStylePad },
+            testTag = "camera_filter_style_pad_toggle"
+        )
         StudioSelectableChip(
             label = "All",
             selected = selectedCategory == null,
@@ -943,6 +965,16 @@ private fun FiltersToolContent(
                 testTag = "camera_filter_cat_${cat.name.lowercase()}"
             )
         }
+    }
+
+    // iPhone-inspired 2D Photographic Style Control Pad (Tone Y × Color X + YCbCr Skin-Tone Guard)
+    if (showStylePad) {
+        PhotographicStyle2DPad(
+            config = photographicStyle,
+            onLiveDrag = onLiveDragPhotographicStyle,
+            onUpdate = onUpdatePhotographicStyle,
+            onReset = onResetPhotographicStyle
+        )
     }
 
     val visible = remember(selectedCategory) {
@@ -1005,6 +1037,276 @@ private fun FiltersToolContent(
                 onClick = onReset,
                 testTag = "camera_filter_reset"
             )
+        }
+    }
+}
+
+/**
+ * iPhone-inspired 2D Photographic Style Control Pad:
+ * - Compact 168.dp square 9x9 dynamic dot-matrix pad with radial proximity scaling/brightening
+ * - Drag X = Color/Undertone (-100..+100), Drag Y = Tone/Contrast (-100..+100)
+ * - Zero Compose parent recomposition during drag: mutates local floats and pushes @Volatile GPU uniforms,
+ *   committing to ViewModel only on tap / dragEnd / dragCancel.
+ * - 0.08f magnetic center zero-detent lock with HapticFeedbackType.TextHandleMove tick
+ */
+@Composable
+private fun PhotographicStyle2DPad(
+    config: com.kimo.feature.camera.domain.model.PhotographicStylePadConfig,
+    onLiveDrag: (tone: Float, color: Float, skinProtection: Float) -> Unit = { _, _, _ -> },
+    onUpdate: (tone: Float, color: Float, skinProtection: Float) -> Unit,
+    onReset: () -> Unit
+) {
+    val view = androidx.compose.ui.platform.LocalView.current
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val latestOnLiveDrag by androidx.compose.runtime.rememberUpdatedState(onLiveDrag)
+    val latestOnUpdate by androidx.compose.runtime.rememberUpdatedState(onUpdate)
+
+    var localTone by remember { mutableFloatStateOf(config.tone) }
+    var localColor by remember { mutableFloatStateOf(config.color) }
+    var localSkinProtect by remember { mutableFloatStateOf(config.skinProtection) }
+    var isDragging by remember { mutableStateOf(false) }
+
+    LaunchedEffect(config.tone, config.color, config.skinProtection, isDragging) {
+        if (!isDragging) {
+            localTone = config.tone
+            localColor = config.color
+            localSkinProtect = config.skinProtection
+        }
+    }
+
+    val isPadActive = kotlin.math.abs(localTone) > 0.02f || kotlin.math.abs(localColor) > 0.02f
+
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = Color(0x88121212),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.20f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("camera_photographic_style_pad")
+    ) {
+        Column(
+            modifier = Modifier.padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "TONE ${(localTone * 100f).roundToInt()}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = KimoPalette.FocusGold
+                    )
+                    Text(
+                        text = "COLOR ${(localColor * 100f).roundToInt()}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White.copy(alpha = 0.88f)
+                    )
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val skinGuarded = localSkinProtect > 0.15f
+                    Surface(
+                        onClick = {
+                            val nextSkin = if (skinGuarded) 0f else 0.72f
+                            localSkinProtect = nextSkin
+                            com.kimo.design.tokens.KimoHaptics.performSnapTick(view, true)
+                            latestOnLiveDrag(localTone, localColor, nextSkin)
+                            latestOnUpdate(localTone, localColor, nextSkin)
+                        },
+                        shape = CircleShape,
+                        color = if (skinGuarded) KimoPalette.ActiveEmerald.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.08f),
+                        border = BorderStroke(
+                            1.dp,
+                            if (skinGuarded) KimoPalette.ActiveEmerald else Color.White.copy(alpha = 0.18f)
+                        ),
+                        modifier = Modifier.testTag("camera_style_pad_skin_guard")
+                    ) {
+                        Text(
+                            text = if (skinGuarded) "Skin Guard ON" else "Skin Guard OFF",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (skinGuarded) KimoPalette.ActiveEmerald else Color.White.copy(alpha = 0.70f),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                    if (isPadActive || config.isActive) {
+                        Surface(
+                            onClick = {
+                                localTone = 0f
+                                localColor = 0f
+                                com.kimo.design.tokens.KimoHaptics.performSnapTick(view, true)
+                                latestOnLiveDrag(0f, 0f, localSkinProtect)
+                                onReset()
+                            },
+                            shape = CircleShape,
+                            color = Color.White.copy(alpha = 0.12f),
+                            modifier = Modifier.testTag("camera_style_pad_reset")
+                        ) {
+                            Text(
+                                text = "Reset",
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Square 168.dp 9x9 Dynamic Dot-Matrix Pad (Zero-Recomposition GL Uniform Push)
+            Box(
+                modifier = Modifier
+                    .size(168.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Color(0x88121212))
+                    .border(1.dp, Color.White.copy(alpha = 0.20f), RoundedCornerShape(18.dp))
+                    .pointerInput(Unit) {
+                        detectTapGestures { offset ->
+                            val w = size.width.coerceAtLeast(1).toFloat()
+                            val h = size.height.coerceAtLeast(1).toFloat()
+                            var cx = ((offset.x / w) * 2f - 1f).coerceIn(-1f, 1f)
+                            var cy = (1f - (offset.y / h) * 2f).coerceIn(-1f, 1f)
+                            if (kotlin.math.abs(cx) < 0.08f) cx = 0f
+                            if (kotlin.math.abs(cy) < 0.08f) cy = 0f
+                            localColor = cx
+                            localTone = cy
+                            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                            com.kimo.design.tokens.KimoHaptics.performSnapTick(view, true)
+                            latestOnLiveDrag(cy, cx, localSkinProtect)
+                            latestOnUpdate(cy, cx, localSkinProtect)
+                        }
+                    }
+                    .pointerInput(Unit) {
+                        var snappedCenter = false
+                        detectDragGestures(
+                            onDragStart = {
+                                isDragging = true
+                                snappedCenter = kotlin.math.abs(localColor) < 0.08f && kotlin.math.abs(localTone) < 0.08f
+                            },
+                            onDrag = { change, _ ->
+                                change.consume()
+                                val w = size.width.coerceAtLeast(1).toFloat()
+                                val h = size.height.coerceAtLeast(1).toFloat()
+                                var cx = ((change.position.x / w) * 2f - 1f).coerceIn(-1f, 1f)
+                                var cy = (1f - (change.position.y / h) * 2f).coerceIn(-1f, 1f)
+                                val nearZero = kotlin.math.abs(cx) < 0.08f && kotlin.math.abs(cy) < 0.08f
+                                if (nearZero) {
+                                    cx = 0f
+                                    cy = 0f
+                                    if (!snappedCenter) {
+                                        snappedCenter = true
+                                        haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                                        com.kimo.design.tokens.KimoHaptics.performSnapTick(view, true)
+                                    }
+                                } else {
+                                    snappedCenter = false
+                                }
+                                localColor = cx
+                                localTone = cy
+                                latestOnLiveDrag(cy, cx, localSkinProtect)
+                            },
+                            onDragEnd = {
+                                isDragging = false
+                                latestOnUpdate(localTone, localColor, localSkinProtect)
+                            },
+                            onDragCancel = {
+                                isDragging = false
+                                latestOnUpdate(localTone, localColor, localSkinProtect)
+                            }
+                        )
+                    }
+                    .testTag("camera_style_pad_surface")
+            ) {
+                Canvas(modifier = Modifier.matchParentSize()) {
+                    val gridCount = 9
+                    val padInset = 14.dp.toPx()
+                    val innerW = (size.width - padInset * 2f).coerceAtLeast(1f)
+                    val innerH = (size.height - padInset * 2f).coerceAtLeast(1f)
+
+                    // Active puck position
+                    val px = padInset + ((localColor + 1f) * 0.5f).coerceIn(0f, 1f) * innerW
+                    val py = padInset + ((1f - localTone) * 0.5f).coerceIn(0f, 1f) * innerH
+                    val influenceRadius = 48.dp.toPx()
+                    val minRadius = 1.5.dp.toPx()
+                    val maxRadius = 3.8.dp.toPx()
+
+                    // Center axes hairlines
+                    drawLine(
+                        color = Color.White.copy(alpha = 0.14f),
+                        start = Offset(size.width * 0.5f, padInset * 0.6f),
+                        end = Offset(size.width * 0.5f, size.height - padInset * 0.6f),
+                        strokeWidth = 1.dp.toPx()
+                    )
+                    drawLine(
+                        color = Color.White.copy(alpha = 0.14f),
+                        start = Offset(padInset * 0.6f, size.height * 0.5f),
+                        end = Offset(size.width - padInset * 0.6f, size.height * 0.5f),
+                        strokeWidth = 1.dp.toPx()
+                    )
+
+                    // 9x9 dynamic radial-falloff dot matrix
+                    for (r in 0 until gridCount) {
+                        val dy = padInset + innerH * (r.toFloat() / (gridCount - 1))
+                        for (c in 0 until gridCount) {
+                            val dx = padInset + innerW * (c.toFloat() / (gridCount - 1))
+                            val dist = hypot(dx - px, dy - py)
+                            val influence = (1f - (dist / influenceRadius)).coerceIn(0f, 1f)
+                            val radius = minRadius + (maxRadius - minRadius) * influence
+                            val dotAlpha = 0.25f + (0.95f - 0.25f) * influence
+                            val isCenterDot = (r == gridCount / 2 && c == gridCount / 2)
+                            val dotColor = when {
+                                influence > 0.35f -> androidx.compose.ui.graphics.lerp(
+                                    Color.White.copy(alpha = dotAlpha),
+                                    Color(0xFFFFD60A).copy(alpha = dotAlpha),
+                                    (influence - 0.35f) / 0.65f
+                                )
+                                isCenterDot -> Color(0xFFFFD60A).copy(alpha = 0.65f)
+                                else -> Color.White.copy(alpha = dotAlpha)
+                            }
+                            drawCircle(
+                                color = dotColor,
+                                radius = radius,
+                                center = Offset(dx, dy)
+                            )
+                        }
+                    }
+
+                    // Vector tether from origin to puck
+                    drawLine(
+                        color = Color(0xFFFFD60A).copy(alpha = 0.60f),
+                        start = Offset(size.width * 0.5f, size.height * 0.5f),
+                        end = Offset(px, py),
+                        strokeWidth = 1.5.dp.toPx()
+                    )
+                    // Translucent gold aura + crisp white ring + #FFD60A core puck
+                    drawCircle(
+                        color = Color(0xFFFFD60A).copy(alpha = 0.24f),
+                        radius = 14.dp.toPx(),
+                        center = Offset(px, py)
+                    )
+                    drawCircle(
+                        color = Color.White,
+                        radius = 7.5.dp.toPx(),
+                        center = Offset(px, py)
+                    )
+                    drawCircle(
+                        color = Color(0xFFFFD60A),
+                        radius = 4.2.dp.toPx(),
+                        center = Offset(px, py)
+                    )
+                }
+            }
         }
     }
 }

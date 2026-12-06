@@ -4,6 +4,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -76,8 +77,7 @@ fun RecordButtonBar(
     val isRecording = state.recordingPhase == RecordingPhase.RECORDING
     val isPaused = state.recordingPhase == RecordingPhase.PAUSED
     val isActiveCapture = isRecording || isPaused
-    val isPhotoMode = state.captureMode == CameraCaptureMode.PHOTO ||
-        state.captureMode == CameraCaptureMode.STUDIO
+    val isPhotoMode = state.captureMode.isStillCaptureMode
 
     val uiRot by animateFloatAsState(
         targetValue = sensorUiRotationDeg,
@@ -290,24 +290,47 @@ fun FrostedCameraCircleIcon(
     active: Boolean = false,
     enabled: Boolean = true,
     iconRotation: Float = 0f,
+    flip3DYAxis: Boolean = false,
     testTag: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed && enabled) 0.92f else 1f,
+        animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessHigh),
+        label = "frosted_camera_icon_scale"
+    )
+    val cornerDp by animateDpAsState(
+        targetValue = if (isPressed && enabled) 10.dp else 14.dp,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessHigh),
+        label = "frosted_camera_icon_corner"
+    )
+
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .minimumInteractiveComponentSize()
             .size(44.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
+            .clip(RoundedCornerShape(cornerDp))
             .background(
                 when {
                     !enabled -> Color.Transparent
                     active -> Color.White
-                    else -> Color.Black.copy(alpha = 0.24f)
+                    else -> Color.Black.copy(alpha = 0.28f)
                 }
             )
-            .clickable(enabled = enabled, onClick = onClick)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                enabled = enabled,
+                onClick = onClick
+            )
             .testTag(testTag)
     ) {
         Icon(
@@ -320,7 +343,14 @@ fun FrostedCameraCircleIcon(
             },
             modifier = Modifier
                 .size(23.dp)
-                .graphicsLayer { rotationZ = iconRotation }
+                .graphicsLayer {
+                    if (flip3DYAxis) {
+                        rotationY = iconRotation
+                        cameraDistance = 12f * density
+                    } else {
+                        rotationZ = iconRotation
+                    }
+                }
         )
     }
 }

@@ -1,9 +1,12 @@
 package com.kimo.design.components
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -11,9 +14,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -27,6 +32,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -34,11 +41,17 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
@@ -551,135 +564,254 @@ fun KimoProFilterStrip(
     previewModel: Any? = null,
     onToggleFavorite: ((ProFilterItem) -> Unit)? = null,
     hapticsEnabled: Boolean = true,
+    centerSnapEnabled: Boolean = true,
     testTagPrefix: String = "pro_filter"
 ) {
     val view = LocalView.current
+    val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val latestOnSelect by rememberUpdatedState(onSelect)
+    val latestItems by rememberUpdatedState(items)
 
-    LazyRow(
-        modifier = modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(horizontal = 2.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        items(items = items, key = { it.id }) { item ->
-            val selected = item.id == selectedId
-            val interactionSource = remember { MutableInteractionSource() }
-            val scale by animateFloatAsState(
-                targetValue = if (selected) 1.03f else 1f,
-                animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
-                label = "pro_filter_scale"
-            )
+    val initialIndex = remember(items, selectedId) {
+        items.indexOfFirst { it.id == selectedId }.coerceAtLeast(0)
+    }
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialIndex)
+    val flingBehavior = rememberSnapFlingBehavior(lazyListState = listState)
 
-            Box(
-                modifier = Modifier
-                    .graphicsLayer {
-                        scaleX = scale
-                        scaleY = scale
-                    }
-                    .then(
-                        if (selected) {
-                            Modifier
-                                .border(2.dp, Color.White, RoundedCornerShape(16.dp))
-                                .padding(3.dp)
-                        } else {
-                            Modifier.padding(3.dp)
-                        }
-                    )
-                    .size(width = 72.dp, height = 84.dp)
-                    .kimoPressScale(interactionSource = interactionSource, pressedScale = 0.95f)
-                    .clip(RoundedCornerShape(13.dp))
-                    .background(if (item.isNone) Color(0x9935373C) else Color(0xFF1A1D24))
-                    .testTag("${testTagPrefix}_${item.id}")
-            ) {
-                Surface(
-                    onClick = {
-                        KimoHaptics.performSnapTick(view, hapticsEnabled)
-                        onSelect(item)
+    // Determine centered index inside viewport without triggering sheet recomposition during scroll
+    val centeredIndex by remember(listState) {
+        derivedStateOf {
+            val layoutInfo = listState.layoutInfo
+            val visible = layoutInfo.visibleItemsInfo
+            if (visible.isEmpty()) return@derivedStateOf -1
+            val viewportCenter = (layoutInfo.viewportStartOffset + layoutInfo.viewportEndOffset) / 2
+            visible.minByOrNull { item ->
+                abs((item.offset + item.size / 2) - viewportCenter)
+            }?.index ?: -1
+        }
+    }
+
+    // Track user-driven scroll crossing center threshold -> tactile TextHandleMove tick + select filter
+    var programmaticScroll by remember { mutableStateOf(false) }
+    LaunchedEffect(centeredIndex, listState.isScrollInProgress) {
+        if (!centerSnapEnabled) return@LaunchedEffect
+        val idx = centeredIndex
+        if (idx in latestItems.indices && listState.isScrollInProgress && !programmaticScroll) {
+            val target = latestItems[idx]
+            if (target.id != selectedId) {
+                if (hapticsEnabled) {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                }
+                latestOnSelect(target)
+            }
+        }
+    }
+
+    // Keep carousel centered when selectedId changes externally (category change, reset, or tap)
+    LaunchedEffect(selectedId, items.size) {
+        if (!centerSnapEnabled || items.isEmpty()) return@LaunchedEffect
+        val targetIndex = items.indexOfFirst { it.id == selectedId }
+        if (targetIndex in items.indices && targetIndex != centeredIndex && !listState.isScrollInProgress) {
+            programmaticScroll = true
+            runCatching { listState.animateScrollToItem(targetIndex) }
+            programmaticScroll = false
+        }
+    }
+
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        val tileWidthDp = 72.dp
+        val tileHeightDp = 84.dp
+        val sidePad = if (centerSnapEnabled) {
+            ((maxWidth - tileWidthDp) / 2f).coerceAtLeast(12.dp)
+        } else {
+            2.dp
+        }
+
+        LazyRow(
+            state = listState,
+            flingBehavior = flingBehavior,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("${testTagPrefix}_strip"),
+            contentPadding = PaddingValues(horizontal = sidePad, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            itemsIndexed(items = items, key = { _, item -> item.id }) { index, item ->
+                val selected = item.id == selectedId
+                val isCentered = if (centerSnapEnabled && centeredIndex >= 0) {
+                    index == centeredIndex
+                } else {
+                    selected
+                }
+                val interactionSource = remember { MutableInteractionSource() }
+                val scale by animateFloatAsState(
+                    targetValue = when {
+                        selected || isCentered -> 1.10f
+                        else -> 0.96f
                     },
-                    interactionSource = interactionSource,
-                    color = Color.Transparent,
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    if (item.isNone) {
-                        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                            Canvas(modifier = Modifier.size(22.dp)) {
-                                drawLine(
-                                    color = Color.White.copy(alpha = 0.92f),
-                                    start = Offset(4f, 2f),
-                                    end = Offset(size.width - 4f, size.height - 2f),
-                                    strokeWidth = 2.dp.toPx(),
-                                    cap = StrokeCap.Round
-                                )
-                            }
+                    animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+                    label = "pro_filter_scale"
+                )
+                val tileAlpha by animateFloatAsState(
+                    targetValue = if (!centerSnapEnabled || selected || isCentered) 1.0f else 0.62f,
+                    animationSpec = tween(160),
+                    label = "pro_filter_alpha"
+                )
+
+                Box(
+                    modifier = Modifier
+                        .graphicsLayer {
+                            scaleX = scale
+                            scaleY = scale
+                            alpha = tileAlpha
                         }
-                    } else {
-                        Box(modifier = Modifier.fillMaxSize()) {
-                            // Animated slide-up color curtain: covers 38% when idle, smoothly slides UP to 100%
-                            // covering the entire card when selected (matching Ref DI / DISCO card!)
-                            val curtainHeightFraction by animateFloatAsState(
-                                targetValue = if (selected) 1.0f else 0.38f,
-                                animationSpec = spring(
-                                    dampingRatio = 0.80f,
-                                    stiffness = Spring.StiffnessMediumLow
-                                ),
-                                label = "pro_filter_slide_up_${item.id}"
-                            )
-
-                            if (curtainHeightFraction < 0.99f) {
-                                // Top live GPU-filtered frame (reads liveBitmapProvider inside leaf so parent sheet never recomposes)
-                                KimoGpuFilteredPreviewFrame(
-                                    gradeSpec = item.gradeSpec,
-                                    contentDescription = item.name,
-                                    liveBitmap = liveBitmap,
-                                    liveBitmapProvider = liveBitmapProvider,
-                                    previewModel = previewModel,
-                                    accentHintColor = item.tintColor,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .fillMaxHeight(0.68f)
-                                        .align(Alignment.TopCenter)
-                                )
+                        .padding(3.dp)
+                        .size(width = tileWidthDp, height = tileHeightDp)
+                        .kimoPressScale(interactionSource = interactionSource, pressedScale = 0.95f)
+                        .clip(RoundedCornerShape(13.dp))
+                        .background(if (item.isNone) Color(0x9935373C) else Color(0xFF1A1D24))
+                ) {
+                    Surface(
+                        onClick = {
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            latestOnSelect(item)
+                            if (centerSnapEnabled) {
+                                scope.launch {
+                                    programmaticScroll = true
+                                    runCatching { listState.animateScrollToItem(index) }
+                                    programmaticScroll = false
+                                }
                             }
+                        },
+                        interactionSource = interactionSource,
+                        color = Color.Transparent,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("${testTagPrefix}_${item.id}")
+                    ) {
+                        if (item.isNone) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                                Canvas(modifier = Modifier.size(22.dp)) {
+                                    drawLine(
+                                        color = Color.White.copy(alpha = 0.92f),
+                                        start = Offset(4f, 2f),
+                                        end = Offset(size.width - 4f, size.height - 2f),
+                                        strokeWidth = 2.dp.toPx(),
+                                        cap = StrokeCap.Round
+                                    )
+                                }
+                            }
+                        } else {
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                val curtainHeightFraction by animateFloatAsState(
+                                    targetValue = if (selected) 1.0f else 0.38f,
+                                    animationSpec = spring(
+                                        dampingRatio = 0.80f,
+                                        stiffness = Spring.StiffnessMediumLow
+                                    ),
+                                    label = "pro_filter_slide_up_${item.id}"
+                                )
 
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .fillMaxHeight(curtainHeightFraction)
-                                    .align(Alignment.BottomCenter)
-                                    .background(item.tintColor.copy(alpha = if (selected) 0.98f else 0.94f))
-                            ) {
-                                // Monogram + dot cleanly anchored in bottom bar
-                                Row(
+                                val sheenProgress = remember(item.id) { Animatable(0f) }
+                                var prevSelected by remember(item.id) { mutableStateOf(selected) }
+                                LaunchedEffect(selected) {
+                                    if (selected && !prevSelected) {
+                                        sheenProgress.snapTo(0f)
+                                        sheenProgress.animateTo(
+                                            targetValue = 1f,
+                                            animationSpec = tween(durationMillis = 380, easing = FastOutSlowInEasing)
+                                        )
+                                        sheenProgress.snapTo(0f)
+                                    }
+                                    prevSelected = selected
+                                }
+
+                                if (curtainHeightFraction < 0.99f) {
+                                    KimoGpuFilteredPreviewFrame(
+                                        gradeSpec = item.gradeSpec,
+                                        contentDescription = item.name,
+                                        liveBitmap = liveBitmap,
+                                        liveBitmapProvider = liveBitmapProvider,
+                                        previewModel = previewModel,
+                                        accentHintColor = item.tintColor,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .fillMaxHeight(0.68f)
+                                            .align(Alignment.TopCenter)
+                                    )
+                                }
+
+                                Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(31.dp)
+                                        .fillMaxHeight(curtainHeightFraction)
                                         .align(Alignment.BottomCenter)
-                                        .padding(horizontal = 7.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                                        .background(item.tintColor.copy(alpha = if (selected) 0.98f else 0.94f))
                                 ) {
-                                    Text(
-                                        text = item.monogram.uppercase(Locale.US),
-                                        fontFamily = JetBrainsMonoFontFamily,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color.White,
-                                        maxLines = 1
-                                    )
-                                    Box(
+                                    Row(
                                         modifier = Modifier
-                                            .size(6.5.dp)
-                                            .clip(CircleShape)
-                                            .background(
-                                                if (item.isFavorite) PRO_CRIMSON_ACTIVE
-                                                else Color.White.copy(alpha = if (selected) 0.94f else 0.58f)
+                                            .fillMaxWidth()
+                                            .height(31.dp)
+                                            .align(Alignment.BottomCenter)
+                                            .padding(horizontal = 7.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = item.monogram.uppercase(Locale.US),
+                                            fontFamily = JetBrainsMonoFontFamily,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White,
+                                            maxLines = 1
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .size(6.5.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    if (item.isFavorite) PRO_CRIMSON_ACTIVE
+                                                    else Color.White.copy(alpha = if (selected) 0.94f else 0.58f)
+                                                )
+                                        )
+                                    }
+                                }
+
+                                val sheen = sheenProgress.value
+                                if (sheen in 0.01f..0.99f) {
+                                    Canvas(modifier = Modifier.fillMaxSize()) {
+                                        val bandCenter = -size.width * 0.4f + (size.width * 1.8f + size.height * 0.4f) * sheen
+                                        val bandW = size.width * 0.34f
+                                        drawRect(
+                                            brush = Brush.linearGradient(
+                                                colors = listOf(
+                                                    Color.Transparent,
+                                                    Color.White.copy(alpha = 0.36f * (1f - sheen * 0.35f)),
+                                                    Color.Transparent
+                                                ),
+                                                start = Offset(bandCenter - bandW, 0f),
+                                                end = Offset(bandCenter + bandW, size.height)
                                             )
-                                    )
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 }
             }
+        }
+
+        // Fixed dead-center gold/white selection reticle overlay
+        if (centerSnapEnabled && items.isNotEmpty()) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(width = 82.dp, height = 94.dp)
+                    .border(2.dp, Color(0xFFFFD60A), RoundedCornerShape(16.dp))
+            )
         }
     }
 }
@@ -776,6 +908,16 @@ fun KimoProAdjustStrip(
                                 .fillMaxHeight(slideUpFraction)
                                 .align(Alignment.BottomCenter)
                                 .background(PRO_CRIMSON_ACTIVE)
+                        )
+                    }
+                    if (isModified && !selected) {
+                        StudioLiveLedDot(
+                            active = true,
+                            color = PRO_CRIMSON_ACTIVE,
+                            dotSize = 4.5.dp,
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 4.dp, end = 4.dp)
                         )
                     }
                     Column(

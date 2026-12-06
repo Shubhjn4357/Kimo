@@ -1,6 +1,7 @@
 package com.kimo.core.color
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.opengl.GLES20
 import androidx.media3.common.VideoFrameProcessingException
 import androidx.media3.common.util.GlProgram
@@ -358,5 +359,152 @@ private class ToneCurveLutShaderProgram(
                 gl_FragColor = vec4(rOut, gOut, bOut, src.a);
             }
         """
+    }
+}
+
+/**
+ * Flattened 2D-Strip representation of a 3D `.cube` LUT (`(N * N) x N` RGBA texture)
+ * for budget-friendly OpenGL ES 2.0 sampling without requiring 3D texture extensions.
+ */
+data class CubeLutSpec(
+    val title: String,
+    val size: Int,
+    val rgbTriplets: FloatArray
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is CubeLutSpec) return false
+        return title == other.title && size == other.size && rgbTriplets.contentEquals(other.rgbTriplets)
+    }
+
+    override fun hashCode(): Int {
+        var result = title.hashCode()
+        result = 31 * result + size
+        result = 31 * result + rgbTriplets.contentHashCode()
+        return result
+    }
+}
+
+object CubeLut2DStrip {
+
+    fun parseCube(text: String): CubeLutSpec? {
+        var title = "Custom LUT"
+        var size = 0
+        val floats = ArrayList<Float>(17 * 17 * 17 * 3)
+        text.lineSequence().forEach { rawLine ->
+            val line = rawLine.trim()
+            if (line.isEmpty() || line.startsWith("#")) return@forEach
+            when {
+                line.startsWith("TITLE", ignoreCase = true) -> {
+                    title = line.substringAfter("TITLE").trim().trim('"').ifBlank { "Custom LUT" }
+                }
+                line.startsWith("LUT_3D_SIZE", ignoreCase = true) -> {
+                    size = line.substringAfter("LUT_3D_SIZE").trim().toIntOrNull()?.coerceIn(2, 64) ?: 0
+                }
+                line.startsWith("DOMAIN_", ignoreCase = true) || line.startsWith("LUT_1D_", ignoreCase = true) -> Unit
+                else -> {
+                    val parts = line.split(Regex("\\s+"))
+                    if (parts.size >= 3) {
+                        val r = parts[0].toFloatOrNull()
+                        val g = parts[1].toFloatOrNull()
+                        val b = parts[2].toFloatOrNull()
+                        if (r != null && g != null && b != null) {
+                            floats.add(r.coerceIn(0f, 1f))
+                            floats.add(g.coerceIn(0f, 1f))
+                            floats.add(b.coerceIn(0f, 1f))
+                        }
+                    }
+                }
+            }
+        }
+        val expected = size * size * size * 3
+        if (size < 2 || floats.size < expected) return null
+        return CubeLutSpec(
+            title = title,
+            size = size,
+            rgbTriplets = FloatArray(expected) { floats[it] }
+        )
+    }
+
+    /**
+     * Flattens `R` along intra-tile X, `B` across horizontal tiles `(N * N)` width, and `G` along Y (`N` height).
+     */
+    fun flattenTo2DStripRgbaBytes(spec: CubeLutSpec): ByteArray {
+        val n = spec.size
+        val width = n * n
+        val height = n
+        val bytes = ByteArray(width * height * 4)
+        for (bIdx in 0 until n) {
+            for (gIdx in 0 until n) {
+                for (rIdx in 0 until n) {
+                    val srcBase = ((bIdx * n + gIdx) * n + rIdx) * 3
+                    val x = bIdx * n + rIdx
+                    val dstBase = (gIdx * width + x) * 4
+                    bytes[dstBase] = (spec.rgbTriplets[srcBase].coerceIn(0f, 1f) * 255f).roundToInt().toByte()
+                    bytes[dstBase + 1] = (spec.rgbTriplets[srcBase + 1].coerceIn(0f, 1f) * 255f).roundToInt().toByte()
+                    bytes[dstBase + 2] = (spec.rgbTriplets[srcBase + 2].coerceIn(0f, 1f) * 255f).roundToInt().toByte()
+                    bytes[dstBase + 3] = 255.toByte()
+                }
+            }
+        }
+        return bytes
+    }
+
+    fun build2DStripBitmap(spec: CubeLutSpec): Bitmap {
+        val n = spec.size
+        val width = n * n
+        val height = n
+        val bytes = flattenTo2DStripRgbaBytes(spec)
+        val pixels = IntArray(width * height)
+        for (i in pixels.indices) {
+            val idx = i * 4
+            val r = bytes[idx].toInt() and 0xFF
+            val g = bytes[idx + 1].toInt() and 0xFF
+            val b = bytes[idx + 2].toInt() and 0xFF
+            val a = bytes[idx + 3].toInt() and 0xFF
+            pixels[i] = (a shl 24) or (r shl 16) or (g shl 8) or b
+        }
+        return Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888)
+    }
+
+    fun sampleTrilinear(spec: CubeLutSpec, r: Float, g: Float, b: Float): Triple<Float, Float, Float> {
+        val n = spec.size
+        val maxIdx = (n - 1).toFloat()
+        val rf = r.coerceIn(0f, 1f) * maxIdx
+        val gf = g.coerceIn(0f, 1f) * maxIdx
+        val bf = b.coerceIn(0f, 1f) * maxIdx
+        val r0 = rf.toInt().coerceIn(0, n - 1)
+        val g0 = gf.toInt().coerceIn(0, n - 1)
+        val b0 = bf.toInt().coerceIn(0, n - 1)
+        val r1 = (r0 + 1).coerceAtMost(n - 1)
+        val g1 = (g0 + 1).coerceAtMost(n - 1)
+        val b1 = (b0 + 1).coerceAtMost(n - 1)
+        val fr = rf - r0
+        val fg = gf - g0
+        val fb = bf - b0
+
+        fun read(ri: Int, gi: Int, bi: Int, ch: Int): Float {
+            return spec.rgbTriplets[((bi * n + gi) * n + ri) * 3 + ch]
+        }
+
+        fun lerpChannel(ch: Int): Float {
+            val c000 = read(r0, g0, b0, ch)
+            val c100 = read(r1, g0, b0, ch)
+            val c010 = read(r0, g1, b0, ch)
+            val c110 = read(r1, g1, b0, ch)
+            val c001 = read(r0, g0, b1, ch)
+            val c101 = read(r1, g0, b1, ch)
+            val c011 = read(r0, g1, b1, ch)
+            val c111 = read(r1, g1, b1, ch)
+            val c00 = c000 + (c100 - c000) * fr
+            val c10 = c010 + (c110 - c010) * fr
+            val c01 = c001 + (c101 - c001) * fr
+            val c11 = c011 + (c111 - c011) * fr
+            val c0 = c00 + (c10 - c00) * fg
+            val c1 = c01 + (c11 - c01) * fg
+            return (c0 + (c1 - c0) * fb).coerceIn(0f, 1f)
+        }
+
+        return Triple(lerpChannel(0), lerpChannel(1), lerpChannel(2))
     }
 }

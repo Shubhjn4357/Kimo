@@ -11,8 +11,10 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -33,6 +35,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -47,7 +50,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -61,6 +63,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kimo.design.components.StudioOdometerText
 import com.kimo.design.tokens.KimoHaptics
 import com.kimo.design.tokens.KimoPalette
 import com.kimo.feature.camera.domain.model.StudioPortraitMode
@@ -68,8 +71,71 @@ import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
+
+/**
+ * Pure photographic f-stop vernier scale math (`f/1.4` .. `f/16`, 9 full stops, 24 third-stop detents).
+ * Exposed internally so unit tests can verify exact round-trip precision and monotonic tick mapping.
+ */
+internal object StudioApertureMath {
+    val MAJOR_FSTOPS = floatArrayOf(1.4f, 1.8f, 2.0f, 2.8f, 4.0f, 5.6f, 8.0f, 11f, 16f)
+    const val SUBDIVISIONS_PER_STOP = 3
+    val MAX_TICK_INDEX: Int = (MAJOR_FSTOPS.size - 1) * SUBDIVISIONS_PER_STOP // 24 ticks
+
+    /**
+     * Converts normalized blur intensity (`1.0` = shallowest DOF `f/1.4`, `0.0` = sharpest `f/16`)
+     * into continuous tick coordinates (`0f .. 24f`).
+     */
+    fun blurToTickCoord(blurIntensity: Float): Float {
+        val clamped = blurIntensity.coerceIn(0f, 1f)
+        return (1f - clamped) * MAX_TICK_INDEX.toFloat()
+    }
+
+    /**
+     * Converts continuous tick coordinates (`0f .. 24f`) back into normalized blur intensity (`0f .. 1f`).
+     */
+    fun tickCoordToBlur(tickCoord: Float): Float {
+        val clamped = tickCoord.coerceIn(0f, MAX_TICK_INDEX.toFloat())
+        return (1f - (clamped / MAX_TICK_INDEX.toFloat())).coerceIn(0f, 1f)
+    }
+
+    /**
+     * Interpolates exact photographic f-stop value smoothly across major stops using logarithmic spacing.
+     */
+    fun tickCoordToFStop(tickCoord: Float): Float {
+        val clamped = tickCoord.coerceIn(0f, MAX_TICK_INDEX.toFloat())
+        val stopPos = clamped / SUBDIVISIONS_PER_STOP.toFloat()
+        val lowerIdx = stopPos.toInt().coerceIn(0, MAJOR_FSTOPS.lastIndex - 1)
+        val frac = (stopPos - lowerIdx).coerceIn(0f, 1f)
+        val a = MAJOR_FSTOPS[lowerIdx]
+        val b = MAJOR_FSTOPS[lowerIdx + 1]
+        // Geometric interpolation matches authentic lens iris area steps
+        return (a * (b / a).pow(frac)).coerceIn(1.4f, 16f)
+    }
+
+    fun formatFStop(fStop: Float): String = if (fStop >= 10f) {
+        String.format(Locale.US, "ƒ %.0f", fStop)
+    } else {
+        String.format(Locale.US, "ƒ %.1f", fStop)
+    }
+}
+
+private data class StudioBackdropSwatch(
+    val name: String,
+    val colorHex: Long
+)
+
+private val STUDIO_CUTOUT_BACKDROPS = listOf(
+    StudioBackdropSwatch("Slate", 0xFF1A2436L),
+    StudioBackdropSwatch("Obsidian", 0xFF0E1014L),
+    StudioBackdropSwatch("Paper", 0xFFF2F0EAL),
+    StudioBackdropSwatch("Sage", 0xFF284338L),
+    StudioBackdropSwatch("Cobalt", 0xFF1E3E78L),
+    StudioBackdropSwatch("Clay", 0xFF6B3A2CL),
+    StudioBackdropSwatch("Chroma", 0xFF00B140L)
+)
 
 /**
  * Pure 3D projection math for the Studio Portrait isometric lighting cube.
@@ -134,18 +200,23 @@ internal object StudioCube3dMath {
         StudioPortraitMode.NATURAL -> "NATURAL LIGHT"
         StudioPortraitMode.STUDIO_LIGHT -> "STUDIO LIGHT"
         StudioPortraitMode.CONTOUR_LIGHT -> "CONTOUR LIGHT"
+        StudioPortraitMode.STAGE_LIGHT -> "STAGE LIGHT"
         StudioPortraitMode.STAGE_MONO -> "STAGE LIGHT MONO"
         StudioPortraitMode.HIGH_KEY_MONO -> "HIGH-KEY MONO"
-        StudioPortraitMode.DARKROOM_FOCUS -> "DARKROOM FOCUS"
+        StudioPortraitMode.STUDIO_CUTOUT -> "STUDIO CUTOUT"
+        StudioPortraitMode.COLOR_POP -> "COLOR POP"
+        StudioPortraitMode.CINEMATIC_BOKEH -> "CINEMATIC BOKEH"
+        StudioPortraitMode.DARKROOM_FOCUS -> "RIM GLOW FOCUS"
     }
 }
 
 /**
- * iPhone Portrait Lighting-inspired Studio Mode Selector featuring:
- * - Clean yellow active lighting badge (`STUDIO LIGHT`, `CONTOUR LIGHT`, etc.) + compact `ƒ/x.x` depth pill (zero overlapping text!).
- * - Live 3D rotating wireframe isometric cube preview dead-center with an interior shaded lighting sphere that rotates in real 3D as the user drags horizontally.
- * - Curved arc of clean circular lighting orbs flanking the 3D cube with generous non-overlapping spacing & smooth edge fade.
- * - Expandable precision tick-mark depth ruler (`ƒ/1.4` .. `ƒ/8.0`) when tapping the `ƒ` aperture pill.
+ * Flagship Portrait & Studio Lighting Dial Selector featuring:
+ * - All 10 pro lighting & depth styles (Natural, Studio, Contour, Stage, Stage Mono, High-Key Mono,
+ *   Studio Cutout with color backdrop swatches, Color Pop, Cinematic Bokeh, Rim Glow Focus).
+ * - Live 3D rotating wireframe isometric cube dead-center with curved flanking lighting orbs.
+ * - Rebuilt Precision Mechanical Vernier Aperture Ring (`ƒ/1.4` .. `ƒ/16`) with 1:1 local drag tracking,
+ *   stationary center needle, scrolling 1/3-stop vernier scale, major f-stop haptic detents, and odometer readout.
  */
 @Composable
 fun CameraStudioDialSelector(
@@ -154,6 +225,8 @@ fun CameraStudioDialSelector(
     hapticsEnabled: Boolean,
     onSelectMode: (StudioPortraitMode) -> Unit,
     onChangeBlur: (Float) -> Unit,
+    cutoutBackdropHex: Long = 0xFF1A2436L,
+    onSelectCutoutBackdropHex: (Long) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
@@ -169,7 +242,6 @@ fun CameraStudioDialSelector(
     val latestSelectedIdx by rememberUpdatedState(selectedIdx)
     val latestOnSelectMode by rememberUpdatedState(onSelectMode)
     val latestOnChangeBlur by rememberUpdatedState(onChangeBlur)
-    val latestBlur by rememberUpdatedState(blurIntensity)
     val latestHaptics by rememberUpdatedState(hapticsEnabled)
 
     LaunchedEffect(selectedIdx, isDragging) {
@@ -194,7 +266,8 @@ fun CameraStudioDialSelector(
         label = "studio_cube_pitch_tilt"
     )
 
-    val apertureFStop = (8.0f - blurIntensity.coerceIn(0f, 1f) * 6.6f).coerceIn(1.4f, 8.0f)
+    val apertureTickCoord = StudioApertureMath.blurToTickCoord(blurIntensity)
+    val apertureFStop = StudioApertureMath.tickCoordToFStop(apertureTickCoord)
     val displayIdx = animatedPos.roundToInt().coerceIn(0, modes.lastIndex)
     val displayMode = modes[displayIdx]
 
@@ -203,7 +276,7 @@ fun CameraStudioDialSelector(
         verticalArrangement = Arrangement.spacedBy(6.dp),
         modifier = modifier.fillMaxWidth()
     ) {
-        // Row 1: Crisp Yellow Active Lighting Pill + Compact f/Stop Depth Toggle (zero overlap)
+        // Row 1: Active Studio Lighting Pill + Tactile Odometer f/Stop Depth Toggle
         Row(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -229,7 +302,7 @@ fun CameraStudioDialSelector(
 
             Surface(
                 shape = CircleShape,
-                color = if (showDepthRuler) KimoPalette.FocusGold.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.56f),
+                color = if (showDepthRuler) KimoPalette.FocusGold.copy(alpha = 0.24f) else Color.Black.copy(alpha = 0.58f),
                 border = BorderStroke(
                     width = 1.dp,
                     color = if (showDepthRuler) KimoPalette.FocusGold else Color.White.copy(alpha = 0.36f)
@@ -242,17 +315,51 @@ fun CameraStudioDialSelector(
                     }
                     .testTag("camera_studio_blur_toggle")
             ) {
-                Text(
-                    text = String.format(Locale.US, "ƒ %.1f", apertureFStop),
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold
-                    ),
+                StudioOdometerText(
+                    text = StudioApertureMath.formatFStop(apertureFStop),
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                    fontWeight = FontWeight.Bold,
                     color = if (showDepthRuler) KimoPalette.FocusGold else Color.White,
-                    maxLines = 1,
-                    softWrap = false,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                 )
+            }
+        }
+
+        // Optional inline Studio Cutout Backdrop Swatch Strip (only when STUDIO_CUTOUT is active)
+        AnimatedVisibility(
+            visible = displayMode == StudioPortraitMode.STUDIO_CUTOUT,
+            enter = fadeIn(tween(150)) + expandVertically(spring(dampingRatio = 0.82f, stiffness = 480f)),
+            exit = fadeOut(tween(120)) + shrinkVertically(tween(150))
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.55f))
+                    .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                    .testTag("camera_studio_cutout_swatches")
+            ) {
+                STUDIO_CUTOUT_BACKDROPS.forEach { swatch ->
+                    val selected = (swatch.colorHex and 0x00FFFFFFL) == (cutoutBackdropHex and 0x00FFFFFFL)
+                    Box(
+                        modifier = Modifier
+                            .size(if (selected) 22.dp else 18.dp)
+                            .clip(CircleShape)
+                            .background(Color(swatch.colorHex))
+                            .border(
+                                width = if (selected) 2.dp else 1.dp,
+                                color = if (selected) KimoPalette.FocusGold else Color.White.copy(alpha = 0.48f),
+                                shape = CircleShape
+                            )
+                            .clickable {
+                                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                onSelectCutoutBackdropHex(swatch.colorHex)
+                            }
+                            .testTag("camera_studio_backdrop_${swatch.name.lowercase()}")
+                    )
+                }
             }
         }
 
@@ -272,7 +379,7 @@ fun CameraStudioDialSelector(
                         },
                         onHorizontalDrag = { change, dragAmount ->
                             change.consume()
-                            val pxPerStep = (containerWidthPx * 0.19f).coerceIn(58f, 92f)
+                            val pxPerStep = (containerWidthPx * 0.17f).coerceIn(54f, 86f)
                             val deltaMode = -(dragAmount / pxPerStep)
                             val nextPos = (continuousPos + deltaMode).coerceIn(0f, modes.lastIndex.toFloat())
                             val prevSnap = continuousPos.roundToInt()
@@ -311,9 +418,9 @@ fun CameraStudioDialSelector(
             val centerX = widthPx / 2f
             val crestY = with(density) { 28.dp.toPx() }
             val arcCenterY = crestY + arcRadiusPx
-            val stepAngleDeg = 13.5f
+            val stepAngleDeg = 12.8f
 
-            // Subtle dark curved wheel haze behind the orbs (matches reference image depth curve)
+            // Subtle dark curved wheel haze behind the orbs
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val bandWidth = 52.dp.toPx()
                 drawArc(
@@ -335,19 +442,18 @@ fun CameraStudioDialSelector(
                 )
             }
 
-            // Neighboring lighting orbs along the downward-curving arc (zero text labels -> zero overlap!)
+            // Neighboring lighting orbs along the downward-curving arc
             val orbTouchSizeDp = 48.dp
             val orbHalfPx = with(density) { (orbTouchSizeDp / 2).toPx() }
             modes.forEachIndexed { idx, mode ->
                 val rel = idx - animatedPos
-                if (abs(rel) <= 3.3f) {
+                if (abs(rel) <= 3.4f) {
                     val angleDeg = rel * stepAngleDeg
                     val rad = angleDeg * (PI / 180.0)
                     val ox = centerX + (sin(rad) * arcRadiusPx).toFloat()
                     val oy = arcCenterY - (cos(rad) * arcRadiusPx).toFloat()
 
-                    val edgeFade = (1f - (abs(rel) / 3.25f)).coerceIn(0f, 1f)
-                    // Center orb smoothly fades out inside the 3D cube slot so the rotating 3D cube takes center stage
+                    val edgeFade = (1f - (abs(rel) / 3.35f)).coerceIn(0f, 1f)
                     val centerHide = ((abs(rel) - 0.18f) / 0.42f).coerceIn(0f, 1f)
                     val orbAlpha = edgeFade * centerHide
 
@@ -383,7 +489,7 @@ fun CameraStudioDialSelector(
                 }
             }
 
-            // Dead-center Rotating 3D Isometric Cube Lighting Modal (spins smoothly in 3D on drag!)
+            // Dead-center Rotating 3D Isometric Cube Lighting Modal
             val cubeSizeDp = 54.dp
             val cubeHalfPx = with(density) { (cubeSizeDp / 2).toPx() }
             val yawDeg = StudioCube3dMath.computeYawDegrees(animatedPos)
@@ -407,21 +513,19 @@ fun CameraStudioDialSelector(
             }
         }
 
-        // Row 3: Optional Precision Vertical Tick-Mark Depth Ruler (like iPhone Portrait f/stop slider in reference)
+        // Row 3: Rebuilt Precision Mechanical Vernier Aperture Ring (`ƒ/1.4` .. `ƒ/16`)
         AnimatedVisibility(
             visible = showDepthRuler,
-            enter = fadeIn(tween(160)) + expandVertically(tween(200)),
-            exit = fadeOut(tween(130)) + shrinkVertically(tween(170))
+            enter = fadeIn(tween(150)) + expandVertically(spring(dampingRatio = 0.82f, stiffness = 480f)),
+            exit = fadeOut(tween(120)) + shrinkVertically(tween(160))
         ) {
             StudioApertureTickRuler(
                 blurIntensity = blurIntensity,
-                onBlurChange = { next ->
-                    latestOnChangeBlur(next)
-                },
+                onBlurChange = { next -> latestOnChangeBlur(next) },
                 hapticsEnabled = hapticsEnabled,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
+                    .padding(horizontal = 16.dp)
                     .testTag("camera_studio_depth_ruler")
             )
         }
@@ -446,16 +550,13 @@ private fun DrawScope.drawRotating3dLightingCube(
     }
     val projected = Array(8) { idx ->
         val p = rotated[idx]
-        // Subtle perspective foreshortening for authentic 3D feel during drag rotation
         val persp = 5.4f / (5.4f - p.z * 0.45f)
         Offset(cx + p.x * scale * persp, cy - p.y * scale * persp)
     }
 
-    // Sort faces back-to-front by average Z
     val sortedFaces = StudioCube3dMath.CUBE_FACES
         .map { indices ->
             val avgZ = indices.sumOf { rotated[it].z.toDouble() }.toFloat() / 4f
-            // Compute face normal for shading
             val v0 = rotated[indices[0]]
             val v1 = rotated[indices[1]]
             val v2 = rotated[indices[2]]
@@ -467,7 +568,6 @@ private fun DrawScope.drawRotating3dLightingCube(
         }
         .sortedBy { it.second }
 
-    // 1. Draw back faces first (behind the interior lighting sphere)
     for ((indices, avgZ, normalYZ) in sortedFaces) {
         if (avgZ > 0f) continue
         val path = Path().apply {
@@ -478,9 +578,11 @@ private fun DrawScope.drawRotating3dLightingCube(
             close()
         }
         val baseShade = when (mode) {
+            StudioPortraitMode.STAGE_LIGHT -> Color(0xCC0D0E12)
             StudioPortraitMode.STAGE_MONO -> Color(0xCC121418)
-            StudioPortraitMode.DARKROOM_FOCUS -> Color(0xCC1F1D1A)
+            StudioPortraitMode.DARKROOM_FOCUS -> Color(0xCC1F1814)
             StudioPortraitMode.HIGH_KEY_MONO -> Color(0xD8F2F4F8)
+            StudioPortraitMode.STUDIO_CUTOUT -> Color(0xCC1A2D42)
             else -> {
                 val topFactor = ((normalYZ.first + 1f) * 0.5f).coerceIn(0f, 1f)
                 Color.White.copy(alpha = 0.24f + topFactor * 0.24f)
@@ -489,11 +591,9 @@ private fun DrawScope.drawRotating3dLightingCube(
         drawPath(path = path, color = baseShade, style = Fill)
     }
 
-    // 2. Draw interior 3D shaded lighting sphere right at the cube's center (reflecting active Studio lighting!)
     val sphereRadius = size.minDimension * 0.165f
     drawModeInteriorSphere(mode = mode, center = Offset(cx, cy), radius = sphereRadius)
 
-    // 3. Draw subtle translucent front glass sheen over the cube faces
     for ((indices, avgZ, normalYZ) in sortedFaces) {
         if (avgZ <= 0f) continue
         val path = Path().apply {
@@ -511,7 +611,6 @@ private fun DrawScope.drawRotating3dLightingCube(
         drawPath(path = path, color = Color.White.copy(alpha = sheenAlpha), style = Fill)
     }
 
-    // 4. Draw 3D cube wireframe edges: subtle inner back edges first, then crisp golden front/silhouette edges
     val gold = KimoPalette.FocusGold
     for ((a, b) in StudioCube3dMath.CUBE_EDGES) {
         val midZ = (rotated[a].z + rotated[b].z) * 0.5f
@@ -555,12 +654,22 @@ private fun DrawScope.drawModeInteriorSphere(
             )
         }
         StudioPortraitMode.CONTOUR_LIGHT -> {
-            // Dramatic split directional studio lighting across sphere (key on right/top, deep contour shadow on bottom-left)
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(Color.White, Color(0xFF8B909A), Color(0xFF1A1D22)),
                     center = Offset(center.x + radius * 0.35f, center.y - radius * 0.32f),
                     radius = radius * 1.42f
+                ),
+                radius = radius,
+                center = center
+            )
+        }
+        StudioPortraitMode.STAGE_LIGHT -> {
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color(0xFFFFE0A6), Color(0xFFCF8A48), Color(0xFF0D0E12)),
+                    center = Offset(center.x, center.y - radius * 0.28f),
+                    radius = radius * 1.30f
                 ),
                 radius = radius,
                 center = center
@@ -588,6 +697,39 @@ private fun DrawScope.drawModeInteriorSphere(
                 center = center
             )
         }
+        StudioPortraitMode.STUDIO_CUTOUT -> {
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color(0xFFBCE3FA), Color(0xFF4285F4), Color(0xFF152540)),
+                    center = Offset(center.x, center.y - radius * 0.2f),
+                    radius = radius * 1.35f
+                ),
+                radius = radius,
+                center = center
+            )
+        }
+        StudioPortraitMode.COLOR_POP -> {
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color(0xFFFF7A85), Color(0xFFE59A34), Color(0xFF282B33)),
+                    center = Offset(center.x - radius * 0.15f, center.y - radius * 0.2f),
+                    radius = radius * 1.35f
+                ),
+                radius = radius,
+                center = center
+            )
+        }
+        StudioPortraitMode.CINEMATIC_BOKEH -> {
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color(0xFFFFF1CC), Color(0xFFE0B46C), Color(0xFF3E3122)),
+                    center = Offset(center.x + radius * 0.18f, center.y - radius * 0.22f),
+                    radius = radius * 1.4f
+                ),
+                radius = radius,
+                center = center
+            )
+        }
         StudioPortraitMode.DARKROOM_FOCUS -> {
             drawCircle(
                 brush = Brush.radialGradient(
@@ -602,10 +744,6 @@ private fun DrawScope.drawModeInteriorSphere(
     }
 }
 
-/**
- * Draws each non-selected circular Portrait Lighting icon orb along the curved arc,
- * closely matching the iPhone Portrait Lighting visual symbols with zero text clutter.
- */
 private fun DrawScope.drawPortraitLightingOrb(mode: StudioPortraitMode) {
     val cx = size.width / 2f
     val cy = size.height / 2f
@@ -614,7 +752,6 @@ private fun DrawScope.drawPortraitLightingOrb(mode: StudioPortraitMode) {
 
     when (mode) {
         StudioPortraitMode.NATURAL -> {
-            // Dotted sun halo + bright luminous core (matches left-most orb in reference)
             val dots = 12
             for (i in 0 until dots) {
                 val a = (i * (360.0 / dots)) * (PI / 180.0)
@@ -635,17 +772,8 @@ private fun DrawScope.drawPortraitLightingOrb(mode: StudioPortraitMode) {
             )
         }
         StudioPortraitMode.STUDIO_LIGHT -> {
-            drawCircle(
-                color = Color.Black.copy(alpha = 0.44f),
-                radius = outerR,
-                center = Offset(cx, cy)
-            )
-            drawCircle(
-                color = Color.White.copy(alpha = 0.62f),
-                radius = outerR,
-                center = Offset(cx, cy),
-                style = Stroke(width = 1.dp.toPx())
-            )
+            drawCircle(color = Color.Black.copy(alpha = 0.44f), radius = outerR, center = Offset(cx, cy))
+            drawCircle(color = Color.White.copy(alpha = 0.62f), radius = outerR, center = Offset(cx, cy), style = Stroke(width = 1.dp.toPx()))
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(Color.White, Color(0xFFBAC0CA), Color(0xFF4B515C)),
@@ -657,17 +785,8 @@ private fun DrawScope.drawPortraitLightingOrb(mode: StudioPortraitMode) {
             )
         }
         StudioPortraitMode.CONTOUR_LIGHT -> {
-            drawCircle(
-                color = Color.Black.copy(alpha = 0.50f),
-                radius = outerR,
-                center = Offset(cx, cy)
-            )
-            drawCircle(
-                color = Color.White.copy(alpha = 0.52f),
-                radius = outerR,
-                center = Offset(cx, cy),
-                style = Stroke(width = 1.dp.toPx())
-            )
+            drawCircle(color = Color.Black.copy(alpha = 0.50f), radius = outerR, center = Offset(cx, cy))
+            drawCircle(color = Color.White.copy(alpha = 0.52f), radius = outerR, center = Offset(cx, cy), style = Stroke(width = 1.dp.toPx()))
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(Color.White, Color(0xFF7D828C), Color(0xFF181B20)),
@@ -678,42 +797,28 @@ private fun DrawScope.drawPortraitLightingOrb(mode: StudioPortraitMode) {
                 center = Offset(cx, cy)
             )
         }
-        StudioPortraitMode.STAGE_MONO -> {
+        StudioPortraitMode.STAGE_LIGHT -> {
+            drawCircle(color = Color.Black.copy(alpha = 0.78f), radius = outerR, center = Offset(cx, cy))
+            drawCircle(color = KimoPalette.FocusGold.copy(alpha = 0.72f), radius = outerR, center = Offset(cx, cy), style = Stroke(width = 1.1.dp.toPx()))
             drawCircle(
-                color = Color.Black.copy(alpha = 0.72f),
-                radius = outerR,
-                center = Offset(cx, cy)
-            )
-            drawCircle(
-                color = Color.White.copy(alpha = 0.42f),
-                radius = outerR,
-                center = Offset(cx, cy),
-                style = Stroke(width = 1.dp.toPx())
-            )
-            drawCircle(
-                color = Color.White.copy(alpha = 0.34f),
-                radius = innerR * 1.1f,
-                center = Offset(cx, cy),
-                style = Stroke(width = 1.2.dp.toPx())
-            )
-            drawCircle(
-                color = Color.White.copy(alpha = 0.85f),
-                radius = innerR * 0.52f,
+                brush = Brush.radialGradient(
+                    colors = listOf(Color(0xFFFFDF9B), Color(0xFFB56E32), Color(0xFF14110E)),
+                    center = Offset(cx, cy - innerR * 0.2f),
+                    radius = innerR * 1.25f
+                ),
+                radius = innerR * 0.82f,
                 center = Offset(cx, cy)
             )
         }
+        StudioPortraitMode.STAGE_MONO -> {
+            drawCircle(color = Color.Black.copy(alpha = 0.72f), radius = outerR, center = Offset(cx, cy))
+            drawCircle(color = Color.White.copy(alpha = 0.42f), radius = outerR, center = Offset(cx, cy), style = Stroke(width = 1.dp.toPx()))
+            drawCircle(color = Color.White.copy(alpha = 0.34f), radius = innerR * 1.1f, center = Offset(cx, cy), style = Stroke(width = 1.2.dp.toPx()))
+            drawCircle(color = Color.White.copy(alpha = 0.85f), radius = innerR * 0.52f, center = Offset(cx, cy))
+        }
         StudioPortraitMode.HIGH_KEY_MONO -> {
-            drawCircle(
-                color = Color.White.copy(alpha = 0.24f),
-                radius = outerR,
-                center = Offset(cx, cy)
-            )
-            drawCircle(
-                color = Color.White.copy(alpha = 0.65f),
-                radius = outerR,
-                center = Offset(cx, cy),
-                style = Stroke(width = 1.dp.toPx())
-            )
+            drawCircle(color = Color.White.copy(alpha = 0.24f), radius = outerR, center = Offset(cx, cy))
+            drawCircle(color = Color.White.copy(alpha = 0.65f), radius = outerR, center = Offset(cx, cy), style = Stroke(width = 1.dp.toPx()))
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(Color.White, Color(0xFFE2E6EE)),
@@ -724,18 +829,41 @@ private fun DrawScope.drawPortraitLightingOrb(mode: StudioPortraitMode) {
                 center = Offset(cx, cy)
             )
         }
-        StudioPortraitMode.DARKROOM_FOCUS -> {
+        StudioPortraitMode.STUDIO_CUTOUT -> {
+            drawCircle(color = Color(0xCC182B44), radius = outerR, center = Offset(cx, cy))
+            drawCircle(color = Color(0xAA7FC4FF), radius = outerR, center = Offset(cx, cy), style = Stroke(width = 1.1.dp.toPx()))
+            drawCircle(color = Color.White.copy(alpha = 0.92f), radius = innerR * 0.58f, center = Offset(cx, cy - innerR * 0.25f))
+            drawArc(
+                color = Color.White.copy(alpha = 0.86f),
+                startAngle = 200f,
+                sweepAngle = 140f,
+                useCenter = true,
+                topLeft = Offset(cx - innerR * 1.05f, cy + innerR * 0.15f),
+                size = Size(innerR * 2.1f, innerR * 1.4f)
+            )
+        }
+        StudioPortraitMode.COLOR_POP -> {
+            drawCircle(color = Color(0xCC22242A), radius = outerR, center = Offset(cx, cy))
+            drawCircle(color = Color.White.copy(alpha = 0.45f), radius = outerR, center = Offset(cx, cy), style = Stroke(width = 1.dp.toPx()))
             drawCircle(
-                color = Color(0xB8181410),
-                radius = outerR,
+                brush = Brush.sweepGradient(
+                    colors = listOf(Color(0xFFFF6B7B), Color(0xFFF6C667), Color(0xFF63D4A8), Color(0xFF6B8CFF), Color(0xFFFF6B7B)),
+                    center = Offset(cx, cy)
+                ),
+                radius = innerR * 0.88f,
                 center = Offset(cx, cy)
             )
-            drawCircle(
-                color = Color(0x88E5CFA8),
-                radius = outerR,
-                center = Offset(cx, cy),
-                style = Stroke(width = 1.dp.toPx())
-            )
+        }
+        StudioPortraitMode.CINEMATIC_BOKEH -> {
+            drawCircle(color = Color.Black.copy(alpha = 0.55f), radius = outerR, center = Offset(cx, cy))
+            drawCircle(color = KimoPalette.FocusGold.copy(alpha = 0.55f), radius = outerR, center = Offset(cx, cy), style = Stroke(width = 1.dp.toPx()))
+            drawCircle(color = Color(0x99FFE7A8), radius = innerR * 0.58f, center = Offset(cx - innerR * 0.35f, cy - innerR * 0.22f))
+            drawCircle(color = Color(0xBBFFFFFF), radius = innerR * 0.46f, center = Offset(cx + innerR * 0.34f, cy + innerR * 0.16f))
+            drawCircle(color = Color(0x77FFD08A), radius = innerR * 0.32f, center = Offset(cx + innerR * 0.12f, cy - innerR * 0.44f))
+        }
+        StudioPortraitMode.DARKROOM_FOCUS -> {
+            drawCircle(color = Color(0xB8181410), radius = outerR, center = Offset(cx, cy))
+            drawCircle(color = Color(0xAAFFB56B), radius = outerR, center = Offset(cx, cy), style = Stroke(width = 1.1.dp.toPx()))
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(Color(0xFFF0DEC2), Color(0xFF4D4236), Color(0xFF161310)),
@@ -750,7 +878,11 @@ private fun DrawScope.drawPortraitLightingOrb(mode: StudioPortraitMode) {
 }
 
 /**
- * Precision vertical tick-mark depth blur ruler matching the bottom tick scale in the reference image.
+ * Rebuilt Precision Mechanical Vernier Aperture Ring (`ƒ/1.4` .. `ƒ/16`):
+ * - Uses local immediate `workingTickCoord` while dragging so StateFlow latency NEVER fights or drops ticks.
+ * - Stationary dead-center gold/crimson hairline needle with scrolling vernier tick scale underneath.
+ * - Crisp haptic click on every 1/3-stop sub-tick, heavier detent click on every full f-stop,
+ *   direct tap-to-jump on quick f-stop presets, and critically damped snap-to-notch on release.
  */
 @Composable
 private fun StudioApertureTickRuler(
@@ -760,61 +892,210 @@ private fun StudioApertureTickRuler(
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
-    val latestBlur by rememberUpdatedState(blurIntensity)
     val latestOnBlur by rememberUpdatedState(onBlurChange)
     val latestHaptics by rememberUpdatedState(hapticsEnabled)
-    var widthPx by remember { mutableFloatStateOf(260f) }
-    var lastTickStep by remember { mutableStateOf((blurIntensity * 20f).roundToInt()) }
 
-    Box(
-        contentAlignment = Alignment.Center,
+    var widthPx by remember { mutableFloatStateOf(300f) }
+    var isDragging by remember { mutableStateOf(false) }
+    var workingTick by remember { mutableFloatStateOf(StudioApertureMath.blurToTickCoord(blurIntensity)) }
+    var lastDetentTick by remember { mutableIntStateOf(StudioApertureMath.blurToTickCoord(blurIntensity).roundToInt()) }
+
+    LaunchedEffect(blurIntensity, isDragging) {
+        if (!isDragging) {
+            val synced = StudioApertureMath.blurToTickCoord(blurIntensity)
+            workingTick = synced
+            lastDetentTick = synced.roundToInt()
+        }
+    }
+
+    val displayedTick by animateFloatAsState(
+        targetValue = workingTick,
+        animationSpec = if (isDragging) {
+            spring(dampingRatio = 1f, stiffness = 2800f)
+        } else {
+            spring(dampingRatio = 0.86f, stiffness = 560f)
+        },
+        label = "studio_aperture_vernier_tick"
+    )
+
+    val activeFStop = StudioApertureMath.tickCoordToFStop(displayedTick)
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
         modifier = modifier
-            .height(34.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(Color.Black.copy(alpha = 0.42f))
-            .onSizeChanged { if (it.width > 0) widthPx = it.width.toFloat() }
-            .pointerInput(Unit) {
-                detectHorizontalDragGestures { change, dragAmount ->
-                    change.consume()
-                    val next = (latestBlur + dragAmount / widthPx.coerceAtLeast(160f)).coerceIn(0f, 1f)
-                    val step = (next * 20f).roundToInt()
-                    if (step != lastTickStep) {
-                        lastTickStep = step
-                        KimoHaptics.performSnapTick(view, latestHaptics)
-                    }
-                    latestOnBlur(next)
-                }
-            }
-            .padding(horizontal = 12.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color(0xCC0D1016))
+            .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(14.dp))
+            .padding(horizontal = 10.dp, vertical = 6.dp)
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val totalTicks = 28
-            val spacing = size.width / totalTicks.toFloat()
-            val midY = size.height * 0.56f
-            val needleX = size.width * blurIntensity.coerceIn(0f, 1f)
-
-            for (i in 0..totalTicks) {
-                val x = i * spacing
-                val isMajor = i % 7 == 0
-                val halfH = if (isMajor) 7.dp.toPx() else 4.dp.toPx()
-                val distFromNeedle = abs(x - needleX) / size.width
-                val alpha = (0.85f - distFromNeedle * 0.55f).coerceIn(0.24f, 0.85f)
-                drawLine(
-                    color = Color.White.copy(alpha = alpha),
-                    start = Offset(x, midY - halfH),
-                    end = Offset(x, midY + halfH),
-                    strokeWidth = if (isMajor) 1.5.dp.toPx() else 1.dp.toPx(),
-                    cap = StrokeCap.Round
+        // Quick-jump photographic f-stop labels (`1.4`, `2.0`, `2.8`, `4.0`, `5.6`, `8.0`, `16`)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val quickStops = intArrayOf(0, 2, 3, 4, 5, 6, 8)
+            quickStops.forEach { stopIdx ->
+                val stopTick = stopIdx * StudioApertureMath.SUBDIVISIONS_PER_STOP
+                val stopF = StudioApertureMath.MAJOR_FSTOPS[stopIdx]
+                val isNear = abs(displayedTick - stopTick) < 1.35f
+                Text(
+                    text = if (stopF >= 10f) "${stopF.toInt()}" else String.format(Locale.US, "%.1f", stopF),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 9.5.sp,
+                        fontWeight = if (isNear) FontWeight.ExtraBold else FontWeight.Medium
+                    ),
+                    color = if (isNear) KimoPalette.FocusGold else Color.White.copy(alpha = 0.56f),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable {
+                            workingTick = stopTick.toFloat()
+                            lastDetentTick = stopTick
+                            KimoHaptics.performSegmentSelect(view, latestHaptics)
+                            latestOnBlur(StudioApertureMath.tickCoordToBlur(stopTick.toFloat()))
+                        }
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
                 )
             }
+        }
 
-            // Crisp tall white indicator needle at active depth position
-            drawLine(
-                color = KimoPalette.FocusGold,
-                start = Offset(needleX, 4.dp.toPx()),
-                end = Offset(needleX, size.height - 4.dp.toPx()),
-                strokeWidth = 2.dp.toPx(),
-                cap = StrokeCap.Round
+        // Scrolling Mechanical Vernier Tick Tape under Stationary Dead-Center Needle
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(34.dp)
+                .onSizeChanged { if (it.width > 0) widthPx = it.width.toFloat() }
+                .pointerInput(Unit) {
+                    detectTapGestures { offset ->
+                        val frac = (offset.x / widthPx.coerceAtLeast(120f)).coerceIn(0f, 1f)
+                        val snapped = (frac * StudioApertureMath.MAX_TICK_INDEX).roundToInt()
+                            .coerceIn(0, StudioApertureMath.MAX_TICK_INDEX)
+                        workingTick = snapped.toFloat()
+                        lastDetentTick = snapped
+                        if (snapped % StudioApertureMath.SUBDIVISIONS_PER_STOP == 0) {
+                            KimoHaptics.performSegmentSelect(view, latestHaptics)
+                        } else {
+                            KimoHaptics.performSnapTick(view, latestHaptics)
+                        }
+                        latestOnBlur(StudioApertureMath.tickCoordToBlur(snapped.toFloat()))
+                    }
+                }
+                .pointerInput(Unit) {
+                    detectHorizontalDragGestures(
+                        onDragStart = {
+                            isDragging = true
+                            lastDetentTick = workingTick.roundToInt()
+                        },
+                        onHorizontalDrag = { change, dragAmount ->
+                            change.consume()
+                            // Natural mechanical lens-ring direction: dragging left increases f-number (sharper),
+                            // dragging right opens aperture toward f/1.4 (creamier bokeh) — 1:1 immediate tracking!
+                            val pxPerTick = (widthPx / 16f).coerceIn(13f, 24f)
+                            val nextTick = (workingTick - dragAmount / pxPerTick)
+                                .coerceIn(0f, StudioApertureMath.MAX_TICK_INDEX.toFloat())
+                            workingTick = nextTick
+                            val detent = nextTick.roundToInt().coerceIn(0, StudioApertureMath.MAX_TICK_INDEX)
+                            if (detent != lastDetentTick) {
+                                lastDetentTick = detent
+                                if (detent % StudioApertureMath.SUBDIVISIONS_PER_STOP == 0) {
+                                    KimoHaptics.performSegmentSelect(view, latestHaptics)
+                                } else {
+                                    KimoHaptics.performSnapTick(view, latestHaptics)
+                                }
+                            }
+                            latestOnBlur(StudioApertureMath.tickCoordToBlur(nextTick))
+                        },
+                        onDragEnd = {
+                            val snapped = workingTick.roundToInt().coerceIn(0, StudioApertureMath.MAX_TICK_INDEX)
+                            workingTick = snapped.toFloat()
+                            lastDetentTick = snapped
+                            latestOnBlur(StudioApertureMath.tickCoordToBlur(snapped.toFloat()))
+                            isDragging = false
+                        },
+                        onDragCancel = {
+                            val snapped = workingTick.roundToInt().coerceIn(0, StudioApertureMath.MAX_TICK_INDEX)
+                            workingTick = snapped.toFloat()
+                            isDragging = false
+                        }
+                    )
+                }
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val centerX = size.width / 2f
+                val midY = size.height * 0.56f
+                val tickSpacingPx = (size.width / 15.5f).coerceIn(12.dp.toPx(), 20.dp.toPx())
+
+                for (i in 0..StudioApertureMath.MAX_TICK_INDEX) {
+                    val deltaTicks = i - displayedTick
+                    val x = centerX + deltaTicks * tickSpacingPx
+                    if (x < -4f || x > size.width + 4f) continue
+
+                    val normEdge = (abs(x - centerX) / (size.width * 0.5f)).coerceIn(0f, 1f)
+                    val edgeAlpha = (1f - normEdge * normEdge * 0.84f).coerceIn(0.14f, 1f)
+                    val isMajor = i % StudioApertureMath.SUBDIVISIONS_PER_STOP == 0
+                    val isCenterSnap = abs(deltaTicks) < 0.42f
+
+                    val halfH = when {
+                        isCenterSnap -> 10.dp.toPx()
+                        isMajor -> 8.dp.toPx()
+                        else -> 4.5.dp.toPx()
+                    }
+                    val tickColor = when {
+                        isCenterSnap -> KimoPalette.FocusGold
+                        isMajor -> Color.White.copy(alpha = edgeAlpha * 0.92f)
+                        else -> Color.White.copy(alpha = edgeAlpha * 0.55f)
+                    }
+                    drawLine(
+                        color = tickColor,
+                        start = Offset(x, midY - halfH),
+                        end = Offset(x, midY + halfH),
+                        strokeWidth = if (isCenterSnap || isMajor) 1.75.dp.toPx() else 1.1.dp.toPx(),
+                        cap = StrokeCap.Round
+                    )
+                }
+
+                // Stationary precision center indicator needle + top triangle notch
+                val needleColor = if (isDragging) KimoPalette.RecordingCrimson else KimoPalette.FocusGold
+                drawLine(
+                    color = needleColor,
+                    start = Offset(centerX, 2.dp.toPx()),
+                    end = Offset(centerX, size.height - 2.dp.toPx()),
+                    strokeWidth = 2.2.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+                val tri = Path().apply {
+                    moveTo(centerX, 5.dp.toPx())
+                    lineTo(centerX - 3.5.dp.toPx(), 0.5.dp.toPx())
+                    lineTo(centerX + 3.5.dp.toPx(), 0.5.dp.toPx())
+                    close()
+                }
+                drawPath(tri, color = needleColor)
+            }
+        }
+
+        // Subtle live depth readout footer
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "BOKEH",
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.5.sp, letterSpacing = 0.8.sp),
+                color = Color.White.copy(alpha = 0.45f)
+            )
+            StudioOdometerText(
+                text = "DEPTH ${StudioApertureMath.formatFStop(activeFStop)}",
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, letterSpacing = 0.5.sp),
+                fontWeight = FontWeight.Bold,
+                color = KimoPalette.FocusGold
+            )
+            Text(
+                text = "SHARP",
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.5.sp, letterSpacing = 0.8.sp),
+                color = Color.White.copy(alpha = 0.45f)
             )
         }
     }

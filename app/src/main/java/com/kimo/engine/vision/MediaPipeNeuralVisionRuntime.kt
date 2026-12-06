@@ -74,6 +74,100 @@ class MediaPipeNeuralVisionRuntime(
         return resolveModelFile(MODEL_SELFIE_SEGMENTER) != null
     }
 
+    data class SegmentedMaskFrame(
+        val maskBytes: ByteArray,
+        val width: Int,
+        val height: Int
+    )
+
+    /**
+     * Meta-style lightweight neural segmentation pass (Stage 1 of Hybrid Pipeline):
+     * runs MediaPipe SelfieSegmenter at compact resolution and outputs raw 8-bit foreground
+     * probability bytes (`0..255`) for zero-copy upload into the GPU temporal EMA +
+     * Joint Bilateral Edge-Guided Upsampling fragment shader (zero ARGB bitmap allocation!).
+     */
+    fun segmentForegroundMaskBytes(source: Bitmap): SegmentedMaskFrame? {
+        val segFile = resolveModelFile(MODEL_SELFIE_SEGMENTER) ?: return null
+        if (source.isRecycled || source.width < 16 || source.height < 16) return null
+
+        val maxDim = 256
+        val needsDownscale = source.width > maxDim || source.height > maxDim
+        val working = if (needsDownscale) {
+            val scale = maxDim.toFloat() / maxOf(source.width, source.height).toFloat()
+            val tw = (source.width * scale).toInt().coerceAtLeast(32)
+            val th = (source.height * scale).toInt().coerceAtLeast(32)
+            Bitmap.createScaledBitmap(source, tw, th, true)
+        } else if (source.config != Bitmap.Config.ARGB_8888) {
+            source.copy(Bitmap.Config.ARGB_8888, false) ?: return null
+        } else {
+            source
+        }
+        val ownsWorking = working !== source
+        val mpImage = BitmapImageBuilder(working).build()
+        return try {
+            val segmenter = getOrCreateImageSegmenter(segFile)
+            val result = segmenter.segment(mpImage)
+            val confMasksOpt = result.confidenceMasks()
+            if (confMasksOpt.isPresent && confMasksOpt.get().isNotEmpty()) {
+                val masks = confMasksOpt.get()
+                val fgMaskImg = if (masks.size >= 2) masks[1] else masks[0]
+                try {
+                    val mw = fgMaskImg.width.coerceAtLeast(1)
+                    val mh = fgMaskImg.height.coerceAtLeast(1)
+                    val total = mw * mh
+                    val floatBuf = ByteBufferExtractor.extract(fgMaskImg).asFloatBuffer()
+                    val floats = FloatArray(total)
+                    floatBuf.rewind()
+                    floatBuf.get(floats, 0, minOf(total, floatBuf.remaining()))
+
+                    val cornerAvg = (floats[0] + floats[mw - 1] + floats[(mh - 1) * mw] + floats[total - 1]) * 0.25f
+                    val centerVal = floats[(mh / 2) * mw + (mw / 2)]
+                    val invertMask = masks.size == 1 && cornerAvg > 0.65f && centerVal < 0.45f
+
+                    val outBytes = ByteArray(total)
+                    for (i in 0 until total) {
+                        val p = if (invertMask) 1f - floats[i] else floats[i]
+                        outBytes[i] = (p.coerceIn(0f, 1f) * 255f).toInt().toByte()
+                    }
+                    SegmentedMaskFrame(outBytes, mw, mh)
+                } finally {
+                    masks.forEach { m -> runCatching { m.close() } }
+                }
+            } else {
+                val catOpt = result.categoryMask()
+                if (!catOpt.isPresent) return null
+                val catImg = catOpt.get()
+                try {
+                    val mw = catImg.width.coerceAtLeast(1)
+                    val mh = catImg.height.coerceAtLeast(1)
+                    val total = mw * mh
+                    val byteBuf = ByteBufferExtractor.extract(catImg)
+                    byteBuf.rewind()
+                    val raw = ByteArray(total)
+                    byteBuf.get(raw, 0, minOf(total, byteBuf.remaining()))
+                    val c0 = raw[0].toInt() and 0xFF
+                    val c1 = raw[mw - 1].toInt() and 0xFF
+                    val bgVal = if (c0 == c1) c0 else 0
+                    val outBytes = ByteArray(total)
+                    for (i in 0 until total) {
+                        outBytes[i] = if ((raw[i].toInt() and 0xFF) != bgVal) 0xFF.toByte() else 0
+                    }
+                    SegmentedMaskFrame(outBytes, mw, mh)
+                } finally {
+                    runCatching { catImg.close() }
+                }
+            }
+        } catch (e: Throwable) {
+            Log.w(MP_VISION_TAG, "SelfieSegmenter GPU mask byte extraction error: ${e.message}")
+            null
+        } finally {
+            runCatching { mpImage.close() }
+            if (ownsWorking && !working.isRecycled) {
+                working.recycle()
+            }
+        }
+    }
+
     /**
      * Instagram Edits-style real-time neural person cutout using MediaPipe SelfieSegmenter
      * confidence masks. Returns an ARGB_8888 bitmap containing ONLY the foreground subject

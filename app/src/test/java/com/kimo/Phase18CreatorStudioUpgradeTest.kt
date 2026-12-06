@@ -120,9 +120,10 @@ class Phase18CreatorStudioUpgradeTest {
         assertTrue(CameraCaptureMode.SLOW_MO in modes)
         assertTrue(CameraCaptureMode.VIDEO in modes)
         assertTrue(CameraCaptureMode.PHOTO in modes)
-        assertTrue(CameraCaptureMode.STUDIO in modes)
+        assertTrue(CameraCaptureMode.PORTRAIT in modes)
+        assertEquals(5, modes.size)
 
-        assertEquals(6, StudioPortraitMode.entries.size)
+        assertEquals(10, StudioPortraitMode.entries.size)
         assertTrue(StudioPortraitMode.STAGE_MONO.monochrome)
         assertTrue(StudioPortraitMode.HIGH_KEY_MONO.highKey)
 

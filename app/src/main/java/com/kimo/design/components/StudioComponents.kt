@@ -4,6 +4,8 @@ import com.kimo.core.ui.icons.MediaIcons
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
@@ -57,6 +59,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -97,8 +100,10 @@ import com.kimo.design.tokens.KimoHaptics
 import com.kimo.design.tokens.KimoPalette
 import com.kimo.design.tokens.KimoSpacing
 import com.kimo.design.tokens.LocalKimoMotion
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 /**
  * Tactile spring scale micro-interaction shared across buttons, chips, icon pills, and cards.
@@ -136,7 +141,13 @@ fun StudioPrimaryPillButton(
 ) {
     val view = LocalView.current
     val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
     val scheme = MaterialTheme.colorScheme
+    val cornerDp by animateDpAsState(
+        targetValue = if (pressed && enabled) 11.dp else 16.dp,
+        animationSpec = spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessHigh),
+        label = "primary_pill_corner"
+    )
     val bgColor by animateColorAsState(
         targetValue = if (enabled) scheme.primary else scheme.surfaceContainerHighest,
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
@@ -150,10 +161,22 @@ fun StudioPrimaryPillButton(
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
-            .kimoPressScale(interactionSource, pressedScale = 0.96f, enabled = enabled)
-            .defaultMinSize(minHeight = 46.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .kimoPressScale(interactionSource, pressedScale = 0.965f, enabled = enabled)
+            .defaultMinSize(minWidth = 88.dp, minHeight = 48.dp)
+            .clip(RoundedCornerShape(cornerDp))
             .background(bgColor)
+            .drawBehind {
+                if (enabled) {
+                    // Crisp 1dp top hardware specular rim highlight
+                    drawLine(
+                        color = Color.White.copy(alpha = if (pressed) 0.14f else 0.30f),
+                        start = Offset(size.width * 0.12f, 0.8.dp.toPx()),
+                        end = Offset(size.width * 0.88f, 0.8.dp.toPx()),
+                        strokeWidth = 1.dp.toPx(),
+                        cap = StrokeCap.Round
+                    )
+                }
+            }
             .clickable(
                 enabled = enabled,
                 interactionSource = interactionSource,
@@ -205,7 +228,13 @@ fun StudioSecondaryButton(
 ) {
     val view = LocalView.current
     val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
     val scheme = MaterialTheme.colorScheme
+    val cornerDp by animateDpAsState(
+        targetValue = if (pressed && enabled) 11.dp else 15.dp,
+        animationSpec = spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessHigh),
+        label = "secondary_btn_corner"
+    )
     val bgColor by animateColorAsState(
         targetValue = if (enabled) scheme.surfaceContainerHigh else scheme.surfaceContainerLow,
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
@@ -219,17 +248,29 @@ fun StudioSecondaryButton(
         },
         enabled = enabled,
         interactionSource = interactionSource,
-        shape = RoundedCornerShape(15.dp),
+        shape = RoundedCornerShape(cornerDp),
         color = bgColor,
         contentColor = fgColor,
-        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = if (enabled) 0.55f else 0.22f)),
+        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = if (enabled) 0.58f else 0.22f)),
         modifier = modifier
-            .kimoPressScale(interactionSource, pressedScale = 0.955f, enabled = enabled)
-            .defaultMinSize(minHeight = 44.dp)
+            .kimoPressScale(interactionSource, pressedScale = 0.965f, enabled = enabled)
+            .defaultMinSize(minWidth = 84.dp, minHeight = 46.dp)
             .testTag(testTag)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+            modifier = Modifier
+                .drawBehind {
+                    if (enabled) {
+                        drawLine(
+                            color = Color.White.copy(alpha = if (pressed) 0.06f else 0.14f),
+                            start = Offset(size.width * 0.12f, 0.8.dp.toPx()),
+                            end = Offset(size.width * 0.88f, 0.8.dp.toPx()),
+                            strokeWidth = 0.9.dp.toPx(),
+                            cap = StrokeCap.Round
+                        )
+                    }
+                }
+                .padding(horizontal = 14.dp, vertical = 9.dp),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -272,7 +313,17 @@ fun StudioBorderlessButton(
 ) {
     val view = LocalView.current
     val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
     val scheme = MaterialTheme.colorScheme
+    val cornerDp by animateDpAsState(
+        targetValue = when {
+            pressed && enabled -> 10.dp
+            selected -> 20.dp
+            else -> 13.dp
+        },
+        animationSpec = spring(dampingRatio = 0.70f, stiffness = Spring.StiffnessHigh),
+        label = "borderless_corner"
+    )
     val bgColor by animateColorAsState(
         targetValue = when {
             !enabled -> scheme.surfaceContainerLow
@@ -294,16 +345,16 @@ fun StudioBorderlessButton(
         },
         enabled = enabled,
         interactionSource = interactionSource,
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(cornerDp),
         color = bgColor,
         contentColor = if (enabled) contentColor else contentColor.copy(alpha = 0.4f),
         border = BorderStroke(
-            width = 1.dp,
-            color = if (selected && enabled) scheme.primary.copy(alpha = 0.45f) else scheme.outlineVariant.copy(alpha = 0.42f)
+            width = if (selected && enabled) 1.3.dp else 1.dp,
+            color = if (selected && enabled) scheme.primary.copy(alpha = 0.58f) else scheme.outlineVariant.copy(alpha = 0.42f)
         ),
         modifier = modifier
-            .kimoPressScale(interactionSource, pressedScale = 0.95f, enabled = enabled)
-            .defaultMinSize(minHeight = 42.dp)
+            .kimoPressScale(interactionSource, pressedScale = 0.965f, enabled = enabled)
+            .defaultMinSize(minHeight = 44.dp)
             .testTag(testTag)
     ) {
         Row(
@@ -334,8 +385,8 @@ fun StudioBorderlessButton(
 }
 
 /**
- * Clean Material 3 segmented button group with smooth corner morphing, scrollable overflow,
- * and tactile haptics.
+ * Clean Material 3 segmented button group with Squircle-to-Pill morphing (`10dp <-> 24dp`),
+ * animated accent stroke, scrollable overflow, and tactile haptics.
  */
 @Composable
 fun <T> StudioExpressiveButtonGroup(
@@ -363,9 +414,15 @@ fun <T> StudioExpressiveButtonGroup(
     ) {
         items.forEachIndexed { index, item ->
             val selected = item == selectedItem
+            val itemInteraction = remember { MutableInteractionSource() }
+            val pressed by itemInteraction.collectIsPressedAsState()
             val cornerRadius by animateDpAsState(
-                targetValue = if (selected) 24.dp else 14.dp,
-                animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                targetValue = when {
+                    pressed -> 10.dp
+                    selected -> 24.dp
+                    else -> 11.dp
+                },
+                animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
                 label = "expr_corner_$index"
             )
             val containerColor by animateColorAsState(
@@ -373,7 +430,6 @@ fun <T> StudioExpressiveButtonGroup(
                 label = "expr_bg_$index"
             )
             val contentColor = if (selected) scheme.onPrimary else scheme.onSurfaceVariant
-            val itemInteraction = remember { MutableInteractionSource() }
             Surface(
                 onClick = {
                     KimoHaptics.performSegmentSelect(view, hapticsEnabled)
@@ -383,7 +439,11 @@ fun <T> StudioExpressiveButtonGroup(
                 shape = RoundedCornerShape(cornerRadius),
                 color = containerColor,
                 contentColor = contentColor,
-                border = if (selected) null else BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.5f)),
+                border = if (selected) {
+                    BorderStroke(1.5.dp, scheme.primary.copy(alpha = 0.9f))
+                } else {
+                    BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.5f))
+                },
                 modifier = Modifier
                     .kimoPressScale(itemInteraction, pressedScale = 0.94f)
                     .defaultMinSize(minHeight = KimoSpacing.minTouchTarget)
@@ -428,11 +488,18 @@ fun StudioIconButton(
     enabled: Boolean = true,
     containerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
     tint: Color = MaterialTheme.colorScheme.onSurface,
+    iconRotation: Float = 0f,
     hapticsEnabled: Boolean = true,
     testTag: String = "studio_icon_button"
 ) {
     val view = LocalView.current
     val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val cornerDp by animateDpAsState(
+        targetValue = if (pressed && enabled) 13.dp else 22.dp,
+        animationSpec = spring(dampingRatio = 0.66f, stiffness = Spring.StiffnessHigh),
+        label = "studio_icon_corner"
+    )
     val effectiveContainer = if (enabled) containerColor else containerColor.copy(alpha = 0.45f)
     Box(
         contentAlignment = Alignment.Center,
@@ -440,7 +507,7 @@ fun StudioIconButton(
             .kimoPressScale(interactionSource, pressedScale = 0.90f, enabled = enabled)
             .minimumInteractiveComponentSize()
             .size(44.dp)
-            .clip(CircleShape)
+            .clip(RoundedCornerShape(cornerDp))
             .background(effectiveContainer)
             .clickable(
                 enabled = enabled,
@@ -457,7 +524,9 @@ fun StudioIconButton(
             imageVector = icon,
             contentDescription = contentDescription,
             tint = if (enabled) tint else tint.copy(alpha = 0.38f),
-            modifier = Modifier.size(20.dp)
+            modifier = Modifier
+                .size(20.dp)
+                .graphicsLayer { rotationZ = iconRotation }
         )
     }
 }
@@ -476,6 +545,7 @@ fun StudioSelectableChip(
 ) {
     val view = LocalView.current
     val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
     val scheme = MaterialTheme.colorScheme
     val bgColor by animateColorAsState(
         targetValue = when {
@@ -493,14 +563,18 @@ fun StudioSelectableChip(
         else -> scheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else 0.42f)
     }
     val borderStroke = when {
-        darkChrome && selected -> BorderStroke(1.2.dp, scheme.primary.copy(alpha = 0.75f))
+        darkChrome && selected -> BorderStroke(1.5.dp, scheme.primary.copy(alpha = 0.86f))
         darkChrome -> BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
-        selected -> BorderStroke(1.dp, scheme.primary.copy(alpha = 0.55f))
+        selected -> BorderStroke(1.5.dp, scheme.primary.copy(alpha = 0.72f))
         else -> BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.5f))
     }
     val chipCorner by animateDpAsState(
-        targetValue = if (selected) 16.dp else 12.dp,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        targetValue = when {
+            pressed && enabled -> 9.dp
+            selected -> 24.dp
+            else -> 10.dp
+        },
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
         label = "chip_corner"
     )
     Surface(
@@ -532,6 +606,13 @@ fun StudioSelectableChip(
                     modifier = Modifier.size(15.dp)
                 )
                 Spacer(modifier = Modifier.width(5.dp))
+            } else if (selected) {
+                StudioLiveLedDot(
+                    active = true,
+                    color = if (darkChrome) scheme.primary else scheme.primary,
+                    dotSize = 4.5.dp
+                )
+                Spacer(modifier = Modifier.width(3.dp))
             }
             Text(
                 text = label,
@@ -846,11 +927,25 @@ fun StudioNotificationBanner(
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
     onDismiss: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    drainDurationMs: Int = 3400
 ) {
+    val drainProgress = remember { Animatable(1f) }
+    LaunchedEffect(visible, message) {
+        if (visible) {
+            drainProgress.snapTo(1f)
+            drainProgress.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(durationMillis = drainDurationMs.coerceAtLeast(1000), easing = LinearEasing)
+            )
+        } else {
+            drainProgress.snapTo(0f)
+        }
+    }
+
     AnimatedVisibility(
         visible = visible,
-        enter = slideInVertically { -it } + fadeIn(),
+        enter = slideInVertically(spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow)) { -it } + fadeIn(),
         exit = slideOutVertically { -it } + fadeOut(),
         modifier = modifier
     ) {
@@ -865,60 +960,84 @@ fun StudioNotificationBanner(
             StudioNotificationType.INFO -> AppIcons.Info
         }
         Surface(
-            shape = CircleShape,
+            shape = RoundedCornerShape(22.dp),
             color = MaterialTheme.colorScheme.surfaceVariant,
             border = BorderStroke(1.dp, accent.copy(alpha = 0.5f)),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = accent,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = message,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                if (actionLabel != null && onAction != null) {
-                    Surface(
-                        onClick = onAction,
-                        shape = CircleShape,
-                        color = accent.copy(alpha = 0.14f)
-                    ) {
-                        Text(
-                            text = actionLabel,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            softWrap = false,
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (type == StudioNotificationType.SUCCESS) {
+                        StudioCheckmarkBurst(
+                            visible = visible,
                             color = accent,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            modifier = Modifier.size(20.dp)
+                        )
+                    } else {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = accent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (actionLabel != null && onAction != null) {
+                        Surface(
+                            onClick = onAction,
+                            shape = CircleShape,
+                            color = accent.copy(alpha = 0.14f)
+                        ) {
+                            Text(
+                                text = actionLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false,
+                                color = accent,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .size(KimoSpacing.minTouchTarget)
+                            .testTag("studio_notification_dismiss")
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.Close,
+                            contentDescription = "Dismiss notification",
+                            modifier = Modifier.size(16.dp)
                         )
                     }
                 }
-                IconButton(
-                    onClick = onDismiss,
+                // Hairline Drain-Progress bar along bottom edge
+                Canvas(
                     modifier = Modifier
-                        .size(KimoSpacing.minTouchTarget)
-                        .testTag("studio_notification_dismiss")
+                        .fillMaxWidth()
+                        .height(2.4.dp)
                 ) {
-                    Icon(
-                        imageVector = AppIcons.Close,
-                        contentDescription = "Dismiss notification",
-                        modifier = Modifier.size(16.dp)
-                    )
+                    val p = drainProgress.value.coerceIn(0f, 1f)
+                    if (p > 0.005f) {
+                        drawRect(
+                            color = accent.copy(alpha = 0.85f),
+                            size = Size(size.width * p, size.height)
+                        )
+                    }
                 }
             }
         }
@@ -926,7 +1045,7 @@ fun StudioNotificationBanner(
 }
 
 /**
- * Custom pill toggle switch using tactile spring thumb & TalkBack/Compose toggleable semantics.
+ * Custom mechanical pill toggle switch with Inertia Capsule-Stretch thumb mid-travel & TalkBack semantics.
  */
 @Composable
 fun StudioExpressiveSwitch(
@@ -1001,14 +1120,20 @@ fun StudioExpressiveSwitch(
                     style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.2.dp.toPx())
                 )
             }
-            val thumbDiameter = (if (checked) 20.dp else 16.dp).toPx()
-            val inset = (size.height - thumbDiameter) / 2f
-            val travel = size.width - thumbDiameter - inset * 2f
-            val centerX = inset + thumbDiameter / 2f + travel * thumbBias
-            drawCircle(
+            val clampedBias = thumbBias.coerceIn(0f, 1f)
+            val baseDiameter = (16f + 4f * clampedBias).dp.toPx()
+            // Inertia Capsule-Stretch: thumb stretches horizontally mid-travel then snaps back to circle
+            val travelStretch = sin(PI * clampedBias).toFloat().coerceIn(0f, 1f) * 6.5.dp.toPx()
+            val thumbW = baseDiameter + travelStretch
+            val thumbH = baseDiameter
+            val inset = (size.height - baseDiameter) / 2f
+            val travel = (size.width - thumbW - inset * 2f).coerceAtLeast(0f)
+            val leftX = inset + travel * clampedBias
+            drawRoundRect(
                 color = thumbColor,
-                radius = thumbDiameter / 2f,
-                center = Offset(centerX, size.height / 2f)
+                topLeft = Offset(leftX, (size.height - thumbH) / 2f),
+                size = Size(thumbW, thumbH),
+                cornerRadius = CornerRadius(thumbH / 2f, thumbH / 2f)
             )
         }
     }
@@ -1184,11 +1309,14 @@ fun StudioSlider(
     val haptic = LocalHapticFeedback.current
     val motion = LocalKimoMotion.current
     val span = (valueRange.endInclusive - valueRange.start).coerceAtLeast(1e-5f)
+    val isBipolar = valueRange.start < 0f && valueRange.endInclusive > 0f
+    val zeroFraction = if (isBipolar) ((0f - valueRange.start) / span).coerceIn(0f, 1f) else -1f
     val clamped = value.coerceIn(valueRange.start, valueRange.endInclusive)
     val fraction = ((clamped - valueRange.start) / span).coerceIn(0f, 1f)
 
     var isInteracting by remember { mutableStateOf(false) }
     var lastHapticBucket by remember { mutableIntStateOf((fraction * 20f).roundToInt()) }
+    var wasZeroLocked by remember { mutableStateOf(isBipolar && abs(clamped) <= span * 0.005f) }
     val latestOnValueChange by rememberUpdatedState(onValueChange)
     val latestOnFinished by rememberUpdatedState(onValueChangeFinished)
     val latestOnReset by rememberUpdatedState(onReset)
@@ -1218,14 +1346,30 @@ fun StudioSlider(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Text(
-                    text = valueText,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (enabled) valueTextColor else valueTextColor.copy(alpha = 0.45f),
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    softWrap = false
-                )
+                if (isInteracting && valueText.isNotEmpty()) {
+                    Surface(
+                        shape = CircleShape,
+                        color = effectiveActiveColor.copy(alpha = 0.18f),
+                        border = BorderStroke(0.9.dp, effectiveActiveColor.copy(alpha = 0.55f))
+                    ) {
+                        StudioOdometerText(
+                            text = valueText,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = valueTextColor,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                    }
+                } else {
+                    Text(
+                        text = valueText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (enabled) valueTextColor else valueTextColor.copy(alpha = 0.45f),
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
             }
         }
 
@@ -1254,7 +1398,8 @@ fun StudioSlider(
                         onPress = { pos ->
                             isInteracting = true
                             val f = fractionFromX(pos.x)
-                            val nextVal = valueRange.start + f * span
+                            val rawVal = valueRange.start + f * span
+                            val nextVal = applyBipolarZeroDetent(rawVal, valueRange)
                             latestOnValueChange(nextVal)
                             if (latestHapticsEnabled) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -1271,14 +1416,23 @@ fun StudioSlider(
                     fun dispatchX(rawX: Float) {
                         val usable = (size.width - horizontalPad * 2f).coerceAtLeast(1f)
                         val f = ((rawX - horizontalPad) / usable).coerceIn(0f, 1f)
+                        val rawVal = valueRange.start + f * span
+                        val nextVal = applyBipolarZeroDetent(rawVal, valueRange)
+                        val nowZero = isBipolar && nextVal == 0f
                         val bucket = (f * 20f).roundToInt()
-                        if (bucket != lastHapticBucket) {
+                        if (nowZero && !wasZeroLocked) {
+                            if (latestHapticsEnabled) {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            }
+                            lastHapticBucket = bucket
+                        } else if (bucket != lastHapticBucket) {
                             lastHapticBucket = bucket
                             if (latestHapticsEnabled) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             }
                         }
-                        latestOnValueChange(valueRange.start + f * span)
+                        wasZeroLocked = nowZero
+                        latestOnValueChange(nextVal)
                     }
                     detectHorizontalDragGestures(
                         onDragStart = { startOffset ->
@@ -1319,15 +1473,37 @@ fun StudioSlider(
                 size = Size(usableWidth, trackH),
                 cornerRadius = CornerRadius(trackH / 2f, trackH / 2f)
             )
-            // Active fill capsule
-            val activeW = (thumbX - horizontalPad).coerceAtLeast(0f)
-            if (activeW > 0f) {
-                drawRoundRect(
-                    color = effectiveActiveColor,
-                    topLeft = Offset(horizontalPad, centerY - trackH / 2f),
-                    size = Size(activeW, trackH),
-                    cornerRadius = CornerRadius(trackH / 2f, trackH / 2f)
+            // Active fill capsule (from zero notch if bipolar, else from start)
+            if (isBipolar && zeroFraction in 0f..1f) {
+                val zeroX = horizontalPad + usableWidth * zeroFraction
+                val fillLeft = minOf(zeroX, thumbX)
+                val fillW = abs(thumbX - zeroX)
+                if (fillW > 0.5f) {
+                    drawRoundRect(
+                        color = effectiveActiveColor,
+                        topLeft = Offset(fillLeft, centerY - trackH / 2f),
+                        size = Size(fillW, trackH),
+                        cornerRadius = CornerRadius(trackH / 2f, trackH / 2f)
+                    )
+                }
+                // Crisp Zero-Detent center notch tick
+                drawLine(
+                    color = effectiveActiveColor.copy(alpha = 0.72f),
+                    start = Offset(zeroX, centerY - trackH * 0.95f),
+                    end = Offset(zeroX, centerY + trackH * 0.95f),
+                    strokeWidth = 1.6.dp.toPx(),
+                    cap = StrokeCap.Round
                 )
+            } else {
+                val activeW = (thumbX - horizontalPad).coerceAtLeast(0f)
+                if (activeW > 0f) {
+                    drawRoundRect(
+                        color = effectiveActiveColor,
+                        topLeft = Offset(horizontalPad, centerY - trackH / 2f),
+                        size = Size(activeW, trackH),
+                        cornerRadius = CornerRadius(trackH / 2f, trackH / 2f)
+                    )
+                }
             }
 
             // Horizontal pill thumb that smoothly scales up with the track on tap/drag
@@ -1386,7 +1562,7 @@ fun StudioSlider(
 
 /**
  * Nothing-style tactile horizontal ruler dial slider with edge-fading ticks,
- * Hardware Red center needle, and per-tick TextHandleMove haptics.
+ * Hardware Red center needle, bipolar zero-detent notch, and per-tick TextHandleMove haptics.
  */
 @Composable
 fun KimoRulerSlider(
@@ -1405,6 +1581,7 @@ fun KimoRulerSlider(
     val latestOnValueChange by rememberUpdatedState(onValueChange)
     val latestHapticsEnabled by rememberUpdatedState(hapticsEnabled)
     val safeStep = step.coerceAtLeast(0.01f)
+    val isBipolar = valueRange.start < 0f && valueRange.endInclusive > 0f
     var lastTickIndex by remember { mutableIntStateOf(((currentValue - valueRange.start) / safeStep).roundToInt()) }
 
     val tickSpacingDp = 10.dp
@@ -1417,38 +1594,54 @@ fun KimoRulerSlider(
             .height(56.dp)
             .pointerInput(valueRange, safeStep) {
                 val pxPerStep = tickSpacingDp.toPx()
-                detectHorizontalDragGestures { change, dragAmount ->
-                    change.consume()
-                    // Dragging left increases value (physical dial behavior)
-                    val deltaValue = -(dragAmount / pxPerStep) * safeStep
-                    val newValue = (currentValue + deltaValue).coerceIn(valueRange.start, valueRange.endInclusive)
-                    val currentTickIndex = ((newValue - valueRange.start) / safeStep).roundToInt()
-                    if (currentTickIndex != lastTickIndex) {
-                        if (latestHapticsEnabled) {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                var rawAccum = currentValue
+                detectHorizontalDragGestures(
+                    onDragStart = { rawAccum = currentValue },
+                    onHorizontalDrag = { change, dragAmount ->
+                        change.consume()
+                        val deltaValue = -(dragAmount / pxPerStep) * safeStep
+                        rawAccum = (rawAccum + deltaValue).coerceIn(valueRange.start, valueRange.endInclusive)
+                        val newValue = if (isBipolar) {
+                            applyBipolarZeroDetent(rawAccum, valueRange, deadzoneFraction = 0.025f)
+                        } else {
+                            rawAccum
                         }
-                        lastTickIndex = currentTickIndex
+                        val currentTickIndex = ((newValue - valueRange.start) / safeStep).roundToInt()
+                        if (currentTickIndex != lastTickIndex) {
+                            if (latestHapticsEnabled) {
+                                haptic.performHapticFeedback(
+                                    if (isBipolar && newValue == 0f) HapticFeedbackType.LongPress else HapticFeedbackType.TextHandleMove
+                                )
+                            }
+                            lastTickIndex = currentTickIndex
+                        }
+                        latestOnValueChange(newValue)
                     }
-                    latestOnValueChange(newValue)
-                }
+                )
             }
             .drawBehind {
                 val centerX = size.width / 2f
                 val centerY = size.height / 2f
                 val pxPerStep = tickSpacingDp.toPx()
                 val currentStepFloat = (currentValue - valueRange.start) / safeStep
+                val zeroStepFloat = if (isBipolar) (0f - valueRange.start) / safeStep else -9999f
 
                 for (i in 0..totalSteps) {
                     val x = centerX + (i - currentStepFloat) * pxPerStep
                     if (x < 0f || x > size.width) continue
 
-                    val isMajorTick = i % 5 == 0
-                    val tickHeight = if (isMajorTick) 18.dp.toPx() else 9.dp.toPx()
+                    val isZeroNotch = isBipolar && abs(i - zeroStepFloat) < 0.45f
+                    val isMajorTick = i % 5 == 0 || isZeroNotch
+                    val tickHeight = when {
+                        isZeroNotch -> 22.dp.toPx()
+                        isMajorTick -> 18.dp.toPx()
+                        else -> 9.dp.toPx()
+                    }
                     val distanceFromCenter = abs(x - centerX)
                     val alpha = (1f - (distanceFromCenter / centerX.coerceAtLeast(1f))).coerceIn(0.15f, 1f)
 
                     drawLine(
-                        color = tickColor.copy(alpha = alpha),
+                        color = if (isZeroNotch) needleColor.copy(alpha = alpha) else tickColor.copy(alpha = alpha),
                         start = Offset(x, centerY - tickHeight / 2f),
                         end = Offset(x, centerY + tickHeight / 2f),
                         strokeWidth = if (isMajorTick) 2.dp.toPx() else 1.dp.toPx(),

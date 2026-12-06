@@ -3729,12 +3729,77 @@ fun StudioShellScreen(
 
                     // 6. Pinned Context-Aware Bottom Tab Bar (swaps cleanly to Slim Voiceover Record Bar when recording!)
                     if (!showVoiceoverRecordBar) {
+                        val modifiedTools = remember(
+                            effectiveVisualClip,
+                            activeAudioSpec,
+                            project.appliedPresetId,
+                            project.links,
+                            project.subtitles,
+                            project.tracks,
+                            project.aspectRatio
+                        ) {
+                            buildSet {
+                                val grade = effectiveVisualClip?.colorGrade
+                                if (grade != null && grade.enabled && (
+                                        grade.exposure != 0f || grade.brightness != 0f || grade.contrast != 0f ||
+                                            grade.saturation != 0f || grade.temperature != 0f || grade.tint != 0f ||
+                                            grade.highlights != 0f || grade.shadows != 0f || grade.whites != 0f ||
+                                            grade.blacks != 0f || grade.vibrance != 0f || grade.sharpness > 0f ||
+                                            grade.vignette > 0f || grade.fade > 0f
+                                        )
+                                ) {
+                                    add(StudioToolOption.COLOR)
+                                }
+                                if ((grade != null && grade.enabled && (grade.presetId != null || !grade.lutPath.isNullOrBlank())) ||
+                                    !project.appliedPresetId.isNullOrBlank()
+                                ) {
+                                    add(StudioToolOption.LOOKS)
+                                }
+                                if (effectiveVisualClip?.cutout?.enabled == true) {
+                                    add(StudioToolOption.CUTOUTS)
+                                }
+                                if (!effectiveVisualClip?.restylePresetId.isNullOrBlank()) {
+                                    add(StudioToolOption.RESTYLE)
+                                }
+                                if (activeAudioSpec.noiseCleanEnabled ||
+                                    activeAudioSpec.muted ||
+                                    kotlin.math.abs(activeAudioSpec.volume - 1.0f) > 0.02f ||
+                                    kotlin.math.abs(activeAudioSpec.pan) > 0.02f ||
+                                    kotlin.math.abs(activeAudioSpec.eqLowDb) > 0.1f ||
+                                    kotlin.math.abs(activeAudioSpec.eqMidDb) > 0.1f ||
+                                    kotlin.math.abs(activeAudioSpec.eqHighDb) > 0.1f ||
+                                    activeAudioSpec.reverbWetMix > 0.01f
+                                ) {
+                                    add(StudioToolOption.AUDIO)
+                                }
+                                if (effectiveVisualClip != null && effectiveVisualClip.transform != com.kimo.core.model.TransformSpec()) {
+                                    add(StudioToolOption.TRANSFORM)
+                                }
+                                if (effectiveVisualClip != null && (
+                                        effectiveVisualClip.keyframes.isNotEmpty() ||
+                                            !effectiveVisualClip.motionRecipeId.isNullOrBlank() ||
+                                            kotlin.math.abs(effectiveVisualClip.speed - 1.0f) > 0.02f
+                                        )
+                                ) {
+                                    add(StudioToolOption.MOTION)
+                                }
+                                if (project.links.isNotEmpty()) add(StudioToolOption.LINKS)
+                                if (project.subtitles.isNotEmpty()) add(StudioToolOption.SUBTITLES)
+                                if (project.tracks.any { t -> t.clips.any { it.doodleSpec?.strokes?.isNotEmpty() == true } }) {
+                                    add(StudioToolOption.DOODLES)
+                                }
+                                if (project.aspectRatio != com.kimo.core.model.AspectRatioPreset.PORTRAIT_9_16) {
+                                    add(StudioToolOption.FORMAT)
+                                }
+                            }
+                        }
                         StudioContextualBottomBar(
                             tools = contextualTools,
                             activeTool = activeTool,
                             selectedTrackType = selectedTrackType,
                             forceGlobalTools = forceGlobalTools,
                             hapticsEnabled = hapticsEnabled,
+                            modifiedTools = modifiedTools,
                             onToggleGlobalTools = {
                                 forceGlobalTools = !forceGlobalTools
                                 activeTool = null

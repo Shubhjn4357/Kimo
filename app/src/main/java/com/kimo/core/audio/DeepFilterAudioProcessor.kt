@@ -107,6 +107,11 @@ class DeepFilterAudioProcessor(
     private val nativeLock = Any()
 
     private var denoiser: NativeDeepFilterNet? = null
+    private val spectralEngine = SpectralVoiceIsolationEngine(
+        sampleRateHz = REQUIRED_SAMPLE_RATE_HZ,
+        initialAttenuationLimitDb = initialAttenuationLimitDb
+    )
+    private var nativeInitAttempted: Boolean = false
     private var frameSizeBytes: Int = FALLBACK_FRAME_SIZE_BYTES
     private var frameBuffer: ByteBuffer = ByteBuffer.allocateDirect(FALLBACK_FRAME_SIZE_BYTES)
         .order(ByteOrder.LITTLE_ENDIAN)
@@ -116,9 +121,10 @@ class DeepFilterAudioProcessor(
     // Native denoiser initializes strictly inside ExoPlayer/Transformer audio worker thread when enabled.
     private fun ensureDenoiserInitialized() {
         val ctx = appContext ?: return
-        if (!isEnabled) return
+        if (!isEnabled || nativeInitAttempted) return
         synchronized(nativeLock) {
-            if (denoiser != null) return
+            if (denoiser != null || nativeInitAttempted) return
+            nativeInitAttempted = true
             runCatching {
                 val instance = NativeDeepFilterNet(ctx)
                 instance.setAttenuationLimit(attenuationLimitDb)
@@ -131,7 +137,7 @@ class DeepFilterAudioProcessor(
                 residualBytes = 0
                 isNativeReady = true
             }.onFailure { err ->
-                Log.w(TAG, "NativeDeepFilterNet unavailable; using lightweight DSP fallback", err)
+                Log.w(TAG, "NativeDeepFilterNet unavailable; using real-time STFT SpectralVoiceIsolationEngine", err)
                 denoiser = null
                 isNativeReady = false
             }
@@ -141,6 +147,7 @@ class DeepFilterAudioProcessor(
     fun setStrength(attenuationDb: Float) {
         val clamped = attenuationDb.coerceIn(12f, 48f)
         attenuationLimitDb = clamped
+        spectralEngine.setAttenuationLimitDb(clamped)
         synchronized(nativeLock) {
             runCatching { denoiser?.setAttenuationLimit(clamped) }
         }
@@ -162,12 +169,12 @@ class DeepFilterAudioProcessor(
     }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
-        if (isEnabled && !isNativeReady && denoiser == null) {
+        if (isEnabled && !isNativeReady && !nativeInitAttempted) {
             ensureDenoiserInitialized()
         }
         synchronized(nativeLock) {
             val activeDenoiser = denoiser
-            if (!isEnabled || !isNativeReady || activeDenoiser == null) {
+            if (!isEnabled) {
                 if (residualBytes > 0) {
                     val out = replaceOutputBuffer(residualBytes + inputBuffer.remaining())
                     frameBuffer.limit(residualBytes)
@@ -182,6 +189,23 @@ class DeepFilterAudioProcessor(
                     out.put(inputBuffer)
                     out.flip()
                 }
+                return
+            }
+
+            // Pure-Kotlin real-time Causal STFT Spectral Voice Isolation fallback when native .so isn't loaded
+            if (!isNativeReady || activeDenoiser == null) {
+                val totalLen = residualBytes + inputBuffer.remaining()
+                val out = replaceOutputBuffer(totalLen)
+                if (residualBytes > 0) {
+                    frameBuffer.limit(residualBytes)
+                    frameBuffer.rewind()
+                    out.put(frameBuffer)
+                    residualBytes = 0
+                    frameBuffer.clear()
+                }
+                out.put(inputBuffer)
+                out.flip()
+                spectralEngine.processPcm16BufferInPlace(out)
                 return
             }
 
@@ -251,6 +275,9 @@ class DeepFilterAudioProcessor(
                 val out = replaceOutputBuffer(remaining)
                 out.put(frameBuffer)
                 out.flip()
+                if (isEnabled) {
+                    spectralEngine.processPcm16BufferInPlace(out)
+                }
             }
             residualBytes = 0
             frameBuffer.clear()
@@ -261,6 +288,7 @@ class DeepFilterAudioProcessor(
         synchronized(nativeLock) {
             residualBytes = 0
             frameBuffer.clear()
+            spectralEngine.reset()
         }
     }
 
@@ -268,9 +296,11 @@ class DeepFilterAudioProcessor(
         synchronized(nativeLock) {
             residualBytes = 0
             frameBuffer.clear()
+            spectralEngine.reset()
             runCatching { denoiser?.release() }
             denoiser = null
             isNativeReady = false
+            nativeInitAttempted = false
         }
     }
 }
@@ -375,6 +405,13 @@ object StudioAudioCleanupChainFactory {
                 runCatching { df.release() }
             }
         }.isSuccess
+
+        if (!nativeRan) {
+            SpectralVoiceIsolationEngine(
+                sampleRateHz = sampleRate,
+                initialAttenuationLimitDb = DeepFilterAudioProcessor.attenuationDbFromSpec(spec)
+            ).processFloatInPlace(processedFloat)
+        }
 
         // Apply post Butterworth HPF, 3-band EQ, compression, and LUFS loudness target
         SpeechNoiseCleanDsp(

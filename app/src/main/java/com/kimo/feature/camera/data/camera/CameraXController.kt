@@ -133,12 +133,12 @@ class CameraXController(
 
     /**
      * Groups capture modes by actual CameraX hardware session requirements so switching between
-     * VIDEO, PHOTO, and STUDIO happens instantaneously with zero camera unbind/rebind flicker.
+     * VIDEO, PHOTO, and PORTRAIT happens instantaneously with zero camera unbind/rebind flicker.
      */
     internal fun hardwareSessionGroup(captureMode: CameraCaptureMode): String = when (captureMode) {
         CameraCaptureMode.SLOW_MO -> "SLOW_MO"
         CameraCaptureMode.ACTION -> "ACTION"
-        CameraCaptureMode.VIDEO, CameraCaptureMode.PHOTO, CameraCaptureMode.STUDIO -> "STANDARD"
+        CameraCaptureMode.VIDEO, CameraCaptureMode.PHOTO, CameraCaptureMode.PORTRAIT -> "STANDARD"
     }
 
     fun bindCamera(

@@ -162,11 +162,20 @@ private const val UNIFIED_CAMERA_LIVE_SHADER = """
             float2 fgChroma = rgbToCbCr(rgb);
             float2 keyChroma = rgbToCbCr(uKeyColor);
             float dist = distance(fgChroma, keyChroma);
-            mask = smoothstep(uThreshold, uThreshold + uSoftness, dist);
-            float3 keyNorm = normalize(max(uKeyColor, float3(0.001)));
-            float keyDom = max(0.0, dot(rgb, keyNorm) - max(rgb.r, min(rgb.g, rgb.b)));
-            float keyLuma = dot(rgb, float3(0.299, 0.587, 0.114));
-            rgb = mix(rgb, float3(keyLuma), keyDom * uSpill * (1.0 - mask * 0.6));
+            mask = smoothstep(uThreshold, uThreshold + max(uSoftness, 0.02), dist);
+            if (uSpill > 0.01) {
+                float edgeFactor = mix(1.0, 0.42, mask) * uSpill;
+                float origLuma = dot(rgb, float3(0.299, 0.587, 0.114));
+                if (uKeyColor.g >= uKeyColor.b && uKeyColor.g >= uKeyColor.r) {
+                    rgb.g -= max(0.0, rgb.g - (rgb.r + rgb.b) * 0.5) * edgeFactor;
+                } else if (uKeyColor.b >= uKeyColor.r && uKeyColor.b >= uKeyColor.g) {
+                    rgb.b -= max(0.0, rgb.b - (rgb.r + rgb.g) * 0.5) * edgeFactor;
+                } else {
+                    rgb.r -= max(0.0, rgb.r - (rgb.g + rgb.b) * 0.5) * edgeFactor;
+                }
+                float newLuma = dot(rgb, float3(0.299, 0.587, 0.114));
+                rgb = clamp(rgb + float3((origLuma - newLuma) * 0.35), 0.0, 1.0);
+            }
         }
 
         // 2. Photographic highlight roll-off & subtle contrast
@@ -253,7 +262,7 @@ fun CameraPreview(
             ?.container
             ?.mediaPipeNeuralVisionRuntime
     }
-    val hasSelfieSegmenterModel = remember(neuralVisionRuntime, state.greenScreen.enabled) {
+    val hasSelfieSegmenterModel = remember(neuralVisionRuntime, state.greenScreen.enabled, state.captureMode) {
         neuralVisionRuntime?.hasSelfieSegmenterInstalled() == true
     }
 
@@ -294,7 +303,8 @@ fun CameraPreview(
                     horizonLockEnabled = true,
                     rollDegrees = orientation.unwrappedRollDegrees,
                     shakeOffsetX = orientation.shakeOffsetX,
-                    shakeOffsetY = orientation.shakeOffsetY
+                    shakeOffsetY = orientation.shakeOffsetY,
+                    rollingShutterSkew = orientation.rollingShutterSkew
                 )
                 latestOnHorizonRollChanged(orientation.rollDegrees)
             } else {
@@ -305,7 +315,8 @@ fun CameraPreview(
                     horizonLockEnabled = false,
                     rollDegrees = 0f,
                     shakeOffsetX = 0f,
-                    shakeOffsetY = 0f
+                    shakeOffsetY = 0f,
+                    rollingShutterSkew = 0f
                 )
             }
             if (orientation.cardinalRotationDegrees != lastCardinal) {
@@ -379,8 +390,25 @@ fun CameraPreview(
         } else null
     }
 
-    // Pure-GPU zero-AI 60fps Smart Cutout runs inside CameraLiveGlSurfaceProcessor — never stall on CPU ImageAnalysis
-    val useNeuralPersonCutout = false
+    // Meta Hybrid Pipeline:
+    // - Primary (zero-copy 60fps GPU): MediaPipe SelfieSegmenter runs asynchronously at ~20fps (~256p)
+    //   and pushes raw 8-bit confidence mask bytes straight into CameraLiveGlSurfaceProcessor's GPU
+    //   Temporal EMA + Joint Bilateral RGB Edge-Guided Upsampling shader (zero CPU bitmap compositing!).
+    // - Fallback (only if GL SurfaceProcessor unavailable): CPU cutout overlay.
+    val wantsSubjectCutout = (state.greenScreen.enabled && state.greenScreen.useOfflinePersonSegmentation) ||
+        state.captureMode.isPortraitOrStudio
+    val useAiGpuMaskFeed = hasSelfieSegmenterModel && glProcessorActive && wantsSubjectCutout
+    val useNeuralPersonCutout = !glProcessorActive &&
+        hasSelfieSegmenterModel &&
+        state.greenScreen.enabled &&
+        state.greenScreen.useOfflinePersonSegmentation
+    val needsFrameAnalysis = useAiGpuMaskFeed || useNeuralPersonCutout
+
+    LaunchedEffect(useAiGpuMaskFeed, controller) {
+        if (!useAiGpuMaskFeed) {
+            controller.liveGlProcessor.clearAiPersonMask()
+        }
+    }
 
     // Clear neural cutout immediately when disabled
     LaunchedEffect(useNeuralPersonCutout) {
@@ -401,7 +429,8 @@ fun CameraPreview(
         state.quality.fps,
         state.quality.colorMode,
         state.quality.videoStabilizationEnabled,
-        useNeuralPersonCutout,
+        needsFrameAnalysis,
+        useAiGpuMaskFeed,
         previewViewRef
     ) {
         val pv = previewViewRef ?: return@LaunchedEffect
@@ -413,21 +442,32 @@ fun CameraPreview(
                 qualityConfig = state.quality,
                 flashMode = state.flashMode,
                 captureMode = state.captureMode,
-                enableFrameAnalysis = useNeuralPersonCutout,
-                onAnalysisFrame = if (useNeuralPersonCutout) {
+                enableFrameAnalysis = needsFrameAnalysis,
+                onAnalysisFrame = if (needsFrameAnalysis) {
                     { rawFrame ->
                         try {
                             val now = android.os.SystemClock.uptimeMillis()
-                            if (now - lastAnalysisTs.get() >= 38L) {
+                            if (now - lastAnalysisTs.get() >= 48L) {
                                 lastAnalysisTs.set(now)
-                                val gs = latestGsConfig
-                                val seg = neuralVisionRuntime?.segmentForegroundCutout(
-                                    source = rawFrame,
-                                    threshold = (0.30f + gs.threshold * 0.45f).coerceIn(0.25f, 0.78f),
-                                    softness = (0.10f + gs.edgeSoftness * 0.45f).coerceIn(0.08f, 0.35f)
-                                )
-                                if (seg != null) {
-                                    neuralCutoutBitmap = seg.asImageBitmap()
+                                if (useAiGpuMaskFeed) {
+                                    val maskFrame = neuralVisionRuntime?.segmentForegroundMaskBytes(rawFrame)
+                                    if (maskFrame != null) {
+                                        controller.liveGlProcessor.uploadAiPersonMask(
+                                            maskBytes = maskFrame.maskBytes,
+                                            width = maskFrame.width,
+                                            height = maskFrame.height
+                                        )
+                                    }
+                                } else {
+                                    val gs = latestGsConfig
+                                    val seg = neuralVisionRuntime?.segmentForegroundCutout(
+                                        source = rawFrame,
+                                        threshold = (0.30f + gs.threshold * 0.45f).coerceIn(0.25f, 0.78f),
+                                        softness = (0.10f + gs.edgeSoftness * 0.45f).coerceIn(0.08f, 0.35f)
+                                    )
+                                    if (seg != null) {
+                                        neuralCutoutBitmap = seg.asImageBitmap()
+                                    }
                                 }
                             }
                         } finally {
@@ -615,7 +655,7 @@ fun CameraPreview(
             retouch = state.retouch,
             effect = state.activeEffect
         )
-        if (state.captureMode != CameraCaptureMode.STUDIO) {
+        if (!state.captureMode.isPortraitOrStudio) {
             base
         } else {
             val sp = state.studioPortraitMode
@@ -640,7 +680,7 @@ fun CameraPreview(
                 (state.activeEffect.intensity * 10f).coerceIn(1.5f, 12f)
             state.activeEffect.enabled && state.activeEffect.kind == CameraEffectKind.GLOW_HALATION ->
                 (state.activeEffect.intensity * 2.2f).coerceIn(0f, 2.5f)
-            state.captureMode == CameraCaptureMode.STUDIO && state.studioBlurIntensity > 0.25f ->
+            state.captureMode.isPortraitOrStudio && state.studioBlurIntensity > 0.25f ->
                 (state.studioBlurIntensity * 2.8f).coerceIn(0f, 3.0f)
             state.retouch.enabled && state.retouch.skinSmoothing > 0.35f ->
                 ((state.retouch.skinSmoothing - 0.35f) * 2.0f).coerceIn(0f, 1.4f)
@@ -661,11 +701,13 @@ fun CameraPreview(
         activeGrade,
         activeFilter.id,
         state.filterIntensity,
+        state.photographicStyle,
         state.retouch,
         state.activeEffect,
         state.captureMode,
         state.studioPortraitMode,
         state.studioBlurIntensity,
+        state.studioCutoutBackdropHex,
         state.greenScreen,
         useNeuralPersonCutout
     ) {
@@ -673,11 +715,13 @@ fun CameraPreview(
             activeGrade = activeGrade,
             activeFilter = activeFilter,
             filterIntensity = state.filterIntensity,
+            photographicStyle = state.photographicStyle,
             retouch = state.retouch,
             activeEffect = state.activeEffect,
             captureMode = state.captureMode,
             studioPortraitMode = state.studioPortraitMode,
             studioBlurIntensity = state.studioBlurIntensity,
+            studioCutoutBackdropHex = state.studioCutoutBackdropHex,
             greenScreen = state.greenScreen,
             useNeuralPersonCutout = useNeuralPersonCutout
         )
@@ -1036,7 +1080,7 @@ fun CameraPreview(
             }
 
             // Studio Portrait radial depth & stage lighting spotlight falloff (rendered inside GL shader when active — 0 overdraw!)
-            if (!glProcessorActive && state.captureMode == CameraCaptureMode.STUDIO) {
+            if (!glProcessorActive && state.captureMode.isPortraitOrStudio) {
                 val sp = state.studioPortraitMode
                 val falloffAlpha = (sp.spotlightFalloff + state.studioBlurIntensity * 0.22f).coerceIn(0.10f, 0.92f)
                 Canvas(modifier = Modifier.fillMaxSize()) {
@@ -1245,10 +1289,13 @@ fun CameraPreview(
                                 )
                         )
                         Text(
-                            text = if (state.greenScreen.useOfflinePersonSegmentation) {
-                                "Subject Cutout • ${state.greenScreen.backgroundLabel}"
-                            } else {
-                                "Chroma Key • ${state.greenScreen.backgroundLabel}"
+                            text = when {
+                                state.greenScreen.useOfflinePersonSegmentation && hasSelfieSegmenterModel ->
+                                    "AI Cutout • ${state.greenScreen.backgroundLabel}"
+                                state.greenScreen.useOfflinePersonSegmentation ->
+                                    "Smart Cutout • ${state.greenScreen.backgroundLabel}"
+                                else ->
+                                    "Chroma Key • ${state.greenScreen.backgroundLabel}"
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = Color.White,
@@ -1682,22 +1729,70 @@ private fun FocusReticleOverlay(
                 }
             }
 
-            // Focus Reticle Box
-            Box(
+            // Animated 4-corner Optical L-Bracket Focus Reticle (double-pulse on AE/AF lock)
+            val lockPulse = remember { Animatable(0f) }
+            LaunchedEffect(focus.timestampMs, focus.isAeAfLocked) {
+                if (focus.isAeAfLocked) {
+                    lockPulse.snapTo(1f)
+                    lockPulse.animateTo(0f, animationSpec = tween(durationMillis = 220))
+                    lockPulse.snapTo(0.85f)
+                    lockPulse.animateTo(0f, animationSpec = tween(durationMillis = 260))
+                } else {
+                    lockPulse.snapTo(0.75f)
+                    lockPulse.animateTo(0f, animationSpec = tween(durationMillis = 260))
+                }
+            }
+            val reticleColor = if (focus.isAeAfLocked) KimoPalette.FocusGold else KimoPalette.FocusAmber
+            Canvas(
                 modifier = Modifier
                     .offset { IntOffset(pxX - boxSizePx / 2, pxY - boxSizePx / 2) }
                     .size(68.dp)
                     .graphicsLayer {
-                        scaleX = scale.value
-                        scaleY = scale.value
+                        val pulseScale = 1f + lockPulse.value * 0.08f
+                        scaleX = scale.value * pulseScale
+                        scaleY = scale.value * pulseScale
                     }
-                    .border(
-                        width = if (focus.isAeAfLocked) 2.2.dp else 1.7.dp,
-                        color = if (focus.isAeAfLocked) KimoPalette.FocusGold else KimoPalette.FocusAmber,
-                        shape = RoundedCornerShape(10.dp)
-                    )
                     .testTag("camera_focus_reticle")
-            )
+            ) {
+                val w = size.width
+                val h = size.height
+                val leg = w * 0.28f
+                val stroke = (if (focus.isAeAfLocked) 2.4.dp else 1.8.dp).toPx()
+                val inset = stroke / 2f
+                val bracketColor = if (lockPulse.value > 0.12f) {
+                    androidx.compose.ui.graphics.lerp(reticleColor, Color.White, lockPulse.value * 0.65f)
+                } else {
+                    reticleColor
+                }
+
+                // Subtle perimeter guide at low alpha so bounding area reads cleanly
+                drawRect(
+                    color = reticleColor.copy(alpha = if (focus.isAeAfLocked) 0.22f else 0.12f),
+                    topLeft = Offset(inset, inset),
+                    size = androidx.compose.ui.geometry.Size(w - stroke, h - stroke),
+                    style = Stroke(width = 0.8.dp.toPx())
+                )
+
+                // Top-Left corner bracket
+                drawLine(bracketColor, Offset(inset, inset + leg), Offset(inset, inset), strokeWidth = stroke, cap = StrokeCap.Round)
+                drawLine(bracketColor, Offset(inset, inset), Offset(inset + leg, inset), strokeWidth = stroke, cap = StrokeCap.Round)
+                // Top-Right corner bracket
+                drawLine(bracketColor, Offset(w - inset - leg, inset), Offset(w - inset, inset), strokeWidth = stroke, cap = StrokeCap.Round)
+                drawLine(bracketColor, Offset(w - inset, inset), Offset(w - inset, inset + leg), strokeWidth = stroke, cap = StrokeCap.Round)
+                // Bottom-Left corner bracket
+                drawLine(bracketColor, Offset(inset, h - inset - leg), Offset(inset, h - inset), strokeWidth = stroke, cap = StrokeCap.Round)
+                drawLine(bracketColor, Offset(inset, h - inset), Offset(inset + leg, h - inset), strokeWidth = stroke, cap = StrokeCap.Round)
+                // Bottom-Right corner bracket
+                drawLine(bracketColor, Offset(w - inset - leg, h - inset), Offset(w - inset, h - inset), strokeWidth = stroke, cap = StrokeCap.Round)
+                drawLine(bracketColor, Offset(w - inset, h - inset - leg), Offset(w - inset, h - inset), strokeWidth = stroke, cap = StrokeCap.Round)
+
+                // Crisp optical center cross-tick
+                val cx = w / 2f
+                val cy = h / 2f
+                val tick = 4.dp.toPx()
+                drawLine(bracketColor.copy(alpha = 0.72f), Offset(cx - tick, cy), Offset(cx + tick, cy), strokeWidth = 1.2.dp.toPx(), cap = StrokeCap.Round)
+                drawLine(bracketColor.copy(alpha = 0.72f), Offset(cx, cy - tick), Offset(cx, cy + tick), strokeWidth = 1.2.dp.toPx(), cap = StrokeCap.Round)
+            }
 
             // Coupled iPhone-style vertical EV sun slider (-5..+5) with responsive 54dp touch lane & consume()
             if (exposureMin < exposureMax) {
