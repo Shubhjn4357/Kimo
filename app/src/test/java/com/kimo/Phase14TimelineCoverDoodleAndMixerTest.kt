@@ -54,7 +54,7 @@ class Phase14TimelineCoverDoodleAndMixerTest {
             DoodlePoint(0.4f, 0.5f),
             DoodlePoint(0.8f, 0.3f)
         )
-        assertEquals(9, DoodleAnimationType.entries.size)
+        assertEquals(44, DoodleAnimationType.entries.size)
         assertEquals(7, DoodleBrushStyle.entries.size)
 
         DoodleAnimationType.entries.forEach { anim ->

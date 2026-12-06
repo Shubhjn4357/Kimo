@@ -160,8 +160,9 @@ fun StudioVoiceoverRecordBar(
         )
 
         Surface(
-            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
             shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
@@ -598,8 +599,10 @@ fun StudioEditorTeleprompterOverlay(
         modifier = modifier.zIndex(920f)
     ) {
         Surface(
-            color = Color(0xD920242A),
+            color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.92f),
+            contentColor = MaterialTheme.colorScheme.inverseOnSurface,
             shape = RoundedCornerShape(20.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)),
             modifier = Modifier
                 .widthIn(max = 360.dp)
                 .fillMaxWidth(0.92f)

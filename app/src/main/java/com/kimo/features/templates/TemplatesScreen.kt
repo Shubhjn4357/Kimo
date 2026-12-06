@@ -55,7 +55,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -105,9 +105,6 @@ import androidx.media3.ui.compose.SURFACE_TYPE_TEXTURE_VIEW
 import com.kimo.R
 import com.kimo.core.model.MotionTemplatePreset
 import com.kimo.design.tokens.KimoDesign
-import com.kimo.design.components.GlassMaterialVariant
-import com.kimo.design.components.LiquidGlassSpec
-import com.kimo.design.components.LiquidGlassSurface
 import com.kimo.design.components.StudioBottomDrawer
 import com.kimo.design.components.StudioBorderlessButton
 import com.kimo.design.components.StudioExpressiveButtonGroup
@@ -115,7 +112,6 @@ import com.kimo.design.components.StudioIconButton
 import com.kimo.design.components.StudioPrimaryPillButton
 import com.kimo.design.components.StudioSurfaceCard
 import com.kimo.design.components.cameraFilterToColorGradeSpec
-import com.kimo.design.components.kimoLiquidGlassSurface
 import com.kimo.design.components.kimoPressScale
 import com.kimo.core.color.ColorGradingEngine
 import com.kimo.design.tokens.KimoHaptics
@@ -310,17 +306,12 @@ fun TemplatesScreen(
             val activeCtxPreset = ctxPreset
             val activeCtxColor = ctxColorId?.let { id -> CameraFilterCatalog.presets.firstOrNull { it.id == id } }
             if (activeCtxPreset != null || activeCtxColor != null) {
-                Box(
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .kimoLiquidGlassSurface(
-                            spec = LiquidGlassSpec(
-                                variant = GlassMaterialVariant.TINTED,
-                                cornerRadius = 20.dp,
-                                tintColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
-                            ),
-                            shape = RoundedCornerShape(20.dp)
-                        )
                         .testTag("templates_contextual_header")
                 ) {
                     Row(
@@ -394,13 +385,14 @@ fun TemplatesScreen(
             } else {
                 Text(
                     text = stringResource(R.string.templates_title),
-                    style = MaterialTheme.typography.headlineLarge,
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onBackground
                 )
                 Spacer(modifier = Modifier.height(KimoSpacing.xxs))
                 Text(
                     text = stringResource(R.string.templates_subtitle),
-                    style = MaterialTheme.typography.bodyLarge,
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
@@ -532,24 +524,26 @@ fun TemplatesScreen(
                             val isSelectedLook = ctxColorId == look.id
                             val lookInteraction = remember { MutableInteractionSource() }
                             val gradeSpec = remember(look.id) { cameraFilterToColorGradeSpec(look, 1f) }
-                            Box(
+                            val colorCardShape = RoundedCornerShape(18.dp)
+                            Surface(
+                                shape = colorCardShape,
+                                color = if (isSelectedLook) {
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.36f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerLow
+                                },
+                                border = BorderStroke(
+                                    width = if (isSelectedLook) 2.dp else 1.dp,
+                                    color = if (isSelectedLook) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                                    }
+                                ),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .kimoPressScale(lookInteraction, pressedScale = 0.965f)
-                                    .kimoLiquidGlassSurface(
-                                        spec = LiquidGlassSpec(
-                                            variant = if (isSelectedLook) GlassMaterialVariant.TINTED else GlassMaterialVariant.SUBTLE,
-                                            cornerRadius = 20.dp,
-                                            tintColor = if (isSelectedLook) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f) else null
-                                        ),
-                                        shape = MaterialTheme.shapes.large,
-                                        interactionSource = lookInteraction
-                                    )
-                                    .border(
-                                        width = if (isSelectedLook) 2.dp else 0.dp,
-                                        color = if (isSelectedLook) MaterialTheme.colorScheme.primary else Color.Transparent,
-                                        shape = MaterialTheme.shapes.large
-                                    )
+                                    .clip(colorCardShape)
                                     .combinedClickable(
                                         interactionSource = lookInteraction,
                                         indication = androidx.compose.material3.ripple(),
@@ -671,22 +665,7 @@ fun TemplatesScreen(
 
                     Spacer(modifier = Modifier.height(KimoSpacing.sm))
 
-                    val gridState = rememberLazyGridState()
-                    val activeWebVideoIds by remember(inspectedPreset) {
-                        derivedStateOf {
-                            if (inspectedPreset != null || gridState.isScrollInProgress) {
-                                emptySet()
-                            } else {
-                                gridState.layoutInfo.visibleItemsInfo
-                                    .take(2)
-                                    .mapNotNull { it.key as? String }
-                                    .toSet()
-                            }
-                        }
-                    }
-
                     LazyVerticalGrid(
-                        state = gridState,
                         columns = GridCells.Fixed(if (columns == 2) 3 else 2),
                         verticalArrangement = Arrangement.spacedBy(KimoSpacing.sm),
                         horizontalArrangement = Arrangement.spacedBy(KimoSpacing.sm),
@@ -696,24 +675,26 @@ fun TemplatesScreen(
                         items(visiblePresets, key = { it.id }) { preset ->
                             val isSelectedTpl = ctxPreset?.id == preset.id
                             val tplInteraction = remember { MutableInteractionSource() }
-                            Box(
+                            val tplShape = RoundedCornerShape(18.dp)
+                            Surface(
+                                shape = tplShape,
+                                color = if (isSelectedTpl) {
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.36f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerLow
+                                },
+                                border = BorderStroke(
+                                    width = if (isSelectedTpl) 2.dp else 1.dp,
+                                    color = if (isSelectedTpl) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                                    }
+                                ),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .kimoPressScale(tplInteraction, pressedScale = 0.965f)
-                                    .kimoLiquidGlassSurface(
-                                        spec = LiquidGlassSpec(
-                                            variant = if (isSelectedTpl) GlassMaterialVariant.TINTED else GlassMaterialVariant.SUBTLE,
-                                            cornerRadius = 20.dp,
-                                            tintColor = if (isSelectedTpl) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f) else null
-                                        ),
-                                        shape = MaterialTheme.shapes.large,
-                                        interactionSource = tplInteraction
-                                    )
-                                    .border(
-                                        width = if (isSelectedTpl) 2.dp else 0.dp,
-                                        color = if (isSelectedTpl) MaterialTheme.colorScheme.primary else Color.Transparent,
-                                        shape = MaterialTheme.shapes.large
-                                    )
+                                    .clip(tplShape)
                                     .combinedClickable(
                                         interactionSource = tplInteraction,
                                         indication = androidx.compose.material3.ripple(),
@@ -730,106 +711,87 @@ fun TemplatesScreen(
                                     .testTag("template_card_${preset.id}")
                             ) {
                                 Column(modifier = Modifier.padding(10.dp)) {
-                        // Live GPU-rendered motion preview + pooled live web footage when visible & idle
-                        AnimatedTemplatePreview(
-                            preset = preset,
-                            isLarge = false,
-                            previewModel = userPreviewModel,
-                            enableWebVideo = preset.id in activeWebVideoIds,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .aspectRatio(0.75f)
-                        )
-
-                        Spacer(modifier = Modifier.height(KimoSpacing.sm))
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = preset.name,
-                                style = MaterialTheme.typography.titleLarge,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Spacer(modifier = Modifier.width(KimoSpacing.xs))
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surfaceVariant
-                            ) {
-                                Text(
-                                    text = "${preset.defaultAspect.label} • ${preset.defaultDurationSec}s",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                )
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = preset.description,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-
-                        Spacer(modifier = Modifier.height(KimoSpacing.sm))
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            preset.tags.forEach { tag ->
-                                Surface(
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
-                                ) {
-                                    Text(
-                                        text = tag,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    // Smooth GPU-graded animated motion preview on cards; live web video streams safely inside inspection drawer
+                                    AnimatedTemplatePreview(
+                                        preset = preset,
+                                        isLarge = false,
+                                        previewModel = userPreviewModel,
+                                        enableWebVideo = false,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .aspectRatio(0.75f)
                                     )
-                                }
-                            }
-                        }
 
-                        Spacer(modifier = Modifier.height(KimoSpacing.sm))
+                                    Spacer(modifier = Modifier.height(KimoSpacing.sm))
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            StudioBorderlessButton(
-                                text = stringResource(R.string.templates_preview_label),
-                                leadingIcon = EditorIcons.PlayCircle,
-                                onClick = { inspectedPreset = preset },
-                                hapticsEnabled = hapticsEnabled,
-                                testTag = "preview_preset_${preset.id}"
-                            )
-                            StudioBorderlessButton(
-                                text = stringResource(R.string.templates_use_preset),
-                                leadingIcon = MediaIcons.FilmSlate,
-                                selected = true,
-                                onClick = { onUsePreset(preset) },
-                                hapticsEnabled = hapticsEnabled,
-                                testTag = "use_preset_${preset.id}"
-                            )
-                        }
+                                    Text(
+                                        text = preset.name,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+
+                                    Spacer(modifier = Modifier.height(3.dp))
+                                    Text(
+                                        text = preset.description,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        minLines = 2,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+
+                                    Spacer(modifier = Modifier.height(KimoSpacing.xs))
+
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        preset.tags.forEach { tag ->
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = MaterialTheme.colorScheme.surfaceContainerHigh
+                                            ) {
+                                                Text(
+                                                    text = tag,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    Spacer(modifier = Modifier.height(KimoSpacing.xs))
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        StudioBorderlessButton(
+                                            text = stringResource(R.string.templates_preview_label),
+                                            leadingIcon = EditorIcons.PlayCircle,
+                                            onClick = { inspectedPreset = preset },
+                                            hapticsEnabled = hapticsEnabled,
+                                            testTag = "preview_preset_${preset.id}"
+                                        )
+                                        StudioBorderlessButton(
+                                            text = stringResource(R.string.templates_use_preset),
+                                            leadingIcon = MediaIcons.FilmSlate,
+                                            selected = true,
+                                            onClick = { onUsePreset(preset) },
+                                            hapticsEnabled = hapticsEnabled,
+                                            testTag = "use_preset_${preset.id}"
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -846,9 +808,7 @@ fun TemplatesScreen(
     if (activePreset != null) {
         StudioBottomDrawer(onDismiss = { inspectedPreset = null }) {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 640.dp)
+                modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1066,31 +1026,39 @@ private fun AnimatedTemplatePreview(
     val webPreviewUrl = remember(preset.id) { resolveWebPreviewUrlForPreset(preset) }
     var hasRenderedWebFrame by remember(preset.id, enableWebVideo) { mutableStateOf(false) }
     var webVideoError by remember(preset.id, enableWebVideo) { mutableStateOf(false) }
+    var webPlayer by remember(preset.id, enableWebVideo) { mutableStateOf<ExoPlayer?>(null) }
 
-    val webPlayer = remember(preset.id, enableWebVideo) {
-        if (enableWebVideo && previewModel == null) {
-            runCatching {
-                val loadControl = DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(1200, 3500, 400, 800)
-                    .build()
-                ExoPlayer.Builder(context)
-                    .setLoadControl(loadControl)
-                    .build()
-                    .apply {
-                        setMediaItem(MediaItem.fromUri(webPreviewUrl))
-                        repeatMode = Player.REPEAT_MODE_ALL
-                        volume = 0f
-                        playWhenReady = true
-                        prepare()
-                    }
-            }.getOrNull()
-        } else {
-            null
+    // Delay live web preview creation slightly so ModalBottomSheet attaches cleanly without surface race crashes
+    LaunchedEffect(preset.id, enableWebVideo, previewModel) {
+        if (!enableWebVideo || previewModel != null) {
+            webPlayer = null
+            return@LaunchedEffect
         }
+        delay(220L)
+        val created = runCatching {
+            val loadControl = DefaultLoadControl.Builder()
+                .setBufferDurationsMs(1200, 3500, 400, 800)
+                .build()
+            ExoPlayer.Builder(context)
+                .setLoadControl(loadControl)
+                .build()
+                .apply {
+                    setMediaItem(MediaItem.fromUri(webPreviewUrl))
+                    repeatMode = Player.REPEAT_MODE_ALL
+                    volume = 0f
+                    playWhenReady = true
+                    prepare()
+                }
+        }.getOrNull()
+        if (created == null) {
+            webVideoError = true
+        }
+        webPlayer = created
     }
 
     DisposableEffect(webPlayer) {
-        if (webPlayer != null) {
+        val player = webPlayer
+        if (player != null) {
             val listener = object : Player.Listener {
                 override fun onRenderedFirstFrame() {
                     hasRenderedWebFrame = true
@@ -1101,10 +1069,14 @@ private fun AnimatedTemplatePreview(
                     webVideoError = true
                 }
             }
-            webPlayer.addListener(listener)
+            player.addListener(listener)
             onDispose {
-                webPlayer.removeListener(listener)
-                runCatching { webPlayer.release() }
+                runCatching {
+                    player.removeListener(listener)
+                    player.playWhenReady = false
+                    player.clearVideoSurface()
+                    player.release()
+                }
             }
         } else {
             onDispose {}
@@ -1163,19 +1135,16 @@ private fun AnimatedTemplatePreview(
                 }
         )
 
-        // Live streaming web video footage layered once first frame decodes cleanly
-        if (webPlayer != null && !webVideoError) {
+        // Live streaming web video footage layered cleanly without TextureView matrix transforms
+        val activePlayer = webPlayer
+        if (activePlayer != null && !webVideoError) {
             PlayerSurface(
-                player = webPlayer,
+                player = activePlayer,
                 surfaceType = SURFACE_TYPE_TEXTURE_VIEW,
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
                         alpha = if (hasRenderedWebFrame) 1f else 0f
-                        scaleX = motionScale
-                        scaleY = motionScale
-                        translationX = motionShiftX
-                        rotationZ = motionRotation
                     }
             )
         }
@@ -1218,12 +1187,11 @@ private fun AnimatedTemplatePreview(
                 )
         )
 
-        // Minimal Liquid Glass format badge in top-start
-        LiquidGlassSurface(
-            cornerRadius = 999.dp,
+        // Clean format badge in top-start
+        Surface(
             shape = CircleShape,
-            variant = GlassMaterialVariant.CLEAR,
-            darkBackdrop = true,
+            color = Color.Black.copy(alpha = 0.62f),
+            border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.22f)),
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .padding(8.dp)

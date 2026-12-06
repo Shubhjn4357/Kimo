@@ -2,7 +2,9 @@ package com.kimo.feature.camera.presentation.components
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,9 +32,6 @@ import com.kimo.core.ui.icons.AppIconSize
 import com.kimo.core.ui.icons.AppIcons
 import com.kimo.core.ui.icons.CameraIcons
 import com.kimo.core.ui.icons.MediaIcons
-import com.kimo.design.components.GlassMaterialVariant
-import com.kimo.design.components.LiquidGlassSpec
-import com.kimo.design.components.kimoLiquidGlassSurface
 import com.kimo.design.tokens.KimoPalette
 import com.kimo.feature.camera.domain.model.CameraColorMode
 import com.kimo.feature.camera.domain.model.CameraFlashMode
@@ -71,19 +70,11 @@ fun CameraTopBar(
     ) {
         // Left: Import media + Storyboard OR Recording timer badge
         if (isRecording) {
-            Box(
-                modifier = Modifier
-                    .kimoLiquidGlassSurface(
-                        spec = LiquidGlassSpec(
-                            variant = GlassMaterialVariant.REGULAR,
-                            cornerRadius = 999.dp,
-                            tintColor = Color(0xFF141820).copy(alpha = 0.66f),
-                            darkBackdrop = true,
-                            interactive = false
-                        ),
-                        shape = CircleShape
-                    )
-                    .testTag("camera_recording_timer_badge")
+            Surface(
+                shape = CircleShape,
+                color = Color(0xD612151C),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                modifier = Modifier.testTag("camera_recording_timer_badge")
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -120,19 +111,13 @@ fun CameraTopBar(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
+                Surface(
+                    onClick = onImportToEditor,
+                    shape = CircleShape,
+                    color = Color(0xC8141820),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
-                        .kimoLiquidGlassSurface(
-                            spec = LiquidGlassSpec(
-                                variant = GlassMaterialVariant.CLEAR,
-                                cornerRadius = 999.dp,
-                                tintColor = Color(0xFF161B24).copy(alpha = 0.46f),
-                                darkBackdrop = true
-                            ),
-                            shape = CircleShape
-                        )
-                        .clickable(onClick = onImportToEditor)
                         .testTag("camera_import_media_button")
                 ) {
                     Row(
@@ -157,19 +142,13 @@ fun CameraTopBar(
                     }
                 }
 
-                Box(
+                Surface(
+                    onClick = onOpenStoryboard,
+                    shape = CircleShape,
+                    color = Color(0xC8141820),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
-                        .kimoLiquidGlassSurface(
-                            spec = LiquidGlassSpec(
-                                variant = GlassMaterialVariant.CLEAR,
-                                cornerRadius = 999.dp,
-                                tintColor = Color(0xFF161B24).copy(alpha = 0.46f),
-                                darkBackdrop = true
-                            ),
-                            shape = CircleShape
-                        )
-                        .clickable(onClick = onOpenStoryboard)
                         .testTag("camera_storyboard_button")
                 ) {
                     Row(
@@ -201,19 +180,12 @@ fun CameraTopBar(
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (!isRecording && state.flashMode != CameraFlashMode.OFF) {
-                Box(
-                    modifier = Modifier
-                        .kimoLiquidGlassSurface(
-                            spec = LiquidGlassSpec(
-                                variant = GlassMaterialVariant.CLEAR,
-                                cornerRadius = 999.dp,
-                                tintColor = Color(0xFF161B24).copy(alpha = 0.48f),
-                                darkBackdrop = true
-                            ),
-                            shape = CircleShape
-                        )
-                        .clickable(onClick = onOpenToolsWindow)
-                        .testTag("camera_header_flash_status")
+                Surface(
+                    onClick = onOpenToolsWindow,
+                    shape = CircleShape,
+                    color = Color(0xC8141820),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                    modifier = Modifier.testTag("camera_header_flash_status")
                 ) {
                     Icon(
                         imageVector = if (state.flashMode == CameraFlashMode.AUTO) CameraIcons.FlashAuto else CameraIcons.FlashOn,
@@ -228,19 +200,12 @@ fun CameraTopBar(
             }
 
             if (!isRecording && state.quality.colorMode == CameraColorMode.HDR) {
-                Box(
-                    modifier = Modifier
-                        .kimoLiquidGlassSurface(
-                            spec = LiquidGlassSpec(
-                                variant = GlassMaterialVariant.CLEAR,
-                                cornerRadius = 999.dp,
-                                tintColor = Color(0xFF161B24).copy(alpha = 0.48f),
-                                darkBackdrop = true
-                            ),
-                            shape = CircleShape
-                        )
-                        .clickable(onClick = onOpenToolsWindow)
-                        .testTag("camera_header_hdr_status")
+                Surface(
+                    onClick = onOpenToolsWindow,
+                    shape = CircleShape,
+                    color = Color(0xC8141820),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                    modifier = Modifier.testTag("camera_header_hdr_status")
                 ) {
                     Text(
                         text = "HDR",
@@ -253,19 +218,10 @@ fun CameraTopBar(
             }
 
             if (state.isLowStorage) {
-                Box(
-                    modifier = Modifier
-                        .kimoLiquidGlassSurface(
-                            spec = LiquidGlassSpec(
-                                variant = GlassMaterialVariant.TINTED,
-                                cornerRadius = 999.dp,
-                                tintColor = KimoPalette.HardwareRed.copy(alpha = 0.85f),
-                                darkBackdrop = true,
-                                interactive = false
-                            ),
-                            shape = CircleShape
-                        )
-                        .testTag("camera_low_storage_badge")
+                Surface(
+                    shape = CircleShape,
+                    color = KimoPalette.HardwareRed,
+                    modifier = Modifier.testTag("camera_low_storage_badge")
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -289,19 +245,12 @@ fun CameraTopBar(
             }
 
             if (state.sessionTakes.isNotEmpty() && !isRecording) {
-                Box(
+                Surface(
+                    onClick = onOpenClipReview,
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
-                        .kimoLiquidGlassSurface(
-                            spec = LiquidGlassSpec(
-                                variant = GlassMaterialVariant.TINTED,
-                                cornerRadius = 999.dp,
-                                tintColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.88f),
-                                darkBackdrop = true
-                            ),
-                            shape = CircleShape
-                        )
-                        .clickable(onClick = onOpenClipReview)
                         .testTag("camera_review_clips_button")
                 ) {
                     Row(

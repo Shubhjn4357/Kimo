@@ -189,6 +189,7 @@ fun KimoLiveFilterTile(
     modifier: Modifier = Modifier,
     previewModel: Any? = null,
     liveBitmap: ImageBitmap? = null,
+    liveBitmapProvider: (() -> ImageBitmap?)? = null,
     blurRadius: Dp = 0.dp,
     grainAmount: Float = 0f,
     showFavoriteButton: Boolean = false,
@@ -260,23 +261,26 @@ fun KimoLiveFilterTile(
                     .clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp))
                     .background(KimoPalette.CameraHudChip)
             ) {
-                KimoGpuFilteredPreviewFrame(
-                    gradeSpec = gradeSpec,
-                    contentDescription = label,
-                    liveBitmap = liveBitmap,
-                    previewModel = previewModel,
-                    accentHintColor = accentHintColor,
-                    blurRadius = blurRadius,
-                    grainAmount = grainAmount,
-                    fallbackDrawableRes = fallbackDrawableRes,
-                    modifier = Modifier.fillMaxSize()
-                )
-
                 val curtainFraction by animateFloatAsState(
                     targetValue = if (selected) 1f else 0f,
                     animationSpec = spring(dampingRatio = 0.80f, stiffness = Spring.StiffnessMediumLow),
                     label = "live_filter_curtain_$label"
                 )
+                if (curtainFraction < 0.99f) {
+                    KimoGpuFilteredPreviewFrame(
+                        gradeSpec = gradeSpec,
+                        contentDescription = label,
+                        liveBitmap = liveBitmap,
+                        liveBitmapProvider = liveBitmapProvider,
+                        previewModel = previewModel,
+                        accentHintColor = accentHintColor,
+                        blurRadius = blurRadius,
+                        grainAmount = grainAmount,
+                        fallbackDrawableRes = fallbackDrawableRes,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+
                 if (curtainFraction > 0.01f) {
                     Box(
                         modifier = Modifier

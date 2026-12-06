@@ -455,6 +455,14 @@ fun CameraScreen(
                             onPickGreenScreenVideo = {
                                 runCatching { gsVideoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) }
                             },
+                            onCaptureBgPlate = {
+                                viewModel.cameraController.liveGlProcessor.captureGreenScreenBackgroundPlate()
+                                viewModel.updateGreenScreen { it.copy(enabled = true, useOfflinePersonSegmentation = true, bgPlateLocked = true) }
+                            },
+                            onClearBgPlate = {
+                                viewModel.cameraController.liveGlProcessor.clearGreenScreenBackgroundPlate()
+                                viewModel.updateGreenScreen { it.copy(bgPlateLocked = false) }
+                            },
                             onOpenAiModels = onOpenAiModels,
                             onSetTimerMode = viewModel::setTimerMode,
                             onSetCustomTimerSec = viewModel::setCustomTimerSeconds,

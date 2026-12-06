@@ -78,14 +78,11 @@ import com.kimo.core.model.EditorClip
 import com.kimo.core.model.EditorProject
 import com.kimo.core.model.MediaAsset
 import com.kimo.core.model.MediaType
-import com.kimo.design.components.GlassMaterialVariant
-import com.kimo.design.components.LiquidGlassSpec
 import com.kimo.design.components.StudioAlertDialog
 import com.kimo.design.components.StudioBorderlessButton
 import com.kimo.design.components.StudioBottomDrawer
 import com.kimo.design.components.StudioPrimaryPillButton
 import com.kimo.design.components.StudioSecondaryButton
-import com.kimo.design.components.kimoLiquidGlassSurface
 import com.kimo.design.tokens.KimoDesign
 import com.kimo.design.tokens.KimoHaptics
 import com.kimo.design.tokens.KimoSpacing
@@ -227,10 +224,9 @@ fun StudioMediaLibraryDrawer(
                 },
                 trailingContent = {
                     if (mediaLibraryState.isImporting) {
-                        CircularProgressIndicator(
-                            modifier = Modifier
-                                .padding(end = 4.dp)
-                                .size(20.dp),
+                        com.kimo.design.components.StudioLoadingSpinner(
+                            modifier = Modifier.padding(end = 4.dp),
+                            size = 20.dp,
                             strokeWidth = 2.dp
                         )
                     }
@@ -974,25 +970,22 @@ private fun MediaStartQuickTile(
 ) {
     val scheme = MaterialTheme.colorScheme
     val fg = if (highlighted) scheme.onPrimary else scheme.onSurface
-    Box(
-        contentAlignment = Alignment.Center,
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = if (highlighted) scheme.primary else scheme.surfaceContainerHigh,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (highlighted) scheme.primary else scheme.outlineVariant.copy(alpha = 0.6f)
+        ),
         modifier = Modifier
             .height(50.dp)
-            .kimoLiquidGlassSurface(
-                spec = LiquidGlassSpec(
-                    variant = if (highlighted) GlassMaterialVariant.TINTED else GlassMaterialVariant.REGULAR,
-                    cornerRadius = 999.dp,
-                    tintColor = if (highlighted) scheme.primary else null
-                ),
-                shape = CircleShape
-            )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp)
             .testTag(testTag)
     ) {
         Row(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(horizontal = 14.dp)
         ) {
             Icon(
                 imageVector = icon,

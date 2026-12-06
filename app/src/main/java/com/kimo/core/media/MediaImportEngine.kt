@@ -15,6 +15,7 @@ import android.util.Log
 import android.util.LruCache
 import androidx.exifinterface.media.ExifInterface
 import com.kimo.core.rendering.HardwarePreviewBuffer
+import com.kimo.core.model.AspectRatioPreset
 import com.kimo.core.model.AudioEnhancementSpec
 import com.kimo.core.model.CreationMode
 import com.kimo.core.model.EasingSpec
@@ -885,6 +886,46 @@ class MediaImportEngine(private val context: Context) {
             MediaType.AUDIO -> "audio/mp4"
         }
 
+        /**
+         * Resolves effective display (width, height) taking video/EXIF rotation (90°/270°) into account.
+         */
+        fun resolveDisplayDimensions(asset: MediaAsset): Pair<Int, Int>? {
+            val rawW = asset.width?.takeIf { it > 0 } ?: return null
+            val rawH = asset.height?.takeIf { it > 0 } ?: return null
+            val normRot = ((asset.rotation % 360) + 360) % 360
+            return if (normRot == 90 || normRot == 270) rawH to rawW else rawW to rawH
+        }
+
+        /**
+         * Resolves the closest project AspectRatioPreset and clean even dimensions matching an imported visual asset.
+         */
+        fun resolveProjectFrameForAsset(asset: MediaAsset): Triple<AspectRatioPreset, Int, Int>? {
+            val (w, h) = resolveDisplayDimensions(asset) ?: return null
+            val ratio = w.toFloat() / h.toFloat().coerceAtLeast(1f)
+            return when {
+                ratio >= 1.25f -> {
+                    // Landscape video/photo: preserve natural landscape aspect ratio cleanly
+                    val preset = if (kotlin.math.abs(ratio - (16f / 9f)) <= 0.16f) {
+                        AspectRatioPreset.LANDSCAPE_16_9
+                    } else {
+                        AspectRatioPreset.CUSTOM
+                    }
+                    val targetW = 1920
+                    val targetH = ((targetW / ratio).toInt().coerceIn(720, 1920) / 2) * 2
+                    Triple(preset, targetW, targetH)
+                }
+                ratio <= 0.72f -> {
+                    Triple(AspectRatioPreset.PORTRAIT_9_16, AspectRatioPreset.PORTRAIT_9_16.width, AspectRatioPreset.PORTRAIT_9_16.height)
+                }
+                ratio in 0.73f..0.90f -> {
+                    Triple(AspectRatioPreset.SOCIAL_4_5, AspectRatioPreset.SOCIAL_4_5.width, AspectRatioPreset.SOCIAL_4_5.height)
+                }
+                else -> {
+                    Triple(AspectRatioPreset.SQUARE_1_1, AspectRatioPreset.SQUARE_1_1.width, AspectRatioPreset.SQUARE_1_1.height)
+                }
+            }
+        }
+
         fun applyImportedAssetsToProject(
             project: EditorProject,
             newAssets: List<MediaAsset>,
@@ -895,6 +936,11 @@ class MediaImportEngine(private val context: Context) {
             insertAtUs: Long? = null
         ): EditorProject {
             if (newAssets.isEmpty()) return project
+
+            val hadExistingVisualClips = project.tracks.any { track ->
+                (track.type == TrackType.VIDEO || track.type == TrackType.OVERLAY || track.type == TrackType.IMAGE) &&
+                    track.clips.isNotEmpty()
+            }
 
             val mergedAssets = (project.assets + newAssets).distinctBy { it.id }
             val visualAssets = newAssets.filter { it.mediaType == MediaType.VIDEO || it.mediaType == MediaType.IMAGE }
@@ -1083,11 +1129,23 @@ class MediaImportEngine(private val context: Context) {
                 else -> project.creationMode
             }
 
+            // When importing the first visual clip into an empty project, auto-match canvas aspect ratio
+            // so landscape videos preserve their full natural frame instead of shrinking into portrait 9:16!
+            val primaryVisual = visualAssets.firstOrNull()
+            val autoFrame = if (!hadExistingVisualClips && !stackAsNewLayer && primaryVisual != null) {
+                resolveProjectFrameForAsset(primaryVisual)
+            } else {
+                null
+            }
+
             return project.copy(
                 assets = mergedAssets,
                 tracks = updatedTracks,
                 creationMode = resolvedMode,
-                durationUs = totalDurationUs
+                durationUs = totalDurationUs,
+                aspectRatio = autoFrame?.first ?: project.aspectRatio,
+                width = autoFrame?.second ?: project.width,
+                height = autoFrame?.third ?: project.height
             )
         }
     }

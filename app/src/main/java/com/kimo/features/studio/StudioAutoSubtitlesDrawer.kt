@@ -503,10 +503,10 @@ fun StudioAutoSubtitlesDrawer(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(KimoSpacing.sm)
                                 ) {
-                                    CircularProgressIndicator(
+                                    com.kimo.design.components.StudioLoadingSpinner(
                                         color = MaterialTheme.colorScheme.primary,
                                         strokeWidth = 2.5.dp,
-                                        modifier = Modifier.size(22.dp)
+                                        size = 22.dp
                                     )
                                     Text(
                                         text = asrState.message,
@@ -669,10 +669,10 @@ fun StudioAutoSubtitlesDrawer(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(KimoSpacing.sm)
                                 ) {
-                                    CircularProgressIndicator(
+                                    com.kimo.design.components.StudioLoadingSpinner(
                                         color = MaterialTheme.colorScheme.primary,
                                         strokeWidth = 2.5.dp,
-                                        modifier = Modifier.size(22.dp)
+                                        size = 22.dp
                                     )
                                     Text(
                                         text = translationState.message,

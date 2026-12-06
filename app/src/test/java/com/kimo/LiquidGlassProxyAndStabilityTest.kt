@@ -1,7 +1,14 @@
 package com.kimo
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.net.Uri
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -9,21 +16,31 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import com.kimo.core.database.AppSettings
+import com.kimo.core.database.ProjectEntity
 import com.kimo.core.database.SettingsRepository
 import com.kimo.core.media.ProxyMediaManager
 import com.kimo.core.media.UploadProcessingState
 import com.kimo.core.model.AspectRatioPreset
+import com.kimo.core.model.CreationMode
+import com.kimo.core.model.DoodleAnimationType
+import com.kimo.core.model.DoodleBrushStyle
+import com.kimo.core.model.DoodleLayerSpec
+import com.kimo.core.model.DoodlePoint
+import com.kimo.core.model.DoodleStrokeSpec
 import com.kimo.core.model.MediaAsset
 import com.kimo.core.model.MediaType
 import com.kimo.core.model.MotionTemplatePreset
 import com.kimo.design.tokens.KimoTheme
 import com.kimo.feature.camera.effects.CameraLiveGlSurfaceProcessor
+import com.kimo.features.projects.ProjectsScreen
 import com.kimo.features.settings.AboutScreen
 import com.kimo.features.settings.HelpScreen
 import com.kimo.features.settings.PrivacyPolicyScreen
 import com.kimo.features.settings.SettingsScreen
 import com.kimo.features.settings.TermsOfUseScreen
 import com.kimo.features.settings.ThirdPartyNoticesScreen
+import com.kimo.features.studio.StudioDoodleEngine
+import com.kimo.features.studio.StudioDoodlePanel
 import com.kimo.features.templates.resolveWebPreviewUrlForPreset
 import com.kimo.features.upload.BulkMediaUploadSheet
 import java.io.File
@@ -237,5 +254,118 @@ class LiquidGlassProxyAndStabilityTest {
         composeRule.onNodeWithTag("upload_source_photos").assertIsDisplayed()
         composeRule.onNodeWithTag("upload_source_drive_files").assertIsDisplayed()
         composeRule.onNodeWithTag("upload_source_sd_usb").assertIsDisplayed()
+    }
+
+    @Test
+    fun `all 44 doodle animations render cleanly on Android export Canvas`() {
+        assertTrue(DoodleAnimationType.entries.size >= 40)
+        val bmp = Bitmap.createBitmap(160, 160, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val stroke = DoodleStrokeSpec(
+            id = "test_stroke",
+            points = listOf(
+                DoodlePoint(0.15f, 0.25f),
+                DoodlePoint(0.45f, 0.70f),
+                DoodlePoint(0.85f, 0.30f)
+            ),
+            colorHex = 0xFFFFFFFFL,
+            strokeWidthNorm = 0.04f,
+            brushStyle = DoodleBrushStyle.NEON
+        )
+        DoodleAnimationType.entries.forEach { animType ->
+            val spec = DoodleLayerSpec(
+                strokes = listOf(stroke),
+                animation = animType,
+                animationSpeed = 1.0f,
+                loopAnimation = true
+            )
+            StudioDoodleEngine.drawAnimatedDoodleToAndroidCanvas(
+                canvas = canvas,
+                width = 160f,
+                height = 160f,
+                spec = spec,
+                localUs = 750_000L,
+                clipDurationUs = 2_400_000L
+            )
+        }
+        bmp.recycle()
+    }
+
+    @Test
+    fun `doodle panel virtualized motion grid filters categories and selects extended animations`() {
+        var selectedAnim = DoodleAnimationType.DRAW_ON
+        composeRule.setContent {
+            KimoTheme {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    StudioDoodlePanel(
+                        strokeCount = 1,
+                        colorHex = 0xFFFFFFFFL,
+                        strokeWidthNorm = 0.016f,
+                        brushStyle = DoodleBrushStyle.MARKER,
+                        opacity = 1f,
+                        animation = selectedAnim,
+                        animationSpeed = 1f,
+                        loopAnimation = true,
+                        hapticsEnabled = false,
+                        onColorChange = {},
+                        onStrokeWidthChange = {},
+                        onBrushStyleChange = {},
+                        onOpacityChange = {},
+                        onAnimationChange = { selectedAnim = it },
+                        onAnimationSpeedChange = {},
+                        onLoopChange = {},
+                        onUndoStroke = {},
+                        onClearAll = {},
+                        onCommitDoodle = {}
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("doodle_tab_animate").performClick()
+        composeRule.onNodeWithTag("doodle_animations_grid").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("doodle_motion_cat_energy").performScrollTo().performClick()
+        composeRule.onNodeWithTag("doodle_animations_grid").performScrollTo()
+        composeRule.onNodeWithTag("doodle_anim_plasma_wave").performClick()
+        assertEquals(DoodleAnimationType.PLASMA_WAVE, selectedAnim)
+    }
+
+    @Test
+    fun `projects screen renders empty and populated cards safely including video thumb path`() {
+        val sampleProjects = listOf(
+            ProjectEntity(
+                id = "proj_test_1",
+                name = "Center Tab Clip",
+                creationMode = CreationMode.VIDEO_EDIT.name,
+                aspectRatioLabel = "9:16",
+                resolutionLabel = "1080p",
+                durationUs = 4_000_000L,
+                assetCount = 1,
+                noiseCleanEnabled = false,
+                projectFilePath = "/tmp/nonexistent.json",
+                thumbnailUri = "/tmp/nonexistent_video.mp4",
+                schemaVersion = 1,
+                createdAt = 1000L,
+                updatedAt = 2000L
+            )
+        )
+        composeRule.setContent {
+            KimoTheme {
+                ProjectsScreen(
+                    projects = sampleProjects,
+                    hapticsEnabled = false,
+                    onOpenProject = {},
+                    onRenameProject = { _, _ -> },
+                    onDuplicateProject = {},
+                    onDeleteProject = {}
+                )
+            }
+        }
+        composeRule.onNodeWithTag("projects_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("project_card_proj_test_1").assertIsDisplayed()
     }
 }

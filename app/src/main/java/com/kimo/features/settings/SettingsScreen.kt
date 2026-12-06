@@ -48,18 +48,15 @@ import com.kimo.core.model.AspectRatioPreset
 import com.kimo.core.model.ExportResolution
 import com.kimo.core.model.NoiseCleanPreset
 import com.kimo.core.ui.icons.AppIcons
-import com.kimo.design.components.GlassMaterialVariant
 import com.kimo.design.components.KIMO_EDITS_SUGGESTED_COLORS
 import com.kimo.design.components.KimoEditsColorPanel
 import com.kimo.design.components.KimoRulerSlider
-import com.kimo.design.components.LiquidGlassSpec
 import com.kimo.design.components.StudioBorderlessButton
 import com.kimo.design.components.StudioExpressiveButtonGroup
 import com.kimo.design.components.StudioSelectableChip
 import com.kimo.design.components.StudioSettingSwitchRow
 import com.kimo.design.components.StudioSlider
 import com.kimo.design.components.StudioSurfaceCard
-import com.kimo.design.components.kimoLiquidGlassSurface
 import com.kimo.design.tokens.KimoSpacing
 import kotlin.math.roundToInt
 
@@ -87,18 +84,17 @@ private fun CollapsibleSettingsCard(
     testTag: String,
     content: @Composable () -> Unit
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .kimoLiquidGlassSurface(
-                spec = LiquidGlassSpec(
-                    variant = GlassMaterialVariant.SUBTLE,
-                    cornerRadius = 22.dp
-                ),
-                shape = RoundedCornerShape(22.dp)
-            )
-            .padding(horizontal = 16.dp, vertical = 14.dp)
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+        modifier = Modifier.fillMaxWidth()
     ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp)
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -140,6 +136,7 @@ private fun CollapsibleSettingsCard(
                 }
             }
         }
+    }
 }
 
 @Composable
@@ -611,44 +608,45 @@ private fun SettingsLinkGlassCard(
     onClick: () -> Unit,
     testTag: String
 ) {
-    Row(
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
         modifier = Modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = 60.dp)
-            .kimoLiquidGlassSurface(
-                spec = LiquidGlassSpec(
-                    variant = GlassMaterialVariant.SUBTLE,
-                    cornerRadius = 22.dp
-                ),
-                shape = RoundedCornerShape(22.dp)
-            )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 14.dp)
-            .testTag(testTag),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
+            .testTag(testTag)
     ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Icon(
+                imageVector = AppIcons.ChevronRight,
+                contentDescription = title,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp)
             )
         }
-        Icon(
-            imageVector = AppIcons.ChevronRight,
-            contentDescription = title,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(20.dp)
-        )
     }
 }
 

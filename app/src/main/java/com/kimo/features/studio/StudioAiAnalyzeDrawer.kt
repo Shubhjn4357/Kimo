@@ -145,10 +145,10 @@ fun StudioAiAnalyzeDrawer(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(KimoSpacing.sm)
                         ) {
-                            CircularProgressIndicator(
+                            com.kimo.design.components.StudioLoadingSpinner(
                                 color = MaterialTheme.colorScheme.primary,
                                 strokeWidth = 2.5.dp,
-                                modifier = Modifier.size(24.dp)
+                                size = 24.dp
                             )
                             Text(
                                 text = state.message,

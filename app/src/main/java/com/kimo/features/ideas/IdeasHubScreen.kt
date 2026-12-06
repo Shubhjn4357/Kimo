@@ -66,6 +66,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -76,6 +77,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.kimo.R
 import com.kimo.core.database.ProjectEntity
 import com.kimo.core.model.MotionTemplatePreset
@@ -946,11 +948,28 @@ private fun MediaIdeaMasonryCard(
     onClick: () -> Unit,
     onLongPress: () -> Unit
 ) {
+    val context = LocalContext.current
     val interactionSource = remember { MutableInteractionSource() }
-    val rawPath = idea.linkedAssetPath.orEmpty()
-    val model: Any = remember(rawPath) {
-        if (rawPath.startsWith("/")) File(rawPath) else Uri.parse(rawPath)
+    val rawPath = idea.linkedAssetPath.orEmpty().trim()
+    val isVideoPath = remember(rawPath) {
+        val lower = rawPath.lowercase()
+        lower.endsWith(".mp4") || lower.endsWith(".mov") || lower.endsWith(".mkv") || lower.endsWith(".webm")
     }
+    val model: Any? = remember(rawPath, isVideoPath) {
+        if (rawPath.isEmpty() || isVideoPath) null
+        else if (rawPath.startsWith("/")) File(rawPath)
+        else runCatching { Uri.parse(rawPath) }.getOrNull()
+    }
+    val imageRequest = remember(model, context) {
+        model?.let {
+            ImageRequest.Builder(context)
+                .data(it)
+                .size(360, 480)
+                .crossfade(false)
+                .build()
+        }
+    }
+    var loadFailed by remember(rawPath) { mutableStateOf(false) }
     val overlayText = idea.stickyOverlayNote.ifBlank { idea.body.take(56) }
     val paperColor = KimoStickySwatches.paperColorFor(idea.stickyColorHex)
     val cardShape = RoundedCornerShape(18.dp)
@@ -971,12 +990,29 @@ private fun MediaIdeaMasonryCard(
             )
             .testTag("idea_media_card_${idea.id}")
     ) {
-        AsyncImage(
-            model = model,
-            contentDescription = idea.title,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize()
-        )
+        if (imageRequest != null && !loadFailed) {
+            AsyncImage(
+                model = imageRequest,
+                contentDescription = idea.title,
+                contentScale = ContentScale.Crop,
+                onError = { loadFailed = true },
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(paperColor.copy(alpha = 0.24f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (isVideoPath) MediaIcons.FilmSlate else MediaIcons.Gallery,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(34.dp)
+                )
+            }
+        }
 
         Box(
             modifier = Modifier
@@ -1041,10 +1077,22 @@ private fun TakeReferenceMasonryCard(
     onLongPress: () -> Unit,
     onPinAsIdea: () -> Unit
 ) {
+    val context = LocalContext.current
     val interactionSource = remember { MutableInteractionSource() }
-    val thumbFile = remember(take.thumbnailPath) {
-        take.thumbnailPath?.let { File(it) }?.takeIf { it.exists() }
+    val thumbPath = take.thumbnailPath?.trim()?.takeIf { it.isNotEmpty() }
+    val thumbRequest = remember(thumbPath, context) {
+        thumbPath?.let { path ->
+            val data: Any? = if (path.startsWith("/")) File(path) else runCatching { Uri.parse(path) }.getOrNull()
+            data?.let {
+                ImageRequest.Builder(context)
+                    .data(it)
+                    .size(320, 420)
+                    .crossfade(false)
+                    .build()
+            }
+        }
     }
+    var thumbFailed by remember(thumbPath) { mutableStateOf(false) }
     val secs = take.durationMs / 1000.0
     val cardShape = RoundedCornerShape(18.dp)
 
@@ -1064,10 +1112,11 @@ private fun TakeReferenceMasonryCard(
             )
             .testTag("idea_take_card_${take.id}")
     ) {
-        if (thumbFile != null) {
+        if (thumbRequest != null && !thumbFailed) {
             AsyncImage(
-                model = thumbFile,
+                model = thumbRequest,
                 contentDescription = "Recorded take",
+                onError = { thumbFailed = true },
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )

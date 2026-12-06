@@ -465,7 +465,7 @@ object HardwarePreviewBuffer {
             }
         }
 
-        if (hasCutout && cutout != null) {
+        if (hasCutout) {
             val sens = cutout.sensitivity.coerceIn(0.1f, 1f)
             val mat = when (cutout.mode) {
                 CutoutMode.AUTO_SUBJECT -> AndroidColorMatrix(

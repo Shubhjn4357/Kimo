@@ -213,17 +213,15 @@ fun InsightsStudioScreen(
                     StorageUsageRow("Temp Cache", cacheBytes, cacheBytes.toFloat() / totalAppBytes)
 
                     Spacer(modifier = Modifier.height(10.dp))
-                    OutlinedButton(
+                    com.kimo.design.components.StudioSecondaryButton(
+                        text = "Clear Temporary Cache",
+                        leadingIcon = AppIcons.Delete,
                         onClick = {
                             onClearCache()
                             refreshNonce++
                         },
-                        modifier = Modifier.testTag("insights_clear_cache_btn")
-                    ) {
-                        Icon(AppIcons.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.size(6.dp))
-                        Text("Clear Temporary Cache")
-                    }
+                        testTag = "insights_clear_cache_btn"
+                    )
                 }
             }
 

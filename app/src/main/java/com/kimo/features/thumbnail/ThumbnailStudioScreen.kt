@@ -242,51 +242,64 @@ fun ThumbnailStudioScreen(
                     }
                 }
 
-                Button(
-                    enabled = !isRendering && project != null,
-                    onClick = {
-                        val targetProject = project ?: return@Button
-                        isRendering = true
-                        statusBanner = null
-                        scope.launch {
-                            val savedPath = ThumbnailStudioEngine.renderAndSaveThumbnail(
-                                context = context,
-                                projectId = targetProject.id,
-                                isExportThumbnail = saveAsExportCover,
-                                width = canvasW,
-                                height = canvasH,
-                                bgStartHex = bgStartHex,
-                                bgEndHex = bgEndHex,
-                                backgroundImagePath = backgroundImagePath,
-                                backgroundFilter = backgroundFilter,
-                                layers = layers.toList()
-                            )
-                            isRendering = false
-                            if (savedPath != null) {
-                                onSaveThumbnailResult(targetProject.id, savedPath, saveAsExportCover)
-                                statusBanner = if (saveAsExportCover) {
-                                    "Saved high-res Video Export Cover!"
-                                } else {
-                                    "Updated Project Card Thumbnail!"
-                                }
-                            } else {
-                                statusBanner = "Could not render thumbnail."
-                            }
-                        }
-                    },
-                    modifier = Modifier.testTag("thumb_studio_save_button")
-                ) {
-                    if (isRendering) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
+                if (isRendering) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(MaterialTheme.colorScheme.primary)
+                            .padding(horizontal = 14.dp, vertical = 10.dp)
+                            .testTag("thumb_studio_save_button")
+                    ) {
+                        com.kimo.design.components.StudioLoadingSpinner(
+                            size = 16.dp,
                             strokeWidth = 2.dp,
                             color = MaterialTheme.colorScheme.onPrimary
                         )
-                    } else {
-                        Icon(AppIcons.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Text(
+                            text = "Saving…",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
                     }
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Save Cover")
+                } else {
+                    com.kimo.design.components.StudioPrimaryPillButton(
+                        text = "Save Cover",
+                        leadingIcon = AppIcons.Check,
+                        enabled = project != null,
+                        onClick = {
+                            val targetProject = project ?: return@StudioPrimaryPillButton
+                            isRendering = true
+                            statusBanner = null
+                            scope.launch {
+                                val savedPath = ThumbnailStudioEngine.renderAndSaveThumbnail(
+                                    context = context,
+                                    projectId = targetProject.id,
+                                    isExportThumbnail = saveAsExportCover,
+                                    width = canvasW,
+                                    height = canvasH,
+                                    bgStartHex = bgStartHex,
+                                    bgEndHex = bgEndHex,
+                                    backgroundImagePath = backgroundImagePath,
+                                    backgroundFilter = backgroundFilter,
+                                    layers = layers.toList()
+                                )
+                                isRendering = false
+                                if (savedPath != null) {
+                                    onSaveThumbnailResult(targetProject.id, savedPath, saveAsExportCover)
+                                    statusBanner = if (saveAsExportCover) {
+                                        "Saved high-res Video Export Cover!"
+                                    } else {
+                                        "Updated Project Card Thumbnail!"
+                                    }
+                                } else {
+                                    statusBanner = "Could not render thumbnail."
+                                }
+                            }
+                        },
+                        testTag = "thumb_studio_save_button"
+                    )
                 }
             }
 

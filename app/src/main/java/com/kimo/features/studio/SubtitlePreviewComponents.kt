@@ -27,10 +27,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -378,9 +380,10 @@ private fun StrokedGlowWordText(
 }
 
 /**
- * Horizontal live-animated subtitle template selector cards used in both Studio quick captions bar
- * and Subtitle Studio drawer, allowing instant one-tap apply + fine-tuned editing.
+ * Vertical 2-column scrollable live-animated subtitle template gallery (40+ creator styles)
+ * with quantized animation frames that pause while scrolling for silky 60fps performance.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AnimatedSubtitleTemplateCarousel(
     selectedTemplateId: String,
@@ -390,6 +393,7 @@ fun AnimatedSubtitleTemplateCarousel(
     onEditPresetClick: ((SubtitleTemplatePreset) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val gridState = rememberLazyGridState()
     val infinite = rememberInfiniteTransition(label = "subtitle_template_ticker")
     val tickerProgress by infinite.animateFloat(
         initialValue = 0f,
@@ -400,31 +404,38 @@ fun AnimatedSubtitleTemplateCarousel(
         ),
         label = "subtitle_template_progress"
     )
-    val demoCue = SubtitleCue(
-        id = "demo_tpl_cue",
-        startUs = 0L,
-        endUs = 2_200_000L,
-        originalText = sampleText.ifBlank { "Clean cuts flow fast" },
-        sourceLanguage = "en"
-    )
-    val playheadUs = (tickerProgress * 2_200_000f).toLong().coerceIn(0L, 2_199_999L)
+    // Quantize to ~14fps and freeze during active scrolling so 40 live cards stay 60fps smooth
+    val quantizedTick = if (gridState.isScrollInProgress) 14 else (tickerProgress * 28f).toInt()
+    val playheadUs = remember(quantizedTick) {
+        ((quantizedTick / 28f) * 2_200_000f).toLong().coerceIn(0L, 2_199_999L)
+    }
+    val demoCue = remember(sampleText) {
+        SubtitleCue(
+            id = "demo_tpl_cue",
+            startUs = 0L,
+            endUs = 2_200_000L,
+            originalText = sampleText.ifBlank { "Clean cuts flow fast" },
+            sourceLanguage = "en"
+        )
+    }
 
     var selectedCategory by rememberSaveable { mutableStateOf(CaptionStyleCategory.ALL) }
     val filteredPresets = remember(selectedCategory) {
         SubtitleStyleEngine.presetsForCategory(selectedCategory)
     }
+    val scheme = MaterialTheme.colorScheme
 
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Compact category filter row for browsing all 28+ caption styles smoothly
-        LazyRow(
+        // Wrapping category filter chips (zero horizontal scroll)
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 2.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            items(CaptionStyleCategory.entries, key = { it.name }) { cat ->
+            CaptionStyleCategory.entries.forEach { cat ->
                 val active = cat == selectedCategory
                 val count = if (cat == CaptionStyleCategory.ALL) {
                     SubtitleTemplatePreset.entries.size
@@ -433,33 +444,46 @@ fun AnimatedSubtitleTemplateCarousel(
                 }
                 Surface(
                     onClick = { selectedCategory = cat },
-                    shape = RoundedCornerShape(999.dp),
-                    color = if (active) Color.White else Color.White.copy(alpha = 0.08f),
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (active) scheme.primary else scheme.surfaceContainerHigh,
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (active) scheme.primary else scheme.outlineVariant.copy(alpha = 0.45f)
+                    ),
                     modifier = Modifier.testTag("subtitle_cat_${cat.name.lowercase()}")
                 ) {
                     Text(
                         text = "${cat.label} ($count)",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                        color = if (active) Color(0xFF0A0B0E) else Color.White.copy(alpha = 0.78f),
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        color = if (active) scheme.onPrimary else scheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
                     )
                 }
             }
         }
 
-        LazyRow(
-            modifier = Modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 2.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        // Pure vertical 2-column scrollable caption style gallery
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(2),
+            state = gridState,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 260.dp, max = 380.dp)
+                .testTag("subtitle_templates_vertical_grid"),
+            contentPadding = PaddingValues(vertical = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            items(filteredPresets, key = { it.id }) { preset ->
+            gridItems(filteredPresets, key = { it.id }) { preset ->
                 val selected = preset.id == selectedTemplateId
-                val spec = SubtitleStyleEngine.presetSpec(
-                    preset = preset,
-                    brandKit = brandKit,
-                    preserveBurnIn = true
-                )
+                val spec = remember(preset, brandKit) {
+                    SubtitleStyleEngine.presetSpec(
+                        preset = preset,
+                        brandKit = brandKit,
+                        preserveBurnIn = true
+                    )
+                }
                 val frame = SubtitleStyleEngine.evaluateRenderFrame(
                     cue = demoCue,
                     playheadUs = playheadUs,
@@ -467,33 +491,28 @@ fun AnimatedSubtitleTemplateCarousel(
                     displayMode = SubtitleDisplayMode.ORIGINAL
                 )
                 val cardBorder = if (selected) {
-                    BorderStroke(1.8.dp, Color.White)
+                    BorderStroke(1.8.dp, scheme.primary)
                 } else {
-                    BorderStroke(0.8.dp, Color.White.copy(alpha = 0.12f))
+                    BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.45f))
                 }
 
                 Surface(
                     onClick = { onSelectPreset(preset) },
                     shape = RoundedCornerShape(14.dp),
-                    color = if (selected) {
-                        Color(0xFF202532)
-                    } else {
-                        Color(0xFF13161E)
-                    },
+                    color = if (selected) scheme.primaryContainer.copy(alpha = 0.35f) else scheme.surfaceContainerLow,
                     border = cardBorder,
                     modifier = Modifier
-                        .width(146.dp)
+                        .fillMaxWidth()
                         .testTag("subtitle_template_card_${preset.id}")
                 ) {
                     Column(
                         modifier = Modifier.padding(7.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        // Clean atmospheric studio mini-stage showing the real animated template style
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(62.dp)
+                                .height(58.dp)
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(Color(preset.stageTintHex))
                                 .border(
@@ -506,58 +525,58 @@ fun AnimatedSubtitleTemplateCarousel(
                             KimoAnimatedSubtitleOverlay(
                                 frame = frame,
                                 style = spec,
-                                fontScaleFactor = 0.60f,
+                                fontScaleFactor = 0.56f,
                                 modifier = Modifier.padding(horizontal = 4.dp)
                             )
                         }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
                         Row(
-                            modifier = Modifier.weight(1f),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            if (selected) {
-                                Icon(
-                                    imageVector = AppIcons.CheckCircleFilled,
-                                    contentDescription = "Selected template",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                            }
-                            Text(
-                                text = preset.label,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        if (onEditPresetClick != null) {
-                            Surface(
-                                onClick = {
-                                    onSelectPreset(preset)
-                                    onEditPresetClick(preset)
-                                },
-                                shape = RoundedCornerShape(8.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                modifier = Modifier.testTag("subtitle_template_edit_${preset.id}")
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    imageVector = EditorIcons.Tune,
-                                    contentDescription = "Customize ${preset.label}",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier
-                                        .padding(4.dp)
-                                        .size(13.dp)
+                                if (selected) {
+                                    Icon(
+                                        imageVector = AppIcons.CheckCircleFilled,
+                                        contentDescription = "Selected template",
+                                        tint = scheme.primary,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                                Text(
+                                    text = preset.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) scheme.primary else scheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
-                        }
+                            if (onEditPresetClick != null) {
+                                Surface(
+                                    onClick = {
+                                        onSelectPreset(preset)
+                                        onEditPresetClick(preset)
+                                    },
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = scheme.surfaceContainerHighest,
+                                    modifier = Modifier.testTag("subtitle_template_edit_${preset.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = EditorIcons.Tune,
+                                        contentDescription = "Customize ${preset.label}",
+                                        tint = scheme.onSurfaceVariant,
+                                        modifier = Modifier
+                                            .padding(4.dp)
+                                            .size(13.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }

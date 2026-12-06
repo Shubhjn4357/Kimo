@@ -362,7 +362,7 @@ fun StudioInteractiveCanvas(
             },
         contentAlignment = Alignment.Center
     ) {
-        val safeRatio = ratio.coerceIn(0.45f, 1.95f)
+        val safeRatio = ratio.coerceIn(0.42f, 2.50f)
         val availW = maxWidth.coerceAtLeast(120.dp)
         val availH = maxHeight.coerceAtLeast(120.dp)
         val fitByWidthH = availW / safeRatio
@@ -676,14 +676,34 @@ fun StudioInteractiveCanvas(
                                 player.playbackState == Player.STATE_READY
                         )
                     }
+                    val assetNaturalAspectRatio = remember(baseAsset?.id, baseAsset?.width, baseAsset?.height, baseAsset?.rotation) {
+                        baseAsset?.let { asset ->
+                            com.kimo.core.media.MediaImportEngine.resolveDisplayDimensions(asset)?.let { (w, h) ->
+                                w.toFloat() / h.toFloat().coerceAtLeast(1f)
+                            }
+                        }
+                    }
+                    var liveVideoAspectRatio by remember(player, baseAsset?.id) {
+                        val vs = player?.videoSize
+                        val initial = if (vs != null && vs.width > 0 && vs.height > 0) {
+                            (vs.width * vs.pixelWidthHeightRatio) / vs.height.toFloat()
+                        } else {
+                            null
+                        }
+                        mutableStateOf(initial)
+                    }
                     DisposableEffect(player, baseAsset?.id) {
                         val listener = object : Player.Listener {
                             override fun onRenderedFirstFrame() {
                                 hasRenderedVideoFrame = true
                             }
                             override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
-                                if (videoSize.width > 0 && videoSize.height > 0 && player?.playbackState == Player.STATE_READY) {
-                                    hasRenderedVideoFrame = true
+                                if (videoSize.width > 0 && videoSize.height > 0) {
+                                    liveVideoAspectRatio = (videoSize.width * videoSize.pixelWidthHeightRatio) /
+                                        videoSize.height.toFloat()
+                                    if (player?.playbackState == Player.STATE_READY) {
+                                        hasRenderedVideoFrame = true
+                                    }
                                 }
                             }
                         }
@@ -707,7 +727,7 @@ fun StudioInteractiveCanvas(
                             AsyncImage(
                                 model = model,
                                 contentDescription = baseVideoLayer.clip.label,
-                                contentScale = if (baseIsImage && baseClip?.backgroundColorHex != null) ContentScale.Fit else ContentScale.Fit,
+                                contentScale = ContentScale.Fit,
                                 colorFilter = baseVisualLook.composeColorFilter,
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -716,25 +736,42 @@ fun StudioInteractiveCanvas(
                         }
                     }
 
-                    // 1b. Hardware / Software ExoPlayer live video surface
+                    // 1b. Hardware / Software ExoPlayer live video surface — strictly aspect-ratio preserved so landscape videos never squish/stretch
                     if (hasPlayableComposition && player != null && !baseIsImage) {
-                        val surfaceModifier = if (baseVisualLook.renderEffect != null) {
-                            Modifier
-                                .fillMaxSize()
-                                .graphicsLayer {
-                                    renderEffect = baseVisualLook.renderEffect
+                        val effectiveVideoRatio = (liveVideoAspectRatio ?: assetNaturalAspectRatio)?.coerceIn(0.35f, 3.0f)
+                        BoxWithConstraints(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            val fittedMod = if (effectiveVideoRatio != null && maxWidth > 0.dp && maxHeight > 0.dp) {
+                                val boxRatio = maxWidth.value / maxHeight.value.coerceAtLeast(1f)
+                                if (effectiveVideoRatio >= boxRatio) {
+                                    Modifier
+                                        .width(maxWidth)
+                                        .height((maxWidth / effectiveVideoRatio).coerceAtMost(maxHeight))
+                                } else {
+                                    Modifier
+                                        .height(maxHeight)
+                                        .width((maxHeight * effectiveVideoRatio).coerceAtMost(maxWidth))
                                 }
-                                .then(blurModifier)
-                        } else {
-                            Modifier
-                                .fillMaxSize()
-                                .then(blurModifier)
+                            } else {
+                                Modifier.fillMaxSize()
+                            }
+                            val surfaceModifier = if (baseVisualLook.renderEffect != null) {
+                                fittedMod
+                                    .graphicsLayer {
+                                        renderEffect = baseVisualLook.renderEffect
+                                    }
+                                    .then(blurModifier)
+                            } else {
+                                fittedMod.then(blurModifier)
+                            }
+                            PlayerSurface(
+                                player = player,
+                                surfaceType = SURFACE_TYPE_TEXTURE_VIEW,
+                                modifier = surfaceModifier
+                            )
                         }
-                        PlayerSurface(
-                            player = player,
-                            surfaceType = SURFACE_TYPE_TEXTURE_VIEW,
-                            modifier = surfaceModifier
-                        )
                     }
 
                     if (baseClip?.blendTintHex != null) {
@@ -868,12 +905,28 @@ fun StudioInteractiveCanvas(
                         else -> 10f + idx
                     }
 
+                    val overlayAspect = remember(overlayLayer.asset?.id, overlayLayer.asset?.width, overlayLayer.asset?.height, overlayLayer.asset?.rotation) {
+                        overlayLayer.asset?.let { asset ->
+                            com.kimo.core.media.MediaImportEngine.resolveDisplayDimensions(asset)?.let { (w, h) ->
+                                (w.toFloat() / h.toFloat().coerceAtLeast(1f)).coerceIn(0.4f, 2.6f)
+                            }
+                        }
+                    }
+                    val overlayMaxW = with(density) { (canvasWidthPx * 0.80f).toDp().coerceAtLeast(64.dp) }
+                    val overlayMaxH = with(density) { (canvasHeightPx * 0.62f).toDp().coerceAtLeast(64.dp) }
+                    val (overlayBoxW, overlayBoxH) = if (overlayAspect != null) {
+                        val fitH = overlayMaxW / overlayAspect
+                        if (fitH <= overlayMaxH) overlayMaxW to fitH else (overlayMaxH * overlayAspect) to overlayMaxH
+                    } else {
+                        overlayMaxW to overlayMaxH
+                    }
+
                     Box(
                         modifier = Modifier
                             .align(Alignment.Center)
                             .zIndex(overlayZ)
-                            .fillMaxWidth(0.74f)
-                            .fillMaxHeight(0.54f)
+                            .width(overlayBoxW)
+                            .height(overlayBoxH)
                             .graphicsLayer {
                                 transformOrigin = TransformOrigin(t.anchorX, t.anchorY)
                                 translationX = (t.translateX + overlayTr.translateXFraction + overlayRecipe.translateXFraction) * canvasWidthPx
@@ -912,17 +965,11 @@ fun StudioInteractiveCanvas(
                         val overlayBlurMod = if (overlayLook.renderEffect == null && overlayLook.blurDp > 0.2f) {
                             Modifier.blur(overlayLook.blurDp.dp)
                         } else Modifier
-                        val isStickerOrGraphic = overlayLayer.trackType == TrackType.STICKER ||
-                            overlayLayer.trackType == TrackType.GRAPHIC
                         if (imageModel != null) {
                             AsyncImage(
                                 model = imageModel,
                                 contentDescription = overlayLayer.clip.label,
-                                contentScale = if (isStickerOrGraphic || overlayLayer.clip.backgroundColorHex != null) {
-                                    ContentScale.Fit
-                                } else {
-                                    ContentScale.Crop
-                                },
+                                contentScale = ContentScale.Fit,
                                 colorFilter = if (overlayLook.renderEffect == null) overlayLook.composeColorFilter else null,
                                 modifier = Modifier
                                     .fillMaxSize()

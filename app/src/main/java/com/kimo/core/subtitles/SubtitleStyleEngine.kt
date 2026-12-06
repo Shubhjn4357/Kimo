@@ -59,7 +59,21 @@ enum class SubtitleTemplatePreset(
     MINT_FRESH("mint_fresh", "Mint Pop", CaptionStyleCategory.VIRAL, 0xFF0D211CL),
     GOLD_LUXE("gold_luxe", "Gold Luxe", CaptionStyleCategory.EDITORIAL, 0xFF211B0FL),
     LAVENDER_SOFT("lavender_soft", "Lavender", CaptionStyleCategory.MINIMAL, 0xFF1C1628L),
-    ELECTRIC_LIME("electric_lime", "Acid Lime", CaptionStyleCategory.NEON, 0xFF14240CL)
+    ELECTRIC_LIME("electric_lime", "Acid Lime", CaptionStyleCategory.NEON, 0xFF14240CL),
+
+    // Expanded Vertical Creator Caption Library (+12 distinct styles -> 40 total)
+    KINETIC_POP("kinetic_pop", "Kinetic Pop", CaptionStyleCategory.VIRAL, 0xFF241320L),
+    BOX_INVERT("box_invert", "Box Invert", CaptionStyleCategory.GRAPHIC, 0xFF1A1B20L),
+    HYPER_YELLOW("hyper_yellow", "Hyper Gold", CaptionStyleCategory.VIRAL, 0xFF261E09L),
+    VAPOR_WAVE("vapor_wave", "Vaporwave", CaptionStyleCategory.NEON, 0xFF1D1030L),
+    DOKU_LOWER("doku_lower", "Docu Lower", CaptionStyleCategory.EDITORIAL, 0xFF13161AL),
+    SOFT_CREAM("soft_cream", "Soft Cream", CaptionStyleCategory.MINIMAL, 0xFF24211BL),
+    BOLD_OUTLINE_RED("bold_outline_red", "Red Outline", CaptionStyleCategory.VIRAL, 0xFF260D12L),
+    NEON_MINT("neon_mint", "Neon Mint", CaptionStyleCategory.NEON, 0xFF0A241CL),
+    MONOCHROME_INK("monochrome_ink", "Mono Ink", CaptionStyleCategory.MINIMAL, 0xFF151618L),
+    PEACH_PILL("peach_pill", "Peach Pill", CaptionStyleCategory.GRAPHIC, 0xFF281714L),
+    CHROME_BLUE("chrome_blue", "Chrome Blue", CaptionStyleCategory.NEON, 0xFF0B1C30L),
+    WARM_SCRIPT("warm_script", "Warm Story", CaptionStyleCategory.EDITORIAL, 0xFF211A14L)
 }
 
 enum class SubtitleVerticalPlacement(val label: String, val normalizedY: Float) {
@@ -608,6 +622,213 @@ object SubtitleStyleEngine {
                 animationStyle = SubtitleAnimationStyle.SCALE_SNAP,
                 burnInOnExport = preserveBurnIn
             )
+            SubtitleTemplatePreset.KINETIC_POP -> SubtitleStyleSpec(
+                templateId = preset.id,
+                fontKey = "space_grotesk",
+                fontSizeSp = 22f,
+                textColorHex = 0xFFFFFFFF,
+                accentColorHex = 0xFFFFE600,
+                backgroundColorHex = 0xFF000000,
+                backgroundAlpha = 0.0f,
+                strokeEnabled = true,
+                strokeColorHex = 0xFF180A18,
+                uppercase = true,
+                wordHighlightBoxColorHex = 0xFF8B5CF6,
+                glowEnabled = false,
+                verticalPosition = 0.76f,
+                animationStyle = SubtitleAnimationStyle.WORD_BOUNCE,
+                burnInOnExport = preserveBurnIn
+            )
+            SubtitleTemplatePreset.BOX_INVERT -> SubtitleStyleSpec(
+                templateId = preset.id,
+                fontKey = "space_grotesk",
+                fontSizeSp = 18.5f,
+                textColorHex = 0xFF0B0D12,
+                accentColorHex = 0xFFFFFFFF,
+                backgroundColorHex = 0xFFFFFFFF,
+                backgroundAlpha = 0.94f,
+                strokeEnabled = false,
+                strokeColorHex = 0xFF000000,
+                uppercase = true,
+                wordHighlightBoxColorHex = 0xFF0B0D12,
+                glowEnabled = false,
+                verticalPosition = 0.80f,
+                animationStyle = SubtitleAnimationStyle.SCALE_SNAP,
+                burnInOnExport = preserveBurnIn
+            )
+            SubtitleTemplatePreset.HYPER_YELLOW -> SubtitleStyleSpec(
+                templateId = preset.id,
+                fontKey = "space_grotesk",
+                fontSizeSp = 21.5f,
+                textColorHex = 0xFFFFEA00,
+                accentColorHex = 0xFFFFFFFF,
+                backgroundColorHex = 0xFF000000,
+                backgroundAlpha = 0.0f,
+                strokeEnabled = true,
+                strokeColorHex = 0xFF000000,
+                uppercase = true,
+                wordHighlightBoxColorHex = 0xFFEF232C,
+                glowEnabled = false,
+                verticalPosition = 0.77f,
+                animationStyle = SubtitleAnimationStyle.WORD_BOUNCE,
+                burnInOnExport = preserveBurnIn
+            )
+            SubtitleTemplatePreset.VAPOR_WAVE -> SubtitleStyleSpec(
+                templateId = preset.id,
+                fontKey = "space_grotesk",
+                fontSizeSp = 19.5f,
+                textColorHex = 0xFFFFD6FF,
+                accentColorHex = 0xFF5CE1E6,
+                backgroundColorHex = 0xFF1E1038,
+                backgroundAlpha = 0.58f,
+                strokeEnabled = true,
+                strokeColorHex = 0xFF2B0E4E,
+                uppercase = true,
+                wordHighlightBoxColorHex = null,
+                glowEnabled = true,
+                glowColorHex = 0xFFFF5EC4,
+                verticalPosition = 0.80f,
+                animationStyle = SubtitleAnimationStyle.FADE_POP,
+                burnInOnExport = preserveBurnIn
+            )
+            SubtitleTemplatePreset.DOKU_LOWER -> SubtitleStyleSpec(
+                templateId = preset.id,
+                fontKey = "plus_jakarta",
+                fontSizeSp = 16.5f,
+                textColorHex = 0xFFF3F5F8,
+                accentColorHex = 0xFF93C5FD,
+                backgroundColorHex = 0xFF0B0F17,
+                backgroundAlpha = 0.78f,
+                strokeEnabled = false,
+                strokeColorHex = 0xFF000000,
+                uppercase = false,
+                wordHighlightBoxColorHex = null,
+                glowEnabled = false,
+                verticalPosition = 0.86f,
+                animationStyle = SubtitleAnimationStyle.SLIDE_UP,
+                burnInOnExport = preserveBurnIn
+            )
+            SubtitleTemplatePreset.SOFT_CREAM -> SubtitleStyleSpec(
+                templateId = preset.id,
+                fontKey = "plus_jakarta",
+                fontSizeSp = 17.5f,
+                textColorHex = 0xFF2B241D,
+                accentColorHex = 0xFFD97706,
+                backgroundColorHex = 0xFFF9F2E7,
+                backgroundAlpha = 0.90f,
+                strokeEnabled = false,
+                strokeColorHex = 0xFF000000,
+                uppercase = false,
+                wordHighlightBoxColorHex = null,
+                glowEnabled = false,
+                verticalPosition = 0.82f,
+                animationStyle = SubtitleAnimationStyle.FADE_POP,
+                burnInOnExport = preserveBurnIn
+            )
+            SubtitleTemplatePreset.BOLD_OUTLINE_RED -> SubtitleStyleSpec(
+                templateId = preset.id,
+                fontKey = "space_grotesk",
+                fontSizeSp = 22f,
+                textColorHex = 0xFFFFFFFF,
+                accentColorHex = 0xFFFF3B4E,
+                backgroundColorHex = 0xFF000000,
+                backgroundAlpha = 0.0f,
+                strokeEnabled = true,
+                strokeColorHex = 0xFFB80F24,
+                uppercase = true,
+                wordHighlightBoxColorHex = null,
+                glowEnabled = false,
+                verticalPosition = 0.76f,
+                animationStyle = SubtitleAnimationStyle.SCALE_SNAP,
+                burnInOnExport = preserveBurnIn
+            )
+            SubtitleTemplatePreset.NEON_MINT -> SubtitleStyleSpec(
+                templateId = preset.id,
+                fontKey = "space_grotesk",
+                fontSizeSp = 20f,
+                textColorHex = 0xFFE6FFF7,
+                accentColorHex = 0xFF2EE59D,
+                backgroundColorHex = 0xFF071B15,
+                backgroundAlpha = 0.36f,
+                strokeEnabled = true,
+                strokeColorHex = 0xFF04140F,
+                uppercase = true,
+                wordHighlightBoxColorHex = null,
+                glowEnabled = true,
+                glowColorHex = 0xFF2EE59D,
+                verticalPosition = 0.78f,
+                animationStyle = SubtitleAnimationStyle.KARAOKE_WORD,
+                burnInOnExport = preserveBurnIn
+            )
+            SubtitleTemplatePreset.MONOCHROME_INK -> SubtitleStyleSpec(
+                templateId = preset.id,
+                fontKey = "jetbrains_mono",
+                fontSizeSp = 16.5f,
+                textColorHex = 0xFFEDEDED,
+                accentColorHex = 0xFFFFFFFF,
+                backgroundColorHex = 0xFF101114,
+                backgroundAlpha = 0.84f,
+                strokeEnabled = false,
+                strokeColorHex = 0xFF000000,
+                uppercase = true,
+                wordHighlightBoxColorHex = 0xFF2E323C,
+                glowEnabled = false,
+                verticalPosition = 0.84f,
+                animationStyle = SubtitleAnimationStyle.KARAOKE_WORD,
+                burnInOnExport = preserveBurnIn
+            )
+            SubtitleTemplatePreset.PEACH_PILL -> SubtitleStyleSpec(
+                templateId = preset.id,
+                fontKey = "plus_jakarta",
+                fontSizeSp = 18.5f,
+                textColorHex = 0xFF2A1410,
+                accentColorHex = 0xFFFFFFFF,
+                backgroundColorHex = 0xFFFFB59E,
+                backgroundAlpha = 0.94f,
+                strokeEnabled = false,
+                strokeColorHex = 0xFF000000,
+                uppercase = false,
+                wordHighlightBoxColorHex = 0xFFFF5E5B,
+                glowEnabled = false,
+                verticalPosition = 0.80f,
+                animationStyle = SubtitleAnimationStyle.WORD_BOUNCE,
+                burnInOnExport = preserveBurnIn
+            )
+            SubtitleTemplatePreset.CHROME_BLUE -> SubtitleStyleSpec(
+                templateId = preset.id,
+                fontKey = "space_grotesk",
+                fontSizeSp = 20f,
+                textColorHex = 0xFFEAF4FF,
+                accentColorHex = 0xFF38BDF8,
+                backgroundColorHex = 0xFF0A192F,
+                backgroundAlpha = 0.50f,
+                strokeEnabled = true,
+                strokeColorHex = 0xFF071222,
+                uppercase = true,
+                wordHighlightBoxColorHex = null,
+                glowEnabled = true,
+                glowColorHex = 0xFF38BDF8,
+                verticalPosition = 0.79f,
+                animationStyle = SubtitleAnimationStyle.WORD_BOUNCE,
+                burnInOnExport = preserveBurnIn
+            )
+            SubtitleTemplatePreset.WARM_SCRIPT -> SubtitleStyleSpec(
+                templateId = preset.id,
+                fontKey = "plus_jakarta",
+                fontSizeSp = 18f,
+                textColorHex = 0xFFFFF8EE,
+                accentColorHex = 0xFFF59E0B,
+                backgroundColorHex = 0xFF1F160E,
+                backgroundAlpha = 0.62f,
+                strokeEnabled = false,
+                strokeColorHex = 0xFF000000,
+                uppercase = false,
+                wordHighlightBoxColorHex = null,
+                glowEnabled = false,
+                verticalPosition = 0.83f,
+                animationStyle = SubtitleAnimationStyle.SLIDE_UP,
+                burnInOnExport = preserveBurnIn
+            )
         }
     }
 
@@ -731,7 +952,7 @@ object SubtitleStyleEngine {
                 }
                 // Per-word energetic spring pulse synced to the word boundary
                 val wordPhase = if (words.isEmpty()) 0f else ((progress * words.size) % 1f)
-                val bounce = sin((wordPhase * PI).toDouble()).toFloat().coerceAtLeast(0f)
+                val bounce = sin(wordPhase * PI).toFloat().coerceAtLeast(0f)
                 val easeOut = 1f - (1f - introT) * (1f - introT)
                 SubtitleRenderFrame(
                     primaryLine = primaryLine,

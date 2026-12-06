@@ -1,10 +1,10 @@
 package com.kimo.features.settings
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -39,11 +40,8 @@ import com.kimo.BuildConfig
 import com.kimo.R
 import com.kimo.core.ui.icons.AppIcons
 import com.kimo.core.ui.icons.MediaIcons
-import com.kimo.design.components.GlassMaterialVariant
-import com.kimo.design.components.LiquidGlassCard
-import com.kimo.design.components.LiquidGlassIconButton
-import com.kimo.design.components.LiquidGlassSpec
-import com.kimo.design.components.kimoLiquidGlassSurface
+import com.kimo.design.components.StudioIconButton
+import com.kimo.design.components.StudioSurfaceCard
 import com.kimo.design.tokens.KimoHaptics
 import com.kimo.design.tokens.KimoSpacing
 
@@ -99,57 +97,58 @@ fun HelpScreen(
         HELP_FAQ_ITEMS.forEachIndexed { idx, item ->
             var expanded by rememberSaveable(item.id) { mutableStateOf(idx == 0) }
             val view = LocalView.current
-            Column(
+            Surface(
+                onClick = {
+                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                    expanded = !expanded
+                },
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .kimoLiquidGlassSurface(
-                        spec = LiquidGlassSpec(
-                            variant = GlassMaterialVariant.SUBTLE,
-                            cornerRadius = 20.dp
-                        ),
-                        shape = RoundedCornerShape(20.dp)
-                    )
-                    .clickable {
-                        KimoHaptics.performSnapTick(view, hapticsEnabled)
-                        expanded = !expanded
-                    }
-                    .padding(horizontal = 16.dp, vertical = 14.dp)
                     .testTag("help_faq_${item.id}")
             ) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .defaultMinSize(minHeight = 48.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
                 ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                        Text(
-                            text = item.title,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = item.summary,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                text = item.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = item.summary,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Icon(
+                            imageVector = if (expanded) AppIcons.ExpandLess else AppIcons.ExpandMore,
+                            contentDescription = if (expanded) "Collapse" else "Expand",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
-                    Icon(
-                        imageVector = if (expanded) AppIcons.ExpandLess else AppIcons.ExpandMore,
-                        contentDescription = if (expanded) "Collapse" else "Expand",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                AnimatedVisibility(visible = expanded) {
-                    Text(
-                        text = item.body,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 8.dp)
-                    )
+                    AnimatedVisibility(visible = expanded) {
+                        Text(
+                            text = item.body,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 8.dp)
+                        )
+                    }
                 }
             }
         }
@@ -174,10 +173,7 @@ fun AboutScreen(
         screenTestTag = "about_screen",
         modifier = modifier
     ) {
-        LiquidGlassCard(
-            cornerRadius = 22.dp,
-            variant = GlassMaterialVariant.SUBTLE,
-            contentPadding = PaddingValues(16.dp),
+        StudioSurfaceCard(
             modifier = Modifier.fillMaxWidth()
         ) {
             Text(
@@ -188,7 +184,7 @@ fun AboutScreen(
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "Offline-first video editor and camera studio with GPU filters, Liquid Glass UI shaders, and on-device speech and caption workflows.",
+                text = "Offline-first video editor and camera studio with GPU filters, Material 3 UI, and on-device speech and caption workflows.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -258,7 +254,7 @@ fun ThirdPartyNoticesScreen(
             "AndroidX Media3 (ExoPlayer & Transformer)" to "Licensed under the Apache License, Version 2.0. Powers timeline playback, web template streaming previews, and fast 540p editing proxy generation.",
             "AndroidX CameraX & Coil" to "Licensed under the Apache License, Version 2.0. Powers camera lens control, image decoding, and async thumbnail loading.",
             "Kotlinx Serialization & Coroutines" to "Licensed under the Apache License, Version 2.0. Used for structured project storage and type-safe navigation routes.",
-            "Liquid Glass Android Shader Architecture" to "AGSL RuntimeShader surface refraction, dispersion prism split, RenderEffect edge blur, and gravity specular lighting adapted from Liquid-Glass-Android (Apache 2.0).",
+            "Hardware GPU Camera Filters" to "Unified single-pass AGSL RuntimeShader color grading, portrait studio relighting, and vignette processing for low-latency live preview.",
             "Optional Offline AI Runtimes (ONNX Runtime / MediaPipe)" to "Used solely when you download optional offline packs for speech recognition, vision masks, or audio denoising."
         ),
         hapticsEnabled = hapticsEnabled,
@@ -313,10 +309,7 @@ private fun LegalDocumentPage(
         modifier = modifier
     ) {
         sections.forEach { (heading, body) ->
-            LiquidGlassCard(
-                cornerRadius = 20.dp,
-                variant = GlassMaterialVariant.SUBTLE,
-                contentPadding = PaddingValues(16.dp),
+            StudioSurfaceCard(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
@@ -346,51 +339,52 @@ private fun AboutNavigationRow(
     testTag: String
 ) {
     val view = LocalView.current
-    Row(
+    Surface(
+        onClick = {
+            KimoHaptics.performSnapTick(view, hapticsEnabled)
+            onClick()
+        },
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
         modifier = Modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = 60.dp)
-            .kimoLiquidGlassSurface(
-                spec = LiquidGlassSpec(
-                    variant = GlassMaterialVariant.REGULAR,
-                    cornerRadius = 20.dp
-                ),
-                shape = RoundedCornerShape(20.dp)
-            )
-            .clickable {
-                KimoHaptics.performSnapTick(view, hapticsEnabled)
-                onClick()
-            }
-            .padding(horizontal = 16.dp, vertical = 12.dp)
-            .testTag(testTag),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .testTag(testTag)
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(22.dp)
-        )
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(22.dp)
             )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Icon(
+                imageVector = AppIcons.ChevronRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp)
             )
         }
-        Icon(
-            imageVector = AppIcons.ChevronRight,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(20.dp)
-        )
     }
 }
 
@@ -426,7 +420,7 @@ private fun SettingsSubPageScaffold(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                LiquidGlassIconButton(
+                StudioIconButton(
                     icon = AppIcons.Back,
                     contentDescription = stringResource(R.string.cd_back),
                     onClick = onBack,

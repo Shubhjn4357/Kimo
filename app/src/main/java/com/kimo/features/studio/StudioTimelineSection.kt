@@ -869,11 +869,28 @@ fun StudioTimelineSection(
                 }
             }
 
-            // Ref-2 Floating White Rounded `+` Add-Clip Button pinned cleanly at vertical center-end
-            val primaryVideoTrackId = remember(project.tracks) {
-                project.tracks.firstOrNull { it.type == TrackType.VIDEO }?.id
+            // Floating White Rounded `+` Add-Clip Button aligned dynamically to the primary VIDEO track center
+            val primaryVideoRowIndex = dynamicTracks.indexOfFirst { it.type == TrackType.VIDEO }
+            val primaryVideoTrackId = remember(project.tracks, dynamicTracks) {
+                dynamicTracks.firstOrNull { it.type == TrackType.VIDEO }?.id
+                    ?: project.tracks.firstOrNull { it.type == TrackType.VIDEO }?.id
             }
             if (primaryVideoTrackId != null) {
+                val floatingAddBtnSize = 36.dp
+                val scrollOffsetDp = with(density) { verticalRowsScroll.value.toDp() }
+                val videoRowCenterDp = if (primaryVideoRowIndex in animatedTrackHeights.indices) {
+                    var rowTopDp = verticalCenterPadDp + 20.dp + TRACK_ROW_SPACING
+                    for (idx in 0 until primaryVideoRowIndex) {
+                        rowTopDp += animatedTrackHeights[idx] + TRACK_ROW_SPACING
+                    }
+                    rowTopDp + (animatedTrackHeights[primaryVideoRowIndex] / 2f) - scrollOffsetDp
+                } else {
+                    viewportHeightDp / 2f
+                }
+                val maxTopDp = (viewportHeightDp - floatingAddBtnSize - 4.dp).coerceAtLeast(4.dp)
+                val floatingAddTopDp = (videoRowCenterDp - floatingAddBtnSize / 2f).coerceIn(4.dp, maxTopDp)
+                val floatingAddOffsetYPx = with(density) { floatingAddTopDp.roundToPx() }
+
                 Surface(
                     onClick = {
                         KimoHaptics.performSnapTick(view, hapticsEnabled)
@@ -883,9 +900,10 @@ fun StudioTimelineSection(
                     color = Color.White,
                     shadowElevation = 4.dp,
                     modifier = Modifier
-                        .align(Alignment.CenterEnd)
+                        .align(Alignment.TopEnd)
+                        .offset { IntOffset(0, floatingAddOffsetYPx) }
                         .padding(end = 10.dp)
-                        .size(36.dp)
+                        .size(floatingAddBtnSize)
                         .zIndex(45f)
                         .testTag("timeline_floating_quick_add_btn")
                 ) {

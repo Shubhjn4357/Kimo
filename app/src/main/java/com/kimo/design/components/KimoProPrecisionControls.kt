@@ -56,6 +56,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -65,6 +66,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.kimo.R
 import com.kimo.core.color.ColorGradingEngine
 import com.kimo.core.model.ColorGradeSpec
@@ -104,19 +106,32 @@ fun KimoGpuFilteredPreviewFrame(
     contentDescription: String,
     modifier: Modifier = Modifier,
     liveBitmap: ImageBitmap? = null,
+    liveBitmapProvider: (() -> ImageBitmap?)? = null,
     previewModel: Any? = null,
     accentHintColor: Color? = null,
     blurRadius: Dp = 0.dp,
     grainAmount: Float = 0f,
     fallbackDrawableRes: Int? = R.drawable.img_onboarding_hero
 ) {
+    val context = LocalContext.current
     val colorFilter = remember(gradeSpec) {
         HardwarePreviewBuffer.getOrBuildColorFilter(gradeSpec)
     }
     val vignetteAlpha = (gradeSpec.vignette * 0.65f).coerceIn(0f, 0.7f)
-    val blurMod = if (blurRadius > 0.dp) Modifier.blur(blurRadius) else Modifier
-    val resolvedBitmap = liveBitmap ?: (previewModel as? ImageBitmap)
+    val softHazeAlpha = (blurRadius.value * 0.09f).coerceIn(0f, 0.32f)
+    val streamBitmap = liveBitmapProvider?.invoke() ?: liveBitmap
+    val resolvedBitmap = streamBitmap ?: (previewModel as? ImageBitmap)
     val resolvedAsyncModel = previewModel.takeUnless { it is ImageBitmap }
+    val boundedAsyncRequest = remember(resolvedAsyncModel, fallbackDrawableRes, context) {
+        val dataModel: Any? = resolvedAsyncModel ?: fallbackDrawableRes
+        dataModel?.let { model ->
+            ImageRequest.Builder(context)
+                .data(model)
+                .size(144, 180)
+                .crossfade(false)
+                .build()
+        }
+    }
 
     Box(modifier = modifier.background(Color(0xFF12141A))) {
         when {
@@ -126,42 +141,33 @@ fun KimoGpuFilteredPreviewFrame(
                     contentDescription = contentDescription,
                     contentScale = ContentScale.Crop,
                     colorFilter = colorFilter,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .then(blurMod)
+                    modifier = Modifier.fillMaxSize()
                 )
             }
-            resolvedAsyncModel != null -> {
+            boundedAsyncRequest != null -> {
                 AsyncImage(
-                    model = resolvedAsyncModel,
+                    model = boundedAsyncRequest,
                     contentDescription = contentDescription,
                     contentScale = ContentScale.Crop,
                     colorFilter = colorFilter,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .then(blurMod)
-                )
-            }
-            fallbackDrawableRes != null -> {
-                Image(
-                    painter = painterResource(id = fallbackDrawableRes),
-                    contentDescription = contentDescription,
-                    contentScale = ContentScale.Crop,
-                    colorFilter = colorFilter,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .then(blurMod)
+                    modifier = Modifier.fillMaxSize()
                 )
             }
             else -> {
                 KimoGpuStudioReferenceCanvas(
                     gradeSpec = gradeSpec,
                     accentHintColor = accentHintColor,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .then(blurMod)
+                    modifier = Modifier.fillMaxSize()
                 )
             }
+        }
+
+        if (softHazeAlpha > 0.01f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.White.copy(alpha = softHazeAlpha))
+            )
         }
 
         if (vignetteAlpha > 0.04f || grainAmount > 0.02f) {
@@ -177,12 +183,12 @@ fun KimoGpuFilteredPreviewFrame(
                     val alpha = (grainAmount * 0.18f).coerceIn(0f, 0.22f)
                     val light = Color.White.copy(alpha = alpha)
                     val dark = Color.Black.copy(alpha = alpha)
-                    for (i in 0 until 64) {
+                    for (i in 0 until 12) {
                         val nx = ((i * 73 + 19) % 100) / 100f
                         val ny = ((i * 41 + 37) % 100) / 100f
                         drawCircle(
                             color = if (i % 2 == 0) light else dark,
-                            radius = 1.05f,
+                            radius = 1.15f,
                             center = Offset(nx * size.width, ny * size.height)
                         )
                     }
@@ -541,6 +547,7 @@ fun KimoProFilterStrip(
     onSelect: (ProFilterItem) -> Unit,
     modifier: Modifier = Modifier,
     liveBitmap: ImageBitmap? = null,
+    liveBitmapProvider: (() -> ImageBitmap?)? = null,
     previewModel: Any? = null,
     onToggleFavorite: ((ProFilterItem) -> Unit)? = null,
     hapticsEnabled: Boolean = true,
@@ -606,19 +613,6 @@ fun KimoProFilterStrip(
                         }
                     } else {
                         Box(modifier = Modifier.fillMaxSize()) {
-                            // Top live GPU-filtered frame (real camera frame, real clip frame, or GPU studio scene)
-                            KimoGpuFilteredPreviewFrame(
-                                gradeSpec = item.gradeSpec,
-                                contentDescription = item.name,
-                                liveBitmap = liveBitmap,
-                                previewModel = previewModel,
-                                accentHintColor = item.tintColor,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .fillMaxHeight(0.68f)
-                                    .align(Alignment.TopCenter)
-                            )
-
                             // Animated slide-up color curtain: covers 38% when idle, smoothly slides UP to 100%
                             // covering the entire card when selected (matching Ref DI / DISCO card!)
                             val curtainHeightFraction by animateFloatAsState(
@@ -629,6 +623,23 @@ fun KimoProFilterStrip(
                                 ),
                                 label = "pro_filter_slide_up_${item.id}"
                             )
+
+                            if (curtainHeightFraction < 0.99f) {
+                                // Top live GPU-filtered frame (reads liveBitmapProvider inside leaf so parent sheet never recomposes)
+                                KimoGpuFilteredPreviewFrame(
+                                    gradeSpec = item.gradeSpec,
+                                    contentDescription = item.name,
+                                    liveBitmap = liveBitmap,
+                                    liveBitmapProvider = liveBitmapProvider,
+                                    previewModel = previewModel,
+                                    accentHintColor = item.tintColor,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .fillMaxHeight(0.68f)
+                                        .align(Alignment.TopCenter)
+                                )
+                            }
+
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()

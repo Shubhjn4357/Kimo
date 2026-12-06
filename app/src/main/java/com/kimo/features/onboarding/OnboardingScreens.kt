@@ -132,18 +132,12 @@ fun OnboardingScreen(
                     activeStep = pagerState.currentPage
                 )
                 if (pagerState.currentPage < 2) {
-                    TextButton(
+                    com.kimo.design.components.StudioBorderlessButton(
+                        text = "Skip",
                         onClick = onGetStarted,
-                        modifier = Modifier.testTag("onboarding_skip_button")
-                    ) {
-                        Text(
-                            text = "Skip",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = stageOnSurface.copy(alpha = 0.85f),
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
+                        tint = stageOnSurface.copy(alpha = 0.88f),
+                        testTag = "onboarding_skip_button"
+                    )
                 } else {
                     Spacer(modifier = Modifier.width(56.dp))
                 }
@@ -197,18 +191,12 @@ fun OnboardingScreen(
                 )
                 if (isLastPage) {
                     Spacer(modifier = Modifier.height(KimoSpacing.xs))
-                    TextButton(
+                    com.kimo.design.components.StudioBorderlessButton(
+                        text = stringResource(R.string.onboarding_cta_secondary),
                         onClick = onExploreModels,
-                        modifier = Modifier.testTag("onboarding_explore_models_button")
-                    ) {
-                        Text(
-                            text = stringResource(R.string.onboarding_cta_secondary),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
+                        tint = MaterialTheme.colorScheme.primary,
+                        testTag = "onboarding_explore_models_button"
+                    )
                 }
             }
         }
@@ -306,17 +294,13 @@ fun ModelSetupScreen(
                 testTag = "model_setup_continue_button"
             )
             Spacer(modifier = Modifier.height(KimoSpacing.xs))
-            TextButton(
+            com.kimo.design.components.StudioBorderlessButton(
+                text = stringResource(R.string.model_setup_skip),
                 onClick = onContinue,
-                modifier = Modifier
-                    .align(Alignment.CenterHorizontally)
-                    .testTag("model_setup_skip_button")
-            ) {
-                Text(
-                    text = stringResource(R.string.model_setup_skip),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.align(Alignment.CenterHorizontally),
+                testTag = "model_setup_skip_button"
+            )
             Spacer(modifier = Modifier.height(KimoSpacing.sm))
         }
     }

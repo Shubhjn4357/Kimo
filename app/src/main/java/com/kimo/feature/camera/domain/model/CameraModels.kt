@@ -363,7 +363,8 @@ data class GreenScreenConfig(
     val subjectOffsetX: Float = 0f,     // -0.45..0.45
     val subjectOffsetY: Float = 0f,     // -0.45..0.45
     val customKeyColorHex: Long? = null,
-    val customBackdropColorHex: Long? = null
+    val customBackdropColorHex: Long? = null,
+    val bgPlateLocked: Boolean = false
 ) {
     fun effectiveKeySwatchHex(): Long = customKeyColorHex ?: keyColor.swatchHex
 

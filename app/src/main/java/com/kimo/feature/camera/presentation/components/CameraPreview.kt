@@ -379,11 +379,8 @@ fun CameraPreview(
         } else null
     }
 
-    // Real-time MediaPipe SelfieSegmenter foreground person cutout (fed by zero-stall background ImageAnalysis!)
-    val useNeuralPersonCutout = state.greenScreen.enabled &&
-        state.greenScreen.useOfflinePersonSegmentation &&
-        hasSelfieSegmenterModel &&
-        neuralVisionRuntime != null
+    // Pure-GPU zero-AI 60fps Smart Cutout runs inside CameraLiveGlSurfaceProcessor — never stall on CPU ImageAnalysis
+    val useNeuralPersonCutout = false
 
     // Clear neural cutout immediately when disabled
     LaunchedEffect(useNeuralPersonCutout) {
@@ -472,21 +469,18 @@ fun CameraPreview(
         ) {
             return@LaunchedEffect
         }
-        while (isActive) {
-            val pv = previewViewRef
-            if (pv != null && pv.width > 0 && pv.height > 0) {
-                val raw = controller.snapshotPreviewBitmap(pv)
-                if (raw != null && !raw.isRecycled) {
-                    val scaledImg = withContext(Dispatchers.Default) {
-                        HardwarePreviewBuffer.downsampleCameraBitmap(raw, targetWidthPx = 112)
-                    }
-                    raw.recycle()
-                    if (scaledImg != null) {
-                        latestOnLiveTileFrame(scaledImg)
-                    }
+        val pv = previewViewRef
+        if (pv != null && pv.width > 0 && pv.height > 0) {
+            val raw = controller.snapshotPreviewBitmap(pv)
+            if (raw != null && !raw.isRecycled) {
+                val scaledImg = withContext(Dispatchers.Default) {
+                    HardwarePreviewBuffer.downsampleCameraBitmap(raw, targetWidthPx = 84)
+                }
+                raw.recycle()
+                if (scaledImg != null) {
+                    latestOnLiveTileFrame(scaledImg)
                 }
             }
-            delay(520L)
         }
     }
 
@@ -755,7 +749,7 @@ fun CameraPreview(
                     null
                 } else {
                     unifiedShader.setFloatUniform("uApplyPhotoFinish", 0f)
-                    if (applyGradeInShader && activeGrade != null) {
+                    if (applyGradeInShader) {
                         val m = com.kimo.core.color.ColorGradingEngine.computeColorMatrixArray(activeGrade)
                         unifiedShader.setFloatUniform("uApplyGrade", 1f)
                         unifiedShader.setFloatUniform("uRowR", m[0], m[1], m[2], m[4] / 255f)

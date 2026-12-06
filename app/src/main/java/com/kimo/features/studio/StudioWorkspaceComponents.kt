@@ -1004,7 +1004,7 @@ fun StudioTimelineResizeHandle(
                         }
                     },
                     onDoubleTap = {
-                        val next = if (latestFraction.value >= 0.60f || latestFraction.value <= 0.01f) {
+                        val next = if (kotlin.math.abs(latestFraction.value - TIMELINE_DEFAULT_FRACTION) > 0.04f) {
                             TIMELINE_DEFAULT_FRACTION
                         } else {
                             TIMELINE_MAX_FRACTION

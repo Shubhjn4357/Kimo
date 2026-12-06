@@ -111,7 +111,9 @@ fun StudioColorGradingPanel(
                 )
             },
             confirmButton = {
-                TextButton(
+                StudioBorderlessButton(
+                    text = "Save",
+                    selected = true,
                     onClick = {
                         val trimmed = presetNameInput.trim()
                         if (trimmed.isNotEmpty()) {
@@ -119,11 +121,18 @@ fun StudioColorGradingPanel(
                             presetNameInput = ""
                             showSaveDialog = false
                         }
-                    }
-                ) { Text("Save") }
+                    },
+                    hapticsEnabled = hapticsEnabled,
+                    testTag = "color_save_preset_confirm"
+                )
             },
             dismissButton = {
-                TextButton(onClick = { showSaveDialog = false }) { Text("Cancel") }
+                StudioBorderlessButton(
+                    text = "Cancel",
+                    onClick = { showSaveDialog = false },
+                    hapticsEnabled = hapticsEnabled,
+                    testTag = "color_save_preset_cancel"
+                )
             }
         )
     }
@@ -209,7 +218,7 @@ fun StudioColorGradingPanel(
                 }
 
                 val showCustom = selectedCategory == ColorGradeCategory.ALL || selectedCategory == ColorGradeCategory.CUSTOM
-                val proItems = remember(filteredBuiltIn, customPresets, showCustom, presetIntensity, colorGrade.presetId) {
+                val proItems = remember(filteredBuiltIn, customPresets, showCustom) {
                     buildList {
                         add(
                             com.kimo.design.components.ProFilterItem(
@@ -223,32 +232,24 @@ fun StudioColorGradingPanel(
                         )
                         if (showCustom) {
                             customPresets.forEach { custom ->
-                                val tileGrade = ColorGradingEngine.interpolateWithIntensity(
-                                    custom.grade.copy(presetId = custom.id),
-                                    if (colorGrade.presetId == custom.id) presetIntensity else 1f
-                                )
                                 add(
                                     com.kimo.design.components.ProFilterItem(
                                         id = custom.id,
                                         name = custom.name,
                                         monogram = com.kimo.design.components.buildFilterMonogram(custom.name),
-                                        gradeSpec = tileGrade,
+                                        gradeSpec = custom.grade.copy(presetId = custom.id),
                                         tintColor = Color(0xFF7B6C8D)
                                     )
                                 )
                             }
                         }
                         filteredBuiltIn.forEach { preset ->
-                            val tileGrade = ColorGradingEngine.interpolateWithIntensity(
-                                preset.grade,
-                                if (colorGrade.presetId == preset.id) presetIntensity else 1f
-                            )
                             add(
                                 com.kimo.design.components.ProFilterItem(
                                     id = preset.id,
                                     name = preset.name,
                                     monogram = com.kimo.design.components.buildFilterMonogram(preset.name),
-                                    gradeSpec = tileGrade,
+                                    gradeSpec = preset.grade,
                                     tintColor = preset.swatchHexes.firstOrNull()?.let { Color(it) } ?: Color(0xFF4A6B82)
                                 )
                             )

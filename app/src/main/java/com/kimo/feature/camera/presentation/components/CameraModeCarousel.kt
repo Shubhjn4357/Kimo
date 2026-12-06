@@ -5,11 +5,13 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -40,9 +42,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.kimo.design.components.GlassMaterialVariant
-import com.kimo.design.components.LiquidGlassSpec
-import com.kimo.design.components.kimoLiquidGlassSurface
 import com.kimo.design.tokens.KimoHaptics
 import com.kimo.design.tokens.KimoPalette
 import com.kimo.feature.camera.domain.model.CameraCaptureMode
@@ -174,22 +173,15 @@ fun CameraModeCarousel(
             )
         }
 
-        // Centered, Live-Draggable Liquid Glass Mode Capsule
+        // Centered, Live-Draggable Camera Mode Capsule
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
                 .width(248.dp)
                 .height(38.dp)
-                .kimoLiquidGlassSurface(
-                    spec = LiquidGlassSpec(
-                        variant = GlassMaterialVariant.CLEAR,
-                        cornerRadius = 999.dp,
-                        tintColor = Color(0xFF141820).copy(alpha = 0.52f),
-                        darkBackdrop = true,
-                        rimLightStrength = 1.05f
-                    ),
-                    shape = CircleShape
-                )
+                .clip(CircleShape)
+                .background(Color(0xD0141820))
+                .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
                 .pointerInput(slotWidthPx, modes.size) {
                     detectHorizontalDragGestures(
                         onDragStart = {
@@ -254,24 +246,18 @@ fun CameraModeCarousel(
         ) {
             Box(
                 contentAlignment = Alignment.Center,
-                modifier = Modifier.clip(CircleShape)
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(CircleShape)
             ) {
-                // Fixed dead-center Liquid Glass spotlight pill (sized generously for SLOW-MO / STUDIO / ACTION)
+                // Fixed dead-center focus pill
                 Box(
                     modifier = Modifier
                         .width(82.dp)
                         .height(30.dp)
-                        .kimoLiquidGlassSurface(
-                            spec = LiquidGlassSpec(
-                                variant = GlassMaterialVariant.TINTED,
-                                cornerRadius = 999.dp,
-                                tintColor = Color.White.copy(alpha = 0.22f),
-                                darkBackdrop = true,
-                                interactive = false,
-                                rimLightStrength = 1.20f
-                            ),
-                            shape = CircleShape
-                        )
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.16f))
+                        .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
                 )
 
                 val currentLiveDragPx = dragOffsetPx.value

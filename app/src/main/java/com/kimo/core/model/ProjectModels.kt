@@ -462,19 +462,73 @@ enum class DoodleBrushStyle(
 }
 
 @Serializable
+enum class DoodleMotionCategory(val label: String) {
+    CLASSIC("Classic & Ink"),
+    ENERGY("Energy & Fire"),
+    CYBER("Cyber & Tech"),
+    PRISM("Prism & Glow"),
+    KINETIC("Kinetic & FX")
+}
+
+@Serializable
 enum class DoodleAnimationType(
     val label: String,
-    val badge: String
+    val badge: String,
+    val category: DoodleMotionCategory = DoodleMotionCategory.CLASSIC
 ) {
-    DRAW_ON("Draw On", "Reveal"),
-    WIGGLE_BOIL("Wiggle Boil", "Indie"),
-    NEON_PULSE("Neon Pulse", "Glow"),
-    SPARKLE_TRAIL("Sparkle Tip", "Spark"),
-    BOUNCE_POP("Bounce Pop", "Pop"),
-    DASH_FLOW("Dash Flow", "Flow"),
-    DRAW_AND_ERASE("Draw & Erase", "Loop"),
-    RAINBOW_SHIFT("Rainbow", "Prism"),
-    STATIC("Static", "Still")
+    // Classic & Ink (6)
+    DRAW_ON("Draw On", "Reveal", DoodleMotionCategory.CLASSIC),
+    WIGGLE_BOIL("Wiggle Boil", "Indie", DoodleMotionCategory.CLASSIC),
+    NEON_PULSE("Neon Pulse", "Glow", DoodleMotionCategory.CLASSIC),
+    DASH_FLOW("Dash Flow", "Flow", DoodleMotionCategory.CLASSIC),
+    DRAW_AND_ERASE("Draw & Erase", "Loop", DoodleMotionCategory.CLASSIC),
+    STATIC("Static", "Still", DoodleMotionCategory.CLASSIC),
+
+    // Energy & Fire (10)
+    LIGHTNING("Lightning", "Bolt", DoodleMotionCategory.ENERGY),
+    XFIRE("XFire", "Flame", DoodleMotionCategory.ENERGY),
+    PLASMA_WAVE("Plasma Wave", "Arc", DoodleMotionCategory.ENERGY),
+    ELECTRIC_ARC("Electric Arc", "Volt", DoodleMotionCategory.ENERGY),
+    LASER_SCAN("Laser Scan", "Beam", DoodleMotionCategory.ENERGY),
+    SHOCKWAVE("Shockwave", "Ring", DoodleMotionCategory.ENERGY),
+    MAGMA_CORE("Magma Core", "Lava", DoodleMotionCategory.ENERGY),
+    SOLAR_FLARE("Solar Flare", "Sun", DoodleMotionCategory.ENERGY),
+    BLUE_FLAME("Blue Flame", "Hot", DoodleMotionCategory.ENERGY),
+    SPARK_SHOWER("Spark Shower", "Ember", DoodleMotionCategory.ENERGY),
+
+    // Cyber & Tech (10)
+    MATRIX("Matrix", "Code", DoodleMotionCategory.CYBER),
+    CYBER_GLITCH("Glitch Shader", "Shader", DoodleMotionCategory.CYBER),
+    CRT_SCANLINES("CRT Scan", "Retro", DoodleMotionCategory.CYBER),
+    PIXEL_DISINTEGRATE("Pixel Burst", "8-Bit", DoodleMotionCategory.CYBER),
+    BINARY_STREAM("Binary Bits", "0101", DoodleMotionCategory.CYBER),
+    RADAR_SWEEP("Radar Sweep", "Scan", DoodleMotionCategory.CYBER),
+    VAPORWAVE_GRID("Vapor Neon", "Synth", DoodleMotionCategory.CYBER),
+    VHS_TRACKING("VHS Tracking", "Tape", DoodleMotionCategory.CYBER),
+    HEX_PULSE("Hex Grid", "Tech", DoodleMotionCategory.CYBER),
+    SONAR_PING("Sonar Ping", "Wave", DoodleMotionCategory.CYBER),
+
+    // Prism & Glow (9)
+    RAINBOW_SHIFT("Rainbow", "Prism", DoodleMotionCategory.PRISM),
+    HOLO_PLASMA("Holo Shader", "Shader", DoodleMotionCategory.PRISM),
+    CHROME_LIQUID("Chrome Liquid", "Metal", DoodleMotionCategory.PRISM),
+    PRISM_SHATTER("Prism Split", "RGB", DoodleMotionCategory.PRISM),
+    UV_BLACKLIGHT("UV Glow", "Neon", DoodleMotionCategory.PRISM),
+    AURORA_BOREALIS("Aurora Wave", "Polar", DoodleMotionCategory.PRISM),
+    FROST_SHATTER("Frost Ice", "Chill", DoodleMotionCategory.PRISM),
+    STARBURST_TWINKLE("Starlight", "Star", DoodleMotionCategory.PRISM),
+    GLITTER_DUST("Glitter Dust", "Dust", DoodleMotionCategory.PRISM),
+
+    // Kinetic & FX (9)
+    SPARKLE_TRAIL("Sparkle Tip", "Spark", DoodleMotionCategory.KINETIC),
+    BOUNCE_POP("Bounce Pop", "Pop", DoodleMotionCategory.KINETIC),
+    DOUBLE_ECHO("Double Echo", "Trail", DoodleMotionCategory.KINETIC),
+    ORBIT_HALO("Orbit Halo", "Orbit", DoodleMotionCategory.KINETIC),
+    HEARTBEAT_THUMP("Pulse Beat", "Beat", DoodleMotionCategory.KINETIC),
+    SHAKE_IMPACT("Kinetic Shake", "Jolt", DoodleMotionCategory.KINETIC),
+    ELASTIC_TWANG("Elastic Boing", "Snap", DoodleMotionCategory.KINETIC),
+    COMET_TRAIL("Comet Tail", "Streak", DoodleMotionCategory.KINETIC),
+    SMOKE_DISSIPATE("Smoke Fade", "Mist", DoodleMotionCategory.KINETIC)
 }
 
 @Serializable

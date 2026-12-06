@@ -73,16 +73,13 @@ import com.kimo.core.media.StagedMediaItem
 import com.kimo.core.media.UploadActionMode
 import com.kimo.core.media.UploadProcessingState
 import com.kimo.core.model.MediaType
-import com.kimo.design.components.GlassMaterialVariant
-import com.kimo.design.components.LiquidGlassChip
-import com.kimo.design.components.LiquidGlassSpec
 import com.kimo.design.components.StudioBorderlessButton
 import com.kimo.design.components.StudioBottomDrawer
 import com.kimo.design.components.StudioPrimaryPillButton
 import com.kimo.design.components.StudioProgressBar
 import com.kimo.design.components.StudioSecondaryButton
+import com.kimo.design.components.StudioSelectableChip
 import com.kimo.design.components.StudioSurfaceCard
-import com.kimo.design.components.kimoLiquidGlassSurface
 import com.kimo.design.tokens.KimoDesign
 import com.kimo.design.tokens.KimoHaptics
 import com.kimo.design.tokens.KimoSpacing
@@ -372,7 +369,7 @@ fun BulkMediaUploadSheet(
                     ) {
                         grantedFolders.forEach { folder ->
                             val isSelectedFolder = folder.treeUri == activeFolderTreeUri
-                            LiquidGlassChip(
+                            StudioSelectableChip(
                                 label = folder.displayName,
                                 selected = isSelectedFolder,
                                 onClick = {
@@ -384,8 +381,8 @@ fun BulkMediaUploadSheet(
                             )
                         }
                         if (isScanningFolder) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
+                            com.kimo.design.components.StudioLoadingSpinner(
+                                size = 18.dp,
                                 strokeWidth = 2.dp
                             )
                         }
@@ -421,7 +418,7 @@ fun BulkMediaUploadSheet(
                         ) {
                             items(folderMediaItems, key = { it.uriString }) { folderItem ->
                                 val alreadyStaged = stagedItems.any { it.uriString == folderItem.uriString }
-                                LiquidGlassChip(
+                                StudioSelectableChip(
                                     label = folderItem.displayName,
                                     selected = alreadyStaged,
                                     onClick = {
@@ -588,18 +585,13 @@ private fun DashedUploadDropCard(
     val fillColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
     val cardHeight = if (hasSelectedItems) 142.dp else 188.dp
 
+    val shape = RoundedCornerShape(22.dp)
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .height(cardHeight)
-            .kimoLiquidGlassSurface(
-                spec = LiquidGlassSpec(
-                    variant = GlassMaterialVariant.SUBTLE,
-                    cornerRadius = 22.dp,
-                    tintColor = fillColor
-                ),
-                shape = RoundedCornerShape(22.dp)
-            )
+            .clip(shape)
+            .background(fillColor)
             .drawBehind {
                 val strokeWidth = 1.8.dp.toPx()
                 val dash = PathEffect.dashPathEffect(floatArrayOf(18f, 12f), 0f)
@@ -1068,25 +1060,22 @@ private fun UploadSourceGlassPill(
 ) {
     val scheme = MaterialTheme.colorScheme
     val fg = if (highlighted) scheme.onPrimary else scheme.onSurface
-    Box(
-        contentAlignment = Alignment.Center,
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = if (highlighted) scheme.primary else scheme.surfaceContainerHigh,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (highlighted) scheme.primary else scheme.outlineVariant.copy(alpha = 0.6f)
+        ),
         modifier = Modifier
             .height(48.dp)
-            .kimoLiquidGlassSurface(
-                spec = LiquidGlassSpec(
-                    variant = if (highlighted) GlassMaterialVariant.TINTED else GlassMaterialVariant.REGULAR,
-                    cornerRadius = 999.dp,
-                    tintColor = if (highlighted) scheme.primary else null
-                ),
-                shape = CircleShape
-            )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp)
             .testTag(testTag)
     ) {
         Row(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(horizontal = 14.dp)
         ) {
             Icon(
                 imageVector = icon,

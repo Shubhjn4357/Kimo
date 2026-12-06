@@ -1,9 +1,13 @@
 package com.kimo.features.studio
 
 import android.graphics.DashPathEffect
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path as AndroidPath
+import android.graphics.Shader
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
@@ -32,12 +36,20 @@ import kotlin.math.sin
  */
 enum class DoodleQuickStamp(val label: String) {
     ARROW("Arrow"),
+    CURVED_ARROW("Curve"),
     CIRCLE("Circle"),
     UNDERLINE("Underline"),
     STAR("Star"),
     HEART("Heart"),
     CHECK("Check"),
     SPARKLE("Sparkle"),
+    LIGHTNING("Bolt"),
+    CROWN("Crown"),
+    SWIRL("Swirl"),
+    BURST("Burst"),
+    SPEECH("Bubble"),
+    DOUBLE_ARROW("Double"),
+    CROSS("Cross"),
     BRACKET("Bracket")
 }
 
@@ -55,7 +67,7 @@ object StudioDoodleEngine {
     ): List<DoodlePoint> {
         val cx = centerX.coerceIn(0.18f, 0.82f)
         val cy = centerY.coerceIn(0.18f, 0.82f)
-        val r = radius.coerceIn(0.08f, 0.34f)
+        val r = radius.coerceIn(0.08f, 0.40f)
         fun pt(dx: Float, dy: Float) = DoodlePoint(
             x = (cx + dx * r).coerceIn(0.02f, 0.98f),
             y = (cy + dy * r).coerceIn(0.02f, 0.98f)
@@ -71,6 +83,21 @@ object StudioDoodleEngine {
                 pt(0.88f, -0.34f),
                 pt(0.58f, 0.14f)
             )
+
+            DoodleQuickStamp.CURVED_ARROW -> {
+                val out = ArrayList<DoodlePoint>(18)
+                val steps = 14
+                for (i in 0..steps) {
+                    val t = i.toFloat() / steps.toFloat()
+                    val angle = PI.toFloat() * (1.12f - 0.86f * t)
+                    out.add(pt(cos(angle) * 0.88f, -sin(angle) * 0.72f + 0.25f))
+                }
+                val tip = out.last()
+                out.add(DoodlePoint((tip.x - 0.34f * r).coerceIn(0.02f, 0.98f), (tip.y - 0.18f * r).coerceIn(0.02f, 0.98f)))
+                out.add(tip)
+                out.add(DoodlePoint((tip.x - 0.08f * r).coerceIn(0.02f, 0.98f), (tip.y - 0.42f * r).coerceIn(0.02f, 0.98f)))
+                out
+            }
 
             DoodleQuickStamp.CIRCLE -> {
                 val steps = 28
@@ -134,6 +161,80 @@ object StudioDoodleEngine {
                 }
             }
 
+            DoodleQuickStamp.LIGHTNING -> listOf(
+                pt(0.24f, -0.96f),
+                pt(-0.46f, -0.04f),
+                pt(0.14f, -0.04f),
+                pt(-0.30f, 0.96f),
+                pt(0.56f, -0.18f),
+                pt(-0.02f, -0.18f),
+                pt(0.24f, -0.96f)
+            )
+
+            DoodleQuickStamp.CROWN -> listOf(
+                pt(-0.88f, 0.56f),
+                pt(-0.96f, -0.42f),
+                pt(-0.44f, 0.06f),
+                pt(0.0f, -0.64f),
+                pt(0.44f, 0.06f),
+                pt(0.96f, -0.42f),
+                pt(0.88f, 0.56f),
+                pt(-0.88f, 0.56f)
+            )
+
+            DoodleQuickStamp.SWIRL -> {
+                val steps = 32
+                (0..steps).map { i ->
+                    val t = i.toFloat() / steps.toFloat()
+                    val angle = t * 4.4f * PI.toFloat()
+                    val mag = 0.14f + 0.88f * t
+                    pt(cos(angle) * mag, sin(angle) * mag)
+                }
+            }
+
+            DoodleQuickStamp.BURST -> {
+                val rays = 8
+                val out = ArrayList<DoodlePoint>(rays * 2 + 2)
+                for (i in 0..(rays * 2)) {
+                    val angle = i * (PI.toFloat() / rays)
+                    val mag = if (i % 2 == 0) 0.98f else 0.50f
+                    out.add(pt(cos(angle) * mag, sin(angle) * mag))
+                }
+                out
+            }
+
+            DoodleQuickStamp.SPEECH -> {
+                val out = ArrayList<DoodlePoint>(26)
+                val steps = 20
+                for (i in 0..steps) {
+                    val t = i.toFloat() / steps.toFloat()
+                    val angle = 0.72f * PI.toFloat() + t * 1.72f * PI.toFloat()
+                    out.add(pt(cos(angle) * 0.92f, sin(angle) * 0.68f - 0.10f))
+                }
+                out.add(pt(-0.56f, 0.88f))
+                out.add(out.first())
+                out
+            }
+
+            DoodleQuickStamp.DOUBLE_ARROW -> listOf(
+                pt(-0.46f, -0.34f),
+                pt(-0.92f, 0.0f),
+                pt(-0.46f, 0.34f),
+                pt(-0.92f, 0.0f),
+                pt(0.92f, 0.0f),
+                pt(0.46f, -0.34f),
+                pt(0.92f, 0.0f),
+                pt(0.46f, 0.34f)
+            )
+
+            DoodleQuickStamp.CROSS -> listOf(
+                pt(-0.78f, -0.78f),
+                pt(0.78f, 0.78f),
+                pt(0.0f, 0.0f),
+                pt(0.78f, -0.78f),
+                pt(-0.78f, 0.78f)
+            )
+
             DoodleQuickStamp.BRACKET -> listOf(
                 pt(-0.42f, -0.92f),
                 pt(-0.88f, -0.92f),
@@ -153,7 +254,8 @@ object StudioDoodleEngine {
         val dashPhaseNorm: Float,
         val hueShiftDegrees: Float,
         val boilStep: Int,
-        val showSparkleTip: Boolean
+        val showSparkleTip: Boolean,
+        val shaderPhase: Float = 0f
     )
 
     /**
@@ -333,10 +435,204 @@ object StudioDoodleEngine {
                 dashPhaseNorm = 0f,
                 hueShiftDegrees = (sec * 135f) % 360f,
                 boilStep = 0,
-                showSparkleTip = false
+                showSparkleTip = false,
+                shaderPhase = sec
             )
+
+            DoodleAnimationType.LIGHTNING,
+            DoodleAnimationType.ELECTRIC_ARC -> StrokeRenderWindow(
+                startFraction = 0f,
+                endFraction = 1f,
+                scaleFactor = 1f,
+                alphaMultiplier = 0.90f + 0.10f * abs(sin(sec * 24f)),
+                glowPulse = 0.72f + 0.28f * abs(sin(sec * 18f)),
+                dashPhaseNorm = 0f,
+                hueShiftDegrees = 0f,
+                boilStep = (sec * 16f).toInt(),
+                showSparkleTip = false,
+                shaderPhase = sec
+            )
+
+            DoodleAnimationType.XFIRE,
+            DoodleAnimationType.MAGMA_CORE,
+            DoodleAnimationType.SOLAR_FLARE,
+            DoodleAnimationType.BLUE_FLAME,
+            DoodleAnimationType.SPARK_SHOWER -> StrokeRenderWindow(
+                startFraction = 0f,
+                endFraction = 1f,
+                scaleFactor = 1f,
+                alphaMultiplier = 0.92f + 0.08f * sin(sec * 11f),
+                glowPulse = 0.78f + 0.22f * sin(sec * 14f),
+                dashPhaseNorm = 0f,
+                hueShiftDegrees = 0f,
+                boilStep = (sec * 10f).toInt(),
+                showSparkleTip = false,
+                shaderPhase = sec
+            )
+
+            DoodleAnimationType.PLASMA_WAVE,
+            DoodleAnimationType.LASER_SCAN,
+            DoodleAnimationType.SHOCKWAVE -> StrokeRenderWindow(
+                startFraction = 0f,
+                endFraction = 1f,
+                scaleFactor = 1f,
+                alphaMultiplier = 1f,
+                glowPulse = 0.72f + 0.28f * abs(cos(sec * 6f)),
+                dashPhaseNorm = (sec * 1.2f) % 1f,
+                hueShiftDegrees = 0f,
+                boilStep = 0,
+                showSparkleTip = false,
+                shaderPhase = sec
+            )
+
+            DoodleAnimationType.MATRIX,
+            DoodleAnimationType.BINARY_STREAM -> StrokeRenderWindow(
+                startFraction = 0f,
+                endFraction = 1f,
+                scaleFactor = 1f,
+                alphaMultiplier = 1f,
+                glowPulse = 0.75f,
+                dashPhaseNorm = (sec * 1.4f) % 1f,
+                hueShiftDegrees = 0f,
+                boilStep = 0,
+                showSparkleTip = false,
+                shaderPhase = sec
+            )
+
+            DoodleAnimationType.CYBER_GLITCH,
+            DoodleAnimationType.CRT_SCANLINES,
+            DoodleAnimationType.VHS_TRACKING,
+            DoodleAnimationType.VAPORWAVE_GRID -> StrokeRenderWindow(
+                startFraction = 0f,
+                endFraction = 1f,
+                scaleFactor = 1f,
+                alphaMultiplier = if (animation == DoodleAnimationType.CRT_SCANLINES) 0.88f + 0.12f * sin(sec * 20f) else 1f,
+                glowPulse = 0.82f,
+                dashPhaseNorm = 0f,
+                hueShiftDegrees = 0f,
+                boilStep = 0,
+                showSparkleTip = false,
+                shaderPhase = sec
+            )
+
+            DoodleAnimationType.PIXEL_DISINTEGRATE,
+            DoodleAnimationType.RADAR_SWEEP,
+            DoodleAnimationType.HEX_PULSE,
+            DoodleAnimationType.SONAR_PING -> StrokeRenderWindow(
+                startFraction = 0f,
+                endFraction = 1f,
+                scaleFactor = 1f,
+                alphaMultiplier = 1f,
+                glowPulse = 0.65f + 0.35f * sin(sec * 5f),
+                dashPhaseNorm = 0f,
+                hueShiftDegrees = 0f,
+                boilStep = 0,
+                showSparkleTip = false,
+                shaderPhase = sec
+            )
+
+            DoodleAnimationType.HOLO_PLASMA,
+            DoodleAnimationType.CHROME_LIQUID,
+            DoodleAnimationType.PRISM_SHATTER,
+            DoodleAnimationType.UV_BLACKLIGHT,
+            DoodleAnimationType.AURORA_BOREALIS,
+            DoodleAnimationType.FROST_SHATTER,
+            DoodleAnimationType.STARBURST_TWINKLE,
+            DoodleAnimationType.GLITTER_DUST -> StrokeRenderWindow(
+                startFraction = 0f,
+                endFraction = 1f,
+                scaleFactor = 1f + 0.015f * sin(sec * 4f),
+                alphaMultiplier = 1f,
+                glowPulse = 0.78f + 0.22f * cos(sec * 5f),
+                dashPhaseNorm = (sec * 0.8f) % 1f,
+                hueShiftDegrees = if (animation == DoodleAnimationType.HOLO_PLASMA) (sec * 160f) % 360f else 0f,
+                boilStep = 0,
+                showSparkleTip = false,
+                shaderPhase = sec
+            )
+
+            DoodleAnimationType.DOUBLE_ECHO,
+            DoodleAnimationType.ORBIT_HALO,
+            DoodleAnimationType.SMOKE_DISSIPATE -> StrokeRenderWindow(
+                startFraction = 0f,
+                endFraction = 1f,
+                scaleFactor = 1f,
+                alphaMultiplier = 1f,
+                glowPulse = 0.72f,
+                dashPhaseNorm = 0f,
+                hueShiftDegrees = 0f,
+                boilStep = 0,
+                showSparkleTip = false,
+                shaderPhase = sec
+            )
+
+            DoodleAnimationType.COMET_TRAIL -> {
+                val drawDur = (1.4f / safeSpeed).coerceIn(0.4f, 3.2f)
+                val phase = (sec % (drawDur + 0.6f)) / drawDur
+                val endFrac = easeOutCubic(phase.coerceIn(0f, 1f))
+                StrokeRenderWindow(
+                    startFraction = (endFrac - 0.55f).coerceIn(0f, 0.45f),
+                    endFraction = endFrac.coerceIn(0.06f, 1f),
+                    scaleFactor = 1f,
+                    alphaMultiplier = 1f,
+                    glowPulse = 0.92f,
+                    dashPhaseNorm = 0f,
+                    hueShiftDegrees = 0f,
+                    boilStep = 0,
+                    showSparkleTip = true,
+                    shaderPhase = sec
+                )
+            }
+
+            DoodleAnimationType.HEARTBEAT_THUMP -> {
+                val beat = abs(sin(sec * 2f * PI.toFloat() * 1.15f))
+                val pulse = beat * beat * beat
+                StrokeRenderWindow(
+                    startFraction = 0f,
+                    endFraction = 1f,
+                    scaleFactor = 1f + 0.14f * pulse,
+                    alphaMultiplier = 0.85f + 0.15f * pulse,
+                    glowPulse = 0.45f + 0.55f * pulse,
+                    dashPhaseNorm = 0f,
+                    hueShiftDegrees = 0f,
+                    boilStep = 0,
+                    showSparkleTip = false,
+                    shaderPhase = sec
+                )
+            }
+
+            DoodleAnimationType.SHAKE_IMPACT -> StrokeRenderWindow(
+                startFraction = 0f,
+                endFraction = 1f,
+                scaleFactor = 1f + 0.03f * sin(sec * 28f),
+                alphaMultiplier = 1f,
+                glowPulse = 0.75f,
+                dashPhaseNorm = 0f,
+                hueShiftDegrees = (sec * 45f) % 360f,
+                boilStep = (sec * 18f).toInt(),
+                showSparkleTip = false,
+                shaderPhase = sec
+            )
+
+            DoodleAnimationType.ELASTIC_TWANG -> {
+                val swing = sin(sec * 7.5f) * expDecay((sec % 1.4f) * 1.8f)
+                StrokeRenderWindow(
+                    startFraction = 0f,
+                    endFraction = 1f,
+                    scaleFactor = (1f + 0.18f * swing).coerceIn(0.82f, 1.24f),
+                    alphaMultiplier = 1f,
+                    glowPulse = 0.65f,
+                    dashPhaseNorm = 0f,
+                    hueShiftDegrees = 0f,
+                    boilStep = 0,
+                    showSparkleTip = false,
+                    shaderPhase = sec
+                )
+            }
         }
     }
+
+    private fun expDecay(x: Float): Float = (1f / (1f + x * x)).coerceIn(0f, 1f)
 
     /**
      * Extracts sub-polyline between [startFrac] and [endFrac] along a normalized stroke,
@@ -492,6 +788,25 @@ object StudioDoodleEngine {
                 }
                 else -> null
             }
+
+            // Procedural Energy, Cyber, Prism & Kinetic FX modes override standard ink rendering when active
+            val fxHandled = StudioDoodleFxRenderers.run {
+                renderFxCompose(
+                    animation = spec.animation,
+                    path = path,
+                    sliced = sliced,
+                    centerX = centerX,
+                    centerY = centerY,
+                    scaleFactor = window.scaleFactor,
+                    strokePx = strokePx,
+                    glowPulse = window.glowPulse,
+                    phase = window.shaderPhase,
+                    strokeIdx = strokeIdx,
+                    baseColor = baseColor,
+                    effectiveAlpha = effectiveAlpha
+                )
+            }
+            if (fxHandled) return@forEachIndexed
 
             // Neon outer halo glow
             if (stroke.brushStyle == DoodleBrushStyle.NEON || spec.animation == DoodleAnimationType.NEON_PULSE) {
@@ -680,6 +995,25 @@ object StudioDoodleEngine {
                 else -> null
             }
             paint.strokeCap = if (stroke.brushStyle == DoodleBrushStyle.HIGHLIGHTER) Paint.Cap.SQUARE else Paint.Cap.ROUND
+
+            val fxHandled = StudioDoodleFxRenderers.renderFxAndroid(
+                animation = spec.animation,
+                canvas = canvas,
+                width = width,
+                height = height,
+                aPath = aPath,
+                sliced = sliced,
+                cx = cx,
+                cy = cy,
+                scaleFactor = window.scaleFactor,
+                strokePx = strokePx,
+                glowPulse = window.glowPulse,
+                phase = window.shaderPhase,
+                strokeIdx = strokeIdx,
+                baseColor = baseColor,
+                effectiveAlpha = effectiveAlpha
+            )
+            if (fxHandled) return@forEachIndexed
 
             if (stroke.brushStyle == DoodleBrushStyle.NEON || spec.animation == DoodleAnimationType.NEON_PULSE) {
                 paint.color = baseColor.copy(alpha = (effectiveAlpha * 0.28f * window.glowPulse).coerceIn(0.05f, 0.5f)).toArgb()

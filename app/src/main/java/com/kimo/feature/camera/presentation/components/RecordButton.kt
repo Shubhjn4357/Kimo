@@ -165,10 +165,10 @@ fun RecordButtonBar(
         ) {
             when (state.recordingPhase) {
                 RecordingPhase.PROCESSING -> {
-                    CircularProgressIndicator(
+                    com.kimo.design.components.StudioLoadingSpinner(
                         color = Color.White,
                         strokeWidth = 3.dp,
-                        modifier = Modifier.size(34.dp)
+                        size = 34.dp
                     )
                 }
                 RecordingPhase.COUNTDOWN -> {

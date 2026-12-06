@@ -338,7 +338,7 @@ fun AssetsStickerPickerDrawer(
                         .height(210.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    CircularProgressIndicator(modifier = Modifier.size(26.dp), strokeWidth = 2.5.dp)
+                    com.kimo.design.components.StudioLoadingSpinner(size = 26.dp, strokeWidth = 2.5.dp)
                 }
             } else if (items.isEmpty()) {
                 Box(
@@ -404,7 +404,7 @@ fun AssetsStickerPickerDrawer(
                                     .padding(vertical = 10.dp),
                                 contentAlignment = Alignment.Center
                             ) {
-                                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                                com.kimo.design.components.StudioLoadingSpinner(size = 20.dp, strokeWidth = 2.dp)
                             }
                         }
                     }

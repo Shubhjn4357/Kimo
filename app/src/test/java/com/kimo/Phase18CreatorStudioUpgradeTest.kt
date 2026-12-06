@@ -270,7 +270,8 @@ class Phase18CreatorStudioUpgradeTest {
         composeRule.onNodeWithTag("doodle_tab_animate").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("doodle_motion_filter_button").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("doodle_anim_wiggle_boil").performScrollTo().performClick()
+        composeRule.onNodeWithTag("doodle_animations_grid").performScrollTo()
+        composeRule.onNodeWithTag("doodle_anim_wiggle_boil").performClick()
         composeRule.waitForIdle()
         assertEquals(DoodleAnimationType.WIGGLE_BOIL, activeAnim)
     }

@@ -258,7 +258,7 @@ fun StudioMusicLibraryDrawer(
                         .height(200.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    CircularProgressIndicator(modifier = Modifier.size(26.dp), strokeWidth = 2.5.dp)
+                    com.kimo.design.components.StudioLoadingSpinner(size = 26.dp, strokeWidth = 2.5.dp)
                 }
             } else if (tracks.isEmpty()) {
                 Box(

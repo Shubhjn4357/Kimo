@@ -197,7 +197,11 @@ fun KimoApp(viewModel: MainViewModel) {
                 .background(MaterialTheme.colorScheme.background),
             contentAlignment = Alignment.Center
         ) {
-            CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+            com.kimo.design.components.StudioLoadingSpinner(
+                color = MaterialTheme.colorScheme.primary,
+                size = 32.dp,
+                strokeWidth = 3.dp
+            )
         }
         return
     }
@@ -295,15 +299,15 @@ fun KimoApp(viewModel: MainViewModel) {
                         )
                     )
                     val selectedIndex = when {
-                        currentDestination?.hasRoute<IdeasRoute>() == true ||
-                            currentDestination?.hasRoute<SavedRoute>() == true ||
-                            currentDestination?.hasRoute<ClipStudioRoute>() == true -> 0
-                        currentDestination?.hasRoute<TemplatesRoute>() == true -> 1
-                        currentDestination?.hasRoute<ProjectsRoute>() == true ||
-                            currentDestination?.hasRoute<HomeRoute>() == true -> 2
-                        currentDestination?.hasRoute<CameraCreateRoute>() == true -> 3
-                        currentDestination?.hasRoute<SettingsRoute>() == true ||
-                            currentDestination?.hasRoute<ModelsRoute>() == true -> 4
+                        currentDestination.hasRoute<IdeasRoute>() ||
+                            currentDestination.hasRoute<SavedRoute>() ||
+                            currentDestination.hasRoute<ClipStudioRoute>() -> 0
+                        currentDestination.hasRoute<TemplatesRoute>() -> 1
+                        currentDestination.hasRoute<ProjectsRoute>() ||
+                            currentDestination.hasRoute<HomeRoute>() -> 2
+                        currentDestination.hasRoute<CameraCreateRoute>() -> 3
+                        currentDestination.hasRoute<SettingsRoute>() ||
+                            currentDestination.hasRoute<ModelsRoute>() -> 4
                         else -> -1
                     }
                     FloatingGlassBottomNavBar(
@@ -339,14 +343,14 @@ fun KimoApp(viewModel: MainViewModel) {
                     ) {
                         TOP_LEVEL_ITEMS.forEach { item ->
                             val selected = when (item.route) {
-                                IdeasRoute -> currentDestination?.hasRoute<IdeasRoute>() == true ||
-                                    currentDestination?.hasRoute<SavedRoute>() == true ||
-                                    currentDestination?.hasRoute<ClipStudioRoute>() == true
-                                ProjectsRoute -> currentDestination?.hasRoute<ProjectsRoute>() == true ||
-                                    currentDestination?.hasRoute<HomeRoute>() == true
-                                SettingsRoute -> currentDestination?.hasRoute<SettingsRoute>() == true ||
-                                    currentDestination?.hasRoute<ModelsRoute>() == true
-                                else -> currentDestination?.hasRoute(item.route::class) == true
+                                IdeasRoute -> currentDestination.hasRoute<IdeasRoute>() ||
+                                    currentDestination.hasRoute<SavedRoute>() ||
+                                    currentDestination.hasRoute<ClipStudioRoute>()
+                                ProjectsRoute -> currentDestination.hasRoute<ProjectsRoute>() ||
+                                    currentDestination.hasRoute<HomeRoute>()
+                                SettingsRoute -> currentDestination.hasRoute<SettingsRoute>() ||
+                                    currentDestination.hasRoute<ModelsRoute>()
+                                else -> currentDestination.hasRoute(item.route::class)
                             }
                             NavigationRailItem(
                                 selected = selected,

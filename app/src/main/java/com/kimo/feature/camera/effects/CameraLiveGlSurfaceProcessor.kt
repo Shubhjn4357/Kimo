@@ -66,6 +66,7 @@ data class LiveCameraRenderParams(
     val studioSpotlightFalloff: Float = 0f,
     val studioHighKey: Boolean = false,
     val chromaEnabled: Boolean = false,
+    val smartCutoutMode: Boolean = false,
     val keyR: Float = 0f,
     val keyG: Float = 0.82f,
     val keyB: Float = 0.22f,
@@ -125,7 +126,7 @@ data class LiveCameraRenderParams(
             val rowR = FloatArray(4)
             val rowG = FloatArray(4)
             val rowB = FloatArray(4)
-            if (hasGrade && activeGrade != null) {
+            if (hasGrade) {
                 val m = ColorGradingEngine.computeColorMatrixArray(activeGrade)
                 rowR[0] = m[0]; rowR[1] = m[1]; rowR[2] = m[2]; rowR[3] = m[4] / 255f
                 rowG[0] = m[5]; rowG[1] = m[6]; rowG[2] = m[7]; rowG[3] = m[9] / 255f
@@ -169,6 +170,7 @@ data class LiveCameraRenderParams(
             } else 0f
 
             val chromaOn = greenScreen.enabled && !useNeuralPersonCutout
+            val smartCutout = chromaOn && greenScreen.useOfflinePersonSegmentation
             val (keyR, keyG, keyB) = greenScreen.effectiveKeyRgb()
             val preset = BuiltInGreenScreenBackdrops.byId(greenScreen.backdropPresetId)
             val topHex = greenScreen.customBackdropColorHex ?: preset.topHex
@@ -189,6 +191,7 @@ data class LiveCameraRenderParams(
                 studioSpotlightFalloff = studioFalloff,
                 studioHighKey = isStudio && studioPortraitMode.highKey,
                 chromaEnabled = chromaOn,
+                smartCutoutMode = smartCutout,
                 keyR = keyR,
                 keyG = keyG,
                 keyB = keyB,
@@ -258,9 +261,10 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
 
     companion object {
         private const val TAG = "KimoCameraLiveGL"
-        private const val TILE_WIDTH = 96
-        private const val TILE_HEIGHT = 120
-        private const val TILE_SAMPLE_INTERVAL_MS = 560L
+        private const val TILE_WIDTH = 72
+        private const val TILE_HEIGHT = 90
+        private const val MATTE_WIDTH = 160
+        private const val MATTE_HEIGHT = 284
 
         private val FULLSCREEN_QUAD_POS = floatArrayOf(
             -1f, -1f,
@@ -299,7 +303,131 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
             }
         """
 
-        // Single-pass unified flagship live camera shader (Color Matrix + Retouch + Studio Portrait + Glow + Vignette + Grain + Chroma Key + Horizon Lock)
+        // Pure-GPU zero-AI Smart Subject Cutout matte generator with temporal EMA smoothing.
+        // Works instantaneously in any room via perimeter background color modeling + skin/portrait prior,
+        // and upgrades to shadow-invariant Difference Matting when the user locks an empty background plate.
+        private const val MATTE_FRAGMENT_SHADER = """
+            #extension GL_OES_EGL_image_external : require
+            precision mediump float;
+
+            uniform samplerExternalOES uTexSampler;
+            uniform sampler2D uPrevMaskSampler;
+            uniform sampler2D uBgPlateSampler;
+            uniform mat4 uTexMatrix;
+            uniform float uHasBgPlate;
+            uniform float uMaskInit;
+            uniform float uThreshold;
+            uniform float uSoftness;
+
+            varying vec2 vQuadUv;
+            varying vec2 vCamUv;
+
+            vec2 rgbToCbCr(vec3 rgb) {
+                float cb = -0.168736 * rgb.r - 0.331264 * rgb.g + 0.5 * rgb.b;
+                float cr = 0.5 * rgb.r - 0.418688 * rgb.g - 0.081312 * rgb.b;
+                return vec2(cb, cr);
+            }
+
+            vec3 sampleCam(vec2 uv) {
+                vec2 cUv = (uTexMatrix * vec4(clamp(uv, vec2(0.01), vec2(0.99)), 0.0, 1.0)).xy;
+                return max(texture2D(uTexSampler, cUv).rgb, vec3(0.0));
+            }
+
+            float colorDist(vec3 a, vec3 b) {
+                vec2 ca = rgbToCbCr(a);
+                vec2 cb = rgbToCbCr(b);
+                float chromaD = distance(ca, cb) * 2.15;
+                float lumaA = dot(a, vec3(0.299, 0.587, 0.114));
+                float lumaB = dot(b, vec3(0.299, 0.587, 0.114));
+                float lumaD = abs(lumaA - lumaB) * 0.52;
+                float rgbD = length(a - b) * 0.42;
+                return max(chromaD + lumaD * 0.55, rgbD);
+            }
+
+            void main() {
+                vec3 rgb = max(texture2D(uTexSampler, vCamUv).rgb, vec3(0.0));
+                // 5-tap denoised camera sample for smooth noise-free matte boundaries
+                vec2 stepUv = vec2(1.0 / 160.0, 1.0 / 284.0) * 1.4;
+                vec3 smoothRgb = (
+                    rgb * 0.40 +
+                    sampleCam(vQuadUv + vec2(stepUv.x, 0.0)) * 0.15 +
+                    sampleCam(vQuadUv - vec2(stepUv.x, 0.0)) * 0.15 +
+                    sampleCam(vQuadUv + vec2(0.0, stepUv.y)) * 0.15 +
+                    sampleCam(vQuadUv - vec2(0.0, stepUv.y)) * 0.15
+                );
+
+                float rawAlpha = 0.0;
+                float soft = max(uSoftness, 0.06);
+
+                if (uHasBgPlate > 0.5) {
+                    vec3 plate = texture2D(uBgPlateSampler, vQuadUv).rgb;
+                    float d = colorDist(smoothRgb, plate);
+                    float thresh = mix(0.09, 0.36, uThreshold);
+                    rawAlpha = smoothstep(thresh, thresh + soft * 0.65, d);
+                } else {
+                    // Perimeter background model (8 border taps around top/left/right margins)
+                    vec3 b0 = sampleCam(vec2(0.04, 0.94));
+                    vec3 b1 = sampleCam(vec2(0.50, 0.96));
+                    vec3 b2 = sampleCam(vec2(0.96, 0.94));
+                    vec3 b3 = sampleCam(vec2(0.04, 0.72));
+                    vec3 b4 = sampleCam(vec2(0.96, 0.72));
+                    vec3 b5 = sampleCam(vec2(0.04, 0.46));
+                    vec3 b6 = sampleCam(vec2(0.96, 0.46));
+                    vec3 b7 = sampleCam(vec2(0.05, 0.20));
+                    vec3 b8 = sampleCam(vec2(0.95, 0.20));
+
+                    float minD = colorDist(smoothRgb, b0);
+                    minD = min(minD, colorDist(smoothRgb, b1));
+                    minD = min(minD, colorDist(smoothRgb, b2));
+                    minD = min(minD, colorDist(smoothRgb, b3));
+                    minD = min(minD, colorDist(smoothRgb, b4));
+                    minD = min(minD, colorDist(smoothRgb, b5));
+                    minD = min(minD, colorDist(smoothRgb, b6));
+                    minD = min(minD, colorDist(smoothRgb, b7));
+                    minD = min(minD, colorDist(smoothRgb, b8));
+
+                    // Soft head-and-shoulders foreground silhouette prior (OpenGL Y=0 bottom, Y=1 top)
+                    vec2 headDelta = (vQuadUv - vec2(0.50, 0.60)) / vec2(0.24, 0.26);
+                    float headPrior = 1.0 - smoothstep(0.65, 1.38, length(headDelta));
+                    vec2 torsoDelta = (vQuadUv - vec2(0.50, 0.14)) / vec2(0.44, 0.42);
+                    float torsoPrior = 1.0 - smoothstep(0.72, 1.35, length(torsoDelta));
+                    float spatialPrior = max(headPrior, torsoPrior);
+
+                    // Smooth skin-tone likelihood in YCbCr space to protect faces & hands
+                    vec2 cbcr = rgbToCbCr(smoothRgb);
+                    float skinCb = 1.0 - smoothstep(0.06, 0.17, abs(cbcr.x + 0.085));
+                    float skinCr = 1.0 - smoothstep(0.06, 0.17, abs(cbcr.y - 0.145));
+                    float luma = dot(smoothRgb, vec3(0.299, 0.587, 0.114));
+                    float skinScore = skinCb * skinCr * smoothstep(0.12, 0.28, luma) * smoothstep(0.97, 0.84, luma);
+
+                    // Clear outer frame border suppression so background walls stay clean
+                    float borderX = smoothstep(0.02, 0.14, vQuadUv.x) * smoothstep(0.02, 0.14, 1.0 - vQuadUv.x);
+                    float borderTop = smoothstep(0.02, 0.12, 1.0 - vQuadUv.y);
+                    float interior = borderX * borderTop;
+
+                    float baseThresh = mix(0.11, 0.40, uThreshold);
+                    float adaptiveThresh = baseThresh * mix(1.28, 0.62, spatialPrior) * mix(1.0, 0.65, skinScore);
+                    float colorFg = smoothstep(adaptiveThresh, adaptiveThresh + soft * 0.72, minD);
+
+                    float combined = max(colorFg * mix(0.32, 1.0, interior), skinScore * spatialPrior * 0.92);
+                    // Clean outer corners & top edge
+                    rawAlpha = clamp(combined * smoothstep(0.0, 0.06, min(vQuadUv.x, 1.0 - vQuadUv.x) + (1.0 - vQuadUv.y) * 0.25), 0.0, 1.0);
+                }
+
+                float finalAlpha = rawAlpha;
+                if (uMaskInit > 0.5) {
+                    float prev = texture2D(uPrevMaskSampler, vQuadUv).r;
+                    // Adaptive temporal EMA: fast response on real motion, silky-smooth stabilization on edges
+                    float diff = abs(rawAlpha - prev);
+                    float temporalWeight = mix(0.48, 0.14, smoothstep(0.18, 0.55, diff));
+                    finalAlpha = mix(rawAlpha, prev, temporalWeight);
+                }
+
+                gl_FragColor = vec4(finalAlpha, finalAlpha, finalAlpha, 1.0);
+            }
+        """
+
+        // Single-pass unified flagship live camera shader (Color Matrix + Retouch + Studio Portrait + Glow + Vignette + Grain + Smart Cutout / Chroma Key + Horizon Lock)
         private const val UNIFIED_FRAGMENT_SHADER = """
             #extension GL_OES_EGL_image_external : require
             precision mediump float;
@@ -307,6 +435,7 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
             uniform samplerExternalOES uTexSampler;
             uniform sampler2D uBgPhotoSampler;
             uniform samplerExternalOES uBgVideoSampler;
+            uniform sampler2D uMatteSampler;
             uniform mat4 uTexMatrix;
             uniform mat4 uBgVideoMatrix;
 
@@ -335,6 +464,7 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
             uniform float uStudioHighKey;
 
             uniform float uChromaEnabled;
+            uniform float uSmartCutout;
             uniform vec3 uKeyColor;
             uniform float uChromaThreshold;
             uniform float uChromaSoftness;
@@ -414,17 +544,40 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
                     rgb = mix(rgb, avg, w);
                 }
 
-                // 3. Optional Green Screen YCbCr Chroma Key evaluated on raw camera color before grading
+                // 3. Optional Green Screen Subject Cutout (Pure-GPU Smart Cutout OR YCbCr Chroma Key)
                 float chromaMask = 1.0;
                 if (uChromaEnabled > 0.5) {
-                    vec2 fgChroma = rgbToCbCr(rgb);
-                    vec2 keyChroma = rgbToCbCr(uKeyColor);
-                    float dist = distance(fgChroma, keyChroma);
-                    chromaMask = smoothstep(uChromaThreshold, uChromaThreshold + uChromaSoftness, dist) * inBounds;
-                    vec3 keyNorm = normalize(max(uKeyColor, vec3(0.001)));
-                    float keyDom = max(0.0, dot(rgb, keyNorm) - max(rgb.r, min(rgb.g, rgb.b)));
-                    float keyLuma = dot(rgb, vec3(0.299, 0.587, 0.114));
-                    rgb = mix(rgb, vec3(keyLuma), keyDom * uChromaSpill * (1.0 - chromaMask * 0.6));
+                    if (uSmartCutout > 0.5) {
+                        // Sample temporally smoothed quarter-res matte with 5-tap micro-feathering for silky edges
+                        vec2 matteUv = quadUv;
+                        if (uHasMotion > 0.5) {
+                            vec2 centeredM = (quadUv - vec2(0.5) - uCombinedOffset) / max(uTotalScale, 0.5);
+                            vec2 metricM = vec2(centeredM.x * uAspect, centeredM.y);
+                            vec2 rotM = vec2(
+                                metricM.x * uRollCos - metricM.y * uRollSin,
+                                metricM.x * uRollSin + metricM.y * uRollCos
+                            );
+                            matteUv = clamp(vec2(rotM.x / max(uAspect, 0.1), rotM.y) + vec2(0.5), vec2(0.0), vec2(1.0));
+                        }
+                        vec2 fStep = vec2(1.0 / 160.0, 1.0 / 284.0) * (0.75 + uChromaSoftness * 2.2);
+                        float m0 = texture2D(uMatteSampler, matteUv).r;
+                        float m1 = texture2D(uMatteSampler, clamp(matteUv + vec2(fStep.x, 0.0), vec2(0.0), vec2(1.0))).r;
+                        float m2 = texture2D(uMatteSampler, clamp(matteUv - vec2(fStep.x, 0.0), vec2(0.0), vec2(1.0))).r;
+                        float m3 = texture2D(uMatteSampler, clamp(matteUv + vec2(0.0, fStep.y), vec2(0.0), vec2(1.0))).r;
+                        float m4 = texture2D(uMatteSampler, clamp(matteUv - vec2(0.0, fStep.y), vec2(0.0), vec2(1.0))).r;
+                        float mAvg = m0 * 0.44 + (m1 + m2 + m3 + m4) * 0.14;
+                        float edgeW = clamp(0.10 + uChromaSoftness * 0.45, 0.08, 0.32);
+                        chromaMask = smoothstep(0.42 - edgeW, 0.52 + edgeW, mAvg) * inBounds;
+                    } else {
+                        vec2 fgChroma = rgbToCbCr(rgb);
+                        vec2 keyChroma = rgbToCbCr(uKeyColor);
+                        float dist = distance(fgChroma, keyChroma);
+                        chromaMask = smoothstep(uChromaThreshold, uChromaThreshold + uChromaSoftness, dist) * inBounds;
+                        vec3 keyNorm = normalize(max(uKeyColor, vec3(0.001)));
+                        float keyDom = max(0.0, dot(rgb, keyNorm) - max(rgb.r, min(rgb.g, rgb.b)));
+                        float keyLuma = dot(rgb, vec3(0.299, 0.587, 0.114));
+                        rgb = mix(rgb, vec3(keyLuma), keyDom * uChromaSpill * (1.0 - chromaMask * 0.6));
+                    }
                 }
 
                 // 4. Unified Filter / Retouch / Effect / Studio 3x4 color matrix
@@ -516,7 +669,7 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
     private var tileCallback: ((ImageBitmap) -> Unit)? = null
 
     @Volatile
-    private var lastTileSampleMs: Long = 0L
+    private var tileSnapshotCaptured: Boolean = false
 
     @Volatile
     private var recordingActive: Boolean = false
@@ -550,14 +703,29 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
     private val bgVideoMatrix = FloatArray(16).apply { Matrix.setIdentityM(this, 0) }
     private var bgVideoFrameDirty: Boolean = false
 
-    // Tiny 128x160 FBO for zero-stall async live filter thumbnail readback on GL thread
+    // Quarter-res ping-pong temporal EMA matte FBOs + optional locked empty-room background plate FBO
+    private val maskFboIds = IntArray(2)
+    private val maskTexIds = IntArray(2)
+    private var maskPingPong: Int = 0
+    private var maskInitialized: Boolean = false
+    private var bgPlateFboId: Int = 0
+    private var bgPlateTexId: Int = 0
+    @Volatile
+    private var hasBgPlate: Boolean = false
+    @Volatile
+    private var pendingCaptureBgPlate: Boolean = false
+
+    // Tiny 72x90 FBO + 2-slot pooled bitmaps for zero-churn one-shot filter thumbnail readback on GL thread
     private var tileFboId: Int = 0
     private var tileFboTexId: Int = 0
     private var tileReadBuffer: ByteBuffer? = null
     private var tileIntPixels: IntArray? = null
+    private val tileBitmapPool: Array<Bitmap?> = arrayOfNulls(2)
+    private var tilePoolSlot: Int = 0
 
     private var passthroughProgram: Int = 0
     private var unifiedProgram: Int = 0
+    private var matteProgram: Int = 0
     private val quadPosBuf: FloatBuffer = createFloatBuffer(FULLSCREEN_QUAD_POS)
     private val quadUvBuf: FloatBuffer = createFloatBuffer(FULLSCREEN_QUAD_UV)
     private val stMatrix = FloatArray(16).apply { Matrix.setIdentityM(this, 0) }
@@ -570,6 +738,17 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
     private var ptTexMatLoc = -1
     private var ptSamplerLoc = -1
 
+    private var matPosLoc = -1
+    private var matUvLoc = -1
+    private var matTexMatLoc = -1
+    private var matSamplerLoc = -1
+    private var matPrevMaskLoc = -1
+    private var matBgPlateLoc = -1
+    private var matHasBgPlateLoc = -1
+    private var matMaskInitLoc = -1
+    private var matThresholdLoc = -1
+    private var matSoftnessLoc = -1
+
     private var uniPosLoc = -1
     private var uniUvLoc = -1
     private var uniTexMatLoc = -1
@@ -577,6 +756,7 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
     private var uniSamplerLoc = -1
     private var uniBgPhotoLoc = -1
     private var uniBgVideoLoc = -1
+    private var uniMatteSamplerLoc = -1
     private var uniHasMotionLoc = -1
     private var uniRollCosLoc = -1
     private var uniRollSinLoc = -1
@@ -598,6 +778,7 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
     private var uniStudioFalloffLoc = -1
     private var uniStudioHighKeyLoc = -1
     private var uniChromaEnabledLoc = -1
+    private var uniSmartCutoutLoc = -1
     private var uniKeyColorLoc = -1
     private var uniChromaThresholdLoc = -1
     private var uniChromaSoftnessLoc = -1
@@ -645,9 +826,25 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
     fun setLiveTileSampling(enabled: Boolean, onTileReady: ((ImageBitmap) -> Unit)?) {
         tileSamplingEnabled = enabled
         tileCallback = if (enabled) onTileReady else null
-        if (enabled) {
-            lastTileSampleMs = 0L
-        }
+        tileSnapshotCaptured = false
+    }
+
+    /**
+     * Captures the next live camera frame into a GPU background-plate FBO (0ms CPU stall)
+     * for crisp shadow-invariant Difference Matting in Green Screen Smart Cutout mode.
+     */
+    fun captureGreenScreenBackgroundPlate() {
+        pendingCaptureBgPlate = true
+        maskInitialized = false
+    }
+
+    /**
+     * Clears any locked empty-room background plate and returns Smart Cutout to instant auto mode.
+     */
+    fun clearGreenScreenBackgroundPlate() {
+        pendingCaptureBgPlate = false
+        hasBgPlate = false
+        maskInitialized = false
     }
 
     fun setRecordingActive(active: Boolean) {
@@ -749,6 +946,10 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
         }
         makeCurrent(pbufferSurface)
         releaseInputSurfaceResources()
+        tileSnapshotCaptured = false
+        maskInitialized = false
+        hasBgPlate = false
+        pendingCaptureBgPlate = false
 
         cameraTexId = createExternalOesTexture()
         val st = SurfaceTexture(cameraTexId).apply {
@@ -850,10 +1051,25 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
             }
         }
 
-        GLES20.glViewport(0, 0, outputWidth, outputHeight)
-
         val params = currentParams
         val motion = currentMotion
+
+        // Optional one-tap empty-room background plate capture (pure GPU FBO blit, 0ms CPU stall)
+        if (pendingCaptureBgPlate) {
+            pendingCaptureBgPlate = false
+            captureBackgroundPlateOnGlThread(texMatrix)
+        }
+
+        // Pure-GPU quarter-res temporal EMA matte pass whenever Smart Cutout is active
+        if (params.chromaEnabled && params.smartCutoutMode) {
+            renderSmartCutoutMatte(params, texMatrix)
+        } else if (maskInitialized) {
+            maskInitialized = false
+        }
+
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+        GLES20.glViewport(0, 0, outputWidth, outputHeight)
+
         if (params.isIdentity && !motion.hasTransform) {
             drawPassthrough(texMatrix)
         } else {
@@ -865,14 +1081,11 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
         }
         EGL14.eglSwapBuffers(display, targetSurface)
 
-        // Throttled zero-stall live thumbnail readback right on the GL thread (~1.8fps, 96x120px)
-        // Suspended automatically during active recording so video frames never contend with glReadPixels.
-        if (tileSamplingEnabled && !recordingActive && tileCallback != null) {
-            val now = SystemClock.uptimeMillis()
-            if (now - lastTileSampleMs >= TILE_SAMPLE_INTERVAL_MS) {
-                lastTileSampleMs = now
-                captureTinyTileOnGlThread(texMatrix)
-            }
+        // One-shot zero-lag thumbnail capture when opening Filter/Effects tray (Nothing/Pixel pattern:
+        // zero periodic glReadPixels() stalls during 60fps viewfinder rendering or browsing!)
+        if (tileSamplingEnabled && !tileSnapshotCaptured && !recordingActive && tileCallback != null) {
+            tileSnapshotCaptured = true
+            captureTinyTileOnGlThread(texMatrix)
         }
     }
 
@@ -916,6 +1129,11 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
                 GLES20.glActiveTexture(GLES20.GL_TEXTURE2)
                 GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, bgVideoTexId)
                 GLES20.glUniform1i(uniBgVideoLoc, 2)
+            }
+            if (params.smartCutoutMode && maskTexIds[maskPingPong] != 0) {
+                GLES20.glActiveTexture(GLES20.GL_TEXTURE3)
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, maskTexIds[maskPingPong])
+                GLES20.glUniform1i(uniMatteSamplerLoc, 3)
             }
         }
 
@@ -970,6 +1188,8 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
         GLES20.glUniform1f(uniStudioHighKeyLoc, if (params.studioHighKey) 1f else 0f)
 
         GLES20.glUniform1f(uniChromaEnabledLoc, if (params.chromaEnabled) 1f else 0f)
+        val smartActive = params.chromaEnabled && params.smartCutoutMode && maskTexIds[maskPingPong] != 0
+        GLES20.glUniform1f(uniSmartCutoutLoc, if (smartActive) 1f else 0f)
         GLES20.glUniform3f(uniKeyColorLoc, params.keyR, params.keyG, params.keyB)
         GLES20.glUniform1f(uniChromaThresholdLoc, params.chromaThreshold)
         GLES20.glUniform1f(uniChromaSoftnessLoc, params.chromaSoftness)
@@ -1029,7 +1249,16 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
                 pixels[dstRowOffset + col] = (a shl 24) or (r shl 16) or (g shl 8) or b
             }
         }
-        val bmp = Bitmap.createBitmap(pixels, TILE_WIDTH, TILE_HEIGHT, Bitmap.Config.ARGB_8888)
+        val existingBmp = tileBitmapPool[tilePoolSlot]
+        val bmp = if (existingBmp != null && !existingBmp.isRecycled && existingBmp.isMutable) {
+            existingBmp
+        } else {
+            Bitmap.createBitmap(TILE_WIDTH, TILE_HEIGHT, Bitmap.Config.ARGB_8888).also {
+                tileBitmapPool[tilePoolSlot] = it
+            }
+        }
+        tilePoolSlot = 1 - tilePoolSlot
+        bmp.setPixels(pixels, 0, TILE_WIDTH, 0, 0, TILE_WIDTH, TILE_HEIGHT)
         val imageBitmap = bmp.asImageBitmap()
         mainHandler.post {
             if (tileSamplingEnabled && !released.get()) {
@@ -1077,6 +1306,130 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
             GLES20.glDeleteFramebuffers(1, fbos, 0)
             GLES20.glDeleteTextures(1, texs, 0)
         }
+    }
+
+    private fun ensureMatteFbosInitialized(): Boolean {
+        if (maskFboIds[0] != 0 && maskFboIds[1] != 0) return true
+        val fbos = IntArray(2)
+        val texs = IntArray(2)
+        GLES20.glGenFramebuffers(2, fbos, 0)
+        GLES20.glGenTextures(2, texs, 0)
+        var allComplete = true
+        for (i in 0..1) {
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texs[i])
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+            GLES20.glTexImage2D(
+                GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA,
+                MATTE_WIDTH, MATTE_HEIGHT, 0,
+                GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null
+            )
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fbos[i])
+            GLES20.glFramebufferTexture2D(
+                GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0,
+                GLES20.GL_TEXTURE_2D, texs[i], 0
+            )
+            if (GLES20.glCheckFramebufferStatus(GLES20.GL_FRAMEBUFFER) != GLES20.GL_FRAMEBUFFER_COMPLETE) {
+                allComplete = false
+            }
+        }
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+        if (allComplete) {
+            maskFboIds[0] = fbos[0]; maskFboIds[1] = fbos[1]
+            maskTexIds[0] = texs[0]; maskTexIds[1] = texs[1]
+            return true
+        }
+        GLES20.glDeleteFramebuffers(2, fbos, 0)
+        GLES20.glDeleteTextures(2, texs, 0)
+        return false
+    }
+
+    private fun ensureBgPlateFboInitialized(): Boolean {
+        if (bgPlateFboId != 0 && bgPlateTexId != 0) return true
+        val fbo = IntArray(1)
+        val tex = IntArray(1)
+        GLES20.glGenFramebuffers(1, fbo, 0)
+        GLES20.glGenTextures(1, tex, 0)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tex[0])
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+        GLES20.glTexImage2D(
+            GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA,
+            MATTE_WIDTH, MATTE_HEIGHT, 0,
+            GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null
+        )
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fbo[0])
+        GLES20.glFramebufferTexture2D(
+            GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0,
+            GLES20.GL_TEXTURE_2D, tex[0], 0
+        )
+        val ok = GLES20.glCheckFramebufferStatus(GLES20.GL_FRAMEBUFFER) == GLES20.GL_FRAMEBUFFER_COMPLETE
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+        if (ok) {
+            bgPlateFboId = fbo[0]
+            bgPlateTexId = tex[0]
+            return true
+        }
+        GLES20.glDeleteFramebuffers(1, fbo, 0)
+        GLES20.glDeleteTextures(1, tex, 0)
+        return false
+    }
+
+    private fun captureBackgroundPlateOnGlThread(matrix: FloatArray) {
+        if (!ensureBgPlateFboInitialized()) return
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, bgPlateFboId)
+        GLES20.glViewport(0, 0, MATTE_WIDTH, MATTE_HEIGHT)
+        drawPassthrough(matrix)
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+        hasBgPlate = true
+        maskInitialized = false
+    }
+
+    private fun renderSmartCutoutMatte(params: LiveCameraRenderParams, matrix: FloatArray) {
+        if (matteProgram == 0 || !ensureMatteFbosInitialized()) return
+        val prevIdx = maskPingPong
+        val dstIdx = 1 - maskPingPong
+
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, maskFboIds[dstIdx])
+        GLES20.glViewport(0, 0, MATTE_WIDTH, MATTE_HEIGHT)
+        GLES20.glUseProgram(matteProgram)
+
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, cameraTexId)
+        GLES20.glUniform1i(matSamplerLoc, 0)
+
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, maskTexIds[prevIdx])
+        GLES20.glUniform1i(matPrevMaskLoc, 1)
+
+        if (hasBgPlate && bgPlateTexId != 0) {
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE2)
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, bgPlateTexId)
+            GLES20.glUniform1i(matBgPlateLoc, 2)
+        }
+
+        GLES20.glUniformMatrix4fv(matTexMatLoc, 1, false, matrix, 0)
+        GLES20.glUniform1f(matHasBgPlateLoc, if (hasBgPlate && bgPlateTexId != 0) 1f else 0f)
+        GLES20.glUniform1f(matMaskInitLoc, if (maskInitialized) 1f else 0f)
+        GLES20.glUniform1f(matThresholdLoc, params.chromaThreshold)
+        GLES20.glUniform1f(matSoftnessLoc, params.chromaSoftness)
+
+        GLES20.glEnableVertexAttribArray(matPosLoc)
+        GLES20.glVertexAttribPointer(matPosLoc, 2, GLES20.GL_FLOAT, false, 0, quadPosBuf)
+        GLES20.glEnableVertexAttribArray(matUvLoc)
+        GLES20.glVertexAttribPointer(matUvLoc, 2, GLES20.GL_FLOAT, false, 0, quadUvBuf)
+
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+
+        GLES20.glDisableVertexAttribArray(matPosLoc)
+        GLES20.glDisableVertexAttribArray(matUvLoc)
+
+        maskPingPong = dstIdx
+        maskInitialized = true
     }
 
     private fun ensureEglInitialized(): Boolean {
@@ -1135,6 +1488,7 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
 
         passthroughProgram = linkProgram(VERTEX_SHADER, PASSTHROUGH_FRAGMENT_SHADER)
         unifiedProgram = linkProgram(VERTEX_SHADER, UNIFIED_FRAGMENT_SHADER)
+        matteProgram = linkProgram(VERTEX_SHADER, MATTE_FRAGMENT_SHADER)
         if (passthroughProgram == 0 || unifiedProgram == 0) {
             Log.e(TAG, "Failed to compile live preview GL programs")
             return false
@@ -1149,6 +1503,19 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
         ptTexMatLoc = GLES20.glGetUniformLocation(passthroughProgram, "uTexMatrix")
         ptSamplerLoc = GLES20.glGetUniformLocation(passthroughProgram, "uTexSampler")
 
+        if (matteProgram != 0) {
+            matPosLoc = GLES20.glGetAttribLocation(matteProgram, "aPosition")
+            matUvLoc = GLES20.glGetAttribLocation(matteProgram, "aTexCoord")
+            matTexMatLoc = GLES20.glGetUniformLocation(matteProgram, "uTexMatrix")
+            matSamplerLoc = GLES20.glGetUniformLocation(matteProgram, "uTexSampler")
+            matPrevMaskLoc = GLES20.glGetUniformLocation(matteProgram, "uPrevMaskSampler")
+            matBgPlateLoc = GLES20.glGetUniformLocation(matteProgram, "uBgPlateSampler")
+            matHasBgPlateLoc = GLES20.glGetUniformLocation(matteProgram, "uHasBgPlate")
+            matMaskInitLoc = GLES20.glGetUniformLocation(matteProgram, "uMaskInit")
+            matThresholdLoc = GLES20.glGetUniformLocation(matteProgram, "uThreshold")
+            matSoftnessLoc = GLES20.glGetUniformLocation(matteProgram, "uSoftness")
+        }
+
         uniPosLoc = GLES20.glGetAttribLocation(unifiedProgram, "aPosition")
         uniUvLoc = GLES20.glGetAttribLocation(unifiedProgram, "aTexCoord")
         uniTexMatLoc = GLES20.glGetUniformLocation(unifiedProgram, "uTexMatrix")
@@ -1156,6 +1523,7 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
         uniSamplerLoc = GLES20.glGetUniformLocation(unifiedProgram, "uTexSampler")
         uniBgPhotoLoc = GLES20.glGetUniformLocation(unifiedProgram, "uBgPhotoSampler")
         uniBgVideoLoc = GLES20.glGetUniformLocation(unifiedProgram, "uBgVideoSampler")
+        uniMatteSamplerLoc = GLES20.glGetUniformLocation(unifiedProgram, "uMatteSampler")
         uniHasMotionLoc = GLES20.glGetUniformLocation(unifiedProgram, "uHasMotion")
         uniRollCosLoc = GLES20.glGetUniformLocation(unifiedProgram, "uRollCos")
         uniRollSinLoc = GLES20.glGetUniformLocation(unifiedProgram, "uRollSin")
@@ -1177,6 +1545,7 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
         uniStudioFalloffLoc = GLES20.glGetUniformLocation(unifiedProgram, "uStudioFalloff")
         uniStudioHighKeyLoc = GLES20.glGetUniformLocation(unifiedProgram, "uStudioHighKey")
         uniChromaEnabledLoc = GLES20.glGetUniformLocation(unifiedProgram, "uChromaEnabled")
+        uniSmartCutoutLoc = GLES20.glGetUniformLocation(unifiedProgram, "uSmartCutout")
         uniKeyColorLoc = GLES20.glGetUniformLocation(unifiedProgram, "uKeyColor")
         uniChromaThresholdLoc = GLES20.glGetUniformLocation(unifiedProgram, "uChromaThreshold")
         uniChromaSoftnessLoc = GLES20.glGetUniformLocation(unifiedProgram, "uChromaSoftness")
@@ -1312,6 +1681,25 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
                     GLES20.glDeleteTextures(1, intArrayOf(tileFboTexId), 0)
                     tileFboTexId = 0
                 }
+                if (maskFboIds[0] != 0 || maskFboIds[1] != 0) {
+                    GLES20.glDeleteFramebuffers(2, maskFboIds, 0)
+                    maskFboIds[0] = 0; maskFboIds[1] = 0
+                }
+                if (maskTexIds[0] != 0 || maskTexIds[1] != 0) {
+                    GLES20.glDeleteTextures(2, maskTexIds, 0)
+                    maskTexIds[0] = 0; maskTexIds[1] = 0
+                }
+                maskInitialized = false
+                if (bgPlateFboId != 0) {
+                    GLES20.glDeleteFramebuffers(1, intArrayOf(bgPlateFboId), 0)
+                    bgPlateFboId = 0
+                }
+                if (bgPlateTexId != 0) {
+                    GLES20.glDeleteTextures(1, intArrayOf(bgPlateTexId), 0)
+                    bgPlateTexId = 0
+                }
+                hasBgPlate = false
+                pendingCaptureBgPlate = false
                 if (passthroughProgram != 0) {
                     GLES20.glDeleteProgram(passthroughProgram)
                     passthroughProgram = 0
@@ -1319,6 +1707,10 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
                 if (unifiedProgram != 0) {
                     GLES20.glDeleteProgram(unifiedProgram)
                     unifiedProgram = 0
+                }
+                if (matteProgram != 0) {
+                    GLES20.glDeleteProgram(matteProgram)
+                    matteProgram = 0
                 }
                 EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
                 val pbuf = pbufferSurface
@@ -1337,6 +1729,8 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
             effectErrorCallback = null
             tileReadBuffer = null
             tileIntPixels = null
+            tileBitmapPool[0] = null
+            tileBitmapPool[1] = null
             t.quitSafely()
         }
         glHandler = null

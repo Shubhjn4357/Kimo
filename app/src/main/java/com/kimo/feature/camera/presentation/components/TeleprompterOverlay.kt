@@ -71,7 +71,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -145,7 +145,7 @@ fun TeleprompterOverlay(
 
     val context = LocalContext.current
     val view = LocalView.current
-    val clipboard = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
     val scrollState = rememberScrollState()
 
@@ -728,10 +728,17 @@ fun TeleprompterOverlay(
                                 label = "Paste",
                                 testTag = "teleprompter_paste",
                                 onClick = {
-                                    val pasted = clipboard.getText()?.text.orEmpty()
-                                    if (pasted.isNotBlank()) {
-                                        draftBody = pasted
-                                        onSaveScript(draftTitle, draftBody, draftCategory, activeScript?.id)
+                                    scope.launch {
+                                        val clipData = clipboard.getClipEntry()?.clipData
+                                        val pasted = if (clipData != null && clipData.itemCount > 0) {
+                                            clipData.getItemAt(0).coerceToText(context)?.toString().orEmpty()
+                                        } else {
+                                            ""
+                                        }
+                                        if (pasted.isNotBlank()) {
+                                            draftBody = pasted
+                                            onSaveScript(draftTitle, draftBody, draftCategory, activeScript?.id)
+                                        }
                                     }
                                 }
                             )

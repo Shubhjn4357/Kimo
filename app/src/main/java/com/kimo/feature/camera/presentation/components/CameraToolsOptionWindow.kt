@@ -8,6 +8,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -27,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -45,9 +47,6 @@ import com.kimo.core.ui.icons.AppIcons
 import com.kimo.core.ui.icons.AudioIcons
 import com.kimo.core.ui.icons.CameraIcons
 import com.kimo.core.ui.icons.EditorIcons
-import com.kimo.design.components.GlassMaterialVariant
-import com.kimo.design.components.LiquidGlassSpec
-import com.kimo.design.components.kimoLiquidGlassSurface
 import com.kimo.design.tokens.KimoHaptics
 import com.kimo.feature.camera.domain.model.CameraCaptureMode
 import com.kimo.feature.camera.domain.model.CameraColorMode
@@ -56,7 +55,7 @@ import com.kimo.feature.camera.domain.model.CameraQualityConfig
 import com.kimo.feature.camera.domain.model.CameraResolution
 import com.kimo.feature.camera.domain.model.TimerCountdownMode
 
-private val TOOLS_GRID_BG = Color(0xCC111317)
+private val TOOLS_GRID_BG = Color(0xEB11141B)
 private val TOOLS_GRID_DIVIDER = Color.White.copy(alpha = 0.09f)
 private val TOOLS_GRID_ACTIVE_ACCENT = Color(0xFFFF3B30)
 
@@ -285,22 +284,14 @@ fun CameraToolsOptionWindow(
 
         val rows = cells.chunked(4)
 
-        Box(
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = TOOLS_GRID_BG,
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
             modifier = Modifier
                 .widthIn(max = 396.dp)
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp)
-                .kimoLiquidGlassSurface(
-                    spec = LiquidGlassSpec(
-                        variant = GlassMaterialVariant.REGULAR,
-                        cornerRadius = 22.dp,
-                        tintColor = TOOLS_GRID_BG,
-                        darkBackdrop = true,
-                        interactive = false,
-                        rimLightStrength = 0.95f
-                    ),
-                    shape = RoundedCornerShape(22.dp)
-                )
                 .testTag("camera_mode_hold_options")
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {

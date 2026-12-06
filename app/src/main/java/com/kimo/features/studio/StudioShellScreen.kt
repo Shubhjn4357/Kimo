@@ -506,7 +506,11 @@ fun StudioShellScreen(
                         .statusBarsPadding(),
                     contentAlignment = Alignment.Center
                 ) {
-                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                    com.kimo.design.components.StudioLoadingSpinner(
+                        color = MaterialTheme.colorScheme.primary,
+                        size = 32.dp,
+                        strokeWidth = 3.dp
+                    )
                 }
             }
 
@@ -3776,7 +3780,7 @@ fun StudioShellScreen(
                                         } else {
                                             val existingDoodle = selectedClip?.doodleSpec
                                             if (existingDoodle != null && existingDoodle.strokes.isNotEmpty()) {
-                                                doodleEditClipId = selectedClip?.id
+                                                doodleEditClipId = selectedClip.id
                                                 doodleDraftStrokes = existingDoodle.strokes
                                                 doodleAnimation = existingDoodle.animation
                                                 doodleAnimationSpeed = existingDoodle.animationSpeed

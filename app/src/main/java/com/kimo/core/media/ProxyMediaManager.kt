@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import androidx.annotation.OptIn
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
@@ -129,7 +130,9 @@ class ProxyMediaManager(private val context: Context) {
             val edited = EditedMediaItem.Builder(MediaItem.fromUri(sourceUri))
                 .setEffects(Effects(emptyList(), listOf(scaleEffect)))
                 .build()
-            val sequence = EditedMediaItemSequence.Builder(listOf(edited)).build()
+            val sequence = EditedMediaItemSequence.Builder(
+                setOf(C.TRACK_TYPE_VIDEO, C.TRACK_TYPE_AUDIO)
+            ).addItem(edited).build()
             val composition = Composition.Builder(listOf(sequence)).build()
 
             val transformer = Transformer.Builder(context)

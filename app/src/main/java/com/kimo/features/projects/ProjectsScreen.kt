@@ -7,6 +7,7 @@ import com.kimo.core.ui.icons.MediaIcons
 import com.kimo.core.ui.icons.NavigationIcons
 
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -37,6 +38,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
@@ -67,6 +69,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -74,6 +77,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.kimo.R
 import com.kimo.core.database.ProjectEntity
 import com.kimo.core.model.CreationMode
@@ -146,6 +150,14 @@ fun ProjectsScreen(
     var folderInputText by rememberSaveable { mutableStateOf("") }
     var deleteTarget by remember { mutableStateOf<ProjectEntity?>(null) }
     var pendingBackupProjectId by remember { mutableStateOf<String?>(null) }
+
+    BackHandler(enabled = fabMenuExpanded || selectedProjectForActions != null) {
+        if (fabMenuExpanded) {
+            fabMenuExpanded = false
+        } else {
+            selectedProjectForActions = null
+        }
+    }
 
     val backupExportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
@@ -508,38 +520,44 @@ fun ProjectsScreen(
                     .testTag("projects_pull_refresh")
             ) {
                 if (filtered.isEmpty()) {
-                    StudioSurfaceCard(modifier = Modifier.fillMaxWidth()) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = KimoSpacing.lg),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Icon(
-                                imageVector = MediaIcons.FolderOpen,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(44.dp)
-                            )
-                            Spacer(modifier = Modifier.height(KimoSpacing.sm))
-                            Text(
-                                text = stringResource(R.string.projects_empty_title),
-                                style = MaterialTheme.typography.titleLarge,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Spacer(modifier = Modifier.height(KimoSpacing.xs))
-                            Text(
-                                text = stringResource(R.string.projects_empty_body),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Spacer(modifier = Modifier.height(KimoSpacing.md))
-                            StudioPrimaryPillButton(
-                                text = stringResource(R.string.projects_menu_upload),
-                                leadingIcon = AppIcons.Add,
-                                onClick = { fabMenuExpanded = true },
-                                testTag = "projects_empty_create_button"
-                            )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        StudioSurfaceCard(modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = KimoSpacing.lg),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Icon(
+                                    imageVector = MediaIcons.FolderOpen,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(44.dp)
+                                )
+                                Spacer(modifier = Modifier.height(KimoSpacing.sm))
+                                Text(
+                                    text = stringResource(R.string.projects_empty_title),
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Spacer(modifier = Modifier.height(KimoSpacing.xs))
+                                Text(
+                                    text = stringResource(R.string.projects_empty_body),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(modifier = Modifier.height(KimoSpacing.md))
+                                StudioPrimaryPillButton(
+                                    text = stringResource(R.string.projects_menu_upload),
+                                    leadingIcon = AppIcons.Add,
+                                    onClick = { fabMenuExpanded = true },
+                                    testTag = "projects_empty_create_button"
+                                )
+                            }
                         }
                     }
                 } else {
@@ -831,11 +849,29 @@ private fun ProjectListCard(
     val statusEnum = remember(project.status) {
         ProjectStatus.entries.firstOrNull { it.name == project.status } ?: ProjectStatus.DRAFT
     }
+    val context = LocalContext.current
     val thumbModel: Any? = remember(project.thumbnailUri) {
-        val raw = project.thumbnailUri?.takeIf { it.isNotBlank() } ?: return@remember null
-        if (raw.startsWith("/")) File(raw).takeIf { it.exists() }
-        else Uri.parse(raw)
+        val raw = project.thumbnailUri?.trim()?.takeIf { it.isNotEmpty() } ?: return@remember null
+        val lower = raw.lowercase(Locale.US)
+        if (lower.endsWith(".mp4") || lower.endsWith(".mov") || lower.endsWith(".mkv") || lower.endsWith(".webm")) {
+            return@remember null
+        }
+        if (raw.startsWith("/")) {
+            File(raw)
+        } else {
+            runCatching { Uri.parse(raw) }.getOrNull()
+        }
     }
+    val thumbRequest = remember(thumbModel, context) {
+        thumbModel?.let { model ->
+            ImageRequest.Builder(context)
+                .data(model)
+                .size(240, 180)
+                .crossfade(false)
+                .build()
+        }
+    }
+    var thumbFailed by remember(project.thumbnailUri) { mutableStateOf(false) }
 
     Surface(
         shape = MaterialTheme.shapes.large,
@@ -870,11 +906,12 @@ private fun ProjectListCard(
                     .background(MaterialTheme.colorScheme.surfaceVariant),
                 contentAlignment = Alignment.Center
             ) {
-                if (thumbModel != null) {
+                if (thumbRequest != null && !thumbFailed) {
                     AsyncImage(
-                        model = thumbModel,
+                        model = thumbRequest,
                         contentDescription = project.name,
                         contentScale = ContentScale.Crop,
+                        onError = { thumbFailed = true },
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {

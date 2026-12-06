@@ -617,11 +617,9 @@ class CameraXController(
                 applyFlashMode(flashMode, lensFacing)
 
                 val observer = Observer<ZoomState> { zoomState ->
-                    if (zoomState != null) {
-                        cachedMinZoom = zoomState.minZoomRatio
-                        cachedMaxZoom = zoomState.maxZoomRatio
-                        onZoomChanged(zoomState.zoomRatio)
-                    }
+                    cachedMinZoom = zoomState.minZoomRatio
+                    cachedMaxZoom = zoomState.maxZoomRatio
+                    onZoomChanged(zoomState.zoomRatio)
                 }
                 observedCameraInfo = boundCamera.cameraInfo
                 zoomObserver = observer
@@ -978,7 +976,7 @@ class CameraXController(
         val req = lastBindRequest
         val needsSeparatePhysicalShift = uwId != null && mainBackLogicalMinZoom >= 0.92f && req?.lensFacing == CameraLensFacing.BACK && activeRecording == null
 
-        if (needsSeparatePhysicalShift && req != null) {
+        if (needsSeparatePhysicalShift) {
             val wantUltraWide = clamped < 0.92f
             val wantMain = clamped >= 0.96f
             if (wantUltraWide && !activeUsingPhysicalUltraWide) {

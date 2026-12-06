@@ -11,6 +11,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -44,9 +45,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kimo.core.ui.icons.AppIcons
 import com.kimo.core.ui.icons.CameraIcons
-import com.kimo.design.components.GlassMaterialVariant
-import com.kimo.design.components.LiquidGlassSpec
-import com.kimo.design.components.kimoLiquidGlassSurface
 import com.kimo.design.tokens.KimoHaptics
 import com.kimo.design.tokens.KimoPalette
 import com.kimo.feature.camera.domain.model.CameraCaptureMode
@@ -188,15 +186,9 @@ fun CameraToolRail(
                             }
                         )
                     }
-                    .kimoLiquidGlassSurface(
-                        spec = LiquidGlassSpec(
-                            variant = GlassMaterialVariant.CLEAR,
-                            cornerRadius = 14.dp,
-                            tintColor = Color(0xFF151821).copy(alpha = 0.46f),
-                            darkBackdrop = true
-                        ),
-                        shape = RoundedCornerShape(14.dp)
-                    )
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xC8141820))
+                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(14.dp))
                     .clickable {
                         KimoHaptics.performSnapTick(view, hapticsEnabled)
                         onSetExpanded(true)
@@ -227,7 +219,7 @@ private fun CameraRailIconTile(
     onClick: () -> Unit
 ) {
     val tileTint by animateColorAsState(
-        targetValue = if (selected) Color.White.copy(alpha = 0.90f) else Color(0xFF141820).copy(alpha = 0.34f),
+        targetValue = if (selected) Color.White else Color(0xC8141820),
         label = "rail_tile_bg"
     )
     val contentTint by animateColorAsState(
@@ -239,16 +231,13 @@ private fun CameraRailIconTile(
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .minimumInteractiveComponentSize()
-            .size(38.dp)
-            .kimoLiquidGlassSurface(
-                spec = LiquidGlassSpec(
-                    variant = if (selected) GlassMaterialVariant.REGULAR else GlassMaterialVariant.CLEAR,
-                    cornerRadius = 11.dp,
-                    tintColor = tileTint,
-                    darkBackdrop = !selected,
-                    rimLightStrength = if (selected) 1.15f else 0.65f
-                ),
-                shape = RoundedCornerShape(11.dp)
+            .size(40.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(tileTint)
+            .border(
+                width = 1.dp,
+                color = if (selected) Color.White else Color.White.copy(alpha = 0.14f),
+                shape = RoundedCornerShape(12.dp)
             )
             .clickable(onClick = onClick)
             .semantics { contentDescription = contentLabel }

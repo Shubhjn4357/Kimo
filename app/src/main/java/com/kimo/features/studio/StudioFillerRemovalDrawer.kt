@@ -240,7 +240,7 @@ fun StudioFillerRemovalDrawer(
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                    com.kimo.design.components.StudioLoadingSpinner(size = 20.dp, strokeWidth = 2.dp)
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = "Scanning speech windows and pauses…",

@@ -1,6 +1,7 @@
 package com.kimo.feature.camera.presentation.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -29,9 +31,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kimo.core.ui.icons.AppIconSize
 import com.kimo.core.ui.icons.NavigationIcons
-import com.kimo.design.components.GlassMaterialVariant
-import com.kimo.design.components.LiquidGlassSpec
-import com.kimo.design.components.kimoLiquidGlassSurface
 import com.kimo.design.tokens.KimoDesign
 import com.kimo.design.tokens.KimoHaptics
 
@@ -48,8 +47,7 @@ enum class CreatorStudioTab(
 }
 
 /**
- * 4-destination Creator Studio bottom navigation dock inspired by Instagram Edits:
- * Create, Saved, Templates, Insights — with safe navigationBarsPadding and Phosphor icons.
+ * Clean 4-destination Creator Studio bottom navigation dock.
  */
 @Composable
 fun CameraBottomDock(
@@ -61,10 +59,15 @@ fun CameraBottomDock(
 ) {
     val view = LocalView.current
     val scheme = MaterialTheme.colorScheme
-    val containerTint = if (darkCameraStyle) {
-        KimoDesign.colors.cameraTrayBackground.copy(alpha = 0.78f)
+    val containerColor = if (darkCameraStyle) {
+        KimoDesign.colors.cameraTrayBackground
     } else {
-        scheme.surfaceContainer.copy(alpha = 0.80f)
+        scheme.surfaceContainer
+    }
+    val dividerColor = if (darkCameraStyle) {
+        Color.White.copy(alpha = 0.08f)
+    } else {
+        scheme.outlineVariant.copy(alpha = 0.45f)
     }
     val activeColor = if (darkCameraStyle) Color.White else scheme.primary
     val inactiveColor = if (darkCameraStyle) {
@@ -73,74 +76,57 @@ fun CameraBottomDock(
         scheme.onSurfaceVariant
     }
 
-    androidx.compose.foundation.layout.Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .kimoLiquidGlassSurface(
-                spec = LiquidGlassSpec(
-                    variant = GlassMaterialVariant.SUBTLE,
-                    cornerRadius = 0.dp,
-                    tintColor = containerTint,
-                    darkBackdrop = if (darkCameraStyle) true else null,
-                    interactive = false,
-                    rimLightStrength = 0.55f
-                ),
-                shape = androidx.compose.ui.graphics.RectangleShape
-            )
+    Surface(
+        color = containerColor,
+        modifier = modifier.fillMaxWidth()
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 10.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            CreatorStudioTab.entries.forEach { tab ->
-                val isSelected = tab == selectedTab
-                val itemModifier = Modifier
-                    .weight(1f)
-                    .minimumInteractiveComponentSize()
-                    .then(
-                        if (isSelected) {
-                            Modifier.kimoLiquidGlassSurface(
-                                spec = com.kimo.design.components.LiquidGlassSpec(
-                                    variant = com.kimo.design.components.GlassMaterialVariant.TINTED,
-                                    cornerRadius = 16.dp,
-                                    tintColor = activeColor.copy(alpha = 0.16f),
-                                    darkBackdrop = if (darkCameraStyle) true else null
-                                ),
-                                shape = RoundedCornerShape(16.dp)
-                            )
-                        } else {
-                            Modifier.clip(RoundedCornerShape(16.dp))
-                        }
-                    )
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                    modifier = itemModifier
-                        .clickable {
-                            KimoHaptics.performSnapTick(view, hapticsEnabled)
-                            onSelectTab(tab)
-                        }
-                        .padding(vertical = 6.dp)
-                        .semantics(mergeDescendants = true) {}
-                        .testTag(tab.testTag)
-                ) {
-                    Icon(
-                        imageVector = if (isSelected) tab.selectedIcon else tab.unselectedIcon,
-                        contentDescription = tab.label,
-                        tint = if (isSelected) activeColor else inactiveColor,
-                        modifier = Modifier.size(AppIconSize.Md)
-                    )
-                    Text(
-                        text = tab.label,
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
-                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (isSelected) activeColor else inactiveColor,
-                        maxLines = 1
-                    )
+        Column(modifier = Modifier.fillMaxWidth()) {
+            HorizontalDivider(thickness = 0.75.dp, color = dividerColor)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                CreatorStudioTab.entries.forEach { tab ->
+                    val isSelected = tab == selectedTab
+                    val pillColor = if (isSelected) {
+                        if (darkCameraStyle) Color.White.copy(alpha = 0.14f) else scheme.primaryContainer
+                    } else {
+                        Color.Transparent
+                    }
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(pillColor)
+                            .clickable {
+                                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                onSelectTab(tab)
+                            }
+                            .padding(vertical = 6.dp)
+                            .semantics(mergeDescendants = true) {}
+                            .testTag(tab.testTag)
+                    ) {
+                        Icon(
+                            imageVector = if (isSelected) tab.selectedIcon else tab.unselectedIcon,
+                            contentDescription = tab.label,
+                            tint = if (isSelected) activeColor else inactiveColor,
+                            modifier = Modifier.size(AppIconSize.Md)
+                        )
+                        Text(
+                            text = tab.label,
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (isSelected) activeColor else inactiveColor,
+                            maxLines = 1
+                        )
+                    }
                 }
             }
         }

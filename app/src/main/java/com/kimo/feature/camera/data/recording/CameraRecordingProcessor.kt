@@ -15,9 +15,8 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.ChannelMixingAudioProcessor
 import androidx.media3.common.audio.ChannelMixingMatrix
-import androidx.media3.common.audio.SonicAudioProcessor
+import androidx.media3.common.audio.SpeedProvider
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.effect.SpeedChangeEffect
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.EditedMediaItemSequence
@@ -288,21 +287,31 @@ class CameraRecordingProcessor(
             videoEffects += lookEffect
         }
         val audioProcessors = mutableListOf<AudioProcessor>()
-        if (kotlin.math.abs(speedMode.multiplier - 1.0f) > 0.01f) {
-            videoEffects += SpeedChangeEffect(speedMode.multiplier)
-            audioProcessors += SonicAudioProcessor().apply {
-                setSpeed(speedMode.multiplier)
-                setPitch(1.0f)
-            }
-        }
-
         val removeVideoAudio = music.enabled && music.mixMode == CameraAudioMixMode.MUSIC_ONLY
-        val mainEdited = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(inputVideo)))
+        val mainEditedBuilder = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(inputVideo)))
             .setRemoveAudio(removeVideoAudio)
             .setEffects(Effects(audioProcessors, videoEffects))
-            .build()
+        if (kotlin.math.abs(speedMode.multiplier - 1.0f) > 0.01f) {
+            val constantSpeed = speedMode.multiplier
+            mainEditedBuilder.setSpeed(
+                object : SpeedProvider {
+                    override fun getSpeed(timeUs: Long): Float = constantSpeed
+                    override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = C.TIME_UNSET
+                }
+            )
+        }
+        val mainEdited = mainEditedBuilder.build()
 
-        val sequences = mutableListOf(EditedMediaItemSequence.Builder(mainEdited).build())
+        val mainTrackTypes = if (removeVideoAudio) {
+            setOf(C.TRACK_TYPE_VIDEO)
+        } else {
+            setOf(C.TRACK_TYPE_VIDEO, C.TRACK_TYPE_AUDIO)
+        }
+        val sequences = mutableListOf(
+            EditedMediaItemSequence.Builder(mainTrackTypes)
+                .addItem(mainEdited)
+                .build()
+        )
         if (bakeMusicIntoTake && !music.localPath.isNullOrBlank()) {
             val musicFile = File(music.localPath)
             if (musicFile.exists() && musicFile.length() > 0L) {
@@ -330,7 +339,8 @@ class CameraRecordingProcessor(
                     .setRemoveVideo(true)
                     .setEffects(Effects(listOf(musicVolumeProcessor), emptyList()))
                     .build()
-                sequences += EditedMediaItemSequence.Builder(musicItem)
+                sequences += EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_AUDIO))
+                    .addItem(musicItem)
                     .setIsLooping(music.loop)
                     .build()
             }
@@ -599,7 +609,7 @@ private class CameraMusicGainFadeProcessor(
         return inputAudioFormat
     }
 
-    override fun onFlush() {
+    override fun onFlush(streamMetadata: AudioProcessor.StreamMetadata) {
         processedFrames = 0L
     }
 

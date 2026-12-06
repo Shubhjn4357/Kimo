@@ -284,9 +284,11 @@ fun StudioEditHistoryDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Close")
-            }
+            com.kimo.design.components.StudioBorderlessButton(
+                text = "Close",
+                onClick = onDismiss,
+                testTag = "history_close_button"
+            )
         },
         modifier = Modifier.testTag("studio_edit_history_dialog")
     )

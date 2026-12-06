@@ -121,8 +121,10 @@ class M1PersistenceRobolectricTest {
         assertEquals(0.62f, current.timelineHeightFraction, 0.001f)
 
         settingsRepo.setTimelineHeightFraction(0.95f)
-        assertEquals(0.72f, settingsRepo.settingsFlow.first().timelineHeightFraction, 0.001f)
+        assertEquals(0.70f, settingsRepo.settingsFlow.first().timelineHeightFraction, 0.001f)
         settingsRepo.setTimelineHeightFraction(0.10f)
-        assertEquals(0.30f, settingsRepo.settingsFlow.first().timelineHeightFraction, 0.001f)
+        assertEquals(0.10f, settingsRepo.settingsFlow.first().timelineHeightFraction, 0.001f)
+        settingsRepo.setTimelineHeightFraction(-0.20f)
+        assertEquals(0.0f, settingsRepo.settingsFlow.first().timelineHeightFraction, 0.001f)
     }
 }

@@ -1291,7 +1291,7 @@ class CameraViewModel(
                         val savedUri = recordingProcessor.savePhotoToNativeGallery(savedFile)
                         _uiState.update {
                             it.copy(
-                                lastSavedGalleryUri = savedUri?.toString() ?: it.lastSavedGalleryUri,
+                                lastSavedGalleryUri = savedUri ?: it.lastSavedGalleryUri,
                                 lastSavedGalleryIsVideo = false,
                                 statusBanner = if (savedUri != null) "Photo saved to Gallery" else "Photo saved to Studio"
                             )

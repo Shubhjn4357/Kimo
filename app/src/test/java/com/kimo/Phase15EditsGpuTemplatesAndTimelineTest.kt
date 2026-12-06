@@ -170,7 +170,7 @@ class Phase15EditsGpuTemplatesAndTimelineTest {
 
     @Test
     fun doodleQuickStampsGenerateNormalizedPolylines() {
-        assertEquals(8, DoodleQuickStamp.entries.size)
+        assertTrue("Expected >= 16 doodle quick stamps, got ${DoodleQuickStamp.entries.size}", DoodleQuickStamp.entries.size >= 16)
         DoodleQuickStamp.entries.forEach { stamp ->
             val pts = StudioDoodleEngine.generateStampPoints(stamp)
             assertTrue("Stamp ${stamp.label} should generate >= 5 points", pts.size >= 5)

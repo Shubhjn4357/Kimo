@@ -95,6 +95,7 @@ import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 private enum class MotionBrowserCategory(val label: String) {
@@ -214,7 +215,7 @@ fun StudioMotionPanel(
             ),
             label = "motion_tile_phase"
         )
-        remember(motionPhaseState) { { motionPhaseState.value } }
+        remember(motionPhaseState) { { (motionPhaseState.value * 48f).roundToInt() / 48f } }
     } else {
         remember { { 0.36f } }
     }
@@ -546,7 +547,7 @@ fun StudioMotionPanel(
             // Section C: Multi-Track Clip Transitions (2-column vertical live grid)
             val showTransitionsGrid = onUpdateClipTransitions != null &&
                 (activeCategory == MotionBrowserCategory.ALL || activeCategory == MotionBrowserCategory.TRANSITIONS)
-            if (showTransitionsGrid && onUpdateClipTransitions != null) {
+            if (showTransitionsGrid) {
                 var editingOutTransition by remember(selectedClip.id) { mutableStateOf(false) }
                 val activeSpec = if (editingOutTransition) selectedClip.outTransition else selectedClip.inTransition
                 val activeType = TimelineTransitionType.fromId(activeSpec.type)
@@ -1395,7 +1396,7 @@ private fun LiveVisualEffectPreviewTile(
             VisualEffectPresetId.CINEMA_CONTRAST -> ColorGradeSpec(enabled = true, contrast = 0.24f, vignette = 0.25f)
             VisualEffectPresetId.WARM_BLOOM -> ColorGradeSpec(enabled = true, temperature = 0.28f, brightness = 0.05f, fade = 0.12f)
             VisualEffectPresetId.COOL_STUDIO -> ColorGradeSpec(enabled = true, temperature = -0.28f, contrast = 0.08f)
-            VisualEffectPresetId.SOFT_BLUR -> ColorGradeSpec(enabled = true, contrast = -0.05f)
+        VisualEffectPresetId.SOFT_BLUR -> ColorGradeSpec(enabled = true, contrast = -0.08f, fade = 0.22f)
         }
     }
     KimoLiveFilterTile(
@@ -1405,7 +1406,7 @@ private fun LiveVisualEffectPreviewTile(
         previewModel = previewModel,
         tileWidth = Dp.Unspecified,
         previewHeight = 88.dp,
-        blurRadius = if (preset == VisualEffectPresetId.SOFT_BLUR) 3.dp else 0.dp,
+        blurRadius = if (preset == VisualEffectPresetId.SOFT_BLUR) 1.5.dp else 0.dp,
         fallbackDrawableRes = resolveOnboardingPreviewDrawable(preset.ordinal),
         onClick = onClick,
         modifier = modifier,

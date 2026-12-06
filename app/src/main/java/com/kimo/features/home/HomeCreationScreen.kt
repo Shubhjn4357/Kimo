@@ -548,16 +548,12 @@ fun HomeCreationScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f)
                     )
-                    TextButton(
+                    com.kimo.design.components.StudioBorderlessButton(
+                        text = "Upload",
+                        selected = true,
                         onClick = onOpenBulkUpload,
-                        modifier = Modifier.testTag("home_upload_required_cta")
-                    ) {
-                        Text(
-                            text = "Upload",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
+                        testTag = "home_upload_required_cta"
+                    )
                 }
             }
 
@@ -574,15 +570,12 @@ fun HomeCreationScreen(
                     style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.onBackground
                 )
-                TextButton(
+                com.kimo.design.components.StudioBorderlessButton(
+                    text = stringResource(R.string.home_view_all),
                     onClick = onViewAllProjects,
-                    modifier = Modifier.testTag("home_view_all_projects")
-                ) {
-                    Text(
-                        text = stringResource(R.string.home_view_all),
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
+                    tint = MaterialTheme.colorScheme.primary,
+                    testTag = "home_view_all_projects"
+                )
             }
 
             if (recentProjects.isEmpty()) {

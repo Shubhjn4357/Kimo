@@ -45,6 +45,7 @@ import com.kimo.design.components.KimoColorPaletteRow
 import com.kimo.design.components.StudioBottomDrawer
 import com.kimo.design.components.StudioExpressiveSwitch
 import com.kimo.design.components.StudioIconButton
+import com.kimo.design.components.StudioLoadingSpinner
 import com.kimo.design.components.StudioSelectableChip
 import com.kimo.design.components.StudioSlider
 import com.kimo.design.tokens.KimoPalette
@@ -301,7 +302,7 @@ fun CameraMusicBottomDrawer(
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
+                    StudioLoadingSpinner(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
                     Spacer(Modifier.width(10.dp))
                     Text("Loading music library…", style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.78f))
                 }
@@ -385,7 +386,7 @@ fun CameraMusicBottomDrawer(
 
                                 // Right: Circular Play/Pause preview button + Selected indicator
                                 if (isBusy) {
-                                    CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
+                                    StudioLoadingSpinner(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
                                 } else {
                                     Surface(
                                         onClick = { onPreviewTrack(track) },
@@ -464,6 +465,8 @@ fun CameraActiveToolSheet(
     onSelectGreenScreenBackdrop: (String, String) -> Unit = { _, _ -> },
     onPickGreenScreenImage: () -> Unit,
     onPickGreenScreenVideo: () -> Unit,
+    onCaptureBgPlate: () -> Unit = {},
+    onClearBgPlate: () -> Unit = {},
     onOpenAiModels: () -> Unit,
     onSetTimerMode: (TimerCountdownMode) -> Unit,
     onSetCustomTimerSec: (Int) -> Unit,
@@ -597,15 +600,15 @@ fun CameraActiveToolSheet(
             when (activeTool) {
                 CameraTool.GREEN_SCREEN -> GreenScreenToolContent(
                     config = state.greenScreen,
-                    visionModelLabel = state.selectedVisionModelLabel,
-                    onOpenAiModels = onOpenAiModels,
                     onUpdate = onUpdateGreenScreen,
                     onSetColor = onSetGreenScreenColor,
                     onSetCustomKeyColor = onSetGreenScreenCustomKeyColor,
                     onSetSolidBackdrop = onSetGreenScreenSolidBackdrop,
                     onSelectBackdrop = onSelectGreenScreenBackdrop,
                     onPickImage = onPickGreenScreenImage,
-                    onPickVideo = onPickGreenScreenVideo
+                    onPickVideo = onPickGreenScreenVideo,
+                    onCaptureBgPlate = onCaptureBgPlate,
+                    onClearBgPlate = onClearBgPlate
                 )
                 CameraTool.TIMER -> TimerToolContent(
                     state = state,
@@ -653,19 +656,19 @@ fun CameraActiveToolSheet(
 @Composable
 private fun GreenScreenToolContent(
     config: GreenScreenConfig,
-    visionModelLabel: String?,
-    onOpenAiModels: () -> Unit,
     onUpdate: ((GreenScreenConfig) -> GreenScreenConfig) -> Unit,
     onSetColor: (GreenScreenKeyColor) -> Unit,
     onSetCustomKeyColor: (Long) -> Unit,
     onSetSolidBackdrop: (Long?) -> Unit,
     onSelectBackdrop: (String, String) -> Unit,
     onPickImage: () -> Unit,
-    onPickVideo: () -> Unit
+    onPickVideo: () -> Unit,
+    onCaptureBgPlate: () -> Unit,
+    onClearBgPlate: () -> Unit
 ) {
     var showFineTune by remember { mutableStateOf(false) }
 
-    // Row 1: Simple On/Off + Mode Pills (AI Cutout vs Chroma Key)
+    // Row 1: Simple On/Off + Mode Pills (Zero-AI GPU Smart Cutout vs Physical Chroma Key)
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -673,7 +676,7 @@ private fun GreenScreenToolContent(
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             StudioSelectableChip(
-                label = "AI Cutout",
+                label = "Smart Cutout",
                 selected = config.enabled && config.useOfflinePersonSegmentation,
                 darkChrome = true,
                 onClick = { onUpdate { it.copy(enabled = true, useOfflinePersonSegmentation = true) } },
@@ -694,7 +697,7 @@ private fun GreenScreenToolContent(
         )
     }
 
-    // Row 2: One clean horizontal strip for Photo / Video / Studio Backdrops
+    // Row 2: One clean horizontal strip for Lock BG Plate / Photo / Video / Studio Backdrops
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -702,6 +705,16 @@ private fun GreenScreenToolContent(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        if (config.useOfflinePersonSegmentation) {
+            CameraCompactActionPill(
+                label = if (config.bgPlateLocked) "Clear BG" else "Lock BG",
+                icon = if (config.bgPlateLocked) AppIcons.Reset else AppIcons.CheckCircleFilled,
+                onClick = {
+                    if (config.bgPlateLocked) onClearBgPlate() else onCaptureBgPlate()
+                },
+                testTag = "camera_gs_lock_bg_plate"
+            )
+        }
         CameraCompactActionPill(
             label = "Photo",
             icon = MediaIcons.Image,
@@ -748,11 +761,20 @@ private fun GreenScreenToolContent(
         }
     }
 
-    // Row 3: Reusable Spectrum Color Picker for Solid Backdrop Color
+    // Row 3: Quick Solid Backdrop Color Swatches (Chroma Green, Blue, Black, White, Magenta, Cyan, Amber + custom wheel)
     KimoColorPaletteRow(
         label = "Backdrop",
         selectedHex = config.customBackdropColorHex,
         onSelectHex = { hex -> onSetSolidBackdrop(hex) },
+        swatches = listOf(
+            0xFF00B140L,
+            0xFF0D47E0L,
+            0xFF0B0D12L,
+            0xFFFFFFFFL,
+            0xFFE11D48L,
+            0xFF06B6D4L,
+            0xFFF59E0BL
+        ),
         allowNone = true,
         onClearNone = { onSetSolidBackdrop(null) },
         darkChrome = true,
@@ -761,7 +783,7 @@ private fun GreenScreenToolContent(
         testTagPrefix = "camera_gs_bg_color"
     )
 
-    // Row 4: Chroma Key Target Color Picker (only when Chroma Key is active)
+    // Row 4: Chroma Key Target Color Picker (only when physical Chroma Key is active)
     if (!config.useOfflinePersonSegmentation) {
         KimoColorPaletteRow(
             label = "Key Color",
@@ -778,7 +800,7 @@ private fun GreenScreenToolContent(
         )
     }
 
-    // Collapsible Fine-Tune section keeps default experience effortless (Complexity 2/10)
+    // Collapsible Fine-Tune section keeps default experience effortless
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -807,14 +829,14 @@ private fun GreenScreenToolContent(
             onUpdate { it.copy(subjectScale = v, enabled = true) }
         }
         DarkSlider(
-            if (config.useOfflinePersonSegmentation) "Sensitivity" else "Key Strength",
+            if (config.useOfflinePersonSegmentation) "Cutout Threshold" else "Key Strength",
             "${(config.threshold * 100).roundToInt()}%",
             config.threshold,
             0.05f..0.85f
         ) { v ->
             onUpdate { it.copy(threshold = v, enabled = true) }
         }
-        DarkSlider("Edge Softness", "${(config.edgeSoftness * 100).roundToInt()}%", config.edgeSoftness, 0.01f..0.45f) { v ->
+        DarkSlider("Edge Smoothness", "${(config.edgeSoftness * 100).roundToInt()}%", config.edgeSoftness, 0.01f..0.45f) { v ->
             onUpdate { it.copy(edgeSoftness = v) }
         }
         if (!config.useOfflinePersonSegmentation) {
@@ -822,12 +844,6 @@ private fun GreenScreenToolContent(
                 onUpdate { it.copy(spillSuppression = v) }
             }
         }
-        CameraCompactActionPill(
-            label = "Vision Model: ${visionModelLabel ?: "Auto"}",
-            icon = AppIcons.Sparkle,
-            onClick = onOpenAiModels,
-            testTag = "camera_gs_vision_model_pill"
-        )
     }
 }
 
@@ -934,15 +950,14 @@ private fun FiltersToolContent(
         else CameraFilterCatalog.presets.filter { it.category == selectedCategory || it.id == CameraFilterCatalog.NONE.id }
     }
 
-    val proItems = remember(visible, activeId, intensity, favorites) {
+    // Decoupled from activeId and intensity so dragging intensity slider never rebuilds all filter tiles
+    val proItems = remember(visible, favorites) {
         visible.map { preset ->
-            val selected = preset.id == activeId
-            val effectiveIntensity = if (selected) intensity else 1f
             com.kimo.design.components.ProFilterItem(
                 id = preset.id,
                 name = preset.name,
                 monogram = com.kimo.design.components.buildFilterMonogram(preset.name),
-                gradeSpec = cameraFilterToColorGradeSpec(preset = preset, intensity = effectiveIntensity),
+                gradeSpec = cameraFilterToColorGradeSpec(preset = preset, intensity = 1f),
                 tintColor = Color(preset.previewSwatchHex),
                 isNone = preset.id == CameraFilterCatalog.NONE.id,
                 isFavorite = preset.id in favorites
@@ -954,7 +969,7 @@ private fun FiltersToolContent(
     com.kimo.design.components.KimoProFilterStrip(
         items = proItems,
         selectedId = activeId,
-        liveBitmap = liveTileBitmapProvider(),
+        liveBitmapProvider = liveTileBitmapProvider,
         onSelect = { item -> onSelect(item.id) },
         onToggleFavorite = { item -> if (!item.isNone) onToggleFavorite(item.id) },
         testTagPrefix = "camera_filter"
@@ -1106,7 +1121,6 @@ private fun EffectsToolContent(
     )
 
     if (selectedTab == 0) {
-        val currentLiveTile = liveTileBitmapProvider()
         LazyRow(
             modifier = Modifier.fillMaxWidth(),
             contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp),
@@ -1115,19 +1129,18 @@ private fun EffectsToolContent(
             items(items = CameraEffectKind.entries, key = { it.name }) { kind ->
                 val unavailableAi = kind.requiresOptionalModel && !state.segmentationModelInstalled
                 val selected = state.activeEffect.kind == kind && (kind == CameraEffectKind.NONE || state.activeEffect.enabled)
-                val effectiveIntensity = if (selected) state.activeEffect.intensity else 0.7f
-                val gradeSpec = remember(kind, effectiveIntensity) {
+                val gradeSpec = remember(kind) {
                     cameraEffectToColorGradeSpec(
                         kind = kind,
-                        intensity = effectiveIntensity
+                        intensity = 0.72f
                     )
                 }
                 KimoLiveFilterTile(
                     label = if (unavailableAi) "Get Blur" else kind.label,
                     gradeSpec = gradeSpec,
-                    liveBitmap = currentLiveTile,
+                    liveBitmapProvider = liveTileBitmapProvider,
                     selected = selected,
-                    blurRadius = if (kind == CameraEffectKind.BG_BLUR) 2.5.dp else 0.dp,
+                    blurRadius = if (kind == CameraEffectKind.BG_BLUR) 1.5.dp else 0.dp,
                     grainAmount = if (kind == CameraEffectKind.SUBTLE_GRAIN) 0.55f else 0f,
                     darkChrome = true,
                     tileWidth = 72.dp,

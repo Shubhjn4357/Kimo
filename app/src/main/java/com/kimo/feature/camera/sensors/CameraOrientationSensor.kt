@@ -311,8 +311,8 @@ class CameraOrientationSensor(
                 gyroscopeSensor?.let { manager.registerListener(listener, it, SensorManager.SENSOR_DELAY_GAME) }
             }
             useSoftwareComplementary -> {
-                gyroscopeSensor?.let { manager.registerListener(listener, it, SensorManager.SENSOR_DELAY_GAME) }
-                accelerometerSensor?.let { manager.registerListener(listener, it, SensorManager.SENSOR_DELAY_GAME) }
+                manager.registerListener(listener, gyroscopeSensor, SensorManager.SENSOR_DELAY_GAME)
+                manager.registerListener(listener, accelerometerSensor, SensorManager.SENSOR_DELAY_GAME)
             }
             else -> {
                 accelerometerSensor?.let { manager.registerListener(listener, it, SensorManager.SENSOR_DELAY_GAME) }

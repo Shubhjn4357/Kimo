@@ -650,10 +650,9 @@ private fun FontCatalogGridCard(
                 horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 if (isDownloading) {
-                    CircularProgressIndicator(
-                        modifier = Modifier
-                            .padding(end = 4.dp)
-                            .size(14.dp),
+                    com.kimo.design.components.StudioLoadingSpinner(
+                        modifier = Modifier.padding(end = 4.dp),
+                        size = 14.dp,
                         strokeWidth = 2.dp
                     )
                 }
