@@ -659,6 +659,7 @@ data class CameraUiState(
     val studioPortraitMode: StudioPortraitMode = StudioPortraitMode.NATURAL,
     val studioBlurIntensity: Float = 0.62f,
     val studioCutoutBackdropHex: Long = 0xFF1A2436L,
+    val studioStageWhiteBackdrop: Boolean = false,
     val preActionQualitySnapshot: CameraQualityConfig? = null,
     val preActionZoomSnapshot: Float? = null,
     val soundConfig: CameraSoundConfig = CameraSoundConfig(),

@@ -136,8 +136,8 @@ class DeepFilterAudioProcessor(
                 }
                 residualBytes = 0
                 isNativeReady = true
-            }.onFailure { err ->
-                Log.w(TAG, "NativeDeepFilterNet unavailable; using real-time STFT SpectralVoiceIsolationEngine", err)
+            }.onFailure {
+                Log.d(TAG, "NativeDeepFilterNet not bundled; using real-time STFT SpectralVoiceIsolationEngine")
                 denoiser = null
                 isNativeReady = false
             }

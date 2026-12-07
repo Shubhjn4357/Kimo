@@ -66,6 +66,6 @@ fun configureAppCheck(context: Context, intent: Intent?) {
             }
         }
     } catch (e: Exception) {
-        Log.w(TAG, "Firebase App Check unavailable: ${e.message}")
+        Log.i(TAG, "Firebase App Check unavailable; continuing locally (${e.message})")
     }
 }

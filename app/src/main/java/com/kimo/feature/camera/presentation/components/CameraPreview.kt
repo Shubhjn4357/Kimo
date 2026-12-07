@@ -70,6 +70,7 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -87,6 +88,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Observer
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -104,6 +106,7 @@ import com.kimo.feature.camera.domain.model.BuiltInGreenScreenBackdrops
 import com.kimo.feature.camera.domain.model.CameraCaptureMode
 import com.kimo.feature.camera.domain.model.CameraEffectKind
 import com.kimo.feature.camera.domain.model.CameraFilterCatalog
+import com.kimo.feature.camera.domain.model.CameraTool
 import com.kimo.feature.camera.domain.model.CameraUiState
 import com.kimo.feature.camera.domain.model.FocusTapIndicator
 import com.kimo.feature.camera.domain.model.GreenScreenConfig
@@ -253,6 +256,7 @@ fun CameraPreview(
     val shakeOffsetXNorm = remember { mutableFloatStateOf(0f) }
     val shakeOffsetYNorm = remember { mutableFloatStateOf(0f) }
     val horizonLevelDeg = remember { mutableFloatStateOf(0f) }
+    val horizonCardinalDeg = remember { mutableFloatStateOf(0f) }
     val horizonIsLevel = remember { mutableStateOf(true) }
     var greenScreenPreviewBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
     var neuralCutoutBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
@@ -276,6 +280,7 @@ fun CameraPreview(
     val latestOnSensorOrientationChanged by rememberUpdatedState(onSensorOrientationChanged)
     val latestOnHorizonRollChanged by rememberUpdatedState(onHorizonRollChanged)
     val latestHorizonLock by rememberUpdatedState(state.quality.horizontalLockEnabled)
+    val latestShowLevel by rememberUpdatedState(state.quality.showLevelIndicator)
     val latestHaptics by rememberUpdatedState(hapticsEnabled)
 
     // Ensure preview ref clears cleanly when permission drops so re-grant remounts cleanly immediately
@@ -292,9 +297,15 @@ fun CameraPreview(
     val orientationSensor = remember(context) { CameraOrientationSensor(context) }
     DisposableEffect(orientationSensor, controller) {
         var lastCardinal = 0f
+        var wasLevel = true
         orientationSensor.start { orientation ->
-            horizonLevelDeg.floatValue = orientation.rollDegrees
+            horizonLevelDeg.floatValue = orientation.cardinalTiltDegrees
+            horizonCardinalDeg.floatValue = orientation.cardinalRotationDegrees
             horizonIsLevel.value = orientation.isLevel
+            if (latestShowLevel && orientation.isLevel && !wasLevel) {
+                KimoHaptics.performSnapTick(view, latestHaptics)
+            }
+            wasLevel = orientation.isLevel
             if (latestHorizonLock) {
                 continuousRollDeg.floatValue = orientation.unwrappedRollDegrees
                 shakeOffsetXNorm.floatValue = orientation.shakeOffsetX
@@ -481,6 +492,13 @@ fun CameraPreview(
                 onReady = onReady,
                 onError = onError
             )
+        }
+    }
+
+    // Zero-rebind Camera2 hardware profile sync when switching Video <-> Photo <-> Portrait (syncs AF, Face Detect & Scene Mode)
+    LaunchedEffect(state.captureMode, state.cameraPermissionGranted, state.cameraAvailable, controller) {
+        if (state.cameraPermissionGranted && state.cameraAvailable) {
+            controller.syncCaptureModeHardwareProfile(state.captureMode)
         }
     }
 
@@ -674,14 +692,12 @@ fun CameraPreview(
         }
     }
 
-    val blurRadiusPx = remember(state.activeEffect, state.retouch, state.captureMode, state.studioBlurIntensity) {
+    val blurRadiusPx = remember(state.activeEffect, state.retouch) {
         when {
             state.activeEffect.enabled && state.activeEffect.kind == CameraEffectKind.BG_BLUR ->
                 (state.activeEffect.intensity * 10f).coerceIn(1.5f, 12f)
             state.activeEffect.enabled && state.activeEffect.kind == CameraEffectKind.GLOW_HALATION ->
                 (state.activeEffect.intensity * 2.2f).coerceIn(0f, 2.5f)
-            state.captureMode.isPortraitOrStudio && state.studioBlurIntensity > 0.25f ->
-                (state.studioBlurIntensity * 2.8f).coerceIn(0f, 3.0f)
             state.retouch.enabled && state.retouch.skinSmoothing > 0.35f ->
                 ((state.retouch.skinSmoothing - 0.35f) * 2.0f).coerceIn(0f, 1.4f)
             else -> 0f
@@ -708,6 +724,7 @@ fun CameraPreview(
         state.studioPortraitMode,
         state.studioBlurIntensity,
         state.studioCutoutBackdropHex,
+        state.studioStageWhiteBackdrop,
         state.greenScreen,
         useNeuralPersonCutout
     ) {
@@ -722,6 +739,7 @@ fun CameraPreview(
             studioPortraitMode = state.studioPortraitMode,
             studioBlurIntensity = state.studioBlurIntensity,
             studioCutoutBackdropHex = state.studioCutoutBackdropHex,
+            studioStageWhiteBackdrop = state.studioStageWhiteBackdrop,
             greenScreen = state.greenScreen,
             useNeuralPersonCutout = useNeuralPersonCutout
         )
@@ -959,6 +977,7 @@ fun CameraPreview(
                                 KimoHaptics.performConfirm(view, latestHaptics)
                                 val fx = (offset.x / containerSize.width.coerceAtLeast(1)).coerceIn(0.05f, 0.95f)
                                 val fy = (offset.y / containerSize.height.coerceAtLeast(1)).coerceIn(0.05f, 0.95f)
+                                controller.liveGlProcessor.updateFocusPoint(fx, 1f - fy)
                                 latestOnFocusTap(fx, fy, true)
                             },
                             onTap = { offset ->
@@ -967,6 +986,7 @@ fun CameraPreview(
                                 KimoHaptics.performSnapTick(view, latestHaptics)
                                 val fx = (offset.x / containerSize.width.coerceAtLeast(1)).coerceIn(0.05f, 0.95f)
                                 val fy = (offset.y / containerSize.height.coerceAtLeast(1)).coerceIn(0.05f, 0.95f)
+                                controller.liveGlProcessor.updateFocusPoint(fx, 1f - fy)
                                 latestOnFocusTap(fx, fy, false)
                             }
                         )
@@ -1079,20 +1099,26 @@ fun CameraPreview(
                 )
             }
 
-            // Studio Portrait radial depth & stage lighting spotlight falloff (rendered inside GL shader when active — 0 overdraw!)
+            // Studio Portrait fallback spotlight/cutout overlay ONLY if GL SurfaceProcessor is inactive
             if (!glProcessorActive && state.captureMode.isPortraitOrStudio) {
                 val sp = state.studioPortraitMode
-                val falloffAlpha = (sp.spotlightFalloff + state.studioBlurIntensity * 0.22f).coerceIn(0.10f, 0.92f)
+                val isStageMode = sp == StudioPortraitMode.STAGE_LIGHT || sp == StudioPortraitMode.STAGE_MONO
+                val useWhiteStage = sp.highKey || (isStageMode && state.studioStageWhiteBackdrop)
+                val falloffAlpha = if (isStageMode || sp.highKey) {
+                    0.96f
+                } else {
+                    (sp.spotlightFalloff + state.studioBlurIntensity * 0.22f).coerceIn(0.10f, 0.92f)
+                }
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val center = Offset(size.width * 0.5f, size.height * 0.42f)
-                    val maxRadius = size.maxDimension * 0.72f
-                    if (sp.highKey) {
+                    val maxRadius = if (isStageMode || sp.highKey) size.minDimension * 0.62f else size.maxDimension * 0.72f
+                    if (useWhiteStage) {
                         drawRect(
                             brush = Brush.radialGradient(
                                 colors = listOf(
                                     Color.Transparent,
-                                    Color.White.copy(alpha = 0.14f),
-                                    Color.White.copy(alpha = (falloffAlpha * 0.65f).coerceIn(0.12f, 0.55f))
+                                    Color.Transparent,
+                                    Color.White.copy(alpha = if (isStageMode) 0.96f else 0.92f)
                                 ),
                                 center = center,
                                 radius = maxRadius
@@ -1103,7 +1129,7 @@ fun CameraPreview(
                             brush = Brush.radialGradient(
                                 colors = listOf(
                                     Color.Transparent,
-                                    Color.Black.copy(alpha = falloffAlpha * 0.35f),
+                                    Color.Black.copy(alpha = falloffAlpha * 0.42f),
                                     Color.Black.copy(alpha = falloffAlpha)
                                 ),
                                 center = center,
@@ -1241,14 +1267,64 @@ fun CameraPreview(
                 }
             }
 
-            // Consolidated Horizon Level Overlay — reads sensor state in draw phase only (0 CameraPreview recompositions!)
+            // Live Camera2 Hardware DSLR Telemetry Pill in Portrait mode (ISO, Shutter, Aperture, Face AF Lock)
+            if (state.captureMode.isPortraitOrStudio && state.activeTool != CameraTool.FILTERS) {
+                val dslr by controller.dslrTelemetry.collectAsStateWithLifecycle()
+                if (dslr.hasLiveReadings) {
+                    val fStopText = if (dslr.physicalAperture > 0f) {
+                        String.format(Locale.US, "ƒ/%.1f", dslr.physicalAperture)
+                    } else {
+                        val virtF = StudioApertureMath.tickCoordToFStop(
+                            StudioApertureMath.blurToTickCoord(state.studioBlurIntensity)
+                        )
+                        StudioApertureMath.formatFStop(virtF)
+                    }
+                    val parts = buildList {
+                        add(fStopText)
+                        val shutter = dslr.formattedShutterSpeed()
+                        if (shutter.isNotEmpty()) add(shutter)
+                        if (dslr.iso > 0) add("ISO ${dslr.iso}")
+                        if (dslr.faceCount > 0) {
+                            add("FACE AF")
+                        } else if (dslr.afLocked) {
+                            add("AF")
+                        }
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.52f),
+                        border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.16f)),
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 56.dp)
+                            .testTag("camera_portrait_dslr_telemetry")
+                    ) {
+                        Text(
+                            text = parts.joinToString(" • "),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.sp,
+                                letterSpacing = 0.45.sp,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (dslr.faceCount > 0) KimoPalette.FocusGold else Color.White.copy(alpha = 0.90f),
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+
+            // Consolidated Multi-Orientation Horizon Level Overlay — reads sensor state in draw phase only (0 CameraPreview recompositions!)
             if (state.quality.showLevelIndicator) {
                 HorizonLevelOverlay(
                     rollDegreesProvider = { horizonLevelDeg.floatValue },
+                    cardinalRotationProvider = { horizonCardinalDeg.floatValue },
                     isLevelProvider = { horizonIsLevel.value },
                     modifier = Modifier
                         .align(Alignment.Center)
-                        .size(width = 144.dp, height = 28.dp)
+                        .size(164.dp)
                 )
             }
 
@@ -1582,34 +1658,96 @@ private fun GreenScreenBackdropLayer(
 }
 
 /**
- * Shared-sensor Horizon Level indicator — reads roll/level strictly inside Canvas draw phase
- * so 60/120Hz IMU updates trigger ZERO Compose recompositions.
+ * Pro DSLR / iPhone-style Multi-Orientation Horizon Level indicator:
+ * - Syncs accurately across Portrait (0°), Landscape Left (+90°), Landscape Right (-90°), and Upside-Down (180°).
+ * - Draws fixed cardinal outer horizon reference ticks (`—   —`) and a live tilting inner spirit bar that snaps
+ *   flush and illuminates gold when level (`|cardinalTilt| <= 1.5°`).
+ * - Reads all sensor floats strictly inside Canvas draw phase (0 Compose recompositions at 120Hz).
  */
 @Composable
 private fun HorizonLevelOverlay(
     rollDegreesProvider: () -> Float,
+    cardinalRotationProvider: () -> Float,
     isLevelProvider: () -> Boolean,
     modifier: Modifier = Modifier
 ) {
     Canvas(modifier = modifier.testTag("camera_horizon_level_overlay")) {
-        val rollDegrees = rollDegreesProvider()
-        val levelColor = if (isLevelProvider()) KimoPalette.ActiveEmerald else Color.White.copy(alpha = 0.84f)
-        val midY = size.height / 2f
-        val tiltRad = Math.toRadians(rollDegrees.toDouble())
-        val dx = (size.width * 0.36f * cos(tiltRad)).toFloat()
-        val dy = (size.width * 0.36f * sin(tiltRad)).toFloat()
+        val tiltDegrees = rollDegreesProvider().coerceIn(-45f, 45f)
+        val cardinalDegrees = cardinalRotationProvider()
+        val isLevel = isLevelProvider()
+        val activeColor = if (isLevel) KimoPalette.FocusGold else Color.White.copy(alpha = 0.90f)
+        val refColor = if (isLevel) KimoPalette.FocusGold.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.42f)
+        val shadowColor = Color.Black.copy(alpha = 0.45f)
         val cx = size.width / 2f
-        drawLine(
-            color = levelColor,
-            start = Offset(cx - dx, midY - dy),
-            end = Offset(cx + dx, midY + dy),
-            strokeWidth = 2.dp.toPx()
-        )
-        drawCircle(
-            color = levelColor,
-            radius = 3.dp.toPx(),
-            center = Offset(cx, midY)
-        )
+        val cy = size.height / 2f
+        val barHalf = size.minDimension * 0.24f
+        val tickInner = barHalf + 6.dp.toPx()
+        val tickOuter = barHalf + 18.dp.toPx()
+        val strokePx = if (isLevel) 2.2.dp.toPx() else 1.75.dp.toPx()
+        val shadowStrokePx = strokePx + 1.8.dp.toPx()
+
+        rotate(degrees = cardinalDegrees, pivot = Offset(cx, cy)) {
+            // Fixed cardinal outer horizon reference ticks (left & right)
+            drawLine(
+                color = shadowColor,
+                start = Offset(cx - tickOuter, cy),
+                end = Offset(cx - tickInner, cy),
+                strokeWidth = shadowStrokePx,
+                cap = StrokeCap.Round
+            )
+            drawLine(
+                color = shadowColor,
+                start = Offset(cx + tickInner, cy),
+                end = Offset(cx + tickOuter, cy),
+                strokeWidth = shadowStrokePx,
+                cap = StrokeCap.Round
+            )
+            drawLine(
+                color = refColor,
+                start = Offset(cx - tickOuter, cy),
+                end = Offset(cx - tickInner, cy),
+                strokeWidth = 1.5.dp.toPx(),
+                cap = StrokeCap.Round
+            )
+            drawLine(
+                color = refColor,
+                start = Offset(cx + tickInner, cy),
+                end = Offset(cx + tickOuter, cy),
+                strokeWidth = 1.5.dp.toPx(),
+                cap = StrokeCap.Round
+            )
+
+            // Live inner horizon bar rotating opposite to device tilt so it stays parallel to real-world horizon
+            val visualTilt = if (isLevel) 0f else -tiltDegrees
+            rotate(degrees = visualTilt, pivot = Offset(cx, cy)) {
+                drawLine(
+                    color = shadowColor,
+                    start = Offset(cx - barHalf, cy),
+                    end = Offset(cx + barHalf, cy),
+                    strokeWidth = shadowStrokePx,
+                    cap = StrokeCap.Round
+                )
+                drawLine(
+                    color = activeColor,
+                    start = Offset(cx - barHalf, cy),
+                    end = Offset(cx + barHalf, cy),
+                    strokeWidth = strokePx,
+                    cap = StrokeCap.Round
+                )
+            }
+
+            // Crisp center pivot dot
+            drawCircle(
+                color = shadowColor,
+                radius = 3.2.dp.toPx(),
+                center = Offset(cx, cy)
+            )
+            drawCircle(
+                color = activeColor,
+                radius = 2.2.dp.toPx(),
+                center = Offset(cx, cy)
+            )
+        }
     }
 }
 

@@ -148,7 +148,7 @@ class ProxyMediaManager(private val context: Context) {
                         exportResult: ExportResult,
                         exportException: ExportException
                     ) {
-                        Log.w(TAG, "Proxy transcode fallback (using original for preview): ${exportException.message}")
+                        Log.d(TAG, "Proxy transcode fallback (using original for preview): ${exportException.message}")
                         finish(false)
                     }
                 })
@@ -156,7 +156,7 @@ class ProxyMediaManager(private val context: Context) {
             transformerHolder[0] = transformer
             transformer.start(composition, tmpOutputFile.absolutePath)
         }.onFailure { err ->
-            Log.w(TAG, "Failed starting proxy transcode", err)
+            Log.d(TAG, "Proxy transcode skipped (using original): ${err.message}")
             finish(false)
         }
 

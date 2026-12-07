@@ -1,6 +1,7 @@
 package com.kimo.feature.camera.presentation.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -32,11 +33,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -97,9 +100,15 @@ fun CameraToolsOptionWindow(
     onToggleAudio: () -> Unit,
     onOpenFullSettings: () -> Unit,
     onDismiss: () -> Unit,
+    sensorUiRotationDeg: Float = 0f,
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
+    val optionRot by animateFloatAsState(
+        targetValue = sensorUiRotationDeg,
+        animationSpec = spring(dampingRatio = 0.8f, stiffness = 360f),
+        label = "camera_tools_option_rot"
+    )
 
     AnimatedVisibility(
         visible = visible,
@@ -326,6 +335,7 @@ fun CameraToolsOptionWindow(
                             if (cell != null) {
                                 ToolsGridTile(
                                     cell = cell,
+                                    optionRotationDeg = optionRot,
                                     modifier = Modifier.weight(1f)
                                 )
                             } else {
@@ -346,6 +356,7 @@ fun CameraToolsOptionWindow(
 @Composable
 private fun ToolsGridTile(
     cell: CameraToolGridCell,
+    optionRotationDeg: Float = 0f,
     modifier: Modifier = Modifier
 ) {
     val contentColor = when {
@@ -354,9 +365,9 @@ private fun ToolsGridTile(
         else -> Color.White.copy(alpha = 0.92f)
     }
 
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
+    // Outer cell stays anchored in the grid; ONLY the inner option (icon + label) rotates cleanly with orientation
+    Box(
+        contentAlignment = Alignment.Center,
         modifier = modifier
             .height(74.dp)
             .minimumInteractiveComponentSize()
@@ -364,24 +375,32 @@ private fun ToolsGridTile(
             .padding(horizontal = 4.dp, vertical = 8.dp)
             .testTag(cell.testTag)
     ) {
-        Icon(
-            imageVector = cell.icon,
-            contentDescription = cell.label,
-            tint = contentColor,
-            modifier = Modifier.size(22.dp)
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = cell.label,
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontSize = 11.5.sp,
-                letterSpacing = 0.1.sp
-            ),
-            fontWeight = if (cell.active) FontWeight.SemiBold else FontWeight.Normal,
-            color = contentColor,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis
-        )
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+            modifier = Modifier.graphicsLayer {
+                rotationZ = optionRotationDeg
+            }
+        ) {
+            Icon(
+                imageVector = cell.icon,
+                contentDescription = cell.label,
+                tint = contentColor,
+                modifier = Modifier.size(22.dp)
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = cell.label,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 11.5.sp,
+                    letterSpacing = 0.1.sp
+                ),
+                fontWeight = if (cell.active) FontWeight.SemiBold else FontWeight.Normal,
+                color = contentColor,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }

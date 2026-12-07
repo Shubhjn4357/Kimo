@@ -175,6 +175,8 @@ class CameraRecordingProcessor(
         captureMode: CameraCaptureMode,
         studioMode: StudioPortraitMode,
         studioBlurIntensity: Float,
+        studioCutoutBackdropHex: Long = 0xFF1A2436L,
+        studioStageWhiteBackdrop: Boolean = false,
         filter: CameraFilterPreset,
         filterIntensity: Float,
         retouch: RetouchConfig,
@@ -237,6 +239,8 @@ class CameraRecordingProcessor(
                     captureMode = captureMode,
                     studioPortraitMode = studioMode,
                     studioBlurIntensity = studioBlurIntensity,
+                    studioCutoutBackdropHex = studioCutoutBackdropHex,
+                    studioStageWhiteBackdrop = studioStageWhiteBackdrop,
                     greenScreen = GreenScreenConfig(enabled = false),
                     useNeuralPersonCutout = false
                 )

@@ -1,6 +1,7 @@
 package com.kimo
 
 import android.content.Context
+import androidx.compose.foundation.layout.Column
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -14,18 +15,31 @@ import com.kimo.design.components.KimoProFilterStrip
 import com.kimo.design.components.ProFilterItem
 import com.kimo.design.tokens.KimoTheme
 import com.kimo.feature.camera.data.camera.CameraXController
+import com.kimo.feature.camera.data.camera.HardwareDslrTelemetry
 import com.kimo.feature.camera.domain.model.CameraCaptureMode
 import com.kimo.feature.camera.domain.model.CameraEffectKind
 import com.kimo.feature.camera.domain.model.CameraEffectSpec
 import com.kimo.feature.camera.domain.model.CameraFilterCatalog
+import com.kimo.feature.camera.domain.model.CameraFlashMode
+import com.kimo.feature.camera.domain.model.CameraQualityConfig
+import com.kimo.feature.camera.domain.model.CameraResolution
 import com.kimo.feature.camera.domain.model.GreenScreenConfig
+import com.kimo.feature.camera.domain.model.PhotographicStylePadConfig
 import com.kimo.feature.camera.domain.model.RetouchConfig
 import com.kimo.feature.camera.domain.model.StudioPortraitMode
+import com.kimo.feature.camera.domain.model.TimerCountdownMode
 import com.kimo.feature.camera.effects.CameraLiveGlSurfaceProcessor
 import com.kimo.feature.camera.effects.LiveCameraMotionTransform
 import com.kimo.feature.camera.effects.LiveCameraRenderParams
 import com.kimo.feature.camera.presentation.components.CameraStudioDialSelector
+import com.kimo.feature.camera.presentation.components.CameraToolsOptionWindow
+import com.kimo.feature.camera.presentation.components.IphoneFilterBottomDock
+import com.kimo.feature.camera.presentation.components.IphoneFilterViewfinderIndicator
+import com.kimo.feature.camera.presentation.components.IphoneStyleTelemetryHeader
 import com.kimo.feature.camera.presentation.components.StudioCube3dMath
+import com.kimo.feature.camera.presentation.components.rememberIphoneFilterLiveDragState
+import com.kimo.feature.camera.sensors.HorizonRollTrack
+import kotlin.math.abs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -239,6 +253,15 @@ class CameraLiveRenderAndStudioCubeTest {
     fun `live gl processor updates volatile style uniforms and handles headless bitmap render cleanly`() {
         val processor = CameraLiveGlSurfaceProcessor()
         processor.updateStyleUniforms(tone = -0.45f, color = 0.62f, skinProtection = 0.80f)
+        processor.updateHardwarePortraitFace(
+            hasFace = true,
+            centerX = 0.5f,
+            centerY = 0.42f,
+            radiusX = 0.16f,
+            radiusY = 0.22f
+        )
+        processor.updateFocusPoint(0.48f, 0.52f)
+        processor.updateColorMatrixUniforms(ColorGradeSpec(enabled = true, saturation = 0.25f))
         processor.setCustomCubeLut(null)
         val bmp = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)
         val result = processor.renderBitmapWithCurrentLook(source = bmp, maxEdge = 2048)
@@ -249,6 +272,176 @@ class CameraLiveRenderAndStudioCubeTest {
         }
         bmp.recycle()
         processor.release()
+    }
+
+    @Test
+    fun `stage light and stage mono support pure black and pure white subject cutout backdrops`() {
+        val blackStage = LiveCameraRenderParams.fromCameraState(
+            activeGrade = null,
+            activeFilter = CameraFilterCatalog.NONE,
+            filterIntensity = 1f,
+            retouch = RetouchConfig(),
+            activeEffect = CameraEffectSpec(),
+            captureMode = CameraCaptureMode.PORTRAIT,
+            studioPortraitMode = StudioPortraitMode.STAGE_LIGHT,
+            studioBlurIntensity = 0.6f,
+            studioStageWhiteBackdrop = false,
+            greenScreen = GreenScreenConfig(enabled = false),
+            useNeuralPersonCutout = false
+        )
+        assertTrue(blackStage.studioStageBlack)
+        assertFalse(blackStage.studioStageWhite)
+        assertTrue(blackStage.needsSubjectMatte)
+
+        val whiteStage = LiveCameraRenderParams.fromCameraState(
+            activeGrade = null,
+            activeFilter = CameraFilterCatalog.NONE,
+            filterIntensity = 1f,
+            retouch = RetouchConfig(),
+            activeEffect = CameraEffectSpec(),
+            captureMode = CameraCaptureMode.PORTRAIT,
+            studioPortraitMode = StudioPortraitMode.STAGE_MONO,
+            studioBlurIntensity = 0.6f,
+            studioStageWhiteBackdrop = true,
+            greenScreen = GreenScreenConfig(enabled = false),
+            useNeuralPersonCutout = false
+        )
+        assertFalse(whiteStage.studioStageBlack)
+        assertTrue(whiteStage.studioStageWhite)
+        assertTrue(whiteStage.needsSubjectMatte)
+
+        var useWhite = false
+        composeRule.setContent {
+            KimoTheme {
+                CameraStudioDialSelector(
+                    selectedMode = StudioPortraitMode.STAGE_LIGHT,
+                    blurIntensity = 0.6f,
+                    stageWhiteBackdrop = useWhite,
+                    hapticsEnabled = false,
+                    onSelectMode = {},
+                    onChangeBlur = {},
+                    onSelectStageWhiteBackdrop = { useWhite = it }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("camera_studio_stage_backdrop_toggle").assertIsDisplayed()
+        composeRule.onNodeWithTag("camera_studio_stage_white").performClick()
+        composeRule.waitForIdle()
+        assertTrue(useWhite)
+    }
+
+    @Test
+    fun `iphone filter hud renders integrated style controls with zero short category chips`() {
+        var dismissed = false
+        var resetCalled = false
+        val preset = CameraFilterCatalog.presets.first { it.id != CameraFilterCatalog.NONE.id }
+
+        composeRule.setContent {
+            KimoTheme {
+                val dragState = rememberIphoneFilterLiveDragState(
+                    style = PhotographicStylePadConfig(tone = -0.58f, color = 0.90f),
+                    filterIntensity = 1.0f
+                )
+                Column {
+                    IphoneStyleTelemetryHeader(
+                        dragState = dragState,
+                        activePreset = preset
+                    )
+                    IphoneFilterViewfinderIndicator(
+                        presets = CameraFilterCatalog.presets,
+                        activePresetId = preset.id,
+                        hapticsEnabled = false,
+                        onSelectPreset = {}
+                    )
+                    IphoneFilterBottomDock(
+                        dragState = dragState,
+                        activePreset = preset,
+                        sensorUiRotationDeg = 90f,
+                        hapticsEnabled = false,
+                        onLiveDragStyle = { _, _, _ -> },
+                        onCommitStyle = { _, _, _ -> },
+                        onLiveDragPalette = {},
+                        onCommitPalette = {},
+                        onReset = { resetCalled = true },
+                        onDismiss = { dismissed = true }
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("iphone_filter_telemetry_pill").assertIsDisplayed()
+        composeRule.onNodeWithTag("iphone_filter_category_pill").assertIsDisplayed()
+        composeRule.onNodeWithTag("iphone_filter_preset_pill").assertIsDisplayed()
+        composeRule.onNodeWithTag("iphone_filter_dots").assertIsDisplayed()
+        composeRule.onNodeWithTag("iphone_filter_bottom_dock").assertIsDisplayed()
+        composeRule.onNodeWithTag("camera_style_pad_surface").assertIsDisplayed()
+        composeRule.onNodeWithTag("camera_filter_palette_slider").assertIsDisplayed()
+        composeRule.onNodeWithTag("camera_filter_cat_all").assertDoesNotExist()
+
+        composeRule.onNodeWithTag("camera_filter_reset").performClick()
+        composeRule.onNodeWithTag("camera_filter_dismiss").performClick()
+        composeRule.waitForIdle()
+        assertTrue(resetCalled)
+        assertTrue(dismissed)
+    }
+
+    @Test
+    fun `camera tools option window rotates only inner options cleanly in landscape`() {
+        var closed = false
+        composeRule.setContent {
+            KimoTheme {
+                CameraToolsOptionWindow(
+                    visible = true,
+                    captureMode = CameraCaptureMode.PORTRAIT,
+                    flashMode = CameraFlashMode.OFF,
+                    quality = CameraQualityConfig(),
+                    timerMode = TimerCountdownMode.OFF,
+                    supportedResolutions = listOf(CameraResolution.FHD_1080P),
+                    supportedFps = listOf(30),
+                    supportsHdr = true,
+                    hapticsEnabled = false,
+                    sensorUiRotationDeg = 90f,
+                    onCycleFlash = {},
+                    onToggleHorizontalLock = {},
+                    onCycleTimer = {},
+                    onCycleResolution = {},
+                    onCycleFps = {},
+                    onToggleGrid = {},
+                    onToggleLevel = {},
+                    onToggleHdr = {},
+                    onToggleAudio = {},
+                    onOpenFullSettings = {},
+                    onDismiss = { closed = true }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("camera_mode_hold_options").assertIsDisplayed()
+        composeRule.onNodeWithTag("camera_tools_opt_level").assertIsDisplayed()
+        composeRule.onNodeWithTag("camera_tools_close_button").performClick()
+        composeRule.waitForIdle()
+        assertTrue(closed)
+    }
+
+    @Test
+    fun `camera level sync works across portrait landscape and upside-down cardinal angles`() {
+        val cardinals = listOf(0f, 90f, -90f, 180f)
+        for (cardinal in cardinals) {
+            val alignedDelta = abs(HorizonRollTrack.shortestAngleDeltaDegrees(cardinal, cardinal + 0.8f))
+            assertTrue("Expected level within 1.5° at cardinal $cardinal", alignedDelta <= 1.5f)
+
+            val tiltedDelta = abs(HorizonRollTrack.shortestAngleDeltaDegrees(cardinal, cardinal + 7.5f))
+            assertTrue("Expected off-level at cardinal $cardinal", tiltedDelta > 1.5f)
+        }
+
+        val fastShutter = HardwareDslrTelemetry(iso = 200, exposureTimeNs = 8_000_000L, physicalAperture = 1.8f, afLocked = true, faceCount = 1)
+        assertTrue(fastShutter.hasLiveReadings)
+        assertEquals("1/125s", fastShutter.formattedShutterSpeed())
+
+        val slowShutter = HardwareDslrTelemetry(iso = 100, exposureTimeNs = 600_000_000L)
+        assertEquals("0.6s", slowShutter.formattedShutterSpeed())
     }
 }
 

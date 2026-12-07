@@ -369,7 +369,7 @@ object AudioExtractionManager {
             }
             outFile.takeIf { it.exists() && it.length() > 128L }
         } catch (err: Throwable) {
-            Log.w(TAG, "Fast M4A demux unavailable for ${asset.displayName}, falling back to PCM WAV", err)
+            Log.d(TAG, "Fast M4A demux fallback to PCM WAV for ${asset.displayName}: ${err.message}")
             tmpFile.delete()
             null
         } finally {

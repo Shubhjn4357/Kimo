@@ -24,6 +24,7 @@ data class CameraOrientationState(
     val unwrappedRollDegrees: Float = 0f,
     val pitchDegrees: Float = 0f,
     val cardinalRotationDegrees: Float = 0f,
+    val cardinalTiltDegrees: Float = 0f,
     val shakeOffsetX: Float = 0f,
     val shakeOffsetY: Float = 0f,
     val rollingShutterSkew: Float = 0f,
@@ -293,16 +294,17 @@ class CameraOrientationSensor(
                 }
 
                 lastCardinal = cardinalCandidate
-                val levelDelta = abs(HorizonRollTrack.shortestAngleDeltaDegrees(0f, filteredRoll))
+                val cardinalTilt = HorizonRollTrack.shortestAngleDeltaDegrees(lastCardinal, filteredRoll)
                 val next = CameraOrientationState(
                     rollDegrees = filteredRoll,
                     unwrappedRollDegrees = unwrappedRoll,
                     pitchDegrees = filteredPitch,
                     cardinalRotationDegrees = lastCardinal,
+                    cardinalTiltDegrees = cardinalTilt,
                     shakeOffsetX = shakeOffsetX,
                     shakeOffsetY = shakeOffsetY,
                     rollingShutterSkew = rollingShutterSkew,
-                    isLevel = levelDelta <= 1.6f
+                    isLevel = abs(cardinalTilt) <= 1.5f
                 )
                 latestState = next
                 onChanged(next)

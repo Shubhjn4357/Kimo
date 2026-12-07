@@ -227,6 +227,8 @@ fun CameraStudioDialSelector(
     onChangeBlur: (Float) -> Unit,
     cutoutBackdropHex: Long = 0xFF1A2436L,
     onSelectCutoutBackdropHex: (Long) -> Unit = {},
+    stageWhiteBackdrop: Boolean = false,
+    onSelectStageWhiteBackdrop: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
@@ -359,6 +361,87 @@ fun CameraStudioDialSelector(
                             }
                             .testTag("camera_studio_backdrop_${swatch.name.lowercase()}")
                     )
+                }
+            }
+        }
+
+        // Inline Stage Light / Stage Light Mono Black | White background cutout toggle
+        AnimatedVisibility(
+            visible = displayMode == StudioPortraitMode.STAGE_LIGHT || displayMode == StudioPortraitMode.STAGE_MONO,
+            enter = fadeIn(tween(150)) + expandVertically(spring(dampingRatio = 0.82f, stiffness = 480f)),
+            exit = fadeOut(tween(120)) + shrinkVertically(tween(150))
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.60f))
+                    .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                    .padding(horizontal = 4.dp, vertical = 3.dp)
+                    .testTag("camera_studio_stage_backdrop_toggle")
+            ) {
+                Surface(
+                    onClick = {
+                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                        onSelectStageWhiteBackdrop(false)
+                    },
+                    shape = CircleShape,
+                    color = if (!stageWhiteBackdrop) KimoPalette.FocusGold else Color.Transparent,
+                    modifier = Modifier.testTag("camera_studio_stage_black")
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(9.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black)
+                                .border(0.75.dp, Color.White.copy(alpha = 0.7f), CircleShape)
+                        )
+                        Text(
+                            text = "Black",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                            fontWeight = if (!stageWhiteBackdrop) FontWeight.ExtraBold else FontWeight.Medium,
+                            color = if (!stageWhiteBackdrop) Color(0xFF141414) else Color.White.copy(alpha = 0.86f),
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+                Surface(
+                    onClick = {
+                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                        onSelectStageWhiteBackdrop(true)
+                    },
+                    shape = CircleShape,
+                    color = if (stageWhiteBackdrop) KimoPalette.FocusGold else Color.Transparent,
+                    modifier = Modifier.testTag("camera_studio_stage_white")
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(9.dp)
+                                .clip(CircleShape)
+                                .background(Color.White)
+                                .border(0.75.dp, Color.Black.copy(alpha = 0.35f), CircleShape)
+                        )
+                        Text(
+                            text = "White",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                            fontWeight = if (stageWhiteBackdrop) FontWeight.ExtraBold else FontWeight.Medium,
+                            color = if (stageWhiteBackdrop) Color(0xFF141414) else Color.White.copy(alpha = 0.86f),
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
                 }
             }
         }

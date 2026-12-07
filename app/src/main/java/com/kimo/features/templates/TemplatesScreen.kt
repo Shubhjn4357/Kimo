@@ -66,8 +66,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.net.HttpURLConnection
+import java.net.URL
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -102,8 +106,10 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.compose.PlayerSurface
 import androidx.media3.ui.compose.SURFACE_TYPE_TEXTURE_VIEW
 import com.kimo.R
@@ -228,14 +234,16 @@ private enum class TemplateHubSection(val label: String) {
     COLORS("Color Looks")
 }
 
+private const val TEMPLATE_PREVIEW_USER_AGENT = "Mozilla/5.0 (Linux; Android) KimoEditor/1.0"
+
 private val CURATED_TEMPLATE_WEB_CLIPS: List<String> = listOf(
-    "https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4",
-    "https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4",
-    "https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerFun.mp4",
-    "https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerJoy.mp4",
-    "https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerMeltdowns.mp4",
-    "https://storage.googleapis.com/gtv-videos-bucket/sample/WeAreGoingOnBullrun.mp4",
-    "https://storage.googleapis.com/exoplayer-test-media-1/mp4/dizzy-with-untrimmed-audio.mp4"
+    "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4",
+    "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4",
+    "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerFun.mp4",
+    "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerJoy.mp4",
+    "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerMeltdowns.mp4",
+    "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/WeAreGoingOnBullrun.mp4",
+    "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/SubaruOutbackOnStreetAndDirt.mp4"
 )
 
 internal fun resolveWebPreviewUrlForPreset(preset: MotionTemplatePreset): String {
@@ -1007,18 +1015,27 @@ private fun AnimatedTemplatePreview(
     var webVideoError by remember(preset.id, enableWebVideo) { mutableStateOf(false) }
     var webPlayer by remember(preset.id, enableWebVideo) { mutableStateOf<ExoPlayer?>(null) }
 
-    // Delay live web preview creation slightly so ModalBottomSheet attaches cleanly without offline error spam
+    // Delay live web preview creation and preflight HTTP reachability on IO so 403/404 never hit ExoPlayerImplInternal
     LaunchedEffect(preset.id, enableWebVideo, previewModel) {
         if (!enableWebVideo || previewModel != null || !hasActiveNetwork(context)) {
             webPlayer = null
             return@LaunchedEffect
         }
         delay(220L)
+        if (!probeReachableHttpVideoStream(webPreviewUrl)) {
+            webVideoError = true
+            webPlayer = null
+            return@LaunchedEffect
+        }
         val created = runCatching {
+            val httpFactory = DefaultHttpDataSource.Factory()
+                .setUserAgent(TEMPLATE_PREVIEW_USER_AGENT)
+                .setAllowCrossProtocolRedirects(true)
             val loadControl = DefaultLoadControl.Builder()
                 .setBufferDurationsMs(1200, 3500, 400, 800)
                 .build()
             ExoPlayer.Builder(context)
+                .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
                 .setLoadControl(loadControl)
                 .build()
                 .apply {
@@ -1264,4 +1281,37 @@ private fun hasActiveNetwork(context: Context): Boolean {
         val caps = cm.getNetworkCapabilities(network) ?: return false
         caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }.getOrDefault(false)
+}
+
+internal suspend fun probeReachableHttpVideoStream(url: String): Boolean = withContext(Dispatchers.IO) {
+    if (!url.startsWith("https://", ignoreCase = true) && !url.startsWith("http://", ignoreCase = true)) {
+        return@withContext false
+    }
+    var conn: HttpURLConnection? = null
+    try {
+        conn = (URL(url).openConnection() as? HttpURLConnection) ?: return@withContext false
+        conn.requestMethod = "HEAD"
+        conn.instanceFollowRedirects = true
+        conn.connectTimeout = 2500
+        conn.readTimeout = 2500
+        conn.setRequestProperty("User-Agent", TEMPLATE_PREVIEW_USER_AGENT)
+        val code = conn.responseCode
+        if (code in 200..299) return@withContext true
+        if (code == HttpURLConnection.HTTP_BAD_METHOD) {
+            conn.disconnect()
+            conn = (URL(url).openConnection() as? HttpURLConnection) ?: return@withContext false
+            conn.requestMethod = "GET"
+            conn.instanceFollowRedirects = true
+            conn.connectTimeout = 2500
+            conn.readTimeout = 2500
+            conn.setRequestProperty("User-Agent", TEMPLATE_PREVIEW_USER_AGENT)
+            conn.setRequestProperty("Range", "bytes=0-1")
+            return@withContext conn.responseCode in 200..299
+        }
+        false
+    } catch (_: Throwable) {
+        false
+    } finally {
+        runCatching { conn?.disconnect() }
+    }
 }

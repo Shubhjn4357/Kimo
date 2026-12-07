@@ -3,6 +3,7 @@ package com.kimo.feature.camera.presentation
 import android.Manifest
 import android.app.Activity
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -71,10 +72,12 @@ import coil.compose.AsyncImage
 import com.kimo.core.media.NativeGallerySaver
 import com.kimo.core.ui.icons.CameraIcons
 import com.kimo.core.ui.icons.MediaIcons
+import com.kimo.design.components.combineCameraLookGradeSpec
 import com.kimo.design.tokens.KimoHaptics
 import com.kimo.design.tokens.KimoPalette
 import com.kimo.feature.camera.domain.model.CameraCaptureMode
 import com.kimo.feature.camera.domain.model.CameraColorMode
+import com.kimo.feature.camera.domain.model.CameraFilterCatalog
 import com.kimo.feature.camera.domain.model.CameraTool
 import com.kimo.feature.camera.domain.model.RecordingPhase
 import com.kimo.feature.camera.domain.model.TimerCountdownMode
@@ -91,9 +94,14 @@ import com.kimo.feature.camera.presentation.components.CameraTopBar
 import com.kimo.feature.camera.presentation.components.CameraZoomSelector
 import com.kimo.feature.camera.presentation.components.ClipReviewSheet
 import com.kimo.feature.camera.presentation.components.FrostedCameraCircleIcon
+import com.kimo.feature.camera.presentation.components.IphoneFilterBottomDock
+import com.kimo.feature.camera.presentation.components.IphoneFilterViewfinderIndicator
+import com.kimo.feature.camera.presentation.components.IphoneFilterViewfinderSwipeLayer
+import com.kimo.feature.camera.presentation.components.IphoneStyleTelemetryHeader
 import com.kimo.feature.camera.presentation.components.RecordButtonBar
 import com.kimo.feature.camera.presentation.components.StoryboardSheet
 import com.kimo.feature.camera.presentation.components.TeleprompterOverlay
+import com.kimo.feature.camera.presentation.components.rememberIphoneFilterLiveDragState
 import kotlinx.coroutines.delay
 import java.io.File
 
@@ -220,14 +228,24 @@ fun CameraScreen(
     }
 
     val isCapturing = state.recordingPhase == RecordingPhase.RECORDING || state.recordingPhase == RecordingPhase.PAUSED
+    val isIphoneFilterHud = !isCapturing && state.activeTool == CameraTool.FILTERS
+    val iphoneFilterDragState = rememberIphoneFilterLiveDragState(
+        style = state.photographicStyle,
+        filterIntensity = state.filterIntensity
+    )
+
+    BackHandler(enabled = isIphoneFilterHud) {
+        viewModel.selectTool(null)
+    }
+
     var flipSpinDeg by remember { mutableFloatStateOf(0f) }
     val uiRot by animateFloatAsState(
         targetValue = sensorUiRotationDeg,
         animationSpec = spring(dampingRatio = 0.8f, stiffness = 360f),
         label = "camera_bottom_rot"
     )
-    val flipRotation by animateFloatAsState(
-        targetValue = flipSpinDeg + uiRot,
+    val flipSpin by animateFloatAsState(
+        targetValue = flipSpinDeg,
         animationSpec = spring(dampingRatio = 0.74f, stiffness = 340f),
         label = "camera_flip_spin"
     )
@@ -247,8 +265,8 @@ fun CameraScreen(
                 .background(Color.Black)
                 .onSizeChanged { previewContainerSize = it }
         ) {
-            // Stream throttled (~4.5fps, 128x160 FBO off-main-thread) live camera frame into GPU filter & effect tiles
-            val shouldSampleLiveTiles = state.activeTool == CameraTool.FILTERS || state.activeTool == CameraTool.EFFECTS
+            // Stream throttled (~4.5fps, 128x160 FBO off-main-thread) live camera frame into GPU effect tiles
+            val shouldSampleLiveTiles = state.activeTool == CameraTool.EFFECTS
 
             CameraPreview(
                 state = state,
@@ -275,23 +293,46 @@ fun CameraScreen(
                 modifier = Modifier.fillMaxSize()
             )
 
-            // Clean Minimal Top Header
-            CameraTopBar(
-                state = state,
-                sensorUiRotationDeg = sensorUiRotationDeg,
-                onOpenToolsWindow = {
-                    if (!isCapturing) viewModel.setShowSettingsSheet(!state.showSettingsSheet)
-                },
-                onOpenStoryboard = { viewModel.setShowStoryboardSheet(true) },
-                onImportToEditor = onImportMediaToEditor,
-                onOpenClipReview = { viewModel.setShowClipReviewSheet(true) },
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-            )
+            // Integrated iPhone Photographic Style viewfinder swipe layer (leaves taps & pinch untouched)
+            if (isIphoneFilterHud) {
+                IphoneFilterViewfinderSwipeLayer(
+                    presets = CameraFilterCatalog.presets,
+                    activePresetId = state.activeFilterId,
+                    hapticsEnabled = hapticsEnabled,
+                    onSelectPreset = viewModel::selectFilter,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(top = 84.dp, bottom = 260.dp)
+                )
+            }
 
-            // Left Floating Borderless Creator Tool Rail
-            if (!isCapturing) {
+            // Top Header: Integrated iPhone TONE/COLOR/PALETTE telemetry when Filter HUD is open, else clean CameraTopBar
+            if (isIphoneFilterHud) {
+                IphoneStyleTelemetryHeader(
+                    dragState = iphoneFilterDragState,
+                    activePreset = state.activeFilter,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                )
+            } else {
+                CameraTopBar(
+                    state = state,
+                    sensorUiRotationDeg = sensorUiRotationDeg,
+                    onOpenToolsWindow = {
+                        if (!isCapturing) viewModel.setShowSettingsSheet(!state.showSettingsSheet)
+                    },
+                    onOpenStoryboard = { viewModel.setShowStoryboardSheet(true) },
+                    onImportToEditor = onImportMediaToEditor,
+                    onOpenClipReview = { viewModel.setShowClipReviewSheet(true) },
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                )
+            }
+
+            // Left Floating Borderless Creator Tool Rail (hidden during capture or iPhone Filter HUD)
+            if (!isCapturing && !isIphoneFilterHud) {
                 CameraToolRail(
                     state = state,
                     expanded = railExpanded,
@@ -380,7 +421,12 @@ fun CameraScreen(
                     .padding(bottom = 10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                val activeSheetKey = if (!isCapturing && state.activeTool != CameraTool.MUSIC && state.activeTool != CameraTool.TELEPROMPTER) {
+                val activeSheetKey = if (
+                    !isCapturing &&
+                    state.activeTool != CameraTool.MUSIC &&
+                    state.activeTool != CameraTool.TELEPROMPTER &&
+                    state.activeTool != CameraTool.FILTERS
+                ) {
                     state.activeTool
                 } else {
                     null
@@ -388,7 +434,7 @@ fun CameraScreen(
 
                 // Single-source-of-truth Frosted Tools Option Window (opens on Tools tap OR long-pressing mode pill)
                 CameraToolsOptionWindow(
-                    visible = state.showSettingsSheet && !isCapturing && activeSheetKey == null,
+                    visible = state.showSettingsSheet && !isCapturing && !isIphoneFilterHud && activeSheetKey == null,
                     captureMode = state.captureMode,
                     flashMode = state.flashMode,
                     quality = state.quality,
@@ -423,6 +469,7 @@ fun CameraScreen(
                         onOpenCameraSettings()
                     },
                     onDismiss = { viewModel.setShowSettingsSheet(false) },
+                    sensorUiRotationDeg = sensorUiRotationDeg,
                     modifier = Modifier.padding(bottom = 8.dp)
                 )
 
@@ -487,6 +534,14 @@ fun CameraScreen(
                             onSetEffectIntensity = viewModel::setEffectIntensity,
                             onResetEffect = viewModel::resetEffect,
                             modifier = Modifier.padding(bottom = 6.dp)
+                        )
+                    } else if (isIphoneFilterHud) {
+                        IphoneFilterViewfinderIndicator(
+                            presets = CameraFilterCatalog.presets,
+                            activePresetId = state.activeFilterId,
+                            hapticsEnabled = hapticsEnabled,
+                            onSelectPreset = viewModel::selectFilter,
+                            modifier = Modifier.padding(bottom = 8.dp)
                         )
                     } else if (state.cameraPermissionGranted && state.cameraAvailable && !state.showSettingsSheet) {
                         Column(
@@ -565,10 +620,12 @@ fun CameraScreen(
                                     selectedMode = state.studioPortraitMode,
                                     blurIntensity = state.studioBlurIntensity,
                                     cutoutBackdropHex = state.studioCutoutBackdropHex,
+                                    stageWhiteBackdrop = state.studioStageWhiteBackdrop,
                                     hapticsEnabled = hapticsEnabled,
                                     onSelectMode = viewModel::selectStudioPortraitMode,
                                     onChangeBlur = viewModel::setStudioBlurIntensity,
-                                    onSelectCutoutBackdropHex = viewModel::setStudioCutoutBackdropHex
+                                    onSelectCutoutBackdropHex = viewModel::setStudioCutoutBackdropHex,
+                                    onSelectStageWhiteBackdrop = viewModel::setStudioStageWhiteBackdrop
                                 )
                             } else {
                                 CameraZoomSelector(
@@ -585,12 +642,13 @@ fun CameraScreen(
                     }
                 }
 
-                // Shutter Row (Effects | Shutter | Camera Tools)
+                // Shutter Row (Effects | Shutter | Camera Tools — compact shutter-only when iPhone Filter HUD is active)
                 RecordButtonBar(
                     state = state,
                     toolsWindowVisible = state.showSettingsSheet,
                     hapticsEnabled = hapticsEnabled,
                     sensorUiRotationDeg = sensorUiRotationDeg,
+                    compactShutterOnly = isIphoneFilterHud,
                     onOpenEffects = {
                         viewModel.setShowSettingsSheet(false)
                         viewModel.selectTool(CameraTool.EFFECTS)
@@ -621,8 +679,34 @@ fun CameraScreen(
                     }
                 )
 
-                // Native Gallery Thumbnail | Dead-center draggable [VIDEO | PHOTO | SLOW-MO] | Flip Camera
-                if (!isCapturing && activeSheetKey == null) {
+                // Bottom Dock: Exact iPhone Filter Dock ([ × | Dot-Matrix Pad + Palette Pill | ↺ ]) OR standard Gallery | Mode | Flip row
+                if (isIphoneFilterHud) {
+                    IphoneFilterBottomDock(
+                        dragState = iphoneFilterDragState,
+                        activePreset = state.activeFilter,
+                        sensorUiRotationDeg = sensorUiRotationDeg,
+                        hapticsEnabled = hapticsEnabled,
+                        onLiveDragStyle = { tone, color, skinProtect ->
+                            viewModel.cameraController.liveGlProcessor.updateStyleUniforms(tone, color, skinProtect)
+                        },
+                        onCommitStyle = viewModel::updatePhotographicStyle,
+                        onLiveDragPalette = { intensity ->
+                            val liveGrade = combineCameraLookGradeSpec(
+                                filter = state.activeFilter,
+                                filterIntensity = intensity,
+                                retouch = state.retouch,
+                                effect = state.activeEffect
+                            )
+                            viewModel.cameraController.liveGlProcessor.updateColorMatrixUniforms(liveGrade)
+                        },
+                        onCommitPalette = viewModel::setFilterIntensity,
+                        onReset = {
+                            viewModel.resetFilter()
+                            viewModel.resetPhotographicStyle()
+                        },
+                        onDismiss = { viewModel.selectTool(null) }
+                    )
+                } else if (!isCapturing && activeSheetKey == null) {
                     val galleryThumbPath = state.lastSavedThumbnailPath ?: state.sessionTakes.lastOrNull()?.thumbnailPath
                     Row(
                         modifier = Modifier
@@ -687,13 +771,13 @@ fun CameraScreen(
                             }
                         )
 
-                        // Right slot: Flip Camera button with mechanical 180° 3D Y-axis coin flip
+                        // Right slot: Flip Camera button — pure Z-axis rotation so rotating phone never squishes on Y axis
                         FrostedCameraCircleIcon(
                             icon = CameraIcons.FlipCamera,
                             contentDescription = "Switch front and rear camera",
                             enabled = state.capabilities.hasFrontCamera && state.capabilities.hasBackCamera,
-                            iconRotation = flipRotation,
-                            flip3DYAxis = true,
+                            iconRotation = uiRot + flipSpin,
+                            flip3DYAxis = false,
                             testTag = "camera_flip_button",
                             onClick = {
                                 KimoHaptics.performSnapTick(view, hapticsEnabled)

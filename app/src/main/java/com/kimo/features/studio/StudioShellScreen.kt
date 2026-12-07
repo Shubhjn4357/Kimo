@@ -946,10 +946,10 @@ fun StudioShellScreen(
 
                         override fun onPlayerError(error: PlaybackException) {
                             if (!useStockPlayerFallback) {
-                                Log.w("KimoStudioPlayer", "Custom audio ExoPlayer error; retrying with stock decoder fallback", error)
+                                Log.d("KimoStudioPlayer", "Retrying playback with stock audio decoder: ${error.errorCodeName}")
                                 useStockPlayerFallback = true
                             } else {
-                                Log.e("KimoStudioPlayer", "ExoPlayer playback error; falling back to canvas preview", error)
+                                Log.d("KimoStudioPlayer", "Using canvas preview fallback: ${error.errorCodeName}")
                                 playerErrorOccurred = true
                                 if (isVisualTimelinePureVideo) {
                                     isPlaying = false
@@ -1210,7 +1210,7 @@ fun StudioShellScreen(
                     val secondaryListener = object : Player.Listener {
                         override fun onPlayerError(error: PlaybackException) {
                             if (!secondaryAudioUseStockFallback) {
-                                Log.w("KimoStudioPlayer", "Secondary audio processor error; switching to stock decoder", error)
+                                Log.d("KimoStudioPlayer", "Switching secondary audio to stock decoder: ${error.errorCodeName}")
                                 secondaryAudioUseStockFallback = true
                             }
                         }

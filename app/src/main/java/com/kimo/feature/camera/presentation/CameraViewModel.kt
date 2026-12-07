@@ -586,6 +586,10 @@ class CameraViewModel(
         _uiState.update { it.copy(studioCutoutBackdropHex = colorHex) }
     }
 
+    fun setStudioStageWhiteBackdrop(white: Boolean) {
+        _uiState.update { it.copy(studioStageWhiteBackdrop = white) }
+    }
+
     fun updateDeviceTilt(degrees: Float) {
         latestRollDegrees = degrees
         _uiState.update { it.copy(deviceTiltDegrees = degrees) }
@@ -1308,6 +1312,8 @@ class CameraViewModel(
                         captureMode = state.captureMode,
                         studioMode = state.studioPortraitMode,
                         studioBlurIntensity = state.studioBlurIntensity,
+                        studioCutoutBackdropHex = state.studioCutoutBackdropHex,
+                        studioStageWhiteBackdrop = state.studioStageWhiteBackdrop,
                         filter = state.activeFilter,
                         filterIntensity = state.filterIntensity,
                         retouch = state.retouch,

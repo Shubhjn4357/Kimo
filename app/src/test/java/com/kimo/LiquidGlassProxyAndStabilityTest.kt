@@ -41,6 +41,7 @@ import com.kimo.features.settings.TermsOfUseScreen
 import com.kimo.features.settings.ThirdPartyNoticesScreen
 import com.kimo.features.studio.StudioDoodleEngine
 import com.kimo.features.studio.StudioDoodlePanel
+import com.kimo.features.templates.probeReachableHttpVideoStream
 import com.kimo.features.templates.resolveWebPreviewUrlForPreset
 import com.kimo.features.upload.BulkMediaUploadSheet
 import java.io.File
@@ -131,6 +132,10 @@ class LiquidGlassProxyAndStabilityTest {
         val url = resolveWebPreviewUrlForPreset(preset)
         assertTrue(url.startsWith("https://"))
         assertTrue(url.endsWith(".mp4"))
+        val invalidReachable = kotlinx.coroutines.runBlocking {
+            probeReachableHttpVideoStream("not-a-url")
+        }
+        org.junit.Assert.assertFalse(invalidReachable)
     }
 
     @Test

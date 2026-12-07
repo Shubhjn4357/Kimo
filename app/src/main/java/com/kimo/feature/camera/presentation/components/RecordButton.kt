@@ -67,6 +67,7 @@ fun RecordButtonBar(
     toolsWindowVisible: Boolean,
     hapticsEnabled: Boolean,
     sensorUiRotationDeg: Float = 0f,
+    compactShutterOnly: Boolean = false,
     onOpenEffects: () -> Unit,
     onRecordTap: () -> Unit,
     onTogglePauseResume: () -> Unit,
@@ -89,11 +90,12 @@ fun RecordButtonBar(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 30.dp, vertical = 2.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = if (compactShutterOnly) Arrangement.Center else Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         // 1. Left: Pause/Resume during capture OR clean Effects icon when idle
-        if (isActiveCapture) {
+        if (!compactShutterOnly) {
+            if (isActiveCapture) {
             FrostedCameraCircleIcon(
                 icon = if (isPaused) CameraIcons.ResumeRecording else CameraIcons.PauseRecording,
                 contentDescription = if (isPaused) "Resume recording" else "Pause recording",
@@ -120,6 +122,7 @@ fun RecordButtonBar(
                     onOpenEffects()
                 }
             )
+        }
         }
 
         // 2. Center: Large Video/Photo Shutter Button
@@ -268,18 +271,20 @@ fun RecordButtonBar(
         }
 
         // 3. Right: Clean Camera Tools Window toggle
-        FrostedCameraCircleIcon(
-            icon = CameraIcons.Sliders,
-            contentDescription = "Open camera tools",
-            active = toolsWindowVisible,
-            enabled = !isActiveCapture,
-            iconRotation = uiRot,
-            testTag = "camera_tools_window_toggle",
-            onClick = {
-                KimoHaptics.performSnapTick(view, hapticsEnabled)
-                onToggleToolsWindow()
-            }
-        )
+        if (!compactShutterOnly) {
+            FrostedCameraCircleIcon(
+                icon = CameraIcons.Sliders,
+                contentDescription = "Open camera tools",
+                active = toolsWindowVisible,
+                enabled = !isActiveCapture,
+                iconRotation = uiRot,
+                testTag = "camera_tools_window_toggle",
+                onClick = {
+                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                    onToggleToolsWindow()
+                }
+            )
+        }
     }
 }
 
@@ -344,12 +349,8 @@ fun FrostedCameraCircleIcon(
             modifier = Modifier
                 .size(23.dp)
                 .graphicsLayer {
-                    if (flip3DYAxis) {
-                        rotationY = iconRotation
-                        cameraDistance = 12f * density
-                    } else {
-                        rotationZ = iconRotation
-                    }
+                    // Always rotate on Z axis so screen orientation never warps icons edge-on around Y
+                    rotationZ = iconRotation
                 }
         )
     }
