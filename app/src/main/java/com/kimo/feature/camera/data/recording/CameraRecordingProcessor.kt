@@ -102,15 +102,22 @@ class CameraRecordingProcessor(
         effect: CameraEffectSpec,
         greenScreen: GreenScreenConfig,
         music: CameraMusicConfig,
-        horizonRollTrack: HorizonRollTrack? = null
+        horizonRollTrack: HorizonRollTrack? = null,
+        alreadyGpuBaked: Boolean = false
     ): RecordedTake = withContext(Dispatchers.IO) {
-        val needsHorizonLock = quality.horizontalLockEnabled && horizonRollTrack?.hasMeaningfulTilt() == true
-        val needsVideoTransform = greenScreen.enabled ||
-            needsHorizonLock ||
-            (filter.id != CameraFilterCatalog.NONE.id && filterIntensity > 0.01f) ||
-            !retouch.isDefault ||
-            (effect.enabled && effect.kind != CameraEffectKind.NONE) ||
-            kotlin.math.abs(speedMode.multiplier - 1.0f) > 0.01f
+        val needsHorizonLock = !alreadyGpuBaked &&
+            quality.horizontalLockEnabled &&
+            horizonRollTrack?.hasMeaningfulTilt() == true
+        val needsSpeedChange = kotlin.math.abs(speedMode.multiplier - 1.0f) > 0.01f
+        val needsVideoTransform = needsSpeedChange || (
+            !alreadyGpuBaked && (
+                greenScreen.enabled ||
+                    needsHorizonLock ||
+                    (filter.id != CameraFilterCatalog.NONE.id && filterIntensity > 0.01f) ||
+                    !retouch.isDefault ||
+                    (effect.enabled && effect.kind != CameraEffectKind.NONE)
+                )
+            )
 
         val hasMusicFile = music.enabled && !music.localPath.isNullOrBlank() && File(music.localPath).exists()
         val needsAudioMix = hasMusicFile && !music.preserveSeparateAudioTrack

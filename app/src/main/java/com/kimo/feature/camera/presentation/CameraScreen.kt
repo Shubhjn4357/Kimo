@@ -77,16 +77,25 @@ import com.kimo.design.tokens.KimoHaptics
 import com.kimo.design.tokens.KimoPalette
 import com.kimo.feature.camera.domain.model.CameraCaptureMode
 import com.kimo.feature.camera.domain.model.CameraColorMode
+import com.kimo.feature.camera.domain.model.CameraEffectKind
 import com.kimo.feature.camera.domain.model.CameraFilterCatalog
 import com.kimo.feature.camera.domain.model.CameraTool
 import com.kimo.feature.camera.domain.model.RecordingPhase
 import com.kimo.feature.camera.domain.model.TimerCountdownMode
 import com.kimo.feature.camera.permissions.CameraPermissionManager
 import com.kimo.feature.camera.presentation.components.CameraActiveToolSheet
+import com.kimo.feature.camera.presentation.components.CameraEffectsBottomDock
+import com.kimo.feature.camera.presentation.components.CameraEffectsSwipeCarousel
+import com.kimo.feature.camera.presentation.components.CameraEffectsViewfinderSwipeLayer
 import com.kimo.feature.camera.presentation.components.CameraModeCarousel
 import com.kimo.feature.camera.presentation.components.CameraMusicBottomDrawer
 import com.kimo.feature.camera.presentation.components.CameraOpenerEditDrawer
 import com.kimo.feature.camera.presentation.components.CameraPreview
+import com.kimo.feature.camera.presentation.components.CameraRetouchBottomDock
+import com.kimo.feature.camera.presentation.components.CameraRetouchParam
+import com.kimo.feature.camera.presentation.components.CameraRetouchParamSelector
+import com.kimo.feature.camera.presentation.components.CameraRetouchTelemetryHeader
+import com.kimo.feature.camera.presentation.components.CameraRetouchViewfinderSwipeLayer
 import com.kimo.feature.camera.presentation.components.CameraStudioDialSelector
 import com.kimo.feature.camera.presentation.components.CameraToolRail
 import com.kimo.feature.camera.presentation.components.CameraToolsOptionWindow
@@ -98,6 +107,7 @@ import com.kimo.feature.camera.presentation.components.IphoneFilterBottomDock
 import com.kimo.feature.camera.presentation.components.IphoneFilterViewfinderIndicator
 import com.kimo.feature.camera.presentation.components.IphoneFilterViewfinderSwipeLayer
 import com.kimo.feature.camera.presentation.components.IphoneStyleTelemetryHeader
+import com.kimo.feature.camera.presentation.components.NothingLiveFilterStrip
 import com.kimo.feature.camera.presentation.components.RecordButtonBar
 import com.kimo.feature.camera.presentation.components.StoryboardSheet
 import com.kimo.feature.camera.presentation.components.TeleprompterOverlay
@@ -126,7 +136,12 @@ fun CameraScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val view = LocalView.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val recordingStartedNonce by viewModel.recordingStartedNonce.collectAsStateWithLifecycle()
+    val nothingLutPresets by viewModel.nothingLutPresets.collectAsStateWithLifecycle()
+    val activeNothingLutSlot by viewModel.activeNothingLutSlot.collectAsStateWithLifecycle()
+    val nothingLutIntensity by viewModel.nothingLutIntensity.collectAsStateWithLifecycle()
 
+    var showNothingLutStrip by remember { mutableStateOf(false) }
     var railExpanded by remember { mutableStateOf(true) }
     var railInteractionToken by remember { mutableLongStateOf(System.currentTimeMillis()) }
     // Held as State<ImageBitmap?> (never read inside CameraScreen) so live filter thumbnails cause 0 parent recompositions
@@ -229,12 +244,15 @@ fun CameraScreen(
 
     val isCapturing = state.recordingPhase == RecordingPhase.RECORDING || state.recordingPhase == RecordingPhase.PAUSED
     val isIphoneFilterHud = !isCapturing && state.activeTool == CameraTool.FILTERS
+    val isEffectsSwipeHud = !isCapturing && state.activeTool == CameraTool.EFFECTS
+    val isRetouchHud = !isCapturing && state.activeTool == CameraTool.RETOUCH
+    var activeRetouchParam by remember { mutableStateOf(CameraRetouchParam.GLOW) }
     val iphoneFilterDragState = rememberIphoneFilterLiveDragState(
         style = state.photographicStyle,
         filterIntensity = state.filterIntensity
     )
 
-    BackHandler(enabled = isIphoneFilterHud) {
+    BackHandler(enabled = isIphoneFilterHud || isEffectsSwipeHud || isRetouchHud) {
         viewModel.selectTool(null)
     }
 
@@ -265,8 +283,8 @@ fun CameraScreen(
                 .background(Color.Black)
                 .onSizeChanged { previewContainerSize = it }
         ) {
-            // Stream throttled (~4.5fps, 128x160 FBO off-main-thread) live camera frame into GPU effect tiles
-            val shouldSampleLiveTiles = state.activeTool == CameraTool.EFFECTS
+            // Stream throttled (~11fps, 72x90 offscreen FBO) live camera frame into GPU Filter & Effect cards
+            val shouldSampleLiveTiles = state.activeTool == CameraTool.FILTERS || state.activeTool == CameraTool.EFFECTS
 
             CameraPreview(
                 state = state,
@@ -288,13 +306,16 @@ fun CameraScreen(
                 onSensorOrientationChanged = { sensorUiRotationDeg = it },
                 onHorizonRollChanged = viewModel::onHorizonRollUpdated,
                 onTapOpener = { focusSubtitle -> viewModel.openOpenerEditDrawer(focusSubtitle) },
+                recordingStartedNonce = recordingStartedNonce,
+                onUpdateGreenScreenTransform = viewModel::updateGreenScreenSubjectTransform,
+                onResetGreenScreenTransform = viewModel::resetGreenScreenSubjectTransform,
                 onReady = viewModel::onCameraReady,
                 onError = viewModel::onCameraError,
                 modifier = Modifier.fillMaxSize()
             )
 
-            // Integrated iPhone Photographic Style viewfinder swipe layer (leaves taps & pinch untouched)
-            if (isIphoneFilterHud) {
+            // Integrated viewfinder swipe layers for Filter & Effects modes (leaves taps & pinch untouched)
+            if (isIphoneFilterHud && !showNothingLutStrip) {
                 IphoneFilterViewfinderSwipeLayer(
                     presets = CameraFilterCatalog.presets,
                     activePresetId = state.activeFilterId,
@@ -304,13 +325,106 @@ fun CameraScreen(
                         .fillMaxSize()
                         .padding(top = 84.dp, bottom = 260.dp)
                 )
+            } else if (isEffectsSwipeHud) {
+                CameraEffectsViewfinderSwipeLayer(
+                    effects = CameraEffectKind.entries,
+                    activeKind = if (state.activeEffect.enabled) state.activeEffect.kind else CameraEffectKind.NONE,
+                    hapticsEnabled = hapticsEnabled,
+                    onSelectEffect = viewModel::selectEffect,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(top = 84.dp, bottom = 240.dp)
+                )
+            } else if (isRetouchHud) {
+                CameraRetouchViewfinderSwipeLayer(
+                    activeParam = activeRetouchParam,
+                    hapticsEnabled = hapticsEnabled,
+                    onSelectParam = { activeRetouchParam = it },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(top = 84.dp, bottom = 240.dp)
+                )
             }
 
-            // Top Header: Integrated iPhone TONE/COLOR/PALETTE telemetry when Filter HUD is open, else clean CameraTopBar
+            // Top Header: Integrated iPhone TONE/COLOR/PALETTE telemetry + STYLES/3D LUTS switcher when Filter HUD is open
             if (isIphoneFilterHud) {
-                IphoneStyleTelemetryHeader(
-                    dragState = iphoneFilterDragState,
-                    activePreset = state.activeFilter,
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                ) {
+                    IphoneStyleTelemetryHeader(
+                        dragState = iphoneFilterDragState,
+                        activePreset = state.activeFilter,
+                        hapticsEnabled = hapticsEnabled,
+                        onReset = {
+                            viewModel.resetFilter()
+                            viewModel.resetPhotographicStyle()
+                            viewModel.cameraController.liveGlProcessor.updateStyleUniforms(0f, 0f, 0.8f)
+                            viewModel.cameraController.liveGlProcessor.updateStylePalette(1f)
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Surface(
+                        shape = CircleShape,
+                        color = Color(0xCC141416),
+                        border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.12f)),
+                        modifier = Modifier.testTag("camera_filter_mode_switcher")
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(3.dp)
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = if (!showNothingLutStrip) Color.White else Color.Transparent,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        KimoHaptics.performSegmentSelect(view, hapticsEnabled)
+                                        showNothingLutStrip = false
+                                    }
+                                    .testTag("camera_filter_tab_styles")
+                            ) {
+                                Text(
+                                    text = "STYLES",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (!showNothingLutStrip) Color.Black else Color.White.copy(alpha = 0.78f),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                                )
+                            }
+                            Surface(
+                                shape = CircleShape,
+                                color = if (showNothingLutStrip) Color(0xFFD71921) else Color.Transparent,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        KimoHaptics.performSegmentSelect(view, hapticsEnabled)
+                                        showNothingLutStrip = true
+                                    }
+                                    .testTag("camera_filter_tab_luts")
+                            ) {
+                                Text(
+                                    text = if (activeNothingLutSlot > 0) "3D LUTS • ON" else "3D LUTS",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (showNothingLutStrip) Color.White else Color.White.copy(alpha = 0.78f),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            } else if (isRetouchHud) {
+                CameraRetouchTelemetryHeader(
+                    retouch = state.retouch,
+                    activeParam = activeRetouchParam,
+                    hapticsEnabled = hapticsEnabled,
+                    onReset = viewModel::resetRetouch,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .fillMaxWidth()
@@ -331,8 +445,8 @@ fun CameraScreen(
                 )
             }
 
-            // Left Floating Borderless Creator Tool Rail (hidden during capture or iPhone Filter HUD)
-            if (!isCapturing && !isIphoneFilterHud) {
+            // Left Floating Borderless Creator Tool Rail (hidden during capture, Filter HUD, Effects Swipe HUD, or Retouch HUD)
+            if (!isCapturing && !isIphoneFilterHud && !isEffectsSwipeHud && !isRetouchHud) {
                 CameraToolRail(
                     state = state,
                     expanded = railExpanded,
@@ -425,7 +539,9 @@ fun CameraScreen(
                     !isCapturing &&
                     state.activeTool != CameraTool.MUSIC &&
                     state.activeTool != CameraTool.TELEPROMPTER &&
-                    state.activeTool != CameraTool.FILTERS
+                    state.activeTool != CameraTool.FILTERS &&
+                    state.activeTool != CameraTool.EFFECTS &&
+                    state.activeTool != CameraTool.RETOUCH
                 ) {
                     state.activeTool
                 } else {
@@ -434,7 +550,7 @@ fun CameraScreen(
 
                 // Single-source-of-truth Frosted Tools Option Window (opens on Tools tap OR long-pressing mode pill)
                 CameraToolsOptionWindow(
-                    visible = state.showSettingsSheet && !isCapturing && !isIphoneFilterHud && activeSheetKey == null,
+                    visible = state.showSettingsSheet && !isCapturing && !isIphoneFilterHud && !isEffectsSwipeHud && !isRetouchHud && activeSheetKey == null,
                     captureMode = state.captureMode,
                     flashMode = state.flashMode,
                     quality = state.quality,
@@ -536,11 +652,43 @@ fun CameraScreen(
                             modifier = Modifier.padding(bottom = 6.dp)
                         )
                     } else if (isIphoneFilterHud) {
-                        IphoneFilterViewfinderIndicator(
-                            presets = CameraFilterCatalog.presets,
-                            activePresetId = state.activeFilterId,
+                        if (showNothingLutStrip) {
+                            NothingLiveFilterStrip(
+                                presets = nothingLutPresets,
+                                activeSlot = activeNothingLutSlot,
+                                lutIntensity = nothingLutIntensity,
+                                glProcessor = viewModel.cameraController.liveGlProcessor,
+                                hapticsEnabled = hapticsEnabled,
+                                onSelectSlot = viewModel::selectNothingLutSlot,
+                                onChangeIntensity = viewModel::setNothingLutIntensity,
+                                onImportCubeUri = viewModel::importCubeLutUri,
+                                modifier = Modifier.padding(bottom = 8.dp)
+                            )
+                        } else {
+                            IphoneFilterViewfinderIndicator(
+                                presets = CameraFilterCatalog.presets,
+                                activePresetId = state.activeFilterId,
+                                hapticsEnabled = hapticsEnabled,
+                                onSelectPreset = viewModel::selectFilter,
+                                liveTileBitmapProvider = { liveTileBitmapState.value },
+                                modifier = Modifier.padding(bottom = 8.dp)
+                            )
+                        }
+                    } else if (isEffectsSwipeHud) {
+                        CameraEffectsSwipeCarousel(
+                            activeEffect = state.activeEffect,
                             hapticsEnabled = hapticsEnabled,
-                            onSelectPreset = viewModel::selectFilter,
+                            liveTileBitmapProvider = { liveTileBitmapState.value },
+                            onSelectEffect = viewModel::selectEffect,
+                            modifier = Modifier.padding(bottom = 8.dp)
+                        )
+                    } else if (isRetouchHud) {
+                        CameraRetouchParamSelector(
+                            retouch = state.retouch,
+                            activeParam = activeRetouchParam,
+                            sensorUiRotationDeg = sensorUiRotationDeg,
+                            hapticsEnabled = hapticsEnabled,
+                            onSelectParam = { activeRetouchParam = it },
                             modifier = Modifier.padding(bottom = 8.dp)
                         )
                     } else if (state.cameraPermissionGranted && state.cameraAvailable && !state.showSettingsSheet) {
@@ -642,13 +790,13 @@ fun CameraScreen(
                     }
                 }
 
-                // Shutter Row (Effects | Shutter | Camera Tools — compact shutter-only when iPhone Filter HUD is active)
+                // Shutter Row (Effects | Shutter | Camera Tools — compact shutter-only when Filter, Effects, or Retouch HUD is active)
                 RecordButtonBar(
                     state = state,
                     toolsWindowVisible = state.showSettingsSheet,
                     hapticsEnabled = hapticsEnabled,
                     sensorUiRotationDeg = sensorUiRotationDeg,
-                    compactShutterOnly = isIphoneFilterHud,
+                    compactShutterOnly = isIphoneFilterHud || isEffectsSwipeHud || isRetouchHud,
                     onOpenEffects = {
                         viewModel.setShowSettingsSheet(false)
                         viewModel.selectTool(CameraTool.EFFECTS)
@@ -698,12 +846,36 @@ fun CameraScreen(
                                 effect = state.activeEffect
                             )
                             viewModel.cameraController.liveGlProcessor.updateColorMatrixUniforms(liveGrade)
+                            viewModel.cameraController.liveGlProcessor.updateStylePalette(intensity)
                         },
                         onCommitPalette = viewModel::setFilterIntensity,
                         onReset = {
                             viewModel.resetFilter()
                             viewModel.resetPhotographicStyle()
+                            viewModel.cameraController.liveGlProcessor.updateStyleUniforms(0f, 0f, 0.8f)
+                            viewModel.cameraController.liveGlProcessor.updateStylePalette(1f)
                         },
+                        onDismiss = { viewModel.selectTool(null) }
+                    )
+                } else if (isEffectsSwipeHud) {
+                    CameraEffectsBottomDock(
+                        activeEffect = state.activeEffect,
+                        sensorUiRotationDeg = sensorUiRotationDeg,
+                        hapticsEnabled = hapticsEnabled,
+                        onChangeIntensity = viewModel::setEffectIntensity,
+                        onReset = viewModel::resetEffect,
+                        onDismiss = { viewModel.selectTool(null) }
+                    )
+                } else if (isRetouchHud) {
+                    CameraRetouchBottomDock(
+                        retouch = state.retouch,
+                        activeParam = activeRetouchParam,
+                        sensorUiRotationDeg = sensorUiRotationDeg,
+                        hapticsEnabled = hapticsEnabled,
+                        onUpdateValue = { param, value ->
+                            viewModel.updateRetouch { cur -> param.writeValue(cur, value) }
+                        },
+                        onReset = viewModel::resetRetouch,
                         onDismiss = { viewModel.selectTool(null) }
                     )
                 } else if (!isCapturing && activeSheetKey == null) {

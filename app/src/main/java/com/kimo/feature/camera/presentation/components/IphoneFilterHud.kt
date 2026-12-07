@@ -1,10 +1,12 @@
 package com.kimo.feature.camera.presentation.components
 
+import android.view.HapticFeedbackConstants
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -15,9 +17,12 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.horizontalDrag
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,6 +31,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -36,10 +44,12 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -50,6 +60,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -62,11 +73,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kimo.core.ui.icons.AppIcons
+import com.kimo.design.components.KimoGpuFilteredPreviewFrame
+import com.kimo.design.components.cameraFilterToColorGradeSpec
 import com.kimo.design.tokens.KimoHaptics
 import com.kimo.feature.camera.domain.model.CameraFilterCatalog
 import com.kimo.feature.camera.domain.model.CameraFilterCategory
 import com.kimo.feature.camera.domain.model.CameraFilterPreset
 import com.kimo.feature.camera.domain.model.PhotographicStylePadConfig
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -146,8 +160,11 @@ internal fun iphoneGroupHeaderForPreset(preset: CameraFilterPreset): String = wh
 fun IphoneStyleTelemetryHeader(
     dragState: IphoneFilterLiveDragState,
     activePreset: CameraFilterPreset,
+    hapticsEnabled: Boolean = true,
+    onReset: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val view = LocalView.current
     val toneInt = (dragState.tone * 100f).roundToInt().coerceIn(-100, 100)
     val colorInt = (dragState.color * 100f).roundToInt().coerceIn(-100, 100)
     val paletteInt = (dragState.palette * 100f).roundToInt().coerceIn(0, 100)
@@ -173,6 +190,27 @@ fun IphoneStyleTelemetryHeader(
                 TelemetryMetricItem(label = "TONE", value = "$toneInt")
                 TelemetryMetricItem(label = "COLOR", value = "$colorInt")
                 TelemetryMetricItem(label = "PALETTE", value = "$paletteInt")
+                if (onReset != null) {
+                    Text(
+                        text = "↺",
+                        color = Color(0xFFFACC15),
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable {
+                                if (hapticsEnabled) {
+                                    runCatching { view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) }
+                                }
+                                dragState.tone = 0f
+                                dragState.color = 0f
+                                dragState.palette = 1f
+                                onReset()
+                            }
+                            .padding(horizontal = 4.dp, vertical = 1.dp)
+                            .testTag("iphone_filter_telemetry_reset")
+                    )
+                }
             }
         }
 
@@ -233,61 +271,74 @@ private fun TelemetryMetricItem(
 }
 
 /**
- * Lower-viewfinder style title pill (`GOLD`, `TEAL & AMBER`, etc.) and interactive windowed
- * iPhone pagination dots (`• • • □ •`) positioned cleanly above the live Shutter button.
- * Supports direct dot tapping and smooth horizontal swipe across all presets with zero category clutter.
+ * Lower-viewfinder style title pill (`GOLD`, `TEAL & AMBER`, etc.) paired with a backgroundless,
+ * center-active horizontal live-preview filter card carousel positioned cleanly above the Shutter.
+ * Dragging/swiping snaps live miniature cards into the fixed center reticle with spring physics
+ * and subtle haptic ticks — zero category chips and zero dark container clutter.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun IphoneFilterViewfinderIndicator(
     presets: List<CameraFilterPreset>,
     activePresetId: String,
     hapticsEnabled: Boolean,
     onSelectPreset: (String) -> Unit,
+    liveTileBitmapProvider: () -> ImageBitmap? = { null },
     modifier: Modifier = Modifier
 ) {
     if (presets.isEmpty()) return
     val view = LocalView.current
     val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
     val activeIdx = remember(presets, activePresetId) {
         presets.indexOfFirst { it.id == activePresetId }.coerceAtLeast(0)
     }
     val activePreset = presets[activeIdx]
-    val latestActiveIdx by rememberUpdatedState(activeIdx)
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = activeIdx)
+    val snapFlingBehavior = rememberSnapFlingBehavior(lazyListState = listState)
+    val latestActiveId by rememberUpdatedState(activePresetId)
     val latestOnSelect by rememberUpdatedState(onSelectPreset)
     val latestHaptics by rememberUpdatedState(hapticsEnabled)
 
-    // Windowed 7-dot pagination window centered around the active preset so 30 presets stay sleek
-    val windowMaxDots = 7
-    val startIdx = (activeIdx - windowMaxDots / 2)
-        .coerceIn(0, (presets.size - windowMaxDots).coerceAtLeast(0))
-    val endIdxExclusive = (startIdx + windowMaxDots).coerceAtMost(presets.size)
+    // Detect which card sits closest to the viewport center during swipe/fling
+    val centeredIdx by remember(presets) {
+        derivedStateOf {
+            val layout = listState.layoutInfo
+            val items = layout.visibleItemsInfo
+            if (items.isEmpty()) {
+                activeIdx
+            } else {
+                val viewportCenter = (layout.viewportStartOffset + layout.viewportEndOffset) / 2
+                items.minByOrNull { info ->
+                    abs((info.offset + info.size / 2) - viewportCenter)
+                }?.index?.coerceIn(0, presets.lastIndex) ?: activeIdx
+            }
+        }
+    }
+
+    // Apply filter live with a tactile tick whenever a dragged/flung card crosses the center reticle
+    LaunchedEffect(centeredIdx, listState.isScrollInProgress) {
+        if (listState.isScrollInProgress) {
+            val targetPreset = presets.getOrNull(centeredIdx)
+            if (targetPreset != null && targetPreset.id != latestActiveId) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                KimoHaptics.performSnapTick(view, latestHaptics)
+                latestOnSelect(targetPreset.id)
+            }
+        }
+    }
+
+    // Keep carousel aligned whenever selection changes from viewfinder swipe or Reset button
+    LaunchedEffect(activeIdx) {
+        if (!listState.isScrollInProgress && centeredIdx != activeIdx) {
+            runCatching { listState.animateScrollToItem(activeIdx) }
+        }
+    }
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-        modifier = modifier
-            .pointerInput(presets.size) {
-                var accumPx = 0f
-                val stepPx = 44.dp.toPx().coerceAtLeast(48f)
-                detectHorizontalDragGestures(
-                    onDragStart = { accumPx = 0f },
-                    onHorizontalDrag = { change, dragAmount ->
-                        change.consume()
-                        accumPx += dragAmount
-                        if (abs(accumPx) >= stepPx) {
-                            val dir = if (accumPx < 0f) 1 else -1
-                            accumPx = 0f
-                            val nextIdx = (latestActiveIdx + dir).coerceIn(0, presets.lastIndex)
-                            if (nextIdx != latestActiveIdx) {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                KimoHaptics.performSnapTick(view, latestHaptics)
-                                latestOnSelect(presets[nextIdx].id)
-                            }
-                        }
-                    }
-                )
-            }
-            .padding(vertical = 4.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = modifier.fillMaxWidth()
     ) {
         Surface(
             onClick = {
@@ -295,10 +346,11 @@ fun IphoneFilterViewfinderIndicator(
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 KimoHaptics.performSnapTick(view, hapticsEnabled)
                 onSelectPreset(presets[nextIdx].id)
+                scope.launch { runCatching { listState.animateScrollToItem(nextIdx) } }
             },
-            shape = RoundedCornerShape(7.dp),
+            shape = RoundedCornerShape(8.dp),
             color = Color.Black.copy(alpha = 0.56f),
-            border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.12f)),
+            border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.14f)),
             modifier = Modifier.testTag("iphone_filter_preset_pill")
         ) {
             Text(
@@ -315,75 +367,96 @@ fun IphoneFilterViewfinderIndicator(
             )
         }
 
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        // Backgroundless center-active live preview card strip
+        val cardWidth = 50.dp
+        val cardHeight = 56.dp
+        BoxWithConstraints(
+            contentAlignment = Alignment.Center,
             modifier = Modifier
-                .padding(horizontal = 12.dp, vertical = 2.dp)
-                .testTag("iphone_filter_dots")
+                .fillMaxWidth()
+                .height(70.dp)
+                .testTag("iphone_filter_card_carousel")
         ) {
-            for (idx in startIdx until endIdxExclusive) {
-                val preset = presets[idx]
-                val isSelected = idx == activeIdx
-                val isOriginal = preset.id == CameraFilterCatalog.NONE.id
-                val distFromEdge = minOf(idx - startIdx, endIdxExclusive - 1 - idx)
-                val isTaperingEdge = (idx == startIdx && startIdx > 0) ||
-                    (idx == endIdxExclusive - 1 && endIdxExclusive < presets.size)
+            val sidePadding = ((maxWidth - cardWidth) / 2).coerceAtLeast(0.dp)
 
-                val dotSize by animateDpAsState(
-                    targetValue = when {
-                        isSelected && isOriginal -> 8.dp
-                        isSelected -> 7.5.dp
-                        isOriginal -> 7.dp
-                        isTaperingEdge && distFromEdge == 0 -> 4.5.dp
-                        else -> 5.5.dp
-                    },
-                    animationSpec = spring(dampingRatio = 0.78f, stiffness = 460f),
-                    label = "iphone_dot_size_$idx"
-                )
+            LazyRow(
+                state = listState,
+                flingBehavior = snapFlingBehavior,
+                contentPadding = PaddingValues(horizontal = sidePadding),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxSize()
+            ) {
+                itemsIndexed(
+                    items = presets,
+                    key = { _, preset -> preset.id }
+                ) { index, preset ->
+                    val isSelected = preset.id == activePresetId
+                    val tileScale by animateFloatAsState(
+                        targetValue = if (isSelected) 1.12f else 0.94f,
+                        animationSpec = spring(dampingRatio = 0.78f, stiffness = 460f),
+                        label = "iphone_filter_card_scale_$index"
+                    )
+                    val tileAlpha by animateFloatAsState(
+                        targetValue = if (isSelected) 1f else 0.60f,
+                        animationSpec = spring(dampingRatio = 0.85f, stiffness = 420f),
+                        label = "iphone_filter_card_alpha_$index"
+                    )
+                    val gradeSpec = remember(preset.id) {
+                        cameraFilterToColorGradeSpec(preset, intensity = 0.92f)
+                    }
 
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(16.dp)
-                        .clip(CircleShape)
-                        .clickable {
-                            if (!isSelected) {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                onSelectPreset(preset.id)
+                    Box(
+                        modifier = Modifier
+                            .size(width = cardWidth, height = cardHeight)
+                            .graphicsLayer {
+                                scaleX = tileScale
+                                scaleY = tileScale
+                                alpha = tileAlpha
                             }
-                        }
-                        .testTag("iphone_filter_dot_${preset.id}")
-                ) {
-                    if (isOriginal) {
-                        Box(
-                            modifier = Modifier
-                                .size(dotSize)
-                                .border(
-                                    width = if (isSelected) 1.7.dp else 1.25.dp,
-                                    color = Color.White.copy(alpha = if (isSelected) 1f else 0.56f),
-                                    shape = RoundedCornerShape(2.dp)
-                                )
-                        )
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .size(dotSize)
-                                .clip(CircleShape)
-                                .background(
-                                    Color.White.copy(
-                                        alpha = when {
-                                            isSelected -> 1f
-                                            isTaperingEdge -> 0.28f
-                                            else -> 0.44f
-                                        }
-                                    )
-                                )
+                            .clip(RoundedCornerShape(10.dp))
+                            .border(
+                                width = if (isSelected) 1.dp else 0.75.dp,
+                                color = Color.White.copy(alpha = if (isSelected) 0.35f else 0.18f),
+                                shape = RoundedCornerShape(10.dp)
+                            )
+                            .clickable {
+                                if (!isSelected) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                    onSelectPreset(preset.id)
+                                }
+                                scope.launch { runCatching { listState.animateScrollToItem(index) } }
+                            }
+                            .testTag("iphone_filter_card_${preset.id}")
+                    ) {
+                        KimoGpuFilteredPreviewFrame(
+                            gradeSpec = gradeSpec,
+                            contentDescription = "${preset.name} filter preview",
+                            liveBitmapProvider = liveTileBitmapProvider,
+                            accentHintColor = Color(preset.previewSwatchHex),
+                            modifier = Modifier.fillMaxSize()
                         )
                     }
                 }
             }
+
+            // Fixed dead-center selection reticle framing the active live preview card
+            Box(
+                modifier = Modifier
+                    .size(width = 60.dp, height = 66.dp)
+                    .border(
+                        width = 2.dp,
+                        color = Color.White,
+                        shape = RoundedCornerShape(13.dp)
+                    )
+                    .border(
+                        width = 0.75.dp,
+                        color = Color(0xFFFFD60A).copy(alpha = 0.55f),
+                        shape = RoundedCornerShape(13.dp)
+                    )
+                    .testTag("iphone_filter_center_reticle")
+            )
         }
     }
 }
@@ -604,46 +677,44 @@ private fun IphoneDotMatrixStylePad(
                 detectTapGestures { offset ->
                     val w = size.width.coerceAtLeast(1).toFloat()
                     val h = size.height.coerceAtLeast(1).toFloat()
-                    var cx = ((offset.x / w) * 2f - 1f).coerceIn(-1f, 1f)
-                    var cy = (1f - (offset.y / h) * 2f).coerceIn(-1f, 1f)
-                    if (abs(cx) < 0.08f) cx = 0f
-                    if (abs(cy) < 0.08f) cy = 0f
+                    val rawX = ((offset.x / w) * 2f - 1f).coerceIn(-1f, 1f)
+                    val rawY = (1f - (offset.y / h) * 2f).coerceIn(-1f, 1f)
+                    val cx = if (abs(rawX) < 0.06f) 0f else rawX
+                    val cy = if (abs(rawY) < 0.06f) 0f else rawY
                     dragState.color = cx
                     dragState.tone = cy
+                    if (latestHaptics) {
+                        runCatching { view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) }
+                    }
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    KimoHaptics.performSnapTick(view, latestHaptics)
                     latestOnLiveDrag(cy, cx, dragState.skinProtection)
                     latestOnCommit(cy, cx, dragState.skinProtection)
                 }
             }
             .pointerInput(Unit) {
-                var snappedCenter = false
                 detectDragGestures(
                     onDragStart = {
                         dragState.isDraggingPad = true
-                        snappedCenter = abs(dragState.color) < 0.08f && abs(dragState.tone) < 0.08f
                     },
                     onDrag = { change, _ ->
                         change.consume()
                         val w = size.width.coerceAtLeast(1).toFloat()
                         val h = size.height.coerceAtLeast(1).toFloat()
-                        var cx = ((change.position.x / w) * 2f - 1f).coerceIn(-1f, 1f)
-                        var cy = (1f - (change.position.y / h) * 2f).coerceIn(-1f, 1f)
-                        val nearZero = abs(cx) < 0.08f && abs(cy) < 0.08f
-                        if (nearZero) {
-                            cx = 0f
-                            cy = 0f
-                            if (!snappedCenter) {
-                                snappedCenter = true
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                KimoHaptics.performSnapTick(view, latestHaptics)
-                            }
-                        } else {
-                            snappedCenter = false
+                        val rawX = ((change.position.x / w) * 2f - 1f).coerceIn(-1f, 1f)
+                        val rawY = (1f - (change.position.y / h) * 2f).coerceIn(-1f, 1f)
+                        // Subtle independent magnetic snap (~6% width) when crossing X=0 or Y=0 center axes
+                        val snapThreshold = 0.06f
+                        val snappedX = if (abs(rawX) < snapThreshold) 0f else rawX
+                        val snappedY = if (abs(rawY) < snapThreshold) 0f else rawY
+                        val crossedX = dragState.color != 0f && snappedX == 0f
+                        val crossedY = dragState.tone != 0f && snappedY == 0f
+                        if ((crossedX || crossedY) && latestHaptics) {
+                            runCatching { view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) }
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         }
-                        dragState.color = cx
-                        dragState.tone = cy
-                        latestOnLiveDrag(cy, cx, dragState.skinProtection)
+                        dragState.color = snappedX
+                        dragState.tone = snappedY
+                        latestOnLiveDrag(snappedY, snappedX, dragState.skinProtection)
                     },
                     onDragEnd = {
                         dragState.isDraggingPad = false

@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import androidx.camera.core.Camera
+import androidx.camera.core.CameraEffect
 import androidx.camera.core.CameraInfo
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.DynamicRange
@@ -56,6 +57,7 @@ import com.kimo.feature.camera.domain.model.CameraFlashMode
 import com.kimo.feature.camera.domain.model.CameraLensFacing
 import com.kimo.feature.camera.domain.model.CameraQualityConfig
 import com.kimo.feature.camera.domain.model.CameraResolution
+import com.kimo.feature.camera.sensors.HorizonGyroBuffer
 import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -121,8 +123,35 @@ class CameraXController(
     var isGlPreviewEffectActive: Boolean = false
         private set
 
+    /**
+     * True when the zero-copy OpenGL SurfaceProcessor is actively feeding BOTH Preview AND
+     * MediaCodec VideoCapture (meaning Horizon Lock, filters, and effects are baked live into MP4).
+     */
+    @Volatile
+    var isVideoCaptureGlEffectActive: Boolean = false
+        private set
+
+    @Volatile
+    private var horizonGyroBuffer: HorizonGyroBuffer? = null
+
+    @Volatile
+    private var doubleBufferedMaskStore: com.kimo.feature.camera.effects.DoubleBufferedMaskStore? = null
+
+    @Volatile
+    private var autoWidenedForHorizonLock: Boolean = false
+
     @Volatile
     private var glEffectDisabledForSession: Boolean = false
+
+    fun attachHorizonGyroBuffer(buffer: HorizonGyroBuffer?) {
+        horizonGyroBuffer = buffer
+        liveGlProcessor.setHorizonGyroBuffer(buffer)
+    }
+
+    fun attachMaskStore(store: com.kimo.feature.camera.effects.DoubleBufferedMaskStore?) {
+        doubleBufferedMaskStore = store
+        liveGlProcessor.setMaskStore(store)
+    }
 
     @Volatile
     private var analysisCallback: ((Bitmap) -> Unit)? = null
@@ -144,6 +173,13 @@ class CameraXController(
 
     @Volatile
     private var activeUsingPhysicalUltraWide: Boolean = false
+
+    @Volatile
+    private var directImageAnalyzer: ImageAnalysis.Analyzer? = null
+
+    fun setDirectImageAnalyzer(analyzer: ImageAnalysis.Analyzer?) {
+        directImageAnalyzer = analyzer
+    }
 
     private var lastBindRequest: BindRequest? = null
 
@@ -240,6 +276,12 @@ class CameraXController(
         if (cameraProvider != null && lastBindSignature == signature && camera != null) {
             applyFlashMode(flashMode, lensFacing)
             syncCaptureModeHardwareProfile(captureMode)
+            syncHorizonLockHardwareProfile(
+                enabled = qualityConfig.horizontalLockEnabled,
+                captureMode = captureMode,
+                videoStabilizationEnabled = qualityConfig.videoStabilizationEnabled,
+                lensFacing = lensFacing
+            )
             onGlProcessorActiveChanged(isGlPreviewEffectActive)
             onReady()
             return
@@ -326,6 +368,14 @@ class CameraXController(
                 runCatching { provider.getCameraInfo(CameraSelector.DEFAULT_BACK_CAMERA) }.getOrNull()
             } else null
             val cameraInfo = runCatching { provider.getCameraInfo(baseSelector) }.getOrNull()
+            // Sync Camera2 timestamp clock domain (REALTIME vs MONOTONIC) into HorizonGyroBuffer
+            syncCameraTimestampSource(cameraInfo)
+            liveGlProcessor.setHorizonGyroBuffer(horizonGyroBuffer)
+            liveGlProcessor.setMaskStore(doubleBufferedMaskStore)
+            liveGlProcessor.setLensFacingFront(lensFacing == CameraLensFacing.FRONT)
+            liveGlProcessor.setHorizonLockEnabled(qualityConfig.horizontalLockEnabled)
+            liveGlProcessor.setConstantCropFor360(captureMode == CameraCaptureMode.ACTION)
+
             val caps = queryCapabilities(
                 cameraInfo = mainBackInfo ?: cameraInfo,
                 hasBack = hasBack,
@@ -396,15 +446,25 @@ class CameraXController(
             if (useHdr) {
                 previewBuilder.setDynamicRange(DynamicRange.HLG_10_BIT)
             }
-            val wantsStab = (qualityConfig.videoStabilizationEnabled || captureMode == CameraCaptureMode.ACTION) && targetFps < 120
-            if (wantsStab && supportsPreviewStab) {
+            // IMPORTANT Horizon Lock hardware rule:
+            // Keep hardware OIS ON to cancel micro-shake, but turn OEM EIS OFF whenever Horizon Lock
+            // is active so OEM hidden crop & motion smoothing never fight our GPU counter-rotation math!
+            val horizonLockActive = qualityConfig.horizontalLockEnabled
+            val wantsOemEis = !horizonLockActive &&
+                (qualityConfig.videoStabilizationEnabled || captureMode == CameraCaptureMode.ACTION) &&
+                targetFps < 120
+            val wantsHardwareOis = horizonLockActive ||
+                qualityConfig.videoStabilizationEnabled ||
+                captureMode == CameraCaptureMode.ACTION
+            if (wantsOemEis && supportsPreviewStab) {
                 previewBuilder.setPreviewStabilizationEnabled(true)
             }
             applyCamera2ProTuning(
                 previewBuilder = previewBuilder,
                 cameraInfo = cameraInfo,
                 fpsRange = bestFpsRange,
-                enableStabilization = wantsStab,
+                enableHardwareOis = wantsHardwareOis,
+                enableOemVideoStabilization = wantsOemEis,
                 captureMode = captureMode,
                 lensFacing = lensFacing
             )
@@ -423,7 +483,7 @@ class CameraXController(
             if (useHdr) {
                 videoCaptureBuilder.setDynamicRange(DynamicRange.HLG_10_BIT)
             }
-            if (qualityConfig.videoStabilizationEnabled && caps.supportsVideoStabilization) {
+            if (wantsOemEis && caps.supportsVideoStabilization) {
                 videoCaptureBuilder.setVideoStabilizationEnabled(true)
             }
             val boundVideoCapture = videoCaptureBuilder.build()
@@ -441,7 +501,9 @@ class CameraXController(
             val boundImageCapture = imageCaptureBuilder.build()
 
             val boundAnalysis = if (enableFrameAnalysis) {
+                // Match ImageAnalysis 16:9 aspect ratio to Preview/VideoCapture so vMaskUv aligns 1:1 with RGB
                 val analysisResSelector = ResolutionSelector.Builder()
+                    .setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY)
                     .setResolutionStrategy(
                         ResolutionStrategy(
                             AndroidSize(320, 240),
@@ -457,6 +519,11 @@ class CameraXController(
                     .apply {
                         val isFrontLens = lensFacing == CameraLensFacing.FRONT
                         setAnalyzer(analysisExecutor) { imageProxy ->
+                            val direct = directImageAnalyzer
+                            if (direct != null) {
+                                direct.analyze(imageProxy)
+                                return@setAnalyzer
+                            }
                             try {
                                 val cb = analysisCallback
                                 if (cb != null) {
@@ -490,6 +557,7 @@ class CameraXController(
 
                 val viewPort = previewView.viewPort
                 var glEffectBound = false
+                var glVideoEffectBound = false
                 var activeVideoCapture: VideoCapture<Recorder>? = boundVideoCapture
                 var activeImageCapture: ImageCapture? = boundImageCapture
                 var activeAnalysis: ImageAnalysis? = boundAnalysis
@@ -523,48 +591,78 @@ class CameraXController(
                     return VideoCapture.Builder(plainRecorder).build()
                 }
 
-                val tier1Camera = if (!glEffectDisabledForSession) {
-                    runCatching {
-                        // Tier 1: zero-copy OpenGL ES 2.0 SurfaceProcessor directly into hardware SurfaceView
-                        previewView.implementationMode = PreviewView.ImplementationMode.PERFORMANCE
-                        preview.surfaceProvider = previewView.surfaceProvider
-                        val glEffect = liveGlProcessor.createCameraEffect {
-                            if (!glEffectDisabledForSession) {
-                                glEffectDisabledForSession = true
-                                isGlPreviewEffectActive = false
-                                val failedProc = liveGlProcessor
-                                liveGlProcessor = com.kimo.feature.camera.effects.CameraLiveGlSurfaceProcessor()
-                                failedProc.release()
-                                mainExecutor.execute {
-                                    onGlProcessorActiveChanged(false)
-                                    val req = lastBindRequest
-                                    if (req != null) {
-                                        lastBindSignature = null
-                                        bindCamera(
-                                            lifecycleOwner = req.lifecycleOwner,
-                                            previewView = req.previewView,
-                                            lensFacing = req.lensFacing,
-                                            qualityConfig = req.qualityConfig,
-                                            flashMode = req.flashMode,
-                                            captureMode = req.captureMode,
-                                            enableFrameAnalysis = req.enableFrameAnalysis,
-                                            onAnalysisFrame = req.onAnalysisFrame,
-                                            onCapabilitiesReady = req.onCapabilitiesReady,
-                                            onZoomChanged = req.onZoomChanged,
-                                            onGlProcessorActiveChanged = req.onGlProcessorActiveChanged,
-                                            onReady = req.onReady,
-                                            onError = req.onError
-                                        )
-                                    }
-                                }
+                val onGlRuntimeError: (Throwable) -> Unit = {
+                    if (!glEffectDisabledForSession) {
+                        glEffectDisabledForSession = true
+                        isGlPreviewEffectActive = false
+                        isVideoCaptureGlEffectActive = false
+                        val failedProc = liveGlProcessor
+                        liveGlProcessor = com.kimo.feature.camera.effects.CameraLiveGlSurfaceProcessor().also {
+                            it.setHorizonGyroBuffer(horizonGyroBuffer)
+                            it.setMaskStore(doubleBufferedMaskStore)
+                        }
+                        failedProc.release()
+                        mainExecutor.execute {
+                            onGlProcessorActiveChanged(false)
+                            val req = lastBindRequest
+                            if (req != null) {
+                                lastBindSignature = null
+                                bindCamera(
+                                    lifecycleOwner = req.lifecycleOwner,
+                                    previewView = req.previewView,
+                                    lensFacing = req.lensFacing,
+                                    qualityConfig = req.qualityConfig,
+                                    flashMode = req.flashMode,
+                                    captureMode = req.captureMode,
+                                    enableFrameAnalysis = req.enableFrameAnalysis,
+                                    onAnalysisFrame = req.onAnalysisFrame,
+                                    onCapabilitiesReady = req.onCapabilitiesReady,
+                                    onZoomChanged = req.onZoomChanged,
+                                    onGlProcessorActiveChanged = req.onGlProcessorActiveChanged,
+                                    onReady = req.onReady,
+                                    onError = req.onError
+                                )
                             }
                         }
+                    }
+                }
+
+                val tier1Camera = if (!glEffectDisabledForSession) {
+                    // Tier 1a: zero-copy OpenGL ES 2.0 SurfaceProcessor feeding BOTH Preview AND VideoCapture (MP4!)
+                    // so Horizon Lock, filters, and effects bake directly into recorded video with 0 post-processing delay.
+                    val dualTargetCamera = runCatching {
+                        previewView.implementationMode = PreviewView.ImplementationMode.PERFORMANCE
+                        preview.surfaceProvider = previewView.surfaceProvider
+                        val dualEffect = liveGlProcessor.createCameraEffect(
+                            targets = CameraEffect.PREVIEW or CameraEffect.VIDEO_CAPTURE,
+                            onError = onGlRuntimeError
+                        )
                         val gb = UseCaseGroup.Builder()
                         if (viewPort != null) gb.setViewPort(viewPort)
                         primaryUseCases.forEach { gb.addUseCase(it) }
-                        gb.addEffect(glEffect)
+                        gb.addEffect(dualEffect)
                         provider.bindToLifecycle(lifecycleOwner, selector, gb.build()).also {
                             glEffectBound = true
+                            glVideoEffectBound = true
+                        }
+                    }.getOrNull()
+
+                    // Tier 1b: PREVIEW-only GL SurfaceProcessor fallback if OEM HAL restricts PREVIEW|VIDEO_CAPTURE sharing
+                    dualTargetCamera ?: runCatching {
+                        provider.unbindAll()
+                        previewView.implementationMode = PreviewView.ImplementationMode.PERFORMANCE
+                        preview.surfaceProvider = previewView.surfaceProvider
+                        val previewOnlyEffect = liveGlProcessor.createCameraEffect(
+                            targets = CameraEffect.PREVIEW,
+                            onError = onGlRuntimeError
+                        )
+                        val gb = UseCaseGroup.Builder()
+                        if (viewPort != null) gb.setViewPort(viewPort)
+                        primaryUseCases.forEach { gb.addUseCase(it) }
+                        gb.addEffect(previewOnlyEffect)
+                        provider.bindToLifecycle(lifecycleOwner, selector, gb.build()).also {
+                            glEffectBound = true
+                            glVideoEffectBound = false
                         }
                     }.getOrNull()
                 } else {
@@ -575,8 +673,12 @@ class CameraXController(
                         // Tier 1 unavailable or failed (e.g. StreamSharing / EGL 0x3003): release GL processor first
                         // so zero extra EGL contexts compete with CameraX or hardware surfaces.
                         glEffectDisabledForSession = true
+                        glVideoEffectBound = false
                         val failedProc = liveGlProcessor
-                        liveGlProcessor = com.kimo.feature.camera.effects.CameraLiveGlSurfaceProcessor()
+                        liveGlProcessor = com.kimo.feature.camera.effects.CameraLiveGlSurfaceProcessor().also {
+                            it.setHorizonGyroBuffer(horizonGyroBuffer)
+                            it.setMaskStore(doubleBufferedMaskStore)
+                        }
                         failedProc.release()
                         provider.unbindAll()
 
@@ -670,6 +772,7 @@ class CameraXController(
                     }
 
                 isGlPreviewEffectActive = glEffectBound
+                isVideoCaptureGlEffectActive = glVideoEffectBound
                 onGlProcessorActiveChanged(glEffectBound)
 
                 camera = boundCamera
@@ -679,6 +782,12 @@ class CameraXController(
                 lastBindSignature = signature
                 applyFlashMode(flashMode, lensFacing)
                 syncCaptureModeHardwareProfile(captureMode)
+                syncHorizonLockHardwareProfile(
+                    enabled = qualityConfig.horizontalLockEnabled,
+                    captureMode = captureMode,
+                    videoStabilizationEnabled = qualityConfig.videoStabilizationEnabled,
+                    lensFacing = lensFacing
+                )
 
                 val observer = Observer<ZoomState> { zoomState ->
                     cachedMinZoom = zoomState.minZoomRatio
@@ -782,7 +891,8 @@ class CameraXController(
         previewBuilder: Preview.Builder,
         cameraInfo: CameraInfo?,
         fpsRange: Range<Int>,
-        enableStabilization: Boolean,
+        enableHardwareOis: Boolean,
+        enableOemVideoStabilization: Boolean,
         captureMode: CameraCaptureMode,
         lensFacing: CameraLensFacing
     ) {
@@ -866,107 +976,109 @@ class CameraXController(
                     request: CaptureRequest,
                     result: TotalCaptureResult
                 ) {
-                    val now = SystemClock.uptimeMillis()
-                    // 1. Hardware Face Detection -> lock-free 60fps OpenGL portrait anchor sync
-                    val faces = result.get(CaptureResult.STATISTICS_FACES)
-                    val primaryFace = faces?.maxByOrNull { f ->
-                        val b = f.bounds
-                        b.width().toLong() * b.height().toLong()
-                    }
-                    if (primaryFace != null && activeArray != null && activeArray.width() > 0 && activeArray.height() > 0) {
-                        val b = primaryFace.bounds
-                        val sx = ((b.exactCenterX() - activeArray.left) / activeArray.width().toFloat()).coerceIn(0.05f, 0.95f)
-                        val sy = ((b.exactCenterY() - activeArray.top) / activeArray.height().toFloat()).coerceIn(0.05f, 0.95f)
-                        val sw = (b.width().toFloat() / activeArray.width().toFloat()).coerceIn(0.08f, 0.72f)
-                        val sh = (b.height().toFloat() / activeArray.height().toFloat()).coerceIn(0.08f, 0.72f)
-
-                        // Map sensor normalized coordinates to Portrait display (x: left->right, y: top->bottom)
-                        val dispXRaw: Float
-                        val dispYTopDown: Float
-                        val dispW: Float
-                        val dispH: Float
-                        when (sensorOrientation) {
-                            90 -> {
-                                dispXRaw = 1f - sy
-                                dispYTopDown = sx
-                                dispW = sh
-                                dispH = sw
-                            }
-                            270 -> {
-                                dispXRaw = sy
-                                dispYTopDown = 1f - sx
-                                dispW = sh
-                                dispH = sw
-                            }
-                            180 -> {
-                                dispXRaw = 1f - sx
-                                dispYTopDown = 1f - sy
-                                dispW = sw
-                                dispH = sh
-                            }
-                            else -> {
-                                dispXRaw = sx
-                                dispYTopDown = sy
-                                dispW = sw
-                                dispH = sh
-                            }
+                    runCatching {
+                        val now = SystemClock.uptimeMillis()
+                        // 1. Hardware Face Detection -> lock-free 60fps OpenGL portrait anchor sync
+                        val faces = result.get(CaptureResult.STATISTICS_FACES)
+                        val primaryFace = faces?.maxByOrNull { f ->
+                            val b = f.bounds
+                            b.width().toLong() * b.height().toLong()
                         }
-                        val glX = (if (isFront) 1f - dispXRaw else dispXRaw).coerceIn(0.08f, 0.92f)
-                        // OpenGL quad UV Y is bottom-up (0 = bottom, 1 = top)
-                        val glY = (1f - dispYTopDown).coerceIn(0.12f, 0.92f)
-                        val glRx = (dispW * 0.56f).coerceIn(0.09f, 0.34f)
-                        val glRy = (dispH * 0.56f).coerceIn(0.11f, 0.36f)
+                        if (primaryFace != null && activeArray != null && activeArray.width() > 0 && activeArray.height() > 0) {
+                            val b = primaryFace.bounds
+                            val sx = ((b.exactCenterX() - activeArray.left) / activeArray.width().toFloat()).coerceIn(0.05f, 0.95f)
+                            val sy = ((b.exactCenterY() - activeArray.top) / activeArray.height().toFloat()).coerceIn(0.05f, 0.95f)
+                            val sw = (b.width().toFloat() / activeArray.width().toFloat()).coerceIn(0.08f, 0.72f)
+                            val sh = (b.height().toFloat() / activeArray.height().toFloat()).coerceIn(0.08f, 0.72f)
 
-                        val smoothAlpha = if (now - lastFaceSeenMs > 500L) 0.55f else 0.24f
-                        smoothedFaceX += (glX - smoothedFaceX) * smoothAlpha
-                        smoothedFaceY += (glY - smoothedFaceY) * smoothAlpha
-                        smoothedFaceRx += (glRx - smoothedFaceRx) * smoothAlpha
-                        smoothedFaceRy += (glRy - smoothedFaceRy) * smoothAlpha
-                        lastFaceSeenMs = now
-                        liveGlProcessor.updateHardwarePortraitFace(
-                            hasFace = true,
-                            centerX = smoothedFaceX,
-                            centerY = smoothedFaceY,
-                            radiusX = smoothedFaceRx,
-                            radiusY = smoothedFaceRy
-                        )
-                    } else if (now - lastFaceSeenMs > 750L) {
-                        liveGlProcessor.updateHardwarePortraitFace(
-                            hasFace = false,
-                            centerX = 0.5f,
-                            centerY = 0.60f,
-                            radiusX = 0.16f,
-                            radiusY = 0.20f
-                        )
-                    }
+                            // Map sensor normalized coordinates to Portrait display (x: left->right, y: top->bottom)
+                            val dispXRaw: Float
+                            val dispYTopDown: Float
+                            val dispW: Float
+                            val dispH: Float
+                            when (sensorOrientation) {
+                                90 -> {
+                                    dispXRaw = 1f - sy
+                                    dispYTopDown = sx
+                                    dispW = sh
+                                    dispH = sw
+                                }
+                                270 -> {
+                                    dispXRaw = sy
+                                    dispYTopDown = 1f - sx
+                                    dispW = sh
+                                    dispH = sw
+                                }
+                                180 -> {
+                                    dispXRaw = 1f - sx
+                                    dispYTopDown = 1f - sy
+                                    dispW = sw
+                                    dispH = sh
+                                }
+                                else -> {
+                                    dispXRaw = sx
+                                    dispYTopDown = sy
+                                    dispW = sw
+                                    dispH = sh
+                                }
+                            }
+                            val glX = (if (isFront) 1f - dispXRaw else dispXRaw).coerceIn(0.08f, 0.92f)
+                            // OpenGL quad UV Y is bottom-up (0 = bottom, 1 = top)
+                            val glY = (1f - dispYTopDown).coerceIn(0.12f, 0.92f)
+                            val glRx = (dispW * 0.56f).coerceIn(0.09f, 0.34f)
+                            val glRy = (dispH * 0.56f).coerceIn(0.11f, 0.36f)
 
-                    // 2. Throttled real hardware DSLR telemetry (~6Hz -> zero UI churn)
-                    if (now - lastTelemetryEmitMs >= 165L) {
-                        lastTelemetryEmitMs = now
-                        val iso = result.get(CaptureResult.SENSOR_SENSITIVITY) ?: 0
-                        val expNs = result.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: 0L
-                        val aperture = result.get(CaptureResult.LENS_APERTURE) ?: 0f
-                        val focusDist = result.get(CaptureResult.LENS_FOCUS_DISTANCE) ?: 0f
-                        val afState = result.get(CaptureResult.CONTROL_AF_STATE)
-                        val afLocked = afState == CaptureResult.CONTROL_AF_STATE_FOCUSED_LOCKED ||
-                            afState == CaptureResult.CONTROL_AF_STATE_PASSIVE_FOCUSED
-                        _dslrTelemetry.value = HardwareDslrTelemetry(
-                            iso = iso,
-                            exposureTimeNs = expNs,
-                            physicalAperture = aperture,
-                            focusDistanceDiopters = focusDist,
-                            afLocked = afLocked,
-                            faceCount = faces?.size ?: 0
-                        )
+                            val smoothAlpha = if (now - lastFaceSeenMs > 500L) 0.55f else 0.24f
+                            smoothedFaceX += (glX - smoothedFaceX) * smoothAlpha
+                            smoothedFaceY += (glY - smoothedFaceY) * smoothAlpha
+                            smoothedFaceRx += (glRx - smoothedFaceRx) * smoothAlpha
+                            smoothedFaceRy += (glRy - smoothedFaceRy) * smoothAlpha
+                            lastFaceSeenMs = now
+                            liveGlProcessor.updateHardwarePortraitFace(
+                                hasFace = true,
+                                centerX = smoothedFaceX,
+                                centerY = smoothedFaceY,
+                                radiusX = smoothedFaceRx,
+                                radiusY = smoothedFaceRy
+                            )
+                        } else if (now - lastFaceSeenMs > 750L) {
+                            liveGlProcessor.updateHardwarePortraitFace(
+                                hasFace = false,
+                                centerX = 0.5f,
+                                centerY = 0.60f,
+                                radiusX = 0.16f,
+                                radiusY = 0.20f
+                            )
+                        }
+
+                        // 2. Throttled real hardware DSLR telemetry (~6Hz -> zero UI churn)
+                        if (now - lastTelemetryEmitMs >= 165L) {
+                            lastTelemetryEmitMs = now
+                            val iso = result.get(CaptureResult.SENSOR_SENSITIVITY) ?: 0
+                            val expNs = result.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: 0L
+                            val aperture = result.get(CaptureResult.LENS_APERTURE) ?: 0f
+                            val focusDist = result.get(CaptureResult.LENS_FOCUS_DISTANCE) ?: 0f
+                            val afState = result.get(CaptureResult.CONTROL_AF_STATE)
+                            val afLocked = afState == CaptureResult.CONTROL_AF_STATE_FOCUSED_LOCKED ||
+                                afState == CaptureResult.CONTROL_AF_STATE_PASSIVE_FOCUSED
+                            _dslrTelemetry.value = HardwareDslrTelemetry(
+                                iso = iso,
+                                exposureTimeNs = expNs,
+                                physicalAperture = aperture,
+                                focusDistanceDiopters = focusDist,
+                                afLocked = afLocked,
+                                faceCount = faces?.size ?: 0
+                            )
+                        }
                     }
                 }
             })
 
-            if (enableStabilization && c2Info != null) {
+            if (c2Info != null) {
                 val oisModes = c2Info.getCameraCharacteristic(
                     CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION
                 )
-                if (oisModes != null && CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON in oisModes) {
+                if (enableHardwareOis && oisModes != null && CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON in oisModes) {
                     extender.setCaptureRequestOption(
                         CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE,
                         CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON
@@ -975,21 +1087,128 @@ class CameraXController(
                 val stabModes = c2Info.getCameraCharacteristic(
                     CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES
                 )
+                if (enableOemVideoStabilization) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        stabModes != null &&
+                        CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_PREVIEW_STABILIZATION in stabModes
+                    ) {
+                        extender.setCaptureRequestOption(
+                            CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
+                            CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_PREVIEW_STABILIZATION
+                        )
+                    } else if (stabModes != null && CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON in stabModes) {
+                        extender.setCaptureRequestOption(
+                            CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
+                            CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON
+                        )
+                    }
+                } else {
+                    // Explicitly disable OEM EIS during custom Horizon Lock so hidden EIS crop/smoothing
+                    // never fights GPU counter-rotation math while hardware OIS stays ON.
+                    extender.setCaptureRequestOption(
+                        CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
+                        CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF
+                    )
+                }
+            }
+        }
+    }
+
+    @OptIn(ExperimentalCamera2Interop::class)
+    private fun syncCameraTimestampSource(cameraInfo: CameraInfo?) {
+        val tsSource = runCatching {
+            cameraInfo?.let {
+                Camera2CameraInfo.from(it).getCameraCharacteristic(
+                    CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE
+                )
+            }
+        }.getOrNull()
+        val usesRealtime = tsSource == CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME
+        horizonGyroBuffer?.setCameraUsesRealtimeClock(usesRealtime)
+    }
+
+    /**
+     * Dynamically syncs hardware OIS ON + OEM EIS OFF and automatic Ultrawide FOV preservation
+     * whenever Gyroscopic Horizon Lock is toggled ON/OFF — with ZERO CameraX unbind/rebind flicker!
+     */
+    @OptIn(ExperimentalCamera2Interop::class)
+    fun syncHorizonLockHardwareProfile(
+        enabled: Boolean,
+        captureMode: CameraCaptureMode,
+        videoStabilizationEnabled: Boolean,
+        lensFacing: CameraLensFacing
+    ) {
+        liveGlProcessor.setHorizonLockEnabled(enabled)
+        liveGlProcessor.setLensFacingFront(lensFacing == CameraLensFacing.FRONT)
+        liveGlProcessor.setConstantCropFor360(captureMode == CameraCaptureMode.ACTION)
+
+        val cam = camera ?: return
+        runCatching {
+            val c2Control = Camera2CameraControl.from(cam.cameraControl)
+            val c2Info = Camera2CameraInfo.from(cam.cameraInfo)
+            val opts = CaptureRequestOptions.Builder()
+            val oisModes = c2Info.getCameraCharacteristic(
+                CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION
+            )
+            if ((enabled || videoStabilizationEnabled) &&
+                oisModes != null &&
+                CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON in oisModes
+            ) {
+                opts.setCaptureRequestOption(
+                    CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE,
+                    CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON
+                )
+            }
+            if (enabled) {
+                // Force OEM EIS OFF so hidden HAL crop/warp does not fight GPU horizon rotation
+                opts.setCaptureRequestOption(
+                    CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
+                    CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF
+                )
+            } else if (videoStabilizationEnabled) {
+                val stabModes = c2Info.getCameraCharacteristic(
+                    CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES
+                )
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                     stabModes != null &&
                     CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_PREVIEW_STABILIZATION in stabModes
                 ) {
-                    extender.setCaptureRequestOption(
+                    opts.setCaptureRequestOption(
                         CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
                         CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_PREVIEW_STABILIZATION
                     )
                 } else if (stabModes != null && CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON in stabModes) {
-                    extender.setCaptureRequestOption(
+                    opts.setCaptureRequestOption(
                         CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
                         CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON
                     )
                 }
+            } else {
+                opts.setCaptureRequestOption(
+                    CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
+                    CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF
+                )
             }
+            c2Control.addCaptureRequestOptions(opts.build())
+        }
+
+        // Tier 1 Ultrawide FOV preservation: on logical multi-cam rear lenses (minZoomRatio < 0.9f),
+        // smoothly widen to ultrawide when Horizon Lock turns ON so inscribed-rectangle cropping
+        // still preserves a natural ~1x wide field of view (zero rebind flicker).
+        if (lensFacing == CameraLensFacing.BACK && mainBackLogicalMinZoom < 0.9f) {
+            val currentZoom = cam.cameraInfo.zoomState.value?.zoomRatio ?: 1.0f
+            if (enabled && currentZoom in 0.92f..1.18f) {
+                val uwZoom = mainBackLogicalMinZoom.coerceIn(0.5f, 0.85f)
+                autoWidenedForHorizonLock = true
+                cam.cameraControl.setZoomRatio(uwZoom)
+            } else if (!enabled && autoWidenedForHorizonLock) {
+                autoWidenedForHorizonLock = false
+                if (currentZoom < 0.92f) {
+                    cam.cameraControl.setZoomRatio(1.0f)
+                }
+            }
+        } else if (!enabled) {
+            autoWidenedForHorizonLock = false
         }
     }
 
@@ -1055,13 +1274,50 @@ class CameraXController(
         }
     }
 
+    /**
+     * Two-tier Ultrawide rear lens selection for Horizon Lock FOV preservation:
+     * - Tier 1: Logical multi-camera exposing `minZoomRatio < 0.9f` (smooth lens transition via `setZoomRatio`).
+     * - Tier 2: Standalone physical rear camera with shortest focal length (`< 3.0mm` or `< 0.78x` main).
+     */
+    data class UltrawideSelection(
+        val selector: CameraSelector,
+        val targetZoomRatio: Float,
+        val isUltrawideAvailable: Boolean
+    )
+
+    @OptIn(ExperimentalCamera2Interop::class)
+    fun selectUltrawideBackCamera(provider: ProcessCameraProvider): UltrawideSelection {
+        val defaultBack = runCatching { provider.getCameraInfo(CameraSelector.DEFAULT_BACK_CAMERA) }.getOrNull()
+        val logicalMin = defaultBack?.zoomState?.value?.minZoomRatio ?: 1.0f
+        if (logicalMin < 0.9f) {
+            return UltrawideSelection(
+                selector = CameraSelector.DEFAULT_BACK_CAMERA,
+                targetZoomRatio = logicalMin.coerceAtLeast(0.5f),
+                isUltrawideAvailable = true
+            )
+        }
+        val physicalUwId = detectPhysicalRearUltraWideCameraId(provider)
+        if (physicalUwId != null) {
+            return UltrawideSelection(
+                selector = buildPhysicalCameraSelector(physicalUwId),
+                targetZoomRatio = 1.0f,
+                isUltrawideAvailable = true
+            )
+        }
+        return UltrawideSelection(
+            selector = CameraSelector.DEFAULT_BACK_CAMERA,
+            targetZoomRatio = 1.0f,
+            isUltrawideAvailable = false
+        )
+    }
+
     @OptIn(ExperimentalCamera2Interop::class)
     private fun detectPhysicalRearUltraWideCameraId(provider: ProcessCameraProvider): String? {
         return runCatching {
             val defaultBack = runCatching { provider.getCameraInfo(CameraSelector.DEFAULT_BACK_CAMERA) }.getOrNull()
             val defaultLogicalMin = defaultBack?.zoomState?.value?.minZoomRatio ?: 1.0f
-            // If logical multi-camera already exposes < 0.85x zoom natively, CameraX auto-shifts lenses seamlessly!
-            if (defaultLogicalMin < 0.85f) return@runCatching null
+            // If logical multi-camera already exposes < 0.90x zoom natively, CameraX auto-shifts lenses seamlessly!
+            if (defaultLogicalMin < 0.90f) return@runCatching null
 
             val defaultId = defaultBack?.let { runCatching { Camera2CameraInfo.from(it).cameraId }.getOrNull() }
             val defaultFocal = defaultBack?.let { info ->
@@ -1082,7 +1338,7 @@ class CameraXController(
                 val minFocal = c2.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
                     ?.filter { it > 0f }
                     ?.minOrNull() ?: continue
-                if (minFocal < widestFocal * 0.78f) {
+                if (minFocal < widestFocal * 0.78f || (minFocal < 3.0f && minFocal < widestFocal)) {
                     widestFocal = minFocal
                     widestId = c2.cameraId
                 }
@@ -1225,6 +1481,7 @@ class CameraXController(
      * on devices that do not merge ultra-wide into the logical back multi-camera.
      */
     fun setZoomRatio(ratio: Float) {
+        autoWidenedForHorizonLock = false
         val clamped = ratio.coerceIn(cachedMinZoom, cachedMaxZoom)
         val uwId = physicalUltraWideCameraId
         val req = lastBindRequest
@@ -1489,8 +1746,13 @@ class CameraXController(
         imageAnalysis = null
         pendingRebind = null
         isGlPreviewEffectActive = false
+        isVideoCaptureGlEffectActive = false
+        autoWidenedForHorizonLock = false
         val oldProcessor = liveGlProcessor
-        liveGlProcessor = com.kimo.feature.camera.effects.CameraLiveGlSurfaceProcessor()
+        liveGlProcessor = com.kimo.feature.camera.effects.CameraLiveGlSurfaceProcessor().also {
+            it.setHorizonGyroBuffer(horizonGyroBuffer)
+            it.setMaskStore(doubleBufferedMaskStore)
+        }
         oldProcessor.setLiveTileSampling(false, null)
         runCatching { cameraProvider?.unbindAll() }
         oldProcessor.release()

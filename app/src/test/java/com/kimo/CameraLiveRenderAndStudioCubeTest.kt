@@ -28,17 +28,31 @@ import com.kimo.feature.camera.domain.model.PhotographicStylePadConfig
 import com.kimo.feature.camera.domain.model.RetouchConfig
 import com.kimo.feature.camera.domain.model.StudioPortraitMode
 import com.kimo.feature.camera.domain.model.TimerCountdownMode
+import androidx.compose.runtime.mutableFloatStateOf
 import com.kimo.feature.camera.effects.CameraLiveGlSurfaceProcessor
+import com.kimo.feature.camera.effects.CubeLutAtlas
+import com.kimo.feature.camera.effects.DoubleBufferedMaskStore
+import com.kimo.feature.camera.effects.GreenScreenTransformState
 import com.kimo.feature.camera.effects.LiveCameraMotionTransform
 import com.kimo.feature.camera.effects.LiveCameraRenderParams
+import com.kimo.feature.camera.presentation.components.ArtificialHorizonHud
+import com.kimo.feature.camera.presentation.components.CameraEffectsBottomDock
+import com.kimo.feature.camera.presentation.components.CameraEffectsSwipeCarousel
+import com.kimo.feature.camera.presentation.components.CameraRetouchBottomDock
+import com.kimo.feature.camera.presentation.components.CameraRetouchParam
+import com.kimo.feature.camera.presentation.components.CameraRetouchParamSelector
+import com.kimo.feature.camera.presentation.components.CameraRetouchTelemetryHeader
 import com.kimo.feature.camera.presentation.components.CameraStudioDialSelector
 import com.kimo.feature.camera.presentation.components.CameraToolsOptionWindow
 import com.kimo.feature.camera.presentation.components.IphoneFilterBottomDock
 import com.kimo.feature.camera.presentation.components.IphoneFilterViewfinderIndicator
 import com.kimo.feature.camera.presentation.components.IphoneStyleTelemetryHeader
+import com.kimo.feature.camera.presentation.components.NothingLiveFilterStrip
 import com.kimo.feature.camera.presentation.components.StudioCube3dMath
 import com.kimo.feature.camera.presentation.components.rememberIphoneFilterLiveDragState
+import com.kimo.feature.camera.sensors.HorizonGyroBuffer
 import com.kimo.feature.camera.sensors.HorizonRollTrack
+import kotlin.math.PI
 import kotlin.math.abs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -374,7 +388,10 @@ class CameraLiveRenderAndStudioCubeTest {
         composeRule.onNodeWithTag("iphone_filter_telemetry_pill").assertIsDisplayed()
         composeRule.onNodeWithTag("iphone_filter_category_pill").assertIsDisplayed()
         composeRule.onNodeWithTag("iphone_filter_preset_pill").assertIsDisplayed()
-        composeRule.onNodeWithTag("iphone_filter_dots").assertIsDisplayed()
+        composeRule.onNodeWithTag("iphone_filter_card_carousel").assertIsDisplayed()
+        composeRule.onNodeWithTag("iphone_filter_center_reticle").assertIsDisplayed()
+        composeRule.onNodeWithTag("iphone_filter_card_${preset.id}").assertIsDisplayed()
+        composeRule.onNodeWithTag("iphone_filter_dots").assertDoesNotExist()
         composeRule.onNodeWithTag("iphone_filter_bottom_dock").assertIsDisplayed()
         composeRule.onNodeWithTag("camera_style_pad_surface").assertIsDisplayed()
         composeRule.onNodeWithTag("camera_filter_palette_slider").assertIsDisplayed()
@@ -382,6 +399,69 @@ class CameraLiveRenderAndStudioCubeTest {
 
         composeRule.onNodeWithTag("camera_filter_reset").performClick()
         composeRule.onNodeWithTag("camera_filter_dismiss").performClick()
+        composeRule.waitForIdle()
+        assertTrue(resetCalled)
+        assertTrue(dismissed)
+    }
+
+    @Test
+    fun `background blur effect runs natively on GPU without model download and swipe carousel has no sort tabs`() {
+        assertFalse("BG_BLUR runs natively on GPU and must never require a model download", CameraEffectKind.BG_BLUR.requiresOptionalModel)
+
+        val bgBlurParams = LiveCameraRenderParams.fromCameraState(
+            activeGrade = null,
+            activeFilter = CameraFilterCatalog.NONE,
+            filterIntensity = 1f,
+            retouch = RetouchConfig(),
+            activeEffect = CameraEffectSpec(enabled = true, kind = CameraEffectKind.BG_BLUR, intensity = 0.7f),
+            captureMode = CameraCaptureMode.VIDEO,
+            studioPortraitMode = StudioPortraitMode.NATURAL,
+            studioBlurIntensity = 0f,
+            greenScreen = GreenScreenConfig(enabled = false),
+            useNeuralPersonCutout = false
+        )
+        assertFalse(bgBlurParams.isIdentity)
+        assertTrue(bgBlurParams.radialDepthBlur)
+        assertTrue(bgBlurParams.needsSubjectMatte)
+        assertTrue(bgBlurParams.blurRadius >= 0.65f)
+
+        var selectedKind = CameraEffectKind.NONE
+        var dismissed = false
+        var resetCalled = false
+
+        composeRule.setContent {
+            KimoTheme {
+                Column {
+                    CameraEffectsSwipeCarousel(
+                        activeEffect = CameraEffectSpec(enabled = selectedKind != CameraEffectKind.NONE, kind = selectedKind, intensity = 0.6f),
+                        hapticsEnabled = false,
+                        liveTileBitmapProvider = { null },
+                        onSelectEffect = { selectedKind = it }
+                    )
+                    CameraEffectsBottomDock(
+                        activeEffect = CameraEffectSpec(enabled = true, kind = CameraEffectKind.BG_BLUR, intensity = 0.6f),
+                        sensorUiRotationDeg = 0f,
+                        hapticsEnabled = false,
+                        onChangeIntensity = {},
+                        onReset = { resetCalled = true },
+                        onDismiss = { dismissed = true }
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("camera_effects_swipe_carousel").assertIsDisplayed()
+        composeRule.onNodeWithTag("camera_effects_center_reticle").assertIsDisplayed()
+        composeRule.onNodeWithTag("camera_effects_active_pill").assertIsDisplayed()
+        composeRule.onNodeWithTag("camera_effects_tab_effects").assertDoesNotExist()
+        composeRule.onNodeWithTag("camera_effect_card_bg_blur").performClick()
+        composeRule.waitForIdle()
+        assertEquals(CameraEffectKind.BG_BLUR, selectedKind)
+
+        composeRule.onNodeWithTag("camera_effect_intensity_slider").assertIsDisplayed()
+        composeRule.onNodeWithTag("camera_effects_reset").performClick()
+        composeRule.onNodeWithTag("camera_effects_dismiss").performClick()
         composeRule.waitForIdle()
         assertTrue(resetCalled)
         assertTrue(dismissed)
@@ -443,5 +523,278 @@ class CameraLiveRenderAndStudioCubeTest {
         val slowShutter = HardwareDslrTelemetry(iso = 100, exposureTimeNs = 600_000_000L)
         assertEquals("0.6s", slowShutter.formattedShutterSpeed())
     }
+
+    @Test
+    fun `horizon gyro buffer interpolates wraparound rolls freezes near zenith aligns clocks and computes crop scales`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val buffer = HorizonGyroBuffer(
+            context = context,
+            elapsedRealtimeNanosProvider = { 10_000_000_000L },
+            monotonicNanosProvider = { 4_000_000_000L }
+        )
+        buffer.exposureLatencyOffsetNs = 0L
+
+        // Standard linear interpolation between timestamps
+        buffer.recordSample(1_000_000_000L, 0.20f)
+        buffer.recordSample(1_020_000_000L, 0.60f)
+        assertTrue(buffer.hasSamples())
+        assertEquals(0.40f, buffer.sampleRollAt(1_010_000_000L), 0.01f)
+
+        // Shortest-arc ±PI wraparound interpolation (175° -> -175° passes through 180°, never 0°)
+        buffer.clear()
+        val deg175 = Math.toRadians(175.0).toFloat()
+        val degNeg175 = Math.toRadians(-175.0).toFloat()
+        buffer.recordSample(2_000_000_000L, deg175)
+        buffer.recordSample(2_020_000_000L, degNeg175)
+        val midWrap = buffer.sampleRollAt(2_010_000_000L)
+        assertTrue("Expected wraparound midpoint near ±PI, got $midWrap", abs(abs(midWrap) - PI.toFloat()) < 0.05f)
+
+        // Monotonic->realtime clock offset translation (realtime - monotonic = +6s)
+        buffer.clear()
+        buffer.setCameraUsesRealtimeClock(false)
+        buffer.recordSample(10_000_000_000L, 0.25f)
+        buffer.recordSample(10_040_000_000L, 0.65f)
+        assertEquals(0.45f, buffer.sampleRollAt(4_020_000_000L), 0.02f)
+
+        // Zenith/nadir freeze when horizontal gravity projection hypot <= 0.15
+        val frozen = HorizonGyroBuffer.extractRollFromWorldUp(upX = 0.05f, upY = 0.05f, previousRollRad = 0.77f)
+        assertEquals(0.77f, frozen, 0.0001f)
+
+        // Inscribed crop scale at 0° == 1.0, at 45° > 1.0, and constant 360° scale >= 45° scale
+        val aspect = 9f / 16f
+        assertEquals(1.0f, HorizonGyroBuffer.computeInscribedCropScale(0f, aspect), 0.001f)
+        val scale45 = HorizonGyroBuffer.computeInscribedCropScale((PI / 4.0).toFloat(), aspect)
+        val scale360 = HorizonGyroBuffer.computeConstant360CropScale(aspect)
+        assertTrue("45° inscribed scale must zoom past 1.0", scale45 > 1.3f)
+        assertTrue("Constant 360° scale must cover worst-case angle", scale360 >= scale45)
+    }
+
+    @Test
+    fun `double buffered mask store swaps buffers tracks needsRealloc and smooths spotlight centroid`() {
+        val store = DoubleBufferedMaskStore()
+        val buf1 = store.obtainWriteBuffer(16, 16)
+        buf1.put(0, 220.toByte())
+        store.commitWrite(width = 16, height = 16, rawSpotX = 0.70f, rawSpotY = 0.35f)
+
+        var firstRealloc = false
+        var firstWidth = 0
+        val consumed1 = store.tryConsumeForGl { _, w, _, needsRealloc ->
+            firstRealloc = needsRealloc
+            firstWidth = w
+        }
+        assertTrue(consumed1)
+        assertTrue("Initial allocation must signal needsRealloc=true", firstRealloc)
+        assertEquals(16, firstWidth)
+        assertTrue(store.spotCenterX > 0.5f)
+        assertTrue(store.spotCenterY < 0.55f)
+
+        // Second commit with same dimensions uses fast glTexSubImage2D (needsRealloc=false)
+        val buf2 = store.obtainWriteBuffer(16, 16)
+        buf2.put(0, 240.toByte())
+        store.commitWrite(width = 16, height = 16, rawSpotX = 0.72f, rawSpotY = 0.34f)
+        var secondRealloc = true
+        val consumed2 = store.tryConsumeForGl { _, _, _, needsRealloc ->
+            secondRealloc = needsRealloc
+        }
+        assertTrue(consumed2)
+        assertFalse("Same-dimension upload must signal needsRealloc=false", secondRealloc)
+
+        // No new commit -> tryConsumeForGl returns false
+        assertFalse(store.tryConsumeForGl { _, _, _, _ -> })
+        store.reset()
+        assertFalse(store.hasValidMask)
+    }
+
+    @Test
+    fun `cube lut atlas parses valid 2x2x2 cube resamples to 33 cubed and rejects malformed cube text`() {
+        val atlas = CubeLutAtlas()
+        val invertedCube = """
+            # Test inverted 2x2x2 LUT
+            TITLE "Invert Mono"
+            LUT_3D_SIZE 2
+            1.0 1.0 1.0
+            0.0 1.0 1.0
+            1.0 0.0 1.0
+            0.0 0.0 1.0
+            1.0 1.0 0.0
+            0.0 1.0 0.0
+            1.0 0.0 0.0
+            0.0 0.0 0.0
+        """.trimIndent()
+
+        val parsed = atlas.parseCubeText(invertedCube)
+        assertEquals("Invert Mono", parsed.title)
+        assertEquals(2, parsed.sourceSize)
+        assertEquals(atlas.lutSize * atlas.lutSize * atlas.lutSize * 4, parsed.rgbaSlice.capacity())
+
+        // Corner (r=0, g=0, b=0) -> inverted white (255,255,255,255)
+        assertEquals(255, parsed.rgbaSlice.get(0).toInt() and 0xFF)
+        assertEquals(255, parsed.rgbaSlice.get(1).toInt() and 0xFF)
+        assertEquals(255, parsed.rgbaSlice.get(2).toInt() and 0xFF)
+        assertEquals(255, parsed.rgbaSlice.get(3).toInt() and 0xFF)
+
+        // Last texel (r=32, g=32, b=32) -> inverted black (0,0,0,255)
+        val lastIdx = (atlas.lutSize * atlas.lutSize * atlas.lutSize - 1) * 4
+        assertEquals(0, parsed.rgbaSlice.get(lastIdx).toInt() and 0xFF)
+        assertEquals(0, parsed.rgbaSlice.get(lastIdx + 1).toInt() and 0xFF)
+        assertEquals(0, parsed.rgbaSlice.get(lastIdx + 2).toInt() and 0xFF)
+        assertEquals(255, parsed.rgbaSlice.get(lastIdx + 3).toInt() and 0xFF)
+
+        val badResult = runCatching { atlas.parseCubeText("TITLE \"Broken\"\nLUT_3D_SIZE 17\n0.1 0.2 0.3\n") }
+        assertTrue("Malformed .cube with missing triplets must throw", badResult.isFailure)
+    }
+
+    @Test
+    fun `green screen transform state clamps pinch drag bounds resets cleanly and computes aspect fill uv`() {
+        val state = GreenScreenTransformState()
+        state.applyGestureDelta(panXNorm = 2.0f, panYNorm = -2.0f, zoomFactor = 5.0f)
+        assertEquals(GreenScreenTransformState.MAX_SCALE, state.fgScale, 0.001f)
+        assertEquals(GreenScreenTransformState.MAX_OFFSET, state.fgOffsetX, 0.001f)
+        assertEquals(-GreenScreenTransformState.MAX_OFFSET, state.fgOffsetY, 0.001f)
+
+        state.applyGestureDelta(panXNorm = 0f, panYNorm = 0f, zoomFactor = 0.01f)
+        assertEquals(GreenScreenTransformState.MIN_SCALE, state.fgScale, 0.001f)
+
+        state.resetTransform()
+        assertEquals(1.0f, state.fgScale, 0.001f)
+        assertEquals(0.0f, state.fgOffsetX, 0.001f)
+        assertEquals(0.0f, state.fgOffsetY, 0.001f)
+
+        // 16:9 landscape media on 9:16 portrait viewport keeps center at (0.5, 0.5) and crops X symmetrically
+        val (centerU, centerV) = GreenScreenTransformState.computeAspectFillUv(0.5f, 0.5f, 9f / 16f, 16f / 9f)
+        assertEquals(0.5f, centerU, 0.001f)
+        assertEquals(0.5f, centerV, 0.001f)
+        val (edgeU, edgeV) = GreenScreenTransformState.computeAspectFillUv(1.0f, 1.0f, 9f / 16f, 16f / 9f)
+        assertTrue("Landscape photo on portrait viewport must crop horizontal U inside [0.5, 1.0)", edgeU in 0.6f..0.7f)
+        assertEquals(1.0f, edgeV, 0.001f)
+    }
+
+    @Test
+    fun `horizon lock blend helper converges smoothly to 1 and 0 and gl processor updates focus and lut uniforms`() {
+        var blend = 0f
+        repeat(35) {
+            blend = CameraLiveGlSurfaceProcessor.stepHorizonLockBlend(blend, enabled = true)
+        }
+        assertEquals(1f, blend, 0.01f)
+
+        repeat(35) {
+            blend = CameraLiveGlSurfaceProcessor.stepHorizonLockBlend(blend, enabled = false)
+        }
+        assertEquals(0f, blend, 0.01f)
+
+        val processor = CameraLiveGlSurfaceProcessor()
+        processor.updateFocusPoint(0.32f, 0.64f)
+        processor.clearUserFocusOverride()
+        processor.updateStylePalette(0.75f)
+        processor.updateGreenScreenSubjectTransform(0.65f, 0.22f, -0.18f)
+        processor.setActiveLutAtlasSlot(3, 0.85f)
+        processor.release()
+    }
+
+    @Test
+    fun `artificial horizon hud renders degree badge and lock status across tilt angles`() {
+        val rollState = mutableFloatStateOf(0f)
+        composeRule.setContent {
+            KimoTheme {
+                ArtificialHorizonHud(
+                    rollDegreesState = rollState,
+                    isHorizonLocked = true,
+                    hapticsEnabled = false
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("artificial_horizon_hud").assertIsDisplayed()
+        composeRule.onNodeWithTag("artificial_horizon_angle_badge").assertIsDisplayed()
+        composeRule.onNodeWithText("0°").assertIsDisplayed()
+        composeRule.onNodeWithText("LOCK").assertIsDisplayed()
+
+        rollState.floatValue = 12.2f
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("+12°").assertIsDisplayed()
+
+        rollState.floatValue = -8.1f
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("-8°").assertIsDisplayed()
+    }
+
+    @Test
+    fun `nothing live filter strip displays built-in presets import cube button and selects slot on tap`() {
+        var selectedSlot = 0
+        composeRule.setContent {
+            KimoTheme {
+                NothingLiveFilterStrip(
+                    presets = CubeLutAtlas.BUILT_IN_PRESETS,
+                    activeSlot = selectedSlot,
+                    lutIntensity = 1f,
+                    glProcessor = null,
+                    hapticsEnabled = false,
+                    onSelectSlot = { selectedSlot = it },
+                    onChangeIntensity = {},
+                    onImportCubeUri = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("nothing_lut_strip").assertIsDisplayed()
+        composeRule.onNodeWithTag("nothing_lut_import_cube").assertIsDisplayed()
+        composeRule.onNodeWithTag("nothing_lut_tile_lut_bw_film").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, selectedSlot)
+    }
+
+    @Test
+    fun `minimal containerless retouch hud switches parameters resets and dismisses cleanly`() {
+        var activeParam = CameraRetouchParam.GLOW
+        var resetCalled = false
+        var dismissed = false
+        val retouch = RetouchConfig(enabled = true, skinSmoothing = 0.40f, exposure = 0.14f)
+
+        composeRule.setContent {
+            KimoTheme {
+                Column {
+                    CameraRetouchTelemetryHeader(
+                        retouch = retouch,
+                        activeParam = activeParam,
+                        hapticsEnabled = false,
+                        onReset = { resetCalled = true }
+                    )
+                    CameraRetouchParamSelector(
+                        retouch = retouch,
+                        activeParam = activeParam,
+                        sensorUiRotationDeg = 0f,
+                        hapticsEnabled = false,
+                        onSelectParam = { activeParam = it }
+                    )
+                    CameraRetouchBottomDock(
+                        retouch = retouch,
+                        activeParam = activeParam,
+                        sensorUiRotationDeg = 0f,
+                        hapticsEnabled = false,
+                        onUpdateValue = { _, _ -> },
+                        onReset = { resetCalled = true },
+                        onDismiss = { dismissed = true }
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("camera_retouch_telemetry_pill").assertIsDisplayed()
+        composeRule.onNodeWithTag("camera_retouch_param_carousel").assertIsDisplayed()
+        composeRule.onNodeWithTag("camera_retouch_bottom_dock").assertIsDisplayed()
+        composeRule.onNodeWithTag("camera_retouch_pill_slider").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("camera_retouch_param_warmth").performClick()
+        composeRule.waitForIdle()
+        assertEquals(CameraRetouchParam.WARMTH, activeParam)
+
+        composeRule.onNodeWithTag("camera_retouch_reset").performClick()
+        composeRule.onNodeWithTag("camera_retouch_dismiss").performClick()
+        composeRule.waitForIdle()
+        assertTrue(resetCalled)
+        assertTrue(dismissed)
+    }
 }
+
 

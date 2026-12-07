@@ -186,10 +186,17 @@ fun KimoGpuFilteredPreviewFrame(
         if (vignetteAlpha > 0.04f || grainAmount > 0.02f) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 if (vignetteAlpha > 0.04f) {
-                    val strokeW = size.minDimension * 0.28f
+                    val radialRadius = (size.maxDimension * 0.72f).coerceAtLeast(1f)
                     drawRect(
-                        color = Color.Black.copy(alpha = vignetteAlpha * 0.55f),
-                        style = Stroke(width = strokeW)
+                        brush = Brush.radialGradient(
+                            colorStops = arrayOf(
+                                0.0f to Color.Transparent,
+                                0.56f to Color.Transparent,
+                                1.0f to Color.Black.copy(alpha = (vignetteAlpha * 0.42f).coerceIn(0f, 0.42f))
+                            ),
+                            center = center,
+                            radius = radialRadius
+                        )
                     )
                 }
                 if (grainAmount > 0.02f) {

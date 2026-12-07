@@ -673,13 +673,6 @@ private fun DenoiseStudioTab(
                         testTag = "audio_reset_pitch_button"
                     )
                 }
-                StudioBorderlessButton(
-                    text = "Optional Neural Audio Packs",
-                    leadingIcon = AppIcons.Sparkle,
-                    onClick = onOpenAiModels,
-                    hapticsEnabled = hapticsEnabled,
-                    testTag = "audio_denoise_open_models_button"
-                )
             }
         }
     }

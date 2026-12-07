@@ -74,6 +74,8 @@ class MediaPipeNeuralVisionRuntime(
         return resolveModelFile(MODEL_SELFIE_SEGMENTER) != null
     }
 
+    fun resolveSelfieSegmenterFile(): File? = resolveModelFile(MODEL_SELFIE_SEGMENTER)
+
     data class SegmentedMaskFrame(
         val maskBytes: ByteArray,
         val width: Int,

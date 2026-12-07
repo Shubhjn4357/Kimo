@@ -96,6 +96,18 @@ class CameraViewModel(
     private val _downloadingMusicTrackId = MutableStateFlow<String?>(null)
     val downloadingMusicTrackId: StateFlow<String?> = _downloadingMusicTrackId.asStateFlow()
 
+    private val _recordingStartedNonce = MutableStateFlow(0)
+    val recordingStartedNonce: StateFlow<Int> = _recordingStartedNonce.asStateFlow()
+
+    private val _nothingLutPresets = MutableStateFlow(com.kimo.feature.camera.effects.CubeLutAtlas.BUILT_IN_PRESETS)
+    val nothingLutPresets: StateFlow<List<com.kimo.feature.camera.effects.NothingFilterPreset>> = _nothingLutPresets.asStateFlow()
+
+    private val _activeNothingLutSlot = MutableStateFlow(0)
+    val activeNothingLutSlot: StateFlow<Int> = _activeNothingLutSlot.asStateFlow()
+
+    private val _nothingLutIntensity = MutableStateFlow(1f)
+    val nothingLutIntensity: StateFlow<Float> = _nothingLutIntensity.asStateFlow()
+
     private var countdownJob: Job? = null
     private var musicSearchJob: Job? = null
     private var zoomAnimJob: Job? = null
@@ -282,6 +294,7 @@ class CameraViewModel(
         val next = if (state.lensFacing == CameraLensFacing.FRONT) CameraLensFacing.BACK else CameraLensFacing.FRONT
         if (next == CameraLensFacing.FRONT && !state.capabilities.hasFrontCamera) return
         if (next == CameraLensFacing.BACK && !state.capabilities.hasBackCamera) return
+        cameraController.liveGlProcessor.clearUserFocusOverride()
         _uiState.update { it.copy(lensFacing = next, zoomRatio = 1.0f, exposureIndex = 0) }
     }
 
@@ -392,6 +405,7 @@ class CameraViewModel(
 
     fun unlockAeAf() {
         cameraController.unlockFocusAndExposure()
+        cameraController.liveGlProcessor.clearUserFocusOverride()
         _uiState.update {
             it.copy(
                 focusIndicator = it.focusIndicator?.copy(isAeAfLocked = false),
@@ -722,12 +736,58 @@ class CameraViewModel(
     }
 
     fun resetFilter() {
+        _activeNothingLutSlot.value = 0
+        _nothingLutIntensity.value = 1f
+        cameraController.liveGlProcessor.setActiveLutAtlasSlot(0, 1f)
+        cameraController.liveGlProcessor.updateStylePalette(1f)
         _uiState.update {
             it.copy(
                 activeFilterId = CameraFilterCatalog.NONE.id,
                 filterIntensity = 0.85f,
                 photographicStyle = com.kimo.feature.camera.domain.model.PhotographicStylePadConfig()
             )
+        }
+    }
+
+    fun selectNothingLutSlot(slot: Int) {
+        val clamped = slot.coerceIn(0, cameraController.liveGlProcessor.cubeLutAtlas.maxSlots - 1)
+        _activeNothingLutSlot.value = clamped
+        cameraController.liveGlProcessor.setActiveLutAtlasSlot(clamped, _nothingLutIntensity.value)
+    }
+
+    fun setNothingLutIntensity(intensity: Float) {
+        val clamped = intensity.coerceIn(0f, 1f)
+        _nothingLutIntensity.value = clamped
+        cameraController.liveGlProcessor.setActiveLutAtlasSlot(_activeNothingLutSlot.value, clamped)
+    }
+
+    fun importCubeLutUri(uri: Uri) {
+        viewModelScope.launch {
+            val parsed = withContext(Dispatchers.IO) {
+                runCatching {
+                    cameraController.liveGlProcessor.cubeLutAtlas.parseCubeUri(appContext, uri)
+                }.getOrNull()
+            }
+            if (parsed == null) {
+                _uiState.update { it.copy(errorBanner = "Could not parse .cube 3D LUT file.") }
+                return@launch
+            }
+            val currentList = _nothingLutPresets.value
+            val maxSlots = cameraController.liveGlProcessor.cubeLutAtlas.maxSlots
+            val usedSlots = currentList.map { it.atlasSlot }.toSet()
+            val targetSlot = (8 until maxSlots).firstOrNull { it !in usedSlots } ?: (maxSlots - 1)
+            cameraController.liveGlProcessor.uploadLutAtlasSlot(targetSlot, parsed.rgbaSlice)
+            val cleanTitle = parsed.title?.trim().orEmpty().ifBlank { "Custom LUT ${targetSlot - 7}" }.take(18)
+            val newPreset = com.kimo.feature.camera.effects.NothingFilterPreset(
+                id = "custom_cube_$targetSlot",
+                name = cleanTitle,
+                atlasSlot = targetSlot,
+                isCustomCube = true
+            )
+            _nothingLutPresets.value = currentList.filterNot { it.atlasSlot == targetSlot } + newPreset
+            _activeNothingLutSlot.value = targetSlot
+            cameraController.liveGlProcessor.setActiveLutAtlasSlot(targetSlot, _nothingLutIntensity.value)
+            _uiState.update { it.copy(statusBanner = "Imported .cube LUT: $cleanTitle") }
         }
     }
 
@@ -842,6 +902,35 @@ class CameraViewModel(
     // Green Screen
     fun updateGreenScreen(transform: (GreenScreenConfig) -> GreenScreenConfig) {
         _uiState.update { it.copy(greenScreen = transform(it.greenScreen)) }
+    }
+
+    fun updateGreenScreenSubjectTransform(scale: Float, offsetX: Float, offsetY: Float) {
+        val clampedScale = scale.coerceIn(
+            com.kimo.feature.camera.effects.GreenScreenTransformState.MIN_SCALE,
+            com.kimo.feature.camera.effects.GreenScreenTransformState.MAX_SCALE
+        )
+        val clampedX = offsetX.coerceIn(
+            -com.kimo.feature.camera.effects.GreenScreenTransformState.MAX_OFFSET,
+            com.kimo.feature.camera.effects.GreenScreenTransformState.MAX_OFFSET
+        )
+        val clampedY = offsetY.coerceIn(
+            -com.kimo.feature.camera.effects.GreenScreenTransformState.MAX_OFFSET,
+            com.kimo.feature.camera.effects.GreenScreenTransformState.MAX_OFFSET
+        )
+        cameraController.liveGlProcessor.updateGreenScreenSubjectTransform(clampedScale, clampedX, clampedY)
+        _uiState.update {
+            it.copy(
+                greenScreen = it.greenScreen.copy(
+                    subjectScale = clampedScale,
+                    subjectOffsetX = clampedX,
+                    subjectOffsetY = clampedY
+                )
+            )
+        }
+    }
+
+    fun resetGreenScreenSubjectTransform() {
+        updateGreenScreenSubjectTransform(1f, 0f, 0f)
     }
 
     fun setGreenScreenColor(color: GreenScreenKeyColor) {
@@ -1368,6 +1457,7 @@ class CameraViewModel(
             maxDurationMs = maxMs,
             onStarted = {
                 soundEngine.playRecordStart()
+                _recordingStartedNonce.update { it + 1 }
                 if (_uiState.value.quality.horizontalLockEnabled) {
                     activeHorizonRollTrack.recordSample(0L, latestRollDegrees)
                 }
@@ -1489,7 +1579,8 @@ class CameraViewModel(
                     effect = snapshot.activeEffect,
                     greenScreen = snapshot.greenScreen,
                     music = snapshot.music,
-                    horizonRollTrack = capturedHorizonTrack
+                    horizonRollTrack = capturedHorizonTrack,
+                    alreadyGpuBaked = cameraController.isVideoCaptureGlEffectActive
                 )
             }.getOrNull()
 

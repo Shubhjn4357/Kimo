@@ -490,7 +490,7 @@ fun CameraActiveToolSheet(
     modifier: Modifier = Modifier
 ) {
     val activeTool = state.activeTool ?: return
-    if (activeTool == CameraTool.MUSIC || activeTool == CameraTool.TELEPROMPTER || activeTool == CameraTool.FILTERS) return
+    if (activeTool == CameraTool.MUSIC || activeTool == CameraTool.TELEPROMPTER || activeTool == CameraTool.FILTERS || activeTool == CameraTool.EFFECTS) return
 
     val density = androidx.compose.ui.platform.LocalDensity.current
     val configuration = androidx.compose.ui.platform.LocalConfiguration.current
@@ -628,17 +628,7 @@ fun CameraActiveToolSheet(
                     onUpdate = onUpdateRetouch,
                     onReset = onResetRetouch
                 )
-                CameraTool.EFFECTS -> EffectsToolContent(
-                    state = state,
-                    liveTileBitmapProvider = liveTileBitmapProvider,
-                    onSelect = onSelectEffect,
-                    onSelectOpener = onSelectOpener,
-                    onOpenOpenerEditDrawer = onOpenOpenerEditDrawer,
-                    onIntensity = onSetEffectIntensity,
-                    onReset = onResetEffect,
-                    onOpenAiModels = onOpenAiModels
-                )
-                CameraTool.FILTERS, CameraTool.MUSIC, CameraTool.TELEPROMPTER -> Unit
+                CameraTool.FILTERS, CameraTool.EFFECTS, CameraTool.MUSIC, CameraTool.TELEPROMPTER -> Unit
             }
             }
         }
@@ -986,177 +976,6 @@ private fun RetouchToolContent(
         },
         testTag = "camera_retouch_precision_slider"
     )
-}
-
-@Composable
-private fun EffectsToolContent(
-    state: CameraUiState,
-    liveTileBitmapProvider: () -> ImageBitmap?,
-    onSelect: (CameraEffectKind) -> Unit,
-    onSelectOpener: (String?) -> Unit,
-    onOpenOpenerEditDrawer: (Boolean) -> Unit,
-    onIntensity: (Float) -> Unit,
-    onReset: () -> Unit,
-    onOpenAiModels: () -> Unit
-) {
-    var selectedTab by remember { mutableIntStateOf(if (state.activeOpenerId != null && !state.activeEffect.enabled) 1 else 0) }
-    val tabLabels = remember { listOf("Effects", "Openers") }
-
-    EditsUnderlineTabRow(
-        items = tabLabels,
-        selectedItem = tabLabels[selectedTab],
-        labelProvider = { it },
-        onSelect = { selectedTab = tabLabels.indexOf(it).coerceAtLeast(0) },
-        darkChrome = true,
-        testTagPrefix = "camera_effects_tab"
-    )
-
-    if (selectedTab == 0) {
-        LazyRow(
-            modifier = Modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            items(items = CameraEffectKind.entries, key = { it.name }) { kind ->
-                val unavailableAi = kind.requiresOptionalModel && !state.segmentationModelInstalled
-                val selected = state.activeEffect.kind == kind && (kind == CameraEffectKind.NONE || state.activeEffect.enabled)
-                val gradeSpec = remember(kind) {
-                    cameraEffectToColorGradeSpec(
-                        kind = kind,
-                        intensity = 0.72f
-                    )
-                }
-                KimoLiveFilterTile(
-                    label = if (unavailableAi) "Get Blur" else kind.label,
-                    gradeSpec = gradeSpec,
-                    liveBitmapProvider = liveTileBitmapProvider,
-                    selected = selected,
-                    blurRadius = if (kind == CameraEffectKind.BG_BLUR) 1.5.dp else 0.dp,
-                    grainAmount = if (kind == CameraEffectKind.SUBTLE_GRAIN) 0.55f else 0f,
-                    darkChrome = true,
-                    tileWidth = 72.dp,
-                    previewHeight = 96.dp,
-                    onClick = {
-                        if (unavailableAi) onOpenAiModels() else onSelect(kind)
-                    },
-                    testTag = "camera_effect_${kind.name.lowercase()}"
-                )
-            }
-        }
-        if (state.activeEffect.enabled && state.activeEffect.kind != CameraEffectKind.NONE) {
-            com.kimo.design.components.KimoPrecisionRulerSlider(
-                label = state.activeEffect.kind.label,
-                valueText = "${(state.activeEffect.intensity * 100).roundToInt()}",
-                value = state.activeEffect.intensity,
-                valueRange = 0f..1f,
-                bipolar = false,
-                onValueChange = onIntensity,
-                testTag = "camera_effect_precision_slider"
-            )
-            CameraCompactActionPill(
-                label = "Reset",
-                icon = AppIcons.Reset,
-                onClick = onReset,
-                testTag = "camera_effect_reset"
-            )
-        }
-    } else {
-        // Minimal Opener Cards (zero heavy borders, crisp visual preview, no inline text inputs)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Surface(
-                onClick = { onSelectOpener(null) },
-                shape = RoundedCornerShape(14.dp),
-                color = Color.White.copy(alpha = if (state.activeOpenerId == null) 0.16f else 0.06f),
-                border = if (state.activeOpenerId == null) BorderStroke(1.5.dp, Color.White) else null,
-                modifier = Modifier
-                    .size(width = 68.dp, height = 64.dp)
-                    .testTag("camera_opener_none")
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Text(
-                        text = "None",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Color.White.copy(alpha = if (state.activeOpenerId == null) 1f else 0.72f),
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-            }
-            BuiltInTitleCards.cards.forEach { card ->
-                val selected = state.activeOpenerId == card.id
-                Surface(
-                    onClick = { onSelectOpener(card.id) },
-                    shape = RoundedCornerShape(14.dp),
-                    color = Color(card.backgroundHex).copy(alpha = 0.88f),
-                    border = if (selected) BorderStroke(1.5.dp, Color.White) else null,
-                    modifier = Modifier
-                        .size(width = 104.dp, height = 64.dp)
-                        .testTag("camera_opener_${card.id}")
-                ) {
-                    Column(
-                        verticalArrangement = Arrangement.Center,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(width = 18.dp, height = 2.5.dp)
-                                .clip(CircleShape)
-                                .background(Color(card.accentHex))
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            text = card.title,
-                            style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.5.sp),
-                            color = Color.White,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = card.animationLabel,
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
-                            color = Color.White.copy(alpha = 0.56f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
-        }
-
-        state.activeOpener?.let { activeOpener ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color.White.copy(alpha = 0.07f))
-                    .clickable { onOpenOpenerEditDrawer(false) }
-                    .padding(horizontal = 12.dp, vertical = 9.dp)
-                    .testTag("camera_opener_open_drawer_btn"),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Tap opener text on screen to edit style",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.White.copy(alpha = 0.82f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                Text(
-                    text = "Customize",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = Color(activeOpener.accentHex)
-                )
-            }
-        }
-    }
 }
 
 /**

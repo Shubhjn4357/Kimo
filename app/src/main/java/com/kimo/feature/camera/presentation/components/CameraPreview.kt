@@ -106,13 +106,20 @@ import com.kimo.feature.camera.domain.model.BuiltInGreenScreenBackdrops
 import com.kimo.feature.camera.domain.model.CameraCaptureMode
 import com.kimo.feature.camera.domain.model.CameraEffectKind
 import com.kimo.feature.camera.domain.model.CameraFilterCatalog
+import com.kimo.feature.camera.domain.model.CameraLensFacing
 import com.kimo.feature.camera.domain.model.CameraTool
 import com.kimo.feature.camera.domain.model.CameraUiState
 import com.kimo.feature.camera.domain.model.FocusTapIndicator
 import com.kimo.feature.camera.domain.model.GreenScreenConfig
 import com.kimo.feature.camera.domain.model.StudioPortraitMode
+import com.kimo.feature.camera.effects.DoubleBufferedMaskStore
+import com.kimo.feature.camera.effects.GreenScreenBgController
+import com.kimo.feature.camera.effects.GreenScreenGestureLayer
+import com.kimo.feature.camera.effects.GreenScreenTransformState
 import com.kimo.feature.camera.effects.LiveCameraRenderParams
+import com.kimo.feature.camera.effects.StageLightMaskAnalyzer
 import com.kimo.feature.camera.sensors.CameraOrientationSensor
+import com.kimo.feature.camera.sensors.HorizonGyroBuffer
 import com.kimo.feature.camera.sensors.HorizonRollTrack
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -236,6 +243,9 @@ fun CameraPreview(
     onSensorOrientationChanged: (Float) -> Unit = {},
     onHorizonRollChanged: (Float) -> Unit = {},
     onTapOpener: (focusSubtitle: Boolean) -> Unit = {},
+    recordingStartedNonce: Int = 0,
+    onUpdateGreenScreenTransform: (scale: Float, offsetX: Float, offsetY: Float) -> Unit = { _, _, _ -> },
+    onResetGreenScreenTransform: () -> Unit = {},
     onReady: () -> Unit,
     onError: (String) -> Unit,
     modifier: Modifier = Modifier
@@ -293,7 +303,19 @@ fun CameraPreview(
         }
     }
 
-    // Single consolidated CameraOrientationSensor for 360° Horizontal Lock, gyro shake damping, HUD Level, and UI rotation
+    // 200Hz hardware-fused TYPE_GAME_ROTATION_VECTOR ring buffer for frame-timestamp Horizon Lock + Artificial Horizon HUD
+    val horizonGyroBuffer = remember(context) { HorizonGyroBuffer(context) }
+    val gyroUiRollState = horizonGyroBuffer.uiRollDegrees.collectAsStateWithLifecycle()
+    DisposableEffect(horizonGyroBuffer, controller) {
+        horizonGyroBuffer.start()
+        controller.attachHorizonGyroBuffer(horizonGyroBuffer)
+        onDispose {
+            controller.attachHorizonGyroBuffer(null)
+            horizonGyroBuffer.stop()
+        }
+    }
+
+    // Single consolidated CameraOrientationSensor for cardinal UI rotation, HUD Level fallback, and shake damping
     val orientationSensor = remember(context) { CameraOrientationSensor(context) }
     DisposableEffect(orientationSensor, controller) {
         var lastCardinal = 0f
@@ -407,7 +429,8 @@ fun CameraPreview(
     //   Temporal EMA + Joint Bilateral RGB Edge-Guided Upsampling shader (zero CPU bitmap compositing!).
     // - Fallback (only if GL SurfaceProcessor unavailable): CPU cutout overlay.
     val wantsSubjectCutout = (state.greenScreen.enabled && state.greenScreen.useOfflinePersonSegmentation) ||
-        state.captureMode.isPortraitOrStudio
+        state.captureMode.isPortraitOrStudio ||
+        (state.activeEffect.enabled && state.activeEffect.kind == CameraEffectKind.BG_BLUR)
     val useAiGpuMaskFeed = hasSelfieSegmenterModel && glProcessorActive && wantsSubjectCutout
     val useNeuralPersonCutout = !glProcessorActive &&
         hasSelfieSegmenterModel &&
@@ -415,8 +438,36 @@ fun CameraPreview(
         state.greenScreen.useOfflinePersonSegmentation
     val needsFrameAnalysis = useAiGpuMaskFeed || useNeuralPersonCutout
 
-    LaunchedEffect(useAiGpuMaskFeed, controller) {
+    // Decoupled LIVE_STREAM MediaPipe SelfieSegmenter + Lock-Free DoubleBufferedMaskStore (~20-30 FPS async mask -> 60 FPS GPU)
+    val doubleBufferedMaskStore = remember { DoubleBufferedMaskStore() }
+    val selfieSegmenterFile = remember(neuralVisionRuntime, hasSelfieSegmenterModel) {
+        neuralVisionRuntime?.resolveSelfieSegmenterFile()
+    }
+    val stageLightMaskAnalyzer = remember(context, doubleBufferedMaskStore, selfieSegmenterFile) {
+        StageLightMaskAnalyzer(
+            context = context,
+            maskStore = doubleBufferedMaskStore,
+            modelFile = selfieSegmenterFile,
+            isFrontCamera = state.lensFacing == CameraLensFacing.FRONT
+        )
+    }
+    DisposableEffect(stageLightMaskAnalyzer, doubleBufferedMaskStore, controller) {
+        controller.attachMaskStore(doubleBufferedMaskStore)
+        onDispose {
+            controller.setDirectImageAnalyzer(null)
+            controller.attachMaskStore(null)
+            stageLightMaskAnalyzer.close()
+        }
+    }
+
+    LaunchedEffect(useAiGpuMaskFeed, state.lensFacing, stageLightMaskAnalyzer, controller) {
+        stageLightMaskAnalyzer.isFrontCamera = state.lensFacing == CameraLensFacing.FRONT
+        stageLightMaskAnalyzer.isEnabled = useAiGpuMaskFeed && stageLightMaskAnalyzer.isModelReady
+        controller.setDirectImageAnalyzer(
+            if (useAiGpuMaskFeed && stageLightMaskAnalyzer.isModelReady) stageLightMaskAnalyzer else null
+        )
         if (!useAiGpuMaskFeed) {
+            doubleBufferedMaskStore.reset()
             controller.liveGlProcessor.clearAiPersonMask()
         }
     }
@@ -502,6 +553,26 @@ fun CameraPreview(
         }
     }
 
+    // Zero-rebind Horizon Lock hardware profile sync (OIS ON + OEM EIS OFF + Ultrawide FOV auto-widen/restore)
+    LaunchedEffect(
+        state.quality.horizontalLockEnabled,
+        state.captureMode,
+        state.quality.videoStabilizationEnabled,
+        state.lensFacing,
+        state.cameraPermissionGranted,
+        state.cameraAvailable,
+        controller
+    ) {
+        if (state.cameraPermissionGranted && state.cameraAvailable) {
+            controller.syncHorizonLockHardwareProfile(
+                enabled = state.quality.horizontalLockEnabled,
+                captureMode = state.captureMode,
+                videoStabilizationEnabled = state.quality.videoStabilizationEnabled,
+                lensFacing = state.lensFacing
+            )
+        }
+    }
+
     // Zero-stall live filter/effect tile thumbnail feed:
     // Primary path reads tiny 128x160 FBO directly on the GL thread (~4.5fps, ZERO Main-thread getBitmap() blocking!).
     // Fallback path (only if CameraEffect unavailable) throttles gently to ~4fps.
@@ -552,6 +623,7 @@ fun CameraPreview(
     }
 
     // Zero-copy ExoPlayer looping Video backdrop routed directly into CameraLiveGlSurfaceProcessor's OES texture
+    // with automatic frame-0 restart via GreenScreenBgController.syncForRecordingStart() when recording begins.
     val glVideoBackdropPath = state.greenScreen.backgroundLocalPath?.takeIf {
         glProcessorActive &&
             state.greenScreen.enabled &&
@@ -559,38 +631,45 @@ fun CameraPreview(
             !useNeuralPersonCutout &&
             File(it).exists()
     }
-    DisposableEffect(glVideoBackdropPath, controller) {
-        if (glVideoBackdropPath == null) {
-            controller.liveGlProcessor.clearGreenScreenVideoBackdrop()
-            onDispose { }
-        } else {
-            val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
-            val player = ExoPlayer.Builder(context).build().apply {
-                setMediaItem(MediaItem.fromUri(Uri.fromFile(File(glVideoBackdropPath))))
-                repeatMode = Player.REPEAT_MODE_ALL
-                volume = 0f
-                playWhenReady = true
-            }
-            var disposed = false
-            controller.liveGlProcessor.acquireGreenScreenVideoSurface { surface ->
-                mainHandler.post {
-                    if (!disposed && surface != null && surface.isValid) {
-                        runCatching {
-                            player.setVideoSurface(surface)
-                            player.prepare()
-                        }
-                    }
-                }
-            }
-            onDispose {
-                disposed = true
-                controller.liveGlProcessor.clearGreenScreenVideoBackdrop()
-                runCatching {
-                    player.clearVideoSurface()
-                    player.release()
-                }
-            }
+    val greenScreenBgController = remember(context, controller) {
+        GreenScreenBgController(context, controller.liveGlProcessor)
+    }
+    DisposableEffect(greenScreenBgController) {
+        onDispose {
+            greenScreenBgController.release()
         }
+    }
+    LaunchedEffect(glVideoBackdropPath, greenScreenBgController) {
+        if (glVideoBackdropPath == null) {
+            greenScreenBgController.stopVideoBackdrop()
+        } else {
+            greenScreenBgController.startVideoBackdrop(Uri.fromFile(File(glVideoBackdropPath)))
+        }
+    }
+    LaunchedEffect(recordingStartedNonce, glVideoBackdropPath, greenScreenBgController) {
+        if (recordingStartedNonce > 0 && glVideoBackdropPath != null) {
+            greenScreenBgController.syncForRecordingStart()
+        }
+    }
+
+    // Live Edits-style Green Screen pinch-to-scale & drag-to-reposition state synced with GreenScreenConfig
+    val greenScreenTransformState = remember {
+        GreenScreenTransformState(
+            initialScale = state.greenScreen.subjectScale,
+            initialOffsetX = state.greenScreen.subjectOffsetX,
+            initialOffsetY = state.greenScreen.subjectOffsetY
+        )
+    }
+    LaunchedEffect(
+        state.greenScreen.subjectScale,
+        state.greenScreen.subjectOffsetX,
+        state.greenScreen.subjectOffsetY
+    ) {
+        greenScreenTransformState.syncFromConfig(
+            scale = state.greenScreen.subjectScale,
+            offsetX = state.greenScreen.subjectOffsetX,
+            offsetY = state.greenScreen.subjectOffsetY
+        )
     }
 
     // Legacy pre-API 33 fallback compositor (ONLY runs if both GL SurfaceProcessor AND AGSL are unavailable)
@@ -993,6 +1072,19 @@ fun CameraPreview(
                     }
             )
 
+            // Edits-style live Green Screen pinch-to-scale & drag-to-reposition overlay (active ONLY when Green Screen is enabled)
+            GreenScreenGestureLayer(
+                active = state.greenScreen.enabled &&
+                    state.activeTool != CameraTool.FILTERS &&
+                    state.activeTool != CameraTool.EFFECTS,
+                transformState = greenScreenTransformState,
+                onLiveTransform = { scale, ox, oy ->
+                    controller.liveGlProcessor.updateGreenScreenSubjectTransform(scale, ox, oy)
+                },
+                onCommitTransform = onUpdateGreenScreenTransform,
+                modifier = Modifier.fillMaxSize()
+            )
+
             // Real MediaPipe SelfieSegmenter foreground person cutout layer (+ opaque backdrop drawn cleanly over SurfaceView)
             val neuralImg = neuralCutoutBitmap
             if (useNeuralPersonCutout && neuralImg != null) {
@@ -1033,26 +1125,6 @@ fun CameraPreview(
                             }
                         }
                 )
-            }
-
-            // Helpful non-intrusive mode badge when AI Cutout is requested before downloading Selfie Segmenter
-            if (state.greenScreen.enabled && state.greenScreen.useOfflinePersonSegmentation && !hasSelfieSegmenterModel) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = KimoPalette.CameraHudSurface.copy(alpha = 0.82f),
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = 64.dp)
-                ) {
-                    Text(
-                        text = "Chroma Key active • Install Selfie Segmenter in Models for AI Cutout",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.90f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-                    )
-                }
             }
 
             // Legacy pre-API 33 Green Screen Compositor Layer
@@ -1316,15 +1388,19 @@ fun CameraPreview(
                 }
             }
 
-            // Consolidated Multi-Orientation Horizon Level Overlay — reads sensor state in draw phase only (0 CameraPreview recompositions!)
-            if (state.quality.showLevelIndicator) {
-                HorizonLevelOverlay(
-                    rollDegreesProvider = { horizonLevelDeg.floatValue },
+            // Zero-recomposition Live Artificial Horizon HUD (reads 200Hz Gyro buffer in Canvas draw phase only!)
+            if (state.quality.showLevelIndicator || state.quality.horizontalLockEnabled) {
+                val effectiveHorizonRollState = remember(horizonGyroBuffer, gyroUiRollState, horizonLevelDeg) {
+                    androidx.compose.runtime.derivedStateOf {
+                        if (horizonGyroBuffer.hasSamples()) gyroUiRollState.value else horizonLevelDeg.floatValue
+                    }
+                }
+                ArtificialHorizonHud(
+                    rollDegreesState = effectiveHorizonRollState,
                     cardinalRotationProvider = { horizonCardinalDeg.floatValue },
-                    isLevelProvider = { horizonIsLevel.value },
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .size(164.dp)
+                    isHorizonLocked = state.quality.horizontalLockEnabled,
+                    hapticsEnabled = hapticsEnabled,
+                    modifier = Modifier.align(Alignment.Center)
                 )
             }
 
@@ -1341,42 +1417,74 @@ fun CameraPreview(
                 onUnlockAeAf = onUnlockAeAf
             )
 
-            // Active GPU Green Screen badge on viewfinder
+            // Active GPU Green Screen badge on viewfinder (+ quick Reset chip when pinched/dragged)
             if (state.greenScreen.enabled) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = Color.Black.copy(alpha = 0.62f),
+                val isGsTransformed = abs(greenScreenTransformState.fgScale - 1f) > 0.03f ||
+                    abs(greenScreenTransformState.fgOffsetX) > 0.02f ||
+                    abs(greenScreenTransformState.fgOffsetY) > 0.02f
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(top = 60.dp, end = 12.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                    ) {
-                        Box(
+                    if (isGsTransformed) {
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.72f),
+                            border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.25f)),
                             modifier = Modifier
-                                .size(9.dp)
                                 .clip(CircleShape)
-                                .background(
-                                    if (state.greenScreen.useOfflinePersonSegmentation) Color(0xFF00B140)
-                                    else Color(state.greenScreen.effectiveKeySwatchHex())
-                                )
-                        )
-                        Text(
-                            text = when {
-                                state.greenScreen.useOfflinePersonSegmentation && hasSelfieSegmenterModel ->
-                                    "AI Cutout • ${state.greenScreen.backgroundLabel}"
-                                state.greenScreen.useOfflinePersonSegmentation ->
-                                    "Smart Cutout • ${state.greenScreen.backgroundLabel}"
-                                else ->
-                                    "Chroma Key • ${state.greenScreen.backgroundLabel}"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White,
-                            fontWeight = FontWeight.Medium
-                        )
+                                .clickable {
+                                    KimoHaptics.performSnapTick(view, latestHaptics)
+                                    greenScreenTransformState.resetTransform()
+                                    controller.liveGlProcessor.updateGreenScreenSubjectTransform(1f, 0f, 0f)
+                                    onResetGreenScreenTransform()
+                                }
+                                .testTag("camera_greenscreen_reset_transform")
+                        ) {
+                            Text(
+                                text = "Reset",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = KimoPalette.FocusGold,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color.Black.copy(alpha = 0.62f)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(9.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (state.greenScreen.useOfflinePersonSegmentation) Color(0xFF00B140)
+                                        else Color(state.greenScreen.effectiveKeySwatchHex())
+                                    )
+                            )
+                            Text(
+                                text = when {
+                                    state.greenScreen.useOfflinePersonSegmentation && hasSelfieSegmenterModel ->
+                                        "AI Cutout • ${state.greenScreen.backgroundLabel}"
+                                    state.greenScreen.useOfflinePersonSegmentation ->
+                                        "Smart Cutout • ${state.greenScreen.backgroundLabel}"
+                                    else ->
+                                        "Chroma Key • ${state.greenScreen.backgroundLabel}"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
                     }
                 }
             }
@@ -1541,10 +1649,17 @@ private fun CameraOpticalOverlay(
 
     Canvas(modifier = Modifier.fillMaxSize()) {
         if (vignetteStrength > 0.04f) {
-            val edgeW = size.minDimension * 0.18f
+            val radialRadius = (size.maxDimension * 0.72f).coerceAtLeast(1f)
             drawRect(
-                color = Color.Black.copy(alpha = (vignetteStrength * 0.42f).coerceIn(0f, 0.55f)),
-                style = Stroke(width = edgeW)
+                brush = Brush.radialGradient(
+                    colorStops = arrayOf(
+                        0.0f to Color.Transparent,
+                        0.55f to Color.Transparent,
+                        1.0f to Color.Black.copy(alpha = (vignetteStrength * 0.44f).coerceIn(0f, 0.48f))
+                    ),
+                    center = center,
+                    radius = radialRadius
+                )
             )
         }
         if (grainIntensity > 0.02f) {

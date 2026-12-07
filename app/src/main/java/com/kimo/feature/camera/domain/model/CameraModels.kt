@@ -336,7 +336,7 @@ data class RetouchConfig(
 enum class CameraEffectKind(val label: String, val requiresOptionalModel: Boolean = false) {
     NONE("None"),
     SOFT_VIGNETTE("Cinema Vignette"),
-    BG_BLUR("Background Blur", requiresOptionalModel = true),
+    BG_BLUR("Background Blur"),
     GLOW_HALATION("Film Halation"),
     SUBTLE_GRAIN("35mm Grain"),
     SPLIT_TONE("Split Tone"),
