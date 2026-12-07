@@ -5,22 +5,25 @@ import java.nio.ByteOrder
 import java.util.concurrent.locks.ReentrantLock
 
 /**
- * Zero-stall double-buffered foreground segmentation mask store bridging async 20–30 FPS
- * MediaPipe [androidx.camera.core.ImageAnalysis] inference to the 60 FPS OpenGL ES render thread.
+ * Zero-stall double-buffered 2-channel `(confidence, continuousDepth)` store bridging async
+ * 20–30 FPS ML Kit / MediaPipe [androidx.camera.core.ImageAnalysis] inference to the 60 FPS
+ * OpenGL ES render thread (`GL_LUMINANCE_ALPHA`, 2 bytes per pixel):
+ * - Byte 0 (`.r` in GLSL): foreground subject confidence in `[0, 255]` (for Green Screen & Studio Stage/Cutout)
+ * - Byte 1 (`.a` in GLSL): continuous optical depth in `[0, 255]` (`0` = focal plane, `255` = far background)
  *
- * - Producer (MediaPipe thread) writes 8-bit confidence bytes into [writeBuffer] lock-free,
- *   then swaps references under a ~100ns [swapLock].
- * - Consumer (GL HandlerThread) calls [tryConsumeForGl] with [ReentrantLock.tryLock] — if a swap
- *   is mid-flight, GL immediately reuses the previous GPU texture with ZERO frame drops.
+ * - Producer writes interleaved `(confidence, depth)` bytes into [writeBuffer] lock-free, then swaps
+ *   references under a ~100ns [swapLock].
+ * - Consumer (GL HandlerThread) calls [tryConsumeForGl] with [ReentrantLock.tryLock] — if a swap is
+ *   mid-flight, GL immediately reuses the previous GPU texture with ZERO frame drops.
  * - Tracks exponentially smoothed subject spotlight center ([spotCenterX], [spotCenterY]) in
- *   OpenGL UV coordinates (bottom-left origin) for face/silhouette-anchored Stage Light.
+ *   OpenGL UV coordinates (bottom-left origin) for face/silhouette-anchored Portrait & Stage Light.
  */
 class DoubleBufferedMaskStore(
     initialCapacityBytes: Int = DEFAULT_MASK_BYTES
 ) {
     private val swapLock = ReentrantLock()
 
-    // Owned exclusively by MediaPipe writer thread until swap
+    // Owned exclusively by ML inference writer thread until swap
     private var writeBuffer: ByteBuffer = allocateDirect(initialCapacityBytes)
 
     // Owned by swapLock; read by GL thread during glTexSubImage2D / glTexImage2D
@@ -47,7 +50,7 @@ class DoubleBufferedMaskStore(
         private set
 
     fun obtainWriteBuffer(width: Int, height: Int): ByteBuffer {
-        val needed = (width * height).coerceAtLeast(1)
+        val needed = (width * height * BYTES_PER_PIXEL).coerceAtLeast(BYTES_PER_PIXEL)
         if (writeBuffer.capacity() < needed) {
             writeBuffer = allocateDirect(needed)
         }
@@ -63,13 +66,13 @@ class DoubleBufferedMaskStore(
         hasCentroid: Boolean = true
     ) {
         if (width <= 0 || height <= 0) return
-        val byteCount = width * height
+        val byteCount = width * height * BYTES_PER_PIXEL
         if (writeBuffer.capacity() < byteCount) return
         writeBuffer.limit(byteCount)
         writeBuffer.position(0)
 
         if (hasCentroid) {
-            // Exponential smoothing eliminates Stage Light spotlight jitter
+            // Exponential smoothing eliminates Stage Light / Portrait spotlight jitter
             val alpha = 0.22f
             spotCenterX += (rawSpotX.coerceIn(0.08f, 0.92f) - spotCenterX) * alpha
             spotCenterY += (rawSpotY.coerceIn(0.12f, 0.92f) - spotCenterY) * alpha
@@ -129,9 +132,10 @@ class DoubleBufferedMaskStore(
     }
 
     private fun allocateDirect(bytes: Int): ByteBuffer =
-        ByteBuffer.allocateDirect(bytes.coerceAtLeast(1)).order(ByteOrder.nativeOrder())
+        ByteBuffer.allocateDirect(bytes.coerceAtLeast(BYTES_PER_PIXEL)).order(ByteOrder.nativeOrder())
 
     companion object {
-        private const val DEFAULT_MASK_BYTES = 256 * 256
+        const val BYTES_PER_PIXEL = 2
+        private const val DEFAULT_MASK_BYTES = 256 * 256 * BYTES_PER_PIXEL
     }
 }

@@ -26,7 +26,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -37,8 +36,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -68,7 +65,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -80,14 +76,12 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.kimo.core.media.NativeGallerySaver
-import com.kimo.core.ui.icons.AppIcons
 import com.kimo.core.ui.icons.CameraIcons
 import com.kimo.core.ui.icons.MediaIcons
 import com.kimo.design.components.combineCameraLookGradeSpec
 import com.kimo.design.tokens.JetBrainsMonoFontFamily
 import com.kimo.design.tokens.KimoHaptics
 import com.kimo.design.tokens.KimoPalette
-import com.kimo.feature.camera.domain.model.CameraArLensPreset
 import com.kimo.feature.camera.domain.model.CameraCaptureMode
 import com.kimo.feature.camera.domain.model.CameraColorMode
 import com.kimo.feature.camera.domain.model.CameraEffectKind
@@ -159,8 +153,6 @@ fun CameraScreen(
 
     var showNothingLutStrip by remember { mutableStateOf(false) }
     var railExpanded by remember { mutableStateOf(true) }
-    var rightRailExpanded by remember { mutableStateOf(false) }
-    var arCarouselOpen by remember { mutableStateOf(false) }
     var holdBaseZoomRatio by remember { mutableFloatStateOf(1f) }
     var railInteractionToken by remember { mutableLongStateOf(System.currentTimeMillis()) }
     // Held as State<ImageBitmap?> (never read inside CameraScreen) so live filter thumbnails cause 0 parent recompositions
@@ -193,9 +185,6 @@ fun CameraScreen(
     LaunchedEffect(state.teleprompter.visible, state.activeTool, state.showSettingsSheet) {
         if (state.teleprompter.visible || state.activeTool != null) {
             railExpanded = false
-        }
-        if (state.activeTool != null || state.showSettingsSheet) {
-            arCarouselOpen = false
         }
     }
 
@@ -316,7 +305,7 @@ fun CameraScreen(
                 .background(Color.Black)
                 .onSizeChanged { previewContainerSize = it }
         ) {
-            // Stream throttled (~11fps, 72x90 offscreen FBO) live camera frame into GPU Filter & Effect cards
+            // Stream throttled (~11fps, 144x180 4:5 aspect-fill offscreen FBO) live camera frame into GPU Filter & Effect cards
             val shouldSampleLiveTiles = hudMode.shouldSampleLiveTiles
 
             CameraPreview(
@@ -453,47 +442,6 @@ fun CameraScreen(
                 )
             }
 
-            // Collapsible Right-Edge Ghost Tool Rail (Flip, Flash, Night Boost, + expand)
-            if (!isCapturing && !hudMode.isFullScreenLookHud && state.cameraPermissionGranted && state.cameraAvailable) {
-                CameraRightGhostRail(
-                    expanded = rightRailExpanded,
-                    flashMode = state.flashMode,
-                    nightBoostEnabled = state.nightBoostEnabled,
-                    timerMode = state.timerMode,
-                    gridEnabled = state.quality.showGrid,
-                    horizontalLockEnabled = state.quality.horizontalLockEnabled,
-                    flipEnabled = state.capabilities.hasFrontCamera && state.capabilities.hasBackCamera,
-                    uiRotationDeg = uiRot,
-                    flipSpinDeg = flipSpin,
-                    hapticsEnabled = hapticsEnabled,
-                    onFlipCamera = {
-                        flipSpinDeg += 180f
-                        viewModel.toggleLensFacing()
-                    },
-                    onCycleFlash = viewModel::cycleFlashMode,
-                    onToggleNightBoost = viewModel::toggleNightBoost,
-                    onToggleExpanded = { rightRailExpanded = !rightRailExpanded },
-                    onCycleTimer = {
-                        val nextTimer = when (state.timerMode) {
-                            TimerCountdownMode.OFF -> TimerCountdownMode.SEC_3
-                            TimerCountdownMode.SEC_3 -> TimerCountdownMode.SEC_5
-                            TimerCountdownMode.SEC_5 -> TimerCountdownMode.SEC_10
-                            else -> TimerCountdownMode.OFF
-                        }
-                        viewModel.setTimerMode(nextTimer)
-                    },
-                    onToggleGrid = { viewModel.updateQuality { it.copy(showGrid = !it.showGrid) } },
-                    onToggleHorizontalLock = viewModel::toggleHorizontalLock,
-                    onOpenSettings = {
-                        rightRailExpanded = false
-                        onOpenCameraSettings()
-                    },
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(top = 66.dp, end = 12.dp)
-                )
-            }
-
             // Full-frame Visual Countdown Overlay (Ghost Style)
             AnimatedVisibility(
                 visible = state.recordingPhase == RecordingPhase.COUNTDOWN && state.countdownRemainingSec > 0,
@@ -584,6 +532,8 @@ fun CameraScreen(
                     supportedFps = state.capabilities.supportedFps,
                     supportsHdr = state.capabilities.supportsHdr,
                     hapticsEnabled = hapticsEnabled,
+                    nightBoostEnabled = state.nightBoostEnabled,
+                    onToggleNightBoost = viewModel::toggleNightBoost,
                     onCycleFlash = viewModel::cycleFlashMode,
                     onToggleHorizontalLock = viewModel::toggleHorizontalLock,
                     onCycleTimer = {
@@ -818,42 +768,18 @@ fun CameraScreen(
                     }
                 }
 
-                // Inline Ghost AR Face Lens Carousel above Shutter Row
-                AnimatedVisibility(
-                    visible = arCarouselOpen && !isCapturing && activeSheetKey == null && !hudMode.isFullScreenLookHud && !state.showSettingsSheet,
-                    enter = fadeIn(tween(150)) + slideInVertically(spring(dampingRatio = 0.82f, stiffness = 460f)) { it / 3 },
-                    exit = fadeOut(tween(120)) + slideOutVertically(tween(140)) { it / 3 }
-                ) {
-                    CameraArLensCarousel(
-                        activeLens = state.activeArLens,
-                        hapticsEnabled = hapticsEnabled,
-                        onSelectLens = { preset ->
-                            viewModel.selectArLens(preset)
-                        },
-                        modifier = Modifier.padding(bottom = 8.dp)
-                    )
-                }
-
-                // Shutter Row (Effects | Shutter | AR Lens + Camera Tools — compact shutter-only when Filter, Effects, or Retouch HUD is active)
+                // Shutter Row (Effects | Shutter | Camera Tools — compact shutter-only when Filter, Effects, or Retouch HUD is active)
                 RecordButtonBar(
                     state = state,
                     toolsWindowVisible = hudMode is CameraHudMode.ToolsWindow,
                     hapticsEnabled = hapticsEnabled,
                     sensorUiRotationDeg = sensorUiRotationDeg,
                     compactShutterOnly = hudMode.usesCompactShutterOnly,
-                    arCarouselOpen = arCarouselOpen,
-                    arLensActive = state.activeArLens != CameraArLensPreset.NONE,
-                    onToggleArCarousel = {
-                        viewModel.setShowSettingsSheet(false)
-                        arCarouselOpen = !arCarouselOpen
-                    },
                     onOpenEffects = {
-                        arCarouselOpen = false
                         viewModel.setShowSettingsSheet(false)
                         viewModel.selectTool(CameraTool.EFFECTS)
                     },
                     onRecordTap = {
-                        arCarouselOpen = false
                         viewModel.setShowSettingsSheet(false)
                         if (state.quality.saveToGalleryCopy &&
                             CameraPermissionManager.needsLegacyGalleryWritePermission() &&
@@ -873,7 +799,6 @@ fun CameraScreen(
                         }
                     },
                     onHoldRecordStarted = {
-                        arCarouselOpen = false
                         viewModel.setShowSettingsSheet(false)
                         holdBaseZoomRatio = state.zoomRatio
                         viewModel.startHoldVideoRecording()
@@ -892,7 +817,6 @@ fun CameraScreen(
                     },
                     onTogglePauseResume = viewModel::togglePauseResumeRecording,
                     onToggleToolsWindow = {
-                        arCarouselOpen = false
                         viewModel.selectTool(null)
                         viewModel.setShowSettingsSheet(!state.showSettingsSheet)
                     }
@@ -1147,222 +1071,5 @@ fun CameraScreen(
             },
             onDismiss = { viewModel.setShowClipReviewSheet(false) }
         )
-    }
-}
-
-/**
- * Collapsible Right-Edge Ghost Tool Rail modeled after Snapchat's minimalist edge rail:
- * `Flip`, `Flash`, `Night Boost`, and `+` expanding quick `Timer`, `Grid`, `H-Lock`, and `Settings`.
- */
-@Composable
-private fun CameraRightGhostRail(
-    expanded: Boolean,
-    flashMode: CameraFlashMode,
-    nightBoostEnabled: Boolean,
-    timerMode: TimerCountdownMode,
-    gridEnabled: Boolean,
-    horizontalLockEnabled: Boolean,
-    flipEnabled: Boolean,
-    uiRotationDeg: Float,
-    flipSpinDeg: Float,
-    hapticsEnabled: Boolean,
-    onFlipCamera: () -> Unit,
-    onCycleFlash: () -> Unit,
-    onToggleNightBoost: () -> Unit,
-    onToggleExpanded: () -> Unit,
-    onCycleTimer: () -> Unit,
-    onToggleGrid: () -> Unit,
-    onToggleHorizontalLock: () -> Unit,
-    onOpenSettings: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val view = LocalView.current
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = modifier.testTag("camera_right_ghost_rail")
-    ) {
-        FrostedCameraCircleIcon(
-            icon = CameraIcons.FlipCamera,
-            contentDescription = "Flip camera",
-            enabled = flipEnabled,
-            iconRotation = uiRotationDeg + flipSpinDeg,
-            testTag = "camera_right_rail_flip_button",
-            onClick = {
-                KimoHaptics.performSnapTick(view, hapticsEnabled)
-                onFlipCamera()
-            }
-        )
-
-        FrostedCameraCircleIcon(
-            icon = when (flashMode) {
-                CameraFlashMode.OFF -> CameraIcons.FlashOff
-                CameraFlashMode.AUTO -> CameraIcons.FlashAuto
-                CameraFlashMode.ON, CameraFlashMode.TORCH -> CameraIcons.FlashOn
-            },
-            contentDescription = "Flash ${flashMode.label}",
-            active = flashMode != CameraFlashMode.OFF,
-            iconRotation = uiRotationDeg,
-            testTag = "camera_right_rail_flash_button",
-            onClick = {
-                KimoHaptics.performSnapTick(view, hapticsEnabled)
-                onCycleFlash()
-            }
-        )
-
-        FrostedCameraCircleIcon(
-            icon = if (nightBoostEnabled) AppIcons.SparkleFilled else AppIcons.Sparkle,
-            contentDescription = "Night Boost low-light mode",
-            active = nightBoostEnabled,
-            iconRotation = uiRotationDeg,
-            testTag = "camera_night_boost_button",
-            onClick = {
-                KimoHaptics.performSnapTick(view, hapticsEnabled)
-                onToggleNightBoost()
-            }
-        )
-
-        AnimatedVisibility(
-            visible = expanded,
-            enter = fadeIn(tween(140)),
-            exit = fadeOut(tween(120))
-        ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                FrostedCameraCircleIcon(
-                    icon = if (timerMode != TimerCountdownMode.OFF) CameraIcons.TimerActive else CameraIcons.Timer,
-                    contentDescription = "Timer ${timerMode.label}",
-                    active = timerMode != TimerCountdownMode.OFF,
-                    iconRotation = uiRotationDeg,
-                    testTag = "camera_right_rail_timer_button",
-                    onClick = {
-                        KimoHaptics.performSnapTick(view, hapticsEnabled)
-                        onCycleTimer()
-                    }
-                )
-                FrostedCameraCircleIcon(
-                    icon = CameraIcons.Grid,
-                    contentDescription = "Toggle framing grid",
-                    active = gridEnabled,
-                    iconRotation = uiRotationDeg,
-                    testTag = "camera_right_rail_grid_button",
-                    onClick = {
-                        KimoHaptics.performSnapTick(view, hapticsEnabled)
-                        onToggleGrid()
-                    }
-                )
-                FrostedCameraCircleIcon(
-                    icon = CameraIcons.HorizonLock,
-                    contentDescription = "Toggle horizon lock",
-                    active = horizontalLockEnabled,
-                    iconRotation = uiRotationDeg,
-                    testTag = "camera_right_rail_hlock_button",
-                    onClick = {
-                        KimoHaptics.performSnapTick(view, hapticsEnabled)
-                        onToggleHorizontalLock()
-                    }
-                )
-                FrostedCameraCircleIcon(
-                    icon = AppIcons.Settings,
-                    contentDescription = "Camera settings",
-                    iconRotation = uiRotationDeg,
-                    testTag = "camera_right_rail_settings_button",
-                    onClick = {
-                        KimoHaptics.performSnapTick(view, hapticsEnabled)
-                        onOpenSettings()
-                    }
-                )
-            }
-        }
-
-        FrostedCameraCircleIcon(
-            icon = if (expanded) AppIcons.Close else AppIcons.Add,
-            contentDescription = if (expanded) "Collapse quick tools" else "Expand quick tools",
-            active = expanded,
-            iconRotation = uiRotationDeg,
-            testTag = "camera_right_rail_expand_button",
-            onClick = {
-                KimoHaptics.performSnapTick(view, hapticsEnabled)
-                onToggleExpanded()
-            }
-        )
-    }
-}
-
-/**
- * Inline Ghost AR Face Lens Carousel docked right above the shutter bar.
- */
-@Composable
-private fun CameraArLensCarousel(
-    activeLens: CameraArLensPreset,
-    hapticsEnabled: Boolean,
-    onSelectLens: (CameraArLensPreset) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val view = LocalView.current
-    LazyRow(
-        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
-        verticalAlignment = Alignment.CenterVertically,
-        contentPadding = PaddingValues(horizontal = 20.dp),
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("camera_ar_lens_carousel")
-    ) {
-        items(items = CameraArLensPreset.entries, key = { it.id }) { preset ->
-            val selected = preset == activeLens
-            val accent = Color(preset.accentHex)
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(3.dp),
-                modifier = Modifier
-                    .clickable {
-                        KimoHaptics.performSegmentSelect(view, hapticsEnabled)
-                        onSelectLens(preset)
-                    }
-                    .testTag("camera_ar_lens_${preset.id}")
-            ) {
-                Surface(
-                    shape = CircleShape,
-                    color = if (selected) Color.White.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.22f),
-                    border = BorderStroke(
-                        width = if (selected) 1.75.dp else 1.dp,
-                        color = if (selected) accent else Color.White.copy(alpha = 0.34f)
-                    ),
-                    modifier = Modifier.size(48.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                        Text(
-                            text = preset.badge,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                letterSpacing = 0.4.sp
-                            ),
-                            color = if (selected) Color.White else accent.copy(alpha = 0.92f),
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                }
-                Text(
-                    text = preset.label,
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 9.5.sp,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        shadow = Shadow(
-                            color = Color.Black.copy(alpha = 0.8f),
-                            offset = Offset(0f, 1f),
-                            blurRadius = 3f
-                        )
-                    ),
-                    color = if (selected) Color.White else Color.White.copy(alpha = 0.78f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
     }
 }

@@ -101,7 +101,6 @@ import com.kimo.core.ui.icons.CameraIcons
 import com.kimo.design.components.StudioPrimaryPillButton
 import com.kimo.design.tokens.KimoHaptics
 import com.kimo.design.tokens.KimoPalette
-import com.kimo.feature.camera.data.camera.CameraWarmupHolder
 import com.kimo.feature.camera.data.camera.CameraXController
 import com.kimo.feature.camera.domain.model.BuiltInGreenScreenBackdrops
 import com.kimo.feature.camera.domain.model.CameraCaptureMode
@@ -118,7 +117,6 @@ import com.kimo.feature.camera.effects.DoubleBufferedMaskStore
 import com.kimo.feature.camera.effects.GreenScreenBgController
 import com.kimo.feature.camera.effects.GreenScreenGestureLayer
 import com.kimo.feature.camera.effects.GreenScreenTransformState
-import com.kimo.feature.camera.effects.SnapFaceAnalyzer
 import com.kimo.feature.camera.effects.StageLightMaskAnalyzer
 import com.kimo.feature.camera.presentation.state.CameraHudMode
 import com.kimo.feature.camera.sensors.CameraOrientationSensor
@@ -441,61 +439,35 @@ fun CameraPreview(
         )
     }
 
-    val snapFaceAnalyzer = remember(context, controller) {
-        val profile = CameraWarmupHolder.profile(context)
-        SnapFaceAnalyzer(
-            isFrontCamera = state.lensFacing == CameraLensFacing.FRONT,
-            frameSkipMod = profile.mlFrameSkipMod
-        ) { faceState ->
-            controller.liveGlProcessor.updateSnapFaceState(faceState)
-        }
-    }
-
     val wantsSubjectCutout = (state.greenScreen.enabled && state.greenScreen.useOfflinePersonSegmentation) ||
         state.captureMode.isPortraitOrStudio ||
         (state.activeEffect.enabled && state.activeEffect.kind == CameraEffectKind.BG_BLUR)
-    val wantsFaceTracking = glProcessorActive && state.activeArLens.requiresFaceTracking && snapFaceAnalyzer.isReady
     val useAiGpuMaskFeed = glProcessorActive && wantsSubjectCutout && stageLightMaskAnalyzer.isModelReady
     val useNeuralPersonCutout = !glProcessorActive &&
         hasSelfieSegmenterModel &&
         state.greenScreen.enabled &&
         state.greenScreen.useOfflinePersonSegmentation
-    val needsFrameAnalysis = useAiGpuMaskFeed || useNeuralPersonCutout || wantsFaceTracking
+    val needsFrameAnalysis = useAiGpuMaskFeed || useNeuralPersonCutout
 
-    DisposableEffect(stageLightMaskAnalyzer, snapFaceAnalyzer, doubleBufferedMaskStore, controller) {
+    DisposableEffect(stageLightMaskAnalyzer, doubleBufferedMaskStore, controller) {
         controller.attachMaskStore(doubleBufferedMaskStore)
         stageLightMaskAnalyzer.onNoPersonDetected = {
             controller.liveGlProcessor.clearAiPersonMask()
         }
-        stageLightMaskAnalyzer.uprightBitmapListener = { uprightBmp ->
-            if (snapFaceAnalyzer.isEnabled) {
-                snapFaceAnalyzer.processSharedUprightBitmap(uprightBmp)
-            }
-        }
         onDispose {
             stageLightMaskAnalyzer.onNoPersonDetected = null
-            stageLightMaskAnalyzer.uprightBitmapListener = null
             controller.setDirectImageAnalyzer(null)
             controller.attachMaskStore(null)
-            snapFaceAnalyzer.close()
             stageLightMaskAnalyzer.close()
         }
     }
 
-    LaunchedEffect(useAiGpuMaskFeed, wantsFaceTracking, state.lensFacing, stageLightMaskAnalyzer, snapFaceAnalyzer, controller) {
+    LaunchedEffect(useAiGpuMaskFeed, state.lensFacing, stageLightMaskAnalyzer, controller) {
         val isFront = state.lensFacing == CameraLensFacing.FRONT
         stageLightMaskAnalyzer.isFrontCamera = isFront
         stageLightMaskAnalyzer.enableSegmentation = useAiGpuMaskFeed
-        stageLightMaskAnalyzer.isEnabled = useAiGpuMaskFeed || wantsFaceTracking
-        snapFaceAnalyzer.isFrontCamera = isFront
-        snapFaceAnalyzer.isEnabled = wantsFaceTracking
-        controller.setDirectImageAnalyzer(
-            when {
-                useAiGpuMaskFeed || (wantsFaceTracking && stageLightMaskAnalyzer.isModelReady) -> stageLightMaskAnalyzer
-                wantsFaceTracking -> snapFaceAnalyzer
-                else -> null
-            }
-        )
+        stageLightMaskAnalyzer.isEnabled = useAiGpuMaskFeed
+        controller.setDirectImageAnalyzer(if (useAiGpuMaskFeed) stageLightMaskAnalyzer else null)
         if (!useAiGpuMaskFeed) {
             doubleBufferedMaskStore.reset()
             controller.liveGlProcessor.clearAiPersonMask()
@@ -780,8 +752,7 @@ fun CameraPreview(
         state.studioCutoutBackdropHex,
         state.studioStageWhiteBackdrop,
         state.greenScreen,
-        state.nightBoostEnabled,
-        state.activeArLens
+        state.nightBoostEnabled
     ) {
         CameraLookRecipe.fromUiState(state)
     }

@@ -546,14 +546,14 @@ fun IphoneFilterViewfinderIndicator(
                 .testTag("iphone_filter_preset_pill")
         )
 
-        // Backgroundless center-active live preview card strip
-        val cardWidth = 50.dp
-        val cardHeight = 56.dp
+        // Backgroundless center-active full-bleed 4:5 live preview card strip
+        val cardWidth = 56.dp
+        val cardHeight = 70.dp
         BoxWithConstraints(
             contentAlignment = Alignment.Center,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(70.dp)
+                .height(78.dp)
                 .testTag("iphone_filter_card_carousel")
         ) {
             val sidePadding = ((maxWidth - cardWidth) / 2).coerceAtLeast(0.dp)
@@ -562,7 +562,7 @@ fun IphoneFilterViewfinderIndicator(
                 state = listState,
                 flingBehavior = snapFlingBehavior,
                 contentPadding = PaddingValues(horizontal = sidePadding),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxSize()
             ) {
@@ -572,12 +572,12 @@ fun IphoneFilterViewfinderIndicator(
                 ) { index, preset ->
                     val isSelected = preset.id == activePresetId
                     val tileScale by animateFloatAsState(
-                        targetValue = if (isSelected) 1.12f else 0.94f,
-                        animationSpec = spring(dampingRatio = 0.78f, stiffness = 460f),
+                        targetValue = if (isSelected) 1.0f else 0.90f,
+                        animationSpec = spring(dampingRatio = 0.80f, stiffness = 460f),
                         label = "iphone_filter_card_scale_$index"
                     )
                     val tileAlpha by animateFloatAsState(
-                        targetValue = if (isSelected) 1f else 0.60f,
+                        targetValue = if (isSelected) 1f else 0.72f,
                         animationSpec = spring(dampingRatio = 0.85f, stiffness = 420f),
                         label = "iphone_filter_card_alpha_$index"
                     )
@@ -595,8 +595,8 @@ fun IphoneFilterViewfinderIndicator(
                             }
                             .clip(RoundedCornerShape(10.dp))
                             .border(
-                                width = if (isSelected) 1.dp else 0.75.dp,
-                                color = Color.White.copy(alpha = if (isSelected) 0.35f else 0.18f),
+                                width = if (isSelected) 0.dp else 0.75.dp,
+                                color = Color.White.copy(alpha = if (isSelected) 0f else 0.22f),
                                 shape = RoundedCornerShape(10.dp)
                             )
                             .clickable {
@@ -620,19 +620,19 @@ fun IphoneFilterViewfinderIndicator(
                 }
             }
 
-            // Fixed dead-center selection reticle framing the active live preview card
+            // Snug dead-center selection reticle hugging the full-bleed active live preview card
             Box(
                 modifier = Modifier
-                    .size(width = 60.dp, height = 66.dp)
+                    .size(width = 58.dp, height = 72.dp)
                     .border(
                         width = 2.dp,
                         color = Color.White,
-                        shape = RoundedCornerShape(13.dp)
+                        shape = RoundedCornerShape(11.dp)
                     )
                     .border(
                         width = 0.75.dp,
                         color = Color(0xFFFFD60A).copy(alpha = 0.55f),
-                        shape = RoundedCornerShape(13.dp)
+                        shape = RoundedCornerShape(11.dp)
                     )
                     .testTag("iphone_filter_center_reticle")
             )

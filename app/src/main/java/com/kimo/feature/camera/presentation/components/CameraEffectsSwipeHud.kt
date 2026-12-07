@@ -228,13 +228,13 @@ fun CameraEffectsSwipeCarousel(
                 .testTag("camera_effects_active_pill")
         )
 
-        val cardWidth = 52.dp
-        val cardHeight = 58.dp
+        val cardWidth = 56.dp
+        val cardHeight = 70.dp
         BoxWithConstraints(
             contentAlignment = Alignment.Center,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(74.dp)
+                .height(78.dp)
                 .testTag("camera_effects_swipe_carousel")
         ) {
             val sidePadding = ((maxWidth - cardWidth) / 2).coerceAtLeast(0.dp)
@@ -243,7 +243,7 @@ fun CameraEffectsSwipeCarousel(
                 state = listState,
                 flingBehavior = snapFlingBehavior,
                 contentPadding = PaddingValues(horizontal = sidePadding),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxSize()
             ) {
@@ -253,12 +253,12 @@ fun CameraEffectsSwipeCarousel(
                 ) { index, kind ->
                     val isSelected = kind == currentKind
                     val tileScale by animateFloatAsState(
-                        targetValue = if (isSelected) 1.12f else 0.94f,
-                        animationSpec = spring(dampingRatio = 0.78f, stiffness = 460f),
+                        targetValue = if (isSelected) 1.0f else 0.90f,
+                        animationSpec = spring(dampingRatio = 0.80f, stiffness = 460f),
                         label = "effect_card_scale_$index"
                     )
                     val tileAlpha by animateFloatAsState(
-                        targetValue = if (isSelected) 1f else 0.60f,
+                        targetValue = if (isSelected) 1f else 0.72f,
                         animationSpec = spring(dampingRatio = 0.85f, stiffness = 420f),
                         label = "effect_card_alpha_$index"
                     )
@@ -274,11 +274,11 @@ fun CameraEffectsSwipeCarousel(
                                 scaleY = tileScale
                                 alpha = tileAlpha
                             }
-                            .clip(RoundedCornerShape(11.dp))
+                            .clip(RoundedCornerShape(10.dp))
                             .border(
-                                width = if (isSelected) 1.dp else 0.75.dp,
-                                color = Color.White.copy(alpha = if (isSelected) 0.35f else 0.18f),
-                                shape = RoundedCornerShape(11.dp)
+                                width = if (isSelected) 0.dp else 0.75.dp,
+                                color = Color.White.copy(alpha = if (isSelected) 0f else 0.22f),
+                                shape = RoundedCornerShape(10.dp)
                             )
                             .clickable {
                                 if (!isSelected) {
@@ -302,19 +302,19 @@ fun CameraEffectsSwipeCarousel(
                 }
             }
 
-            // Fixed dead-center selection reticle framing the active effect card
+            // Snug dead-center selection reticle hugging the full-bleed active effect card
             Box(
                 modifier = Modifier
-                    .size(width = 62.dp, height = 68.dp)
+                    .size(width = 58.dp, height = 72.dp)
                     .border(
                         width = 2.dp,
                         color = Color.White,
-                        shape = RoundedCornerShape(14.dp)
+                        shape = RoundedCornerShape(11.dp)
                     )
                     .border(
                         width = 0.75.dp,
                         color = Color(0xFFFFD60A).copy(alpha = 0.55f),
-                        shape = RoundedCornerShape(14.dp)
+                        shape = RoundedCornerShape(11.dp)
                     )
                     .testTag("camera_effects_center_reticle")
             )

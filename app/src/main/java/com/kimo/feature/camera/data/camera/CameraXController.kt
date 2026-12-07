@@ -976,8 +976,43 @@ class CameraXController(
                 }
             }
 
-            // Leave TONEMAP_MODE, SHADING_MODE, and ABERRATION_MODE under OEM ISP auto control on
-            // live Preview so proprietary HDR+/local tone mapping & saturated color science stay vibrant.
+            // Enable high-quality chromatic aberration, hot-pixel, and lens shading correction when within frame budget,
+            // while leaving TONEMAP_MODE under OEM ISP auto control so HDR+ & vibrant color science stay vivid.
+            val availAberration = c2Info?.getCameraCharacteristic(CameraCharacteristics.COLOR_CORRECTION_AVAILABLE_ABERRATION_MODES)
+            if (availAberration != null) {
+                val targetAberration = if (!highSpeedOr60 && CaptureRequest.COLOR_CORRECTION_ABERRATION_MODE_HIGH_QUALITY in availAberration) {
+                    CaptureRequest.COLOR_CORRECTION_ABERRATION_MODE_HIGH_QUALITY
+                } else if (CaptureRequest.COLOR_CORRECTION_ABERRATION_MODE_FAST in availAberration) {
+                    CaptureRequest.COLOR_CORRECTION_ABERRATION_MODE_FAST
+                } else null
+                if (targetAberration != null) {
+                    extender.setCaptureRequestOption(CaptureRequest.COLOR_CORRECTION_ABERRATION_MODE, targetAberration)
+                }
+            }
+
+            val availHotPixel = c2Info?.getCameraCharacteristic(CameraCharacteristics.HOT_PIXEL_AVAILABLE_HOT_PIXEL_MODES)
+            if (availHotPixel != null) {
+                val targetHotPixel = if (!highSpeedOr60 && CaptureRequest.HOT_PIXEL_MODE_HIGH_QUALITY in availHotPixel) {
+                    CaptureRequest.HOT_PIXEL_MODE_HIGH_QUALITY
+                } else if (CaptureRequest.HOT_PIXEL_MODE_FAST in availHotPixel) {
+                    CaptureRequest.HOT_PIXEL_MODE_FAST
+                } else null
+                if (targetHotPixel != null) {
+                    extender.setCaptureRequestOption(CaptureRequest.HOT_PIXEL_MODE, targetHotPixel)
+                }
+            }
+
+            val availShading = c2Info?.getCameraCharacteristic(CameraCharacteristics.SHADING_AVAILABLE_MODES)
+            if (availShading != null) {
+                val targetShading = if (!highSpeedOr60 && CaptureRequest.SHADING_MODE_HIGH_QUALITY in availShading) {
+                    CaptureRequest.SHADING_MODE_HIGH_QUALITY
+                } else if (CaptureRequest.SHADING_MODE_FAST in availShading) {
+                    CaptureRequest.SHADING_MODE_FAST
+                } else null
+                if (targetShading != null) {
+                    extender.setCaptureRequestOption(CaptureRequest.SHADING_MODE, targetShading)
+                }
+            }
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 val availDist = c2Info?.getCameraCharacteristic(CameraCharacteristics.DISTORTION_CORRECTION_AVAILABLE_MODES)
@@ -1693,6 +1728,9 @@ class CameraXController(
 
     val isVideoCaptureReady: Boolean
         get() = videoCapture != null
+
+    val isImageCaptureReady: Boolean
+        get() = imageCapture != null
 
     @SuppressLint("MissingPermission")
     fun startRecording(

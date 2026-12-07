@@ -22,8 +22,7 @@ data class CameraLookRecipe(
     val studioCutoutBackdropHex: Long = 0xFF1A2436L,
     val studioStageWhiteBackdrop: Boolean = false,
     val greenScreen: GreenScreenConfig = GreenScreenConfig(),
-    val nightBoostEnabled: Boolean = false,
-    val activeArLens: CameraArLensPreset = CameraArLensPreset.NONE
+    val nightBoostEnabled: Boolean = false
 ) {
     /**
      * Merges Filter + Retouch + Effect + Studio Portrait color grading into one ColorGradeSpec.
@@ -68,8 +67,7 @@ data class CameraLookRecipe(
             studioStageWhiteBackdrop = studioStageWhiteBackdrop,
             greenScreen = greenScreen,
             useNeuralPersonCutout = useNeuralPersonCutout,
-            nightBoostEnabled = nightBoostEnabled,
-            activeArLens = activeArLens
+            nightBoostEnabled = nightBoostEnabled
         )
     }
 
@@ -92,8 +90,7 @@ data class CameraLookRecipe(
             studioCutoutBackdropHex = state.studioCutoutBackdropHex,
             studioStageWhiteBackdrop = state.studioStageWhiteBackdrop,
             greenScreen = state.greenScreen,
-            nightBoostEnabled = state.nightBoostEnabled,
-            activeArLens = state.activeArLens
+            nightBoostEnabled = state.nightBoostEnabled
         )
     }
 }

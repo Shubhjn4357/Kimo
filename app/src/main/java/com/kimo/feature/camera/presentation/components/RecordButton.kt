@@ -65,7 +65,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kimo.core.ui.icons.CameraIcons
-import com.kimo.core.ui.icons.MediaIcons
 import com.kimo.design.components.StudioOdometerText
 import com.kimo.design.tokens.JetBrainsMonoFontFamily
 import com.kimo.design.tokens.KimoHaptics
@@ -81,7 +80,7 @@ import kotlin.math.hypot
  * Clean Translucent Ghost-Style Bottom Shutter Row:
  * - LEFT: Effects wand button (or Pause/Resume while actively capturing)
  * - CENTER: Ghost Shutter / Hold-to-Record Ring (supports tap, hold-to-record + drag-up zoom + drag-left hands-free lock)
- * - RIGHT: AR Face Lenses toggle + Camera Tools Option Window toggle (`camera_tools_window_toggle`)
+ * - RIGHT: Camera Tools Option Window toggle (`camera_tools_window_toggle`)
  */
 @Composable
 fun RecordButtonBar(
@@ -90,9 +89,6 @@ fun RecordButtonBar(
     hapticsEnabled: Boolean,
     sensorUiRotationDeg: Float = 0f,
     compactShutterOnly: Boolean = false,
-    arCarouselOpen: Boolean = false,
-    arLensActive: Boolean = false,
-    onToggleArCarousel: (() -> Unit)? = null,
     onOpenEffects: () -> Unit,
     onRecordTap: () -> Unit,
     onHoldRecordStarted: () -> Unit = {},
@@ -455,7 +451,7 @@ fun RecordButtonBar(
             }
         }
 
-        // 3. Right: AR Lens Ghost icon + Camera Tools Window toggle (or Hands-Free badge during locked recording)
+        // 3. Right: Camera Tools Window toggle (or Hands-Free badge during locked recording)
         if (!compactShutterOnly) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -480,19 +476,6 @@ fun RecordButtonBar(
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         )
                     }
-                } else if (!isActiveCapture && onToggleArCarousel != null) {
-                    FrostedCameraCircleIcon(
-                        icon = MediaIcons.Sticker,
-                        contentDescription = "AR Face Lenses",
-                        active = arCarouselOpen || arLensActive,
-                        enabled = true,
-                        iconRotation = uiRot,
-                        testTag = "camera_ar_lens_toggle_button",
-                        onClick = {
-                            KimoHaptics.performSnapTick(view, hapticsEnabled)
-                            onToggleArCarousel()
-                        }
-                    )
                 }
 
                 FrostedCameraCircleIcon(

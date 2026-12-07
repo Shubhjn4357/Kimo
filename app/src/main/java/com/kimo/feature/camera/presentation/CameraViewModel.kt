@@ -24,7 +24,6 @@ import com.kimo.feature.camera.data.audio.CameraSoundEngine
 import com.kimo.feature.camera.data.camera.CameraXController
 import com.kimo.feature.camera.data.recording.CameraRecordingProcessor
 import com.kimo.feature.camera.data.repository.CameraStudioRepository
-import com.kimo.feature.camera.domain.model.CameraArLensPreset
 import com.kimo.feature.camera.domain.model.CameraAudioMixMode
 import com.kimo.feature.camera.domain.model.CameraCapabilities
 import com.kimo.feature.camera.domain.model.CameraCaptureMode
@@ -576,20 +575,6 @@ class CameraViewModel(
     fun resetRetouch() = lookController.resetRetouch()
 
     fun selectEffect(kind: CameraEffectKind) = lookController.selectEffect(kind)
-
-    fun selectArLens(preset: CameraArLensPreset) {
-        _uiState.update { cur ->
-            val next = if (cur.activeArLens == preset || preset == CameraArLensPreset.NONE) {
-                CameraArLensPreset.NONE
-            } else {
-                preset
-            }
-            cur.copy(
-                activeArLens = next,
-                statusBanner = if (next != CameraArLensPreset.NONE) "Lens • ${next.label}" else null
-            )
-        }
-    }
 
     fun toggleNightBoost() {
         val next = !_uiState.value.nightBoostEnabled
@@ -1185,13 +1170,7 @@ class CameraViewModel(
             recordingProcessor.recordingsDirectory(),
             "photo_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}.jpg"
         )
-        cameraController.capturePhotoFastSnapAware(
-            outputFile = photoFile,
-            lensFacing = state.lensFacing,
-            flashMode = state.flashMode,
-            zoomRatio = state.zoomRatio,
-            colorMode = state.quality.colorMode
-        ) { savedFile, usedFastSnap, err ->
+        val handleSavedPhoto: (File?, Boolean, String?) -> Unit = { savedFile, usedFastSnap, err ->
             if (useFrontScreenFlash) {
                 _uiState.update { it.copy(screenFlashActive = false) }
             }
@@ -1233,6 +1212,23 @@ class CameraViewModel(
             } else {
                 _uiState.update { it.copy(errorBanner = err ?: "Photo capture failed.") }
             }
+        }
+        val preferFullSensorStill = state.captureMode.isStillCaptureMode &&
+            !state.greenScreen.enabled &&
+            cameraController.isImageCaptureReady
+        if (preferFullSensorStill) {
+            cameraController.capturePhoto(photoFile) { savedFile, err ->
+                handleSavedPhoto(savedFile, false, err)
+            }
+        } else {
+            cameraController.capturePhotoFastSnapAware(
+                outputFile = photoFile,
+                lensFacing = state.lensFacing,
+                flashMode = state.flashMode,
+                zoomRatio = state.zoomRatio,
+                colorMode = state.quality.colorMode,
+                onCaptured = handleSavedPhoto
+            )
         }
     }
 

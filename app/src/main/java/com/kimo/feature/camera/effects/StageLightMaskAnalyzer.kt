@@ -31,21 +31,25 @@ import java.nio.channels.FileChannel
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * Decoupled CameraX [ImageAnalysis.Analyzer] powering real-time Portrait AI person segmentation
- * and DSLR bokeh cutouts at ~20–30 FPS into [DoubleBufferedMaskStore].
+ * Decoupled CameraX [ImageAnalysis.Analyzer] powering real-time Portrait continuous optical depth
+ * estimation and Green Screen subject segmentation at ~20–30 FPS into [DoubleBufferedMaskStore].
  *
- * Architecture:
- * - Primary engine (always available out-of-the-box, zero download): bundled Google ML Kit
- *   Selfie Segmentation (`STREAM_MODE`, raw floating-point confidence mask).
- * - Optional override engine: MediaPipe `ImageSegmenter` if `modelFile` or `assets/selfie_segmenter.tflite`
- *   is installed.
- * - Non-blocking inference guard ([isMlKitProcessing]) + 2-slot alternating upright/mirrored bitmap ring
- *   keep CameraX preview/encoding locked at 60 FPS with zero frame drops.
- * - Also exposes [segmentBitmapMask] (`SINGLE_IMAGE_MODE`) for full-quality Portrait still capture baking.
+ * Key engineering guarantees:
+ * - Always analyzes frames in canonical **upright unmirrored** orientation; the GL shader inspects
+ *   the live surface matrix determinant (`isUprightMatrixMirrored`) to align Preview AND VideoCapture
+ *   horizontally with zero left-right reversal on both front and back cameras.
+ * - Verifies foreground-vs-background polarity (handling 1-ch, 2-ch, and 6-ch multiclass models)
+ *   so Green Screen cutouts never invert person vs. backdrop.
+ * - Computes a fast O(N) 2-pass Chamfer geodesic distance field + vertical ground-plane perspective
+ *   depth map (`Z ∈ [0, 1]`) alongside subject confidence (`C ∈ [0, 1]`) into 2-channel
+ *   `GL_LUMINANCE_ALPHA` bytes so Portrait mode renders progressive optical Circle-of-Confusion bokeh
+ *   instead of a flat cutout blur.
  */
 class StageLightMaskAnalyzer(
     context: Context,
@@ -65,9 +69,6 @@ class StageLightMaskAnalyzer(
     var isFrontCamera: Boolean = isFrontCamera
 
     @Volatile
-    var uprightBitmapListener: ((Bitmap) -> Unit)? = null
-
-    @Volatile
     var onNoPersonDetected: (() -> Unit)? = null
 
     private val mpSegmenter: ImageSegmenter? = createMediaPipeSegmenter(context)
@@ -77,7 +78,7 @@ class StageLightMaskAnalyzer(
     val isModelReady: Boolean
         get() = mpSegmenter != null || mlKitSegmenter != null
 
-    // Pre-allocated alternating upright bitmaps prevent GC churn and mid-inference mutation
+    // Pre-allocated alternating upright bitmaps & depth scratch arrays prevent GC churn
     private var rawBitmap: Bitmap? = null
     private val inputRing = arrayOfNulls<Bitmap>(2)
     private val inputCanvas = arrayOfNulls<Canvas>(2)
@@ -87,6 +88,10 @@ class StageLightMaskAnalyzer(
 
     private var lastSubmittedMs = 0L
     private var prevMask: FloatArray? = null
+    private var confScratch: FloatArray? = null
+    private var depthScratch: FloatArray? = null
+    private var distScratch: FloatArray? = null
+    private var blurScratch: FloatArray? = null
     private var lastFrontState: Boolean = isFrontCamera
     private var consecutiveEmptyFrames: Int = 0
 
@@ -149,16 +154,15 @@ class StageLightMaskAnalyzer(
             val mpSeg = mpSegmenter
             val mlSeg = mlKitSegmenter
             val segWanted = enableSegmentation && (mpSeg != null || mlSeg != null)
-            val faceWanted = uprightBitmapListener != null
-            if (!isEnabled || (!segWanted && !faceWanted)) return
+            if (!isEnabled || !segWanted) return
 
-            if (lastFrontState != isFrontCamera || !segWanted) {
+            if (lastFrontState != isFrontCamera) {
                 lastFrontState = isFrontCamera
                 prevMask = null
                 consecutiveEmptyFrames = 0
             }
 
-            if (segWanted && mpSeg == null && !isMlKitProcessing.compareAndSet(false, true)) {
+            if (mpSeg == null && !isMlKitProcessing.compareAndSet(false, true)) {
                 return
             }
 
@@ -183,7 +187,9 @@ class StageLightMaskAnalyzer(
                 }
 
                 try {
-                    // 2. Compute upright downscaled dimensions (max 256px) matching 16:9 screen aspect
+                    // 2. Compute canonical upright UNMIRRORED downscaled bitmap (max 256px).
+                    // OpenGL handles horizontal mirroring via uprightTexMatrix determinant so both
+                    // Preview and VideoCapture stay 100% aligned with zero left-right reversal.
                     val rotated = (rotDeg == 90 || rotDeg == 270)
                     val uprightW = if (rotated) srcH else srcW
                     val uprightH = if (rotated) srcW else srcH
@@ -204,41 +210,37 @@ class StageLightMaskAnalyzer(
                     drawMatrix.reset()
                     drawMatrix.postTranslate(-srcW * 0.5f, -srcH * 0.5f)
                     drawMatrix.postRotate(rotDeg.toFloat())
-                    val mirrorX = if (isFrontCamera) -scale else scale
-                    drawMatrix.postScale(mirrorX, scale)
+                    drawMatrix.postScale(scale, scale)
                     drawMatrix.postTranslate(dstW * 0.5f, dstH * 0.5f)
 
                     inputCanvas[slot]?.drawBitmap(srcBitmap, drawMatrix, bilinearPaint)
-                    uprightBitmapListener?.invoke(targetBmp)
 
-                    if (segWanted) {
-                        if (mpSeg != null) {
-                            val nowMs = max(SystemClock.uptimeMillis(), lastSubmittedMs + 1L)
-                            lastSubmittedMs = nowMs
-                            val mpImage = BitmapImageBuilder(targetBmp).build()
-                            mpSeg.segmentAsync(mpImage, nowMs)
-                        } else if (mlSeg != null) {
-                            val inputImage = InputImage.fromBitmap(targetBmp, 0)
-                            mlDispatched = true
-                            mlSeg.process(inputImage)
-                                .addOnSuccessListener { mask ->
-                                    if (isEnabled && enableSegmentation) {
-                                        commitMlKitMask(mask)
-                                    }
+                    if (mpSeg != null) {
+                        val nowMs = max(SystemClock.uptimeMillis(), lastSubmittedMs + 1L)
+                        lastSubmittedMs = nowMs
+                        val mpImage = BitmapImageBuilder(targetBmp).build()
+                        mpSeg.segmentAsync(mpImage, nowMs)
+                    } else if (mlSeg != null) {
+                        val inputImage = InputImage.fromBitmap(targetBmp, 0)
+                        mlDispatched = true
+                        mlSeg.process(inputImage)
+                            .addOnSuccessListener { mask ->
+                                if (isEnabled && enableSegmentation) {
+                                    commitMlKitMask(mask)
                                 }
-                                .addOnFailureListener { err ->
-                                    Log.d(TAG, "ML Kit frame mask skipped: ${err.message}")
-                                }
-                                .addOnCompleteListener {
-                                    isMlKitProcessing.set(false)
-                                }
-                        }
+                            }
+                            .addOnFailureListener { err ->
+                                Log.d(TAG, "ML Kit frame mask skipped: ${err.message}")
+                            }
+                            .addOnCompleteListener {
+                                isMlKitProcessing.set(false)
+                            }
                     }
                 } finally {
                     ownedTempBitmap?.let { if (!it.isRecycled) it.recycle() }
                 }
             } finally {
-                if (segWanted && mpSeg == null && !mlDispatched) {
+                if (mpSeg == null && !mlDispatched) {
                     isMlKitProcessing.set(false)
                 }
             }
@@ -260,7 +262,7 @@ class StageLightMaskAnalyzer(
             if (byteBuf.remaining() < w * h * 4) return
             val floatBuf = byteBuf.order(ByteOrder.nativeOrder()).asFloatBuffer()
             floatBuf.rewind()
-            commitFloatConfidenceMask(floatBuf, w, h)
+            commitFloatConfidenceMask(floatBuf, w, h, invertFromBackgroundChannel = false)
         } catch (t: Throwable) {
             Log.d(TAG, "ML Kit mask commit skipped: ${t.message}")
         }
@@ -273,29 +275,58 @@ class StageLightMaskAnalyzer(
             val masks = masksOpt.get()
             if (masks.isEmpty()) return
 
-            // Works cleanly for both 1-channel [person] and 2-channel [background, person] models
-            val personMask = masks.last()
-            val w = personMask.width
-            val h = personMask.height
+            // Channel polarity:
+            // - 6-channel multiclass selfie model: channel 0 is background -> foreground = 1 - masks[0]
+            // - 2-channel [background, person]: channel 1 is person
+            // - 1-channel [person]: channel 0 (verified via corner-vs-center polarity check)
+            val useInvertedBgChannel = masks.size > 2
+            val selectedMask = when {
+                useInvertedBgChannel -> masks[0]
+                masks.size == 2 -> masks[1]
+                else -> masks[0]
+            }
+            val w = selectedMask.width
+            val h = selectedMask.height
             if (w <= 0 || h <= 0) return
 
-            val floatBuf = ByteBufferExtractor.extract(personMask)
+            val floatBuf = ByteBufferExtractor.extract(selectedMask)
                 .order(ByteOrder.nativeOrder())
                 .asFloatBuffer()
             floatBuf.rewind()
             if (isEnabled && enableSegmentation) {
-                commitFloatConfidenceMask(floatBuf, w, h)
+                commitFloatConfidenceMask(floatBuf, w, h, invertFromBackgroundChannel = useInvertedBgChannel)
             }
         } catch (t: Throwable) {
             Log.d(TAG, "Mask extraction skipped: ${t.message}")
         }
     }
 
-    private fun commitFloatConfidenceMask(floatBuf: FloatBuffer, w: Int, h: Int) {
+    private fun commitFloatConfidenceMask(
+        floatBuf: FloatBuffer,
+        w: Int,
+        h: Int,
+        invertFromBackgroundChannel: Boolean
+    ) {
         val total = w * h
         if (total <= 0 || floatBuf.remaining() < total) return
         val prev = prevMask?.takeIf { it.size == total } ?: FloatArray(total) { -1f }.also { prevMask = it }
-        val dst = maskStore.obtainWriteBuffer(w, h)
+        val confArr = confScratch?.takeIf { it.size == total } ?: FloatArray(total).also { confScratch = it }
+        val depthArr = depthScratch?.takeIf { it.size == total } ?: FloatArray(total).also { depthScratch = it }
+        val distArr = distScratch?.takeIf { it.size == total } ?: FloatArray(total).also { distScratch = it }
+        val blurArr = blurScratch?.takeIf { it.size == total } ?: FloatArray(total).also { blurScratch = it }
+
+        for (i in 0 until total) {
+            val raw = floatBuf.get(i).coerceIn(0f, 1f)
+            confArr[i] = if (invertFromBackgroundChannel) 1f - raw else raw
+        }
+
+        // Guard against any 1-channel model whose exported mask represents background probability
+        if (shouldInvertConfidenceMask(confArr, w, h)) {
+            for (i in 0 until total) {
+                confArr[i] = 1f - confArr[i]
+            }
+        }
+
         var sumX = 0f
         var sumY = 0f
         var sumWeight = 0f
@@ -304,19 +335,18 @@ class StageLightMaskAnalyzer(
         var idx = 0
         for (y in 0 until h) {
             for (x in 0 until w) {
-                val conf = floatBuf.get(idx).coerceIn(0f, 1f)
+                val conf = confArr[idx]
                 val p = prev[idx]
                 // Fast rise for moving arms/hair, steady hold on static boundaries to prevent shimmer
-                val alphaEma = if (p < 0f) 1f else if (kotlin.math.abs(conf - p) > 0.28f) 0.85f else 0.70f
+                val alphaEma = if (p < 0f) 1f else if (abs(conf - p) > 0.28f) 0.85f else 0.70f
                 val smoothed = if (p < 0f) conf else (conf * alphaEma + p * (1f - alphaEma))
                 prev[idx] = smoothed
+                confArr[idx] = smoothed
                 idx++
-                dst.put((smoothed * 255f + 0.5f).toInt().coerceIn(0, 255).toByte())
 
                 if (smoothed > 0.42f) {
                     fgCount++
                 }
-                // Accumulate spotlight centroid on every 2nd pixel where foreground is confident
                 if ((x and 1) == 0 && (y and 1) == 0 && smoothed > 0.52f) {
                     sumX += x * smoothed
                     sumY += y * smoothed
@@ -337,6 +367,24 @@ class StageLightMaskAnalyzer(
         }
         consecutiveEmptyFrames = 0
 
+        // Compute continuous optical depth map Z ∈ [0, 1] for DSLR variable-CoC Portrait bokeh
+        computeContinuousDepthMap(
+            confidence = confArr,
+            width = w,
+            height = h,
+            outDepth = depthArr,
+            distScratch = distArr,
+            blurScratch = blurArr
+        )
+
+        val dst = maskStore.obtainWriteBuffer(w, h)
+        for (i in 0 until total) {
+            val cByte = (confArr[i] * 255f + 0.5f).toInt().coerceIn(0, 255).toByte()
+            val dByte = (depthArr[i] * 255f + 0.5f).toInt().coerceIn(0, 255).toByte()
+            dst.put(cByte)
+            dst.put(dByte)
+        }
+
         val hasCentroid = sumWeight > 10f
         val spotX = if (hasCentroid) (sumX / sumWeight) / w.toFloat() else 0.5f
         // Flip Y from Bitmap top-left origin to OpenGL bottom-left origin
@@ -349,6 +397,10 @@ class StageLightMaskAnalyzer(
         isEnabled = false
         enableSegmentation = false
         prevMask = null
+        confScratch = null
+        depthScratch = null
+        distScratch = null
+        blurScratch = null
         consecutiveEmptyFrames = 0
         runCatching { mpSegmenter?.close() }
         runCatching { mlKitSegmenter?.close() }
@@ -364,7 +416,8 @@ class StageLightMaskAnalyzer(
     data class StillMaskResult(
         val maskBytes: ByteArray,
         val width: Int,
-        val height: Int
+        val height: Int,
+        val channels: Int = DoubleBufferedMaskStore.BYTES_PER_PIXEL
     )
 
     companion object {
@@ -372,8 +425,171 @@ class StageLightMaskAnalyzer(
         private const val MODEL_ASSET = "selfie_segmenter.tflite"
 
         /**
-         * Runs single-image ML Kit Selfie Segmentation on an upright still photo [source] so
-         * captured Portrait shots get accurate hair/body cutouts and DSLR optical bokeh.
+         * Detects inverted background-probability masks (all 4 outer corners solid bright > 0.78
+         * while the center region is dark < 0.25) with zero false positives on normal foreground masks.
+         */
+        internal fun shouldInvertConfidenceMask(conf: FloatArray, width: Int, height: Int): Boolean {
+            if (width < 8 || height < 8 || conf.size < width * height) return false
+            val padX = (width / 12).coerceAtLeast(1)
+            val padY = (height / 12).coerceAtLeast(1)
+            fun sample(x: Int, y: Int): Float =
+                conf[y.coerceIn(0, height - 1) * width + x.coerceIn(0, width - 1)]
+
+            val tl = sample(padX, padY)
+            val tr = sample(width - 1 - padX, padY)
+            val bl = sample(padX, height - 1 - padY)
+            val br = sample(width - 1 - padX, height - 1 - padY)
+            val minCorner = min(min(tl, tr), min(bl, br))
+            val cornerAvg = (tl + tr + bl + br) * 0.25f
+
+            val cx = width / 2
+            val cy = height / 2
+            val dx = (width / 8).coerceAtLeast(1)
+            val dy = (height / 8).coerceAtLeast(1)
+            val centerAvg = (
+                sample(cx, cy) +
+                    sample(cx - dx, cy) +
+                    sample(cx + dx, cy) +
+                    sample(cx, cy - dy) +
+                    sample(cx, cy + dy)
+                ) * 0.20f
+
+            return minCorner > 0.68f && cornerAvg > 0.78f && centerAvg < 0.25f
+        }
+
+        /**
+         * Generates a smooth, continuous optical depth map `Z ∈ [0, 1]` from subject confidence
+         * using a fast O(N) 2-pass Chamfer 3-4 geodesic distance transform + vertical perspective
+         * ground-plane depth ramp + separable smoothing.
+         *
+         * - `Z ≈ 0.00..0.06`: focal subject plane (tack sharp)
+         * - `Z ≈ 0.15..0.55`: adjacent mid-ground falling smoothly out of focus
+         * - `Z ≈ 0.65..1.00`: distant background / horizon receiving full optical bokeh CoC
+         */
+        internal fun computeContinuousDepthMap(
+            confidence: FloatArray,
+            width: Int,
+            height: Int,
+            outDepth: FloatArray,
+            distScratch: FloatArray? = null,
+            blurScratch: FloatArray? = null
+        ) {
+            val total = width * height
+            if (total <= 0 || confidence.size < total || outDepth.size < total) return
+            val dist = if (distScratch != null && distScratch.size >= total) distScratch else FloatArray(total)
+            val temp = if (blurScratch != null && blurScratch.size >= total) blurScratch else FloatArray(total)
+
+            val maxDist = (width + height).toFloat()
+            val orthoStep = 1.0f
+            val diagStep = 1.4142f
+
+            // Initialize focal seeds on subject core; soft gradient on hair/shoulder rim
+            for (i in 0 until total) {
+                val c = confidence[i].coerceIn(0f, 1f)
+                dist[i] = when {
+                    c >= 0.56f -> 0f
+                    c > 0.16f -> (0.56f - c) * 3.2f
+                    else -> maxDist
+                }
+            }
+
+            // Pass 1: Forward Chamfer sweep (top-left -> bottom-right)
+            for (y in 0 until height) {
+                val row = y * width
+                val prevRow = row - width
+                for (x in 0 until width) {
+                    var d = dist[row + x]
+                    if (x > 0) {
+                        val cand = dist[row + x - 1] + orthoStep
+                        if (cand < d) d = cand
+                    }
+                    if (y > 0) {
+                        val candU = dist[prevRow + x] + orthoStep
+                        if (candU < d) d = candU
+                        if (x > 0) {
+                            val candUL = dist[prevRow + x - 1] + diagStep
+                            if (candUL < d) d = candUL
+                        }
+                        if (x + 1 < width) {
+                            val candUR = dist[prevRow + x + 1] + diagStep
+                            if (candUR < d) d = candUR
+                        }
+                    }
+                    dist[row + x] = d
+                }
+            }
+
+            // Pass 2: Backward Chamfer sweep (bottom-right -> top-left)
+            for (y in height - 1 downTo 0) {
+                val row = y * width
+                val nextRow = row + width
+                for (x in width - 1 downTo 0) {
+                    var d = dist[row + x]
+                    if (x + 1 < width) {
+                        val cand = dist[row + x + 1] + orthoStep
+                        if (cand < d) d = cand
+                    }
+                    if (y + 1 < height) {
+                        val candD = dist[nextRow + x] + orthoStep
+                        if (candD < d) d = candD
+                        if (x + 1 < width) {
+                            val candDR = dist[nextRow + x + 1] + diagStep
+                            if (candDR < d) d = candDR
+                        }
+                        if (x > 0) {
+                            val candDL = dist[nextRow + x - 1] + diagStep
+                            if (candDL < d) d = candDL
+                        }
+                    }
+                    dist[row + x] = d
+                }
+            }
+
+            // Combine geodesic distance from focal subject + camera perspective ground-plane slope
+            val falloffScale = (max(width, height) * 0.34f).coerceAtLeast(12f)
+            val invH = 1f / max(height - 1, 1).toFloat()
+            for (y in 0 until height) {
+                val row = y * width
+                // Upper scene (small bitmap y) is naturally farther away than foreground ground (large y)
+                val perspectiveRamp = (1f - y * invH).coerceIn(0f, 1f) * 0.28f
+                for (x in 0 until width) {
+                    val idx = row + x
+                    val c = confidence[idx].coerceIn(0f, 1f)
+                    val bgWeight = (1f - c).coerceIn(0f, 1f)
+                    val dNorm = (dist[idx] / falloffScale).coerceIn(0f, 1f)
+                    // Smooth optical S-curve: gentle mid-ground falloff accelerating into far background
+                    val geodesicDepth = dNorm * (1.28f - 0.28f * dNorm)
+                    val rawZ = (bgWeight * (0.24f + 0.62f * geodesicDepth + perspectiveRamp)).coerceIn(0f, 1f)
+                    temp[idx] = rawZ
+                }
+            }
+
+            // Fast separable 3-tap horizontal + vertical smooth eliminates any contour quantization
+            for (y in 0 until height) {
+                val row = y * width
+                for (x in 0 until width) {
+                    val xl = if (x > 0) x - 1 else 0
+                    val xr = if (x + 1 < width) x + 1 else width - 1
+                    dist[row + x] = temp[row + xl] * 0.25f + temp[row + x] * 0.50f + temp[row + xr] * 0.25f
+                }
+            }
+            for (y in 0 until height) {
+                val yu = if (y > 0) y - 1 else 0
+                val yd = if (y + 1 < height) y + 1 else height - 1
+                val row = y * width
+                val rowU = yu * width
+                val rowD = yd * width
+                for (x in 0 until width) {
+                    outDepth[row + x] = (dist[rowU + x] * 0.25f + dist[row + x] * 0.50f + dist[rowD + x] * 0.25f)
+                        .coerceIn(0f, 1f)
+                }
+            }
+        }
+
+        /**
+         * Runs single-image ML Kit Selfie Segmentation on an upright still photo [source] and
+         * outputs 2-channel `(confidence, continuousDepth)` `GL_LUMINANCE_ALPHA` bytes so captured
+         * Portrait stills match the live continuous optical depth bokeh pipeline.
          */
         fun segmentBitmapMask(source: Bitmap, maxAnalysisEdge: Int = 512): StillMaskResult? {
             if (source.isRecycled || source.width <= 0 || source.height <= 0) return null
@@ -407,15 +623,30 @@ class StageLightMaskAnalyzer(
                             if (buf.remaining() >= total * 4) {
                                 val floatBuf = buf.order(ByteOrder.nativeOrder()).asFloatBuffer()
                                 floatBuf.rewind()
-                                val bytes = ByteArray(total)
+                                val confArr = FloatArray(total)
                                 var anyForeground = false
                                 for (i in 0 until total) {
                                     val v = floatBuf.get(i).coerceIn(0f, 1f)
+                                    confArr[i] = v
                                     if (v > 0.45f) anyForeground = true
-                                    bytes[i] = (v * 255f + 0.5f).toInt().coerceIn(0, 255).toByte()
+                                }
+                                if (shouldInvertConfidenceMask(confArr, w, h)) {
+                                    anyForeground = false
+                                    for (i in 0 until total) {
+                                        confArr[i] = 1f - confArr[i]
+                                        if (confArr[i] > 0.45f) anyForeground = true
+                                    }
                                 }
                                 if (anyForeground) {
-                                    outResult = StillMaskResult(bytes, w, h)
+                                    val depthArr = FloatArray(total)
+                                    computeContinuousDepthMap(confArr, w, h, depthArr)
+                                    val bytes = ByteArray(total * DoubleBufferedMaskStore.BYTES_PER_PIXEL)
+                                    var bi = 0
+                                    for (i in 0 until total) {
+                                        bytes[bi++] = (confArr[i] * 255f + 0.5f).toInt().coerceIn(0, 255).toByte()
+                                        bytes[bi++] = (depthArr[i] * 255f + 0.5f).toInt().coerceIn(0, 255).toByte()
+                                    }
+                                    outResult = StillMaskResult(bytes, w, h, DoubleBufferedMaskStore.BYTES_PER_PIXEL)
                                 }
                             }
                         }

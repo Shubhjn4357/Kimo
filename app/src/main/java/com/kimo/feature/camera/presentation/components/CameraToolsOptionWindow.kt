@@ -89,6 +89,8 @@ fun CameraToolsOptionWindow(
     supportedFps: List<Int>,
     supportsHdr: Boolean,
     hapticsEnabled: Boolean,
+    nightBoostEnabled: Boolean = false,
+    onToggleNightBoost: () -> Unit = {},
     onCycleFlash: () -> Unit,
     onToggleHorizontalLock: () -> Unit,
     onCycleTimer: () -> Unit,
@@ -232,6 +234,16 @@ fun CameraToolsOptionWindow(
                 onToggleAudio()
             }
         )
+        val nightBoostCell = CameraToolGridCell(
+            icon = if (nightBoostEnabled) AppIcons.SparkleFilled else AppIcons.Sparkle,
+            label = "Night",
+            active = nightBoostEnabled,
+            testTag = "camera_night_boost_button",
+            onClick = {
+                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                onToggleNightBoost()
+            }
+        )
         val settingsCell = CameraToolGridCell(
             icon = AppIcons.Settings,
             label = "More",
@@ -256,6 +268,7 @@ fun CameraToolsOptionWindow(
         val cells: List<CameraToolGridCell> = when (captureMode) {
             CameraCaptureMode.ACTION -> buildList {
                 add(flashCell)
+                add(nightBoostCell)
                 add(hLockCell)
                 add(resCell)
                 add(fpsCell)
@@ -268,6 +281,7 @@ fun CameraToolsOptionWindow(
             }
             CameraCaptureMode.PHOTO, CameraCaptureMode.PORTRAIT -> buildList {
                 add(flashCell)
+                add(nightBoostCell)
                 add(timerCell)
                 if (supportsHdr) add(hdrCell)
                 add(gridCell)
@@ -287,6 +301,7 @@ fun CameraToolsOptionWindow(
             )
             CameraCaptureMode.VIDEO -> buildList {
                 add(flashCell)
+                add(nightBoostCell)
                 add(timerCell)
                 add(hLockCell)
                 if (supportsHdr) add(hdrCell) else add(micCell)

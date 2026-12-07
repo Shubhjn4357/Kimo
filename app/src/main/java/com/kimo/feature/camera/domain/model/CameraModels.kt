@@ -294,6 +294,7 @@ object CameraFilterCatalog {
 
     val presets: List<CameraFilterPreset> = listOf(
         NONE,
+        CameraFilterPreset("iphone_vibrant", "Vibrant Clean", CameraFilterCategory.NATURAL, exposure = 0.06f, contrast = 1.08f, saturation = 1.18f, warmth = 0.03f, previewSwatchHex = 0xFF3E8E7E),
         CameraFilterPreset("nat_crisp", "Crisp Day", CameraFilterCategory.NATURAL, contrast = 1.06f, saturation = 1.05f, previewSwatchHex = 0xFF4C6E63),
         CameraFilterPreset("nat_soft", "Soft Daylight", CameraFilterCategory.NATURAL, exposure = 0.06f, contrast = 0.96f, warmth = 0.08f, previewSwatchHex = 0xFF7B8E85),
         CameraFilterPreset("cin_teal", "Teal & Amber", CameraFilterCategory.CINEMATIC, contrast = 1.16f, saturation = 1.12f, warmth = -0.10f, vignette = 0.25f, previewSwatchHex = 0xFF1D5B6B),
@@ -600,54 +601,14 @@ data class PhotographicStylePadConfig(
 ) {
     val isActive: Boolean
         get() = kotlin.math.abs(tone) > 0.02f || kotlin.math.abs(color) > 0.02f
-}
 
-/**
- * Lock-free face landmark state mapped to OpenGL bottom-up UV coordinates (`0..1`)
- * for single-pass Snapchat-style facial warp, skin smoothing, and AR overlays.
- */
-@androidx.compose.runtime.Immutable
-data class SnapFaceState(
-    val hasFace: Boolean = false,
-    val leftEyeX: Float = 0.42f,
-    val leftEyeY: Float = 0.62f,
-    val rightEyeX: Float = 0.58f,
-    val rightEyeY: Float = 0.62f,
-    val noseX: Float = 0.50f,
-    val noseY: Float = 0.56f,
-    val mouthX: Float = 0.50f,
-    val mouthY: Float = 0.48f,
-    val chinY: Float = 0.40f,
-    val eyeDistance: Float = 0.16f,
-    val headRollRad: Float = 0f,
-    val smileProb: Float = 0f
-) {
     companion object {
-        val NONE = SnapFaceState()
+        val IPHONE_BRIGHT_VIBRANT = PhotographicStylePadConfig(
+            tone = 0.14f,
+            color = 0.24f,
+            skinProtection = 0.78f
+        )
     }
-}
-
-enum class CameraArLensPreset(
-    val id: String,
-    val label: String,
-    val badge: String,
-    val accentHex: Long,
-    val eyeScale: Float,
-    val jawSlim: Float,
-    val smoothSkin: Float,
-    val overlayKind: Float // 0=none, 1=neon shades, 2=rose blush, 3=golden sparkle, 4=cyber visor
-) {
-    NONE("ar_none", "Normal", "OFF", 0xFFFFFFFFL, 0f, 0f, 0f, 0f),
-    SILK_SKIN("ar_silk", "Glow Skin", "GLOW", 0xFFFFD8A8L, 0.14f, 0.12f, 0.78f, 0f),
-    BIG_EYES("ar_anime", "Big Eyes", "EYES", 0xFF7DD3FCL, 0.36f, 0.20f, 0.45f, 0f),
-    SLIM_SCULPT("ar_sculpt", "Sculpt", "SLIM", 0xFFF9A8D4L, 0.18f, 0.38f, 0.55f, 0f),
-    NEON_SHADES("ar_shades", "Neon Shades", "SHADES", 0xFF38BDF8L, 0.08f, 0.12f, 0.35f, 1f),
-    ROSE_BLUSH("ar_blush", "Rose Blush", "BLUSH", 0xFFFB7185L, 0.22f, 0.18f, 0.62f, 2f),
-    GOLDEN_SPARKLE("ar_sparkle", "Gold Spark", "SPARK", 0xFFFBBF24L, 0.18f, 0.14f, 0.52f, 3f),
-    CYBER_VISOR("ar_cyber", "Cyber Visor", "CYBER", 0xFFA78BFAL, 0.10f, 0.20f, 0.25f, 4f);
-
-    val requiresFaceTracking: Boolean
-        get() = this != NONE
 }
 
 data class CameraUiState(
@@ -682,11 +643,10 @@ data class CameraUiState(
     val speedMode: CameraSpeedMode = CameraSpeedMode.NORMAL_1X,
     val activeFilterId: String = CameraFilterCatalog.NONE.id,
     val filterIntensity: Float = 0.85f,
-    val photographicStyle: PhotographicStylePadConfig = PhotographicStylePadConfig(),
+    val photographicStyle: PhotographicStylePadConfig = PhotographicStylePadConfig.IPHONE_BRIGHT_VIBRANT,
     val favoriteFilterIds: Set<String> = emptySet(),
     val retouch: RetouchConfig = RetouchConfig(),
     val activeEffect: CameraEffectSpec = CameraEffectSpec(),
-    val activeArLens: CameraArLensPreset = CameraArLensPreset.NONE,
     val activeOpenerId: String? = null,
     val customOpenerTitle: String = "",
     val customOpenerSubtitle: String = "",

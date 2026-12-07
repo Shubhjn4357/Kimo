@@ -20,7 +20,6 @@ import com.kimo.feature.camera.data.camera.CameraXController
 import com.kimo.feature.camera.data.camera.DevicePerformanceTierResolver
 import com.kimo.feature.camera.data.camera.HardwareDslrTelemetry
 import com.kimo.feature.camera.data.camera.PerformanceTier
-import com.kimo.feature.camera.domain.model.CameraArLensPreset
 import com.kimo.feature.camera.domain.model.CameraCapabilities
 import com.kimo.feature.camera.domain.model.CameraCaptureMode
 import com.kimo.feature.camera.domain.model.CameraColorMode
@@ -47,7 +46,7 @@ import com.kimo.feature.camera.effects.DoubleBufferedMaskStore
 import com.kimo.feature.camera.effects.GreenScreenTransformState
 import com.kimo.feature.camera.effects.LiveCameraMotionTransform
 import com.kimo.feature.camera.effects.LiveCameraRenderParams
-import com.kimo.feature.camera.effects.SnapFaceAnalyzer
+import com.kimo.feature.camera.effects.StageLightMaskAnalyzer
 import com.kimo.feature.camera.presentation.components.ArtificialHorizonHud
 import com.kimo.feature.camera.presentation.components.CameraEffectsBottomDock
 import com.kimo.feature.camera.presentation.components.CameraEffectsSwipeCarousel
@@ -488,8 +487,9 @@ class CameraLiveRenderAndStudioCubeTest {
     }
 
     @Test
-    fun `camera tools option window rotates only inner options cleanly in landscape`() {
+    fun `camera tools option window rotates inner options in landscape and toggles night boost`() {
         var closed = false
+        var nightToggled = false
         composeRule.setContent {
             KimoTheme {
                 CameraToolsOptionWindow(
@@ -502,6 +502,8 @@ class CameraLiveRenderAndStudioCubeTest {
                     supportedFps = listOf(30),
                     supportsHdr = true,
                     hapticsEnabled = false,
+                    nightBoostEnabled = false,
+                    onToggleNightBoost = { nightToggled = true },
                     sensorUiRotationDeg = 90f,
                     onCycleFlash = {},
                     onToggleHorizontalLock = {},
@@ -520,8 +522,10 @@ class CameraLiveRenderAndStudioCubeTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("camera_mode_hold_options").assertIsDisplayed()
         composeRule.onNodeWithTag("camera_tools_opt_level").assertIsDisplayed()
+        composeRule.onNodeWithTag("camera_night_boost_button").performClick()
         composeRule.onNodeWithTag("camera_tools_close_button").performClick()
         composeRule.waitForIdle()
+        assertTrue(nightToggled)
         assertTrue(closed)
     }
 
@@ -1314,7 +1318,7 @@ class CameraLiveRenderAndStudioCubeTest {
     }
 
     @Test
-    fun `device performance tier, snap face analyzer, fast snap, ar lenses, and night boost work cleanly`() {
+    fun `device performance tier, fast snap, vibrant iphone default, and night boost work cleanly`() {
         val budget = DevicePerformanceTierResolver.fromDeviceMetrics(
             isLowRamDevice = true,
             totalMemoryBytes = 3_500_000_000L
@@ -1331,13 +1335,8 @@ class CameraLiveRenderAndStudioCubeTest {
         assertEquals(1, standard.mlFrameSkipMod)
         assertEquals(CameraResolution.FHD_1080P, standard.defaultVideoResolution)
 
-        // Frame skip & OpenGL UV Y-inversion
-        assertTrue(SnapFaceAnalyzer.shouldRunInferenceForFrame(0, 2))
-        assertFalse(SnapFaceAnalyzer.shouldRunInferenceForFrame(1, 2))
-        assertTrue(SnapFaceAnalyzer.shouldRunInferenceForFrame(2, 2))
-        val (u, v) = SnapFaceAnalyzer.mapBitmapPointToGlUv(xPx = 120f, yPx = 0f, width = 240f, height = 240f)
-        assertEquals(0.5f, u, 0.001f)
-        assertEquals(0.98f, v, 0.001f)
+        // Default camera uses iPhone-inspired bright vibrant clean grading preset
+        assertEquals(PhotographicStylePadConfig.IPHONE_BRIGHT_VIBRANT, CameraUiState().photographicStyle)
 
         // Fast Snap routing
         assertTrue(
@@ -1368,8 +1367,8 @@ class CameraLiveRenderAndStudioCubeTest {
             )
         )
 
-        // AR Lens & Night Boost break isIdentity cleanly
-        val arAndNight = LiveCameraRenderParams.fromCameraState(
+        // Night Boost breaks isIdentity cleanly
+        val nightParams = LiveCameraRenderParams.fromCameraState(
             activeGrade = null,
             activeFilter = CameraFilterCatalog.NONE,
             filterIntensity = 1f,
@@ -1380,11 +1379,72 @@ class CameraLiveRenderAndStudioCubeTest {
             studioBlurIntensity = 0f,
             greenScreen = GreenScreenConfig(enabled = false),
             useNeuralPersonCutout = false,
-            nightBoostEnabled = true,
-            activeArLens = CameraArLensPreset.CYBER_VISOR
+            nightBoostEnabled = true
         )
-        assertFalse(arAndNight.isIdentity)
-        assertTrue(arAndNight.nightBoostLevel > 0.5f)
-        assertEquals(CameraArLensPreset.CYBER_VISOR.overlayKind, arAndNight.arOverlayKind, 0.001f)
+        assertFalse(nightParams.isIdentity)
+        assertTrue(nightParams.nightBoostLevel > 0.5f)
+    }
+
+    @Test
+    fun `green screen horizontal alignment, polarity check, continuous depth map, and 4 to 5 tile crop behave accurately`() {
+        // Unmirrored Android upright OES matrix has Y flipped (-1) -> negative 2x2 determinant (not mirrored)
+        val unmirrored = FloatArray(16).apply {
+            this[0] = 1f; this[5] = -1f; this[10] = 1f; this[15] = 1f
+        }
+        assertFalse(CameraLiveGlSurfaceProcessor.isUprightMatrixMirrored(unmirrored))
+
+        // Front mirrored OES matrix has both X (-1) and Y (-1) flipped -> positive 2x2 determinant
+        val frontMirrored = FloatArray(16).apply {
+            this[0] = -1f; this[5] = -1f; this[10] = 1f; this[15] = 1f
+        }
+        assertTrue(CameraLiveGlSurfaceProcessor.isUprightMatrixMirrored(frontMirrored))
+
+        // 9:16 portrait preview -> 4:5 center-crop tile matrix keeps X=0.5 centered and crops V symmetrically
+        val identity = FloatArray(16).also { android.opengl.Matrix.setIdentityM(it, 0) }
+        val tileMatrix = FloatArray(16)
+        CameraLiveGlSurfaceProcessor.computeAspectFillTextureMatrix(
+            uprightMatrix = identity,
+            srcAspect = 9f / 16f,
+            dstAspect = 4f / 5f,
+            outMatrix = tileMatrix
+        )
+        val topCenterOut = FloatArray(4)
+        android.opengl.Matrix.multiplyMV(topCenterOut, 0, tileMatrix, 0, floatArrayOf(0.5f, 1.0f, 0f, 1f), 0)
+        assertEquals(0.5f, topCenterOut[0], 0.001f)
+        assertTrue("9:16->4:5 crop must trim vertical overflow, got ${topCenterOut[1]}", topCenterOut[1] < 0.90f)
+
+        // Matte shader wires AI horizontal mirror flip, Green Screen threshold, and upper-edge backdrop sampling
+        val matteShader = CameraLiveGlSurfaceProcessor.matteShaderSourceForTest()
+        assertTrue(matteShader.contains("uAiMaskFlipX"))
+        assertTrue(matteShader.contains("uThreshold"))
+        assertTrue(matteShader.contains("0.76"))
+        assertFalse(matteShader.contains("0.04, 0.22"))
+
+        // Mask polarity detector flips inverted background-probability masks but leaves normal masks alone
+        val w = 32
+        val h = 32
+        val invertedMask = FloatArray(w * h) { idx ->
+            val x = idx % w
+            val y = idx / w
+            if (x in 10..21 && y in 10..21) 0.05f else 0.92f
+        }
+        assertTrue(StageLightMaskAnalyzer.shouldInvertConfidenceMask(invertedMask, w, h))
+
+        val normalMask = FloatArray(w * h) { idx ->
+            val x = idx % w
+            val y = idx / w
+            if (x in 10..21 && y in 10..21) 0.94f else 0.04f
+        }
+        assertFalse(StageLightMaskAnalyzer.shouldInvertConfidenceMask(normalMask, w, h))
+
+        // Continuous depth map stays near 0 on focal subject and climbs monotonically toward distant horizon
+        val depthOut = FloatArray(w * h)
+        StageLightMaskAnalyzer.computeContinuousDepthMap(normalMask, w, h, depthOut)
+        val subjectDepth = depthOut[16 * w + 16]
+        val midGroundDepth = depthOut[9 * w + 16]
+        val farBackgroundDepth = depthOut[1 * w + 1]
+        assertTrue("Subject plane must remain near Z=0, got $subjectDepth", subjectDepth < 0.06f)
+        assertTrue("Midground must exceed focal plane: $midGroundDepth vs $subjectDepth", midGroundDepth > subjectDepth + 0.10f)
+        assertTrue("Far background must exceed midground: $farBackgroundDepth vs $midGroundDepth", farBackgroundDepth > midGroundDepth + 0.15f)
     }
 }
