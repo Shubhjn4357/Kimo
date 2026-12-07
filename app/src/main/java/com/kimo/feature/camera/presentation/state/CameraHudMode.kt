@@ -37,7 +37,7 @@ sealed interface CameraHudMode {
         get() = isFullScreenLookHud || this is ToolsWindow || this is ToolSheet || this is MusicDrawer
 
     val shouldSampleLiveTiles: Boolean
-        get() = this is StylesFilter || this is EffectsSwipe
+        get() = this is StylesFilter || this is LutStrip || this is EffectsSwipe
 
     val allowsGreenScreenGestures: Boolean
         get() = !isFullScreenLookHud

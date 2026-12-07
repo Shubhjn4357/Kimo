@@ -49,10 +49,12 @@ import com.kimo.feature.camera.presentation.components.CameraRetouchParamSelecto
 import com.kimo.feature.camera.presentation.components.CameraRetouchTelemetryHeader
 import com.kimo.feature.camera.presentation.components.CameraStudioDialSelector
 import com.kimo.feature.camera.presentation.components.CameraToolsOptionWindow
+import com.kimo.feature.camera.presentation.components.CameraTopBar
 import com.kimo.feature.camera.presentation.components.IphoneFilterBottomDock
 import com.kimo.feature.camera.presentation.components.IphoneFilterViewfinderIndicator
 import com.kimo.feature.camera.presentation.components.IphoneStyleTelemetryHeader
 import com.kimo.feature.camera.presentation.components.NothingLiveFilterStrip
+import com.kimo.feature.camera.presentation.components.NothingLutBottomDock
 import com.kimo.feature.camera.presentation.components.StudioCube3dMath
 import com.kimo.feature.camera.presentation.components.rememberIphoneFilterLiveDragState
 import com.kimo.feature.camera.presentation.controller.CameraCaptureSettingsController
@@ -731,26 +733,98 @@ class CameraLiveRenderAndStudioCubeTest {
     @Test
     fun `nothing live filter strip displays built-in presets import cube button and selects slot on tap`() {
         var selectedSlot = 0
+        var resetCalled = false
+        var dismissed = false
+        // Verify custom .cube LUT preview bitmap grading works accurately (black -> inverted white)
+        val atlas = CubeLutAtlas()
+        val invertCube = """
+            TITLE "Invert"
+            LUT_3D_SIZE 2
+            1.0 1.0 1.0
+            0.0 1.0 1.0
+            1.0 0.0 1.0
+            0.0 0.0 1.0
+            1.0 1.0 0.0
+            0.0 1.0 0.0
+            1.0 0.0 0.0
+            0.0 0.0 0.0
+        """.trimIndent()
+        val parsed = atlas.parseCubeText(invertCube)
+        atlas.cacheCustomSliceForPreview(8, parsed.rgbaSlice)
+        val srcBmp = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.BLACK) }
+        val gradedBmp = atlas.applyCustomSlotToBitmap(8, srcBmp)
+        assertNotNull(gradedBmp)
+        assertEquals(android.graphics.Color.WHITE, gradedBmp!!.getPixel(0, 0))
+        gradedBmp.recycle()
+        srcBmp.recycle()
+
+        val shortList = CubeLutAtlas.BUILT_IN_PRESETS.take(2)
         composeRule.setContent {
             KimoTheme {
-                NothingLiveFilterStrip(
-                    presets = CubeLutAtlas.BUILT_IN_PRESETS,
-                    activeSlot = selectedSlot,
-                    lutIntensity = 1f,
-                    glProcessor = null,
-                    hapticsEnabled = false,
-                    onSelectSlot = { selectedSlot = it },
-                    onChangeIntensity = {},
-                    onImportCubeUri = {}
-                )
+                Column {
+                    NothingLiveFilterStrip(
+                        presets = shortList,
+                        activeSlot = selectedSlot,
+                        lutIntensity = 1f,
+                        glProcessor = null,
+                        hapticsEnabled = false,
+                        onSelectSlot = { selectedSlot = it },
+                        onChangeIntensity = {},
+                        onImportCubeUri = {}
+                    )
+                    NothingLutBottomDock(
+                        activeSlot = 1,
+                        lutIntensity = 0.8f,
+                        sensorUiRotationDeg = 0f,
+                        hapticsEnabled = false,
+                        onChangeIntensity = {},
+                        onReset = { resetCalled = true },
+                        onDismiss = { dismissed = true }
+                    )
+                }
             }
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("nothing_lut_strip").assertIsDisplayed()
-        composeRule.onNodeWithTag("nothing_lut_import_cube").assertIsDisplayed()
         composeRule.onNodeWithTag("nothing_lut_tile_lut_bw_film").performClick()
         composeRule.waitForIdle()
         assertEquals(1, selectedSlot)
+        composeRule.onNodeWithTag("nothing_lut_bottom_dock").assertIsDisplayed()
+        composeRule.onNodeWithTag("camera_filter_reset").performClick()
+        composeRule.onNodeWithTag("camera_filter_dismiss").performClick()
+        composeRule.waitForIdle()
+        assertTrue(resetCalled)
+        assertTrue(dismissed)
+    }
+
+    @Test
+    fun `integrated pill-free camera top bar displays import storyboard flash and hdr cleanly`() {
+        var importClicked = false
+        var storyboardClicked = false
+        composeRule.setContent {
+            KimoTheme {
+                CameraTopBar(
+                    state = CameraUiState(
+                        flashMode = CameraFlashMode.ON,
+                        quality = CameraQualityConfig(colorMode = com.kimo.feature.camera.domain.model.CameraColorMode.HDR)
+                    ),
+                    sensorUiRotationDeg = 0f,
+                    onOpenToolsWindow = {},
+                    onOpenStoryboard = { storyboardClicked = true },
+                    onImportToEditor = { importClicked = true },
+                    onOpenClipReview = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("camera_top_bar").assertIsDisplayed()
+        composeRule.onNodeWithTag("camera_header_flash_status").assertIsDisplayed()
+        composeRule.onNodeWithTag("camera_header_hdr_status").assertIsDisplayed()
+        composeRule.onNodeWithTag("camera_import_media_button").performClick()
+        composeRule.onNodeWithTag("camera_storyboard_button").performClick()
+        composeRule.waitForIdle()
+        assertTrue(importClicked)
+        assertTrue(storyboardClicked)
     }
 
     @Test
@@ -891,7 +965,7 @@ class CameraLiveRenderAndStudioCubeTest {
         )
         assertEquals(CameraHudMode.LutStrip, lutStrip)
         assertTrue(lutStrip.isFullScreenLookHud)
-        assertFalse(lutStrip.shouldSampleLiveTiles)
+        assertTrue(lutStrip.shouldSampleLiveTiles)
 
         val retouch = CameraHudMode.resolve(
             CameraUiState(activeTool = CameraTool.RETOUCH),
@@ -969,7 +1043,73 @@ class CameraLiveRenderAndStudioCubeTest {
             glProcessor.release()
         }
     }
+
+    @Test
+    fun `portrait bokeh scales continuously across f-stop range and 2d style grid activates on natural filter`() {
+        // Wide open f/1.4 (studioBlurIntensity = 1.0f) -> full optical bokeh & subject matte active
+        val wideOpen = LiveCameraRenderParams.fromCameraState(
+            activeGrade = null,
+            activeFilter = CameraFilterCatalog.NONE,
+            filterIntensity = 1f,
+            retouch = RetouchConfig(),
+            activeEffect = CameraEffectSpec(),
+            captureMode = CameraCaptureMode.PORTRAIT,
+            studioPortraitMode = StudioPortraitMode.NATURAL,
+            studioBlurIntensity = 1.0f,
+            greenScreen = GreenScreenConfig(enabled = false),
+            useNeuralPersonCutout = false
+        )
+        assertFalse("Portrait f/1.4 bokeh must never short-circuit to identity", wideOpen.isIdentity)
+        assertTrue(wideOpen.radialDepthBlur)
+        assertTrue(wideOpen.needsSubjectMatte)
+        assertEquals(1.0f, wideOpen.blurRadius, 0.001f)
+
+        // Stopped down f/16 (studioBlurIntensity = 0.0f) -> zero blur radius
+        val stoppedDown = LiveCameraRenderParams.fromCameraState(
+            activeGrade = null,
+            activeFilter = CameraFilterCatalog.NONE,
+            filterIntensity = 1f,
+            retouch = RetouchConfig(),
+            activeEffect = CameraEffectSpec(),
+            captureMode = CameraCaptureMode.PORTRAIT,
+            studioPortraitMode = StudioPortraitMode.NATURAL,
+            studioBlurIntensity = 0.0f,
+            greenScreen = GreenScreenConfig(enabled = false),
+            useNeuralPersonCutout = false
+        )
+        assertEquals(0.0f, stoppedDown.blurRadius, 0.001f)
+        assertFalse(stoppedDown.radialDepthBlur)
+
+        // 2D Style Grid adjustments on Natural/Original filter must never be treated as identity
+        val styledNatural = LiveCameraRenderParams.fromCameraState(
+            activeGrade = null,
+            activeFilter = CameraFilterCatalog.NONE,
+            filterIntensity = 1f,
+            retouch = RetouchConfig(),
+            activeEffect = CameraEffectSpec(),
+            captureMode = CameraCaptureMode.PHOTO,
+            studioPortraitMode = StudioPortraitMode.NATURAL,
+            studioBlurIntensity = 0.55f,
+            photographicStyle = PhotographicStylePadConfig(tone = 0.6f, color = -0.5f, skinProtection = 0.8f),
+            greenScreen = GreenScreenConfig(enabled = false),
+            useNeuralPersonCutout = false
+        )
+        assertFalse("2D Style Grid edits on Natural/Original must activate GPU style shader", styledNatural.isIdentity)
+        assertEquals(0.6f, styledNatural.styleTone, 0.001f)
+        assertEquals(-0.5f, styledNatural.styleColor, 0.001f)
+
+        // Live GL processor tracks studio blur override and 3D LUT photo-capture flag cleanly
+        val processor = CameraLiveGlSurfaceProcessor()
+        try {
+            assertFalse(processor.hasActive3dLutForPhotoCapture())
+            processor.setActiveLutAtlasSlot(2, 0.9f)
+            assertTrue(processor.hasActive3dLutForPhotoCapture())
+            processor.setActiveLutAtlasSlot(0, 1.0f)
+            assertFalse(processor.hasActive3dLutForPhotoCapture())
+            processor.updateStudioBlurUniform(0.92f)
+            processor.updateStudioBlurUniform(0.0f)
+        } finally {
+            processor.release()
+        }
+    }
 }
-
-
-

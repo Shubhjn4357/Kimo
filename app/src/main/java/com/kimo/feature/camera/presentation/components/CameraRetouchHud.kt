@@ -1,12 +1,12 @@
 package com.kimo.feature.camera.presentation.components
 
 import android.view.HapticFeedbackConstants
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -14,17 +14,23 @@ import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellati
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.horizontalDrag
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -46,6 +52,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -59,14 +66,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kimo.core.ui.icons.AppIcons
 import com.kimo.core.ui.icons.EditorIcons
+import com.kimo.design.components.StudioLiveLedDot
+import com.kimo.design.components.kimoPressScale
+import com.kimo.design.tokens.JetBrainsMonoFontFamily
 import com.kimo.design.tokens.KimoHaptics
-import com.kimo.design.tokens.KimoPalette
 import com.kimo.feature.camera.domain.model.RetouchConfig
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+private val RETOUCH_CRIMSON_ACTIVE = Color(0xFFEF232C)
+private val RETOUCH_CARD_FROSTED = Color(0xC224262B)
+
 /**
- * Parameter definitions for the minimal, container-free Camera Retouch HUD.
+ * Parameter definitions for the container-free Camera Retouch HUD.
  */
 enum class CameraRetouchParam(
     val id: String,
@@ -125,7 +137,7 @@ enum class CameraRetouchParam(
 }
 
 /**
- * Minimal top telemetry pill when Retouch HUD is active (zero container clutter).
+ * Integrated, pill-free top optical scrim telemetry header for Retouch HUD.
  */
 @Composable
 fun CameraRetouchTelemetryHeader(
@@ -138,64 +150,88 @@ fun CameraRetouchTelemetryHeader(
     val view = LocalView.current
     val hasAdjustments = !retouch.isDefault
 
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(top = 10.dp)
-    ) {
-        Surface(
-            shape = CircleShape,
-            color = Color(0xCC141416),
-            border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.10f)),
-            modifier = Modifier.testTag("camera_retouch_telemetry_pill")
-        ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
-            ) {
-                Text(
-                    text = activeParam.label.uppercase(),
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = 0.8.sp
-                    ),
-                    color = Color.White.copy(alpha = 0.68f),
-                    maxLines = 1,
-                    softWrap = false
-                )
-                Text(
-                    text = activeParam.formattedValue(retouch),
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        fontFeatureSettings = "tnum"
-                    ),
-                    color = if (activeParam.isModified(retouch)) KimoPalette.FocusGold else Color.White,
-                    maxLines = 1,
-                    softWrap = false
-                )
-                if (hasAdjustments) {
-                    Text(
-                        text = "↺",
-                        color = KimoPalette.FocusGold,
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .clickable {
-                                if (hapticsEnabled) {
-                                    runCatching { view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) }
-                                }
-                                onReset()
-                            }
-                            .padding(horizontal = 4.dp, vertical = 1.dp)
-                            .testTag("camera_retouch_telemetry_reset")
+            .background(
+                Brush.verticalGradient(
+                    colorStops = arrayOf(
+                        0.0f to Color.Black.copy(alpha = 0.64f),
+                        0.72f to Color.Black.copy(alpha = 0.22f),
+                        1.0f to Color.Transparent
                     )
-                }
-            }
+                )
+            )
+            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 14.dp)
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .align(Alignment.Center)
+                .testTag("camera_retouch_telemetry_pill")
+        ) {
+            Text(
+                text = "RETOUCH",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Medium,
+                    letterSpacing = 1.0.sp
+                ),
+                color = Color.White.copy(alpha = 0.56f),
+                maxLines = 1,
+                softWrap = false
+            )
+            Text(
+                text = "·",
+                color = Color.White.copy(alpha = 0.35f),
+                fontSize = 11.sp
+            )
+            Text(
+                text = activeParam.label.uppercase(),
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.9.sp
+                ),
+                color = Color.White,
+                maxLines = 1,
+                softWrap = false
+            )
+            Text(
+                text = activeParam.formattedValue(retouch),
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontFeatureSettings = "tnum"
+                ),
+                color = if (activeParam.isModified(retouch)) RETOUCH_CRIMSON_ACTIVE else Color.White.copy(alpha = 0.85f),
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+
+        if (hasAdjustments) {
+            Text(
+                text = "↺",
+                color = RETOUCH_CRIMSON_ACTIVE,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .clip(CircleShape)
+                    .clickable {
+                        if (hapticsEnabled) {
+                            runCatching { view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) }
+                        }
+                        onReset()
+                    }
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                    .testTag("camera_retouch_telemetry_reset")
+            )
         }
     }
 }
@@ -253,8 +289,11 @@ fun CameraRetouchViewfinderSwipeLayer(
 }
 
 /**
- * Containerless floating Retouch parameter selector sitting cleanly above the Shutter button —
- * zero background box, zero card shadow, crisp minimal circular icons with subtle active indicator.
+ * Containerless Retouch Parameter Card Strip sitting directly over the live viewfinder:
+ * - Zero background sheet container so the live camera remains completely unobstructed.
+ * - Restores the signature frosted rounded cards with bottom-to-top spring-animated
+ *   crimson (`#EF232C`) overlay curtain, `kimoPressScale`, live JetBrains Mono integer
+ *   readout, and glowing modified LED indicator.
  */
 @Composable
 fun CameraRetouchParamSelector(
@@ -273,94 +312,116 @@ fun CameraRetouchParamSelector(
         label = "camera_retouch_param_rot"
     )
 
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+    LazyRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
+        contentPadding = PaddingValues(horizontal = 16.dp),
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp)
             .testTag("camera_retouch_param_carousel")
     ) {
-        CameraRetouchParam.entries.forEach { param ->
+        items(items = CameraRetouchParam.entries, key = { it.id }) { param ->
             val isSelected = param == activeParam
-            val isAdjusted = param.isModified(retouch)
-            val itemScale by animateFloatAsState(
-                targetValue = if (isSelected) 1.08f else 0.94f,
-                animationSpec = spring(dampingRatio = 0.78f, stiffness = 460f),
-                label = "retouch_param_scale_${param.id}"
+            val isModified = param.isModified(retouch)
+            val interactionSource = remember { MutableInteractionSource() }
+
+            // Signature spring-animated bottom-to-top crimson selection curtain overlay
+            val slideUpFraction by animateFloatAsState(
+                targetValue = if (isSelected) 1f else 0f,
+                animationSpec = spring(
+                    dampingRatio = 0.78f,
+                    stiffness = Spring.StiffnessMediumLow
+                ),
+                label = "retouch_card_curtain_${param.id}"
             )
 
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+            Surface(
+                onClick = {
+                    if (!isSelected) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                        onSelectParam(param)
+                    }
+                },
+                interactionSource = interactionSource,
+                shape = RoundedCornerShape(14.dp),
+                color = RETOUCH_CARD_FROSTED,
+                border = when {
+                    isSelected -> null
+                    isModified -> BorderStroke(1.dp, Color.White.copy(alpha = 0.45f))
+                    else -> BorderStroke(0.6.dp, Color.White.copy(alpha = 0.14f))
+                },
                 modifier = Modifier
-                    .graphicsLayer {
-                        scaleX = itemScale
-                        scaleY = itemScale
-                    }
-                    .clip(CircleShape)
-                    .clickable {
-                        if (!isSelected) {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            KimoHaptics.performSnapTick(view, hapticsEnabled)
-                            onSelectParam(param)
-                        }
-                    }
+                    .size(width = 62.dp, height = 78.dp)
+                    .kimoPressScale(interactionSource = interactionSource, pressedScale = 0.94f)
                     .testTag("camera_retouch_param_${param.id}")
             ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (isSelected) Color.Black.copy(alpha = 0.56f) else Color.Black.copy(alpha = 0.30f)
-                        )
-                        .border(
-                            width = if (isSelected) 1.6.dp else 0.75.dp,
-                            color = when {
-                                isSelected -> KimoPalette.FocusGold
-                                isAdjusted -> Color.White.copy(alpha = 0.55f)
-                                else -> Color.White.copy(alpha = 0.20f)
-                            },
-                            shape = CircleShape
-                        )
-                ) {
-                    Icon(
-                        imageVector = param.icon,
-                        contentDescription = param.label,
-                        tint = when {
-                            isSelected -> KimoPalette.FocusGold
-                            isAdjusted -> Color.White
-                            else -> Color.White.copy(alpha = 0.80f)
-                        },
-                        modifier = Modifier
-                            .size(20.dp)
-                            .graphicsLayer { rotationZ = uiRot }
-                    )
-                    if (isAdjusted && !isSelected) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    // Animated crimson overlay sliding smoothly upward from bottom edge
+                    if (slideUpFraction > 0.005f) {
                         Box(
                             modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(7.dp)
-                                .size(5.dp)
-                                .clip(CircleShape)
-                                .background(KimoPalette.FocusGold)
+                                .fillMaxWidth()
+                                .fillMaxHeight(slideUpFraction)
+                                .align(Alignment.BottomCenter)
+                                .background(RETOUCH_CRIMSON_ACTIVE)
                         )
                     }
+
+                    // Glowing crimson indicator dot on modified unselected cards
+                    if (isModified && !isSelected) {
+                        StudioLiveLedDot(
+                            active = true,
+                            color = RETOUCH_CRIMSON_ACTIVE,
+                            dotSize = 4.5.dp,
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 5.dp, end = 5.dp)
+                        )
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(vertical = 8.dp, horizontal = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Icon(
+                            imageVector = param.icon,
+                            contentDescription = param.label,
+                            tint = Color.White,
+                            modifier = Modifier
+                                .size(22.dp)
+                                .graphicsLayer { rotationZ = uiRot }
+                        )
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(1.dp)
+                        ) {
+                            Text(
+                                text = param.formattedValue(retouch),
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 11.5.sp,
+                                fontWeight = if (isSelected || isModified) FontWeight.Bold else FontWeight.Medium,
+                                color = Color.White,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                            Text(
+                                text = param.label.uppercase(),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 8.5.sp,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    letterSpacing = 0.4.sp
+                                ),
+                                color = Color.White.copy(alpha = if (isSelected) 0.95f else 0.68f),
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
                 }
-                Text(
-                    text = param.label.uppercase(),
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 9.5.sp,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                        letterSpacing = 0.5.sp
-                    ),
-                    color = if (isSelected) Color.White else Color.White.copy(alpha = 0.68f),
-                    maxLines = 1,
-                    softWrap = false
-                )
             }
         }
     }
@@ -368,8 +429,7 @@ fun CameraRetouchParamSelector(
 
 /**
  * Containerless minimal bottom dock below the Shutter when Retouch HUD is active:
- * `[ × | sleek floating pill scrubber with magnetic zero detent | ↺ ]`
- * Matches IphoneFilterBottomDock and CameraEffectsBottomDock 1:1 with zero background box.
+ * `[ × | precision crimson tick-scrubber with magnetic zero detent | ↺ ]`
  */
 @Composable
 fun CameraRetouchBottomDock(
@@ -446,7 +506,7 @@ fun CameraRetouchBottomDock(
             }
         }
 
-        // Center: Sleek floating pill slider (0..100 or bipolar -100..+100 with magnetic center snap)
+        // Center: Sleek crimson-accented tactile tick-scrubber with magnetic center snap
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(5.dp)
@@ -454,20 +514,21 @@ fun CameraRetouchBottomDock(
             Text(
                 text = "${latestParam.label.uppercase()} $liveDisplayText",
                 style = MaterialTheme.typography.labelSmall.copy(
+                    fontFamily = JetBrainsMonoFontFamily,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 0.7.sp,
                     fontFeatureSettings = "tnum"
                 ),
-                color = Color.White.copy(alpha = 0.88f),
+                color = Color.White.copy(alpha = 0.90f),
                 maxLines = 1,
                 softWrap = false
             )
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .width(164.dp)
-                    .height(28.dp)
+                    .width(172.dp)
+                    .height(30.dp)
                     .pointerInput(activeParam) {
                         detectTapGestures { offset ->
                             val pad = 11.dp.toPx()
@@ -514,52 +575,54 @@ fun CameraRetouchBottomDock(
             ) {
                 Canvas(
                     modifier = Modifier
-                        .width(164.dp)
-                        .height(20.dp)
+                        .width(172.dp)
+                        .height(22.dp)
                 ) {
                     val h = size.height
                     val r = h / 2f
                     val corner = CornerRadius(r, r)
 
-                    // Minimal translucent capsule track
+                    // Frosted capsule track with fine ruler ticks
                     drawRoundRect(
-                        color = Color(0xCC222226),
+                        color = Color(0xCC1E1F24),
                         topLeft = Offset.Zero,
                         size = size,
                         cornerRadius = corner
                     )
 
+                    val tickCount = 17
+                    val tickStart = r
+                    val tickSpan = (size.width - h).coerceAtLeast(1f)
+                    for (i in 0 until tickCount) {
+                        val tx = tickStart + (i.toFloat() / (tickCount - 1)) * tickSpan
+                        val isCenterTick = latestParam.bipolar && i == tickCount / 2
+                        val tickHalf = if (isCenterTick) 5.dp.toPx() else 2.5.dp.toPx()
+                        drawLine(
+                            color = Color.White.copy(alpha = if (isCenterTick) 0.55f else 0.18f),
+                            start = Offset(tx, r - tickHalf),
+                            end = Offset(tx, r + tickHalf),
+                            strokeWidth = if (isCenterTick) 1.5.dp.toPx() else 1.dp.toPx(),
+                            cap = StrokeCap.Round
+                        )
+                    }
+
                     val frac = localNorm.coerceIn(0f, 1f)
-                    val thumbCenterX = r + frac * (size.width - h).coerceAtLeast(0f)
+                    val thumbCenterX = r + frac * tickSpan
 
                     if (latestParam.bipolar) {
-                        // Bipolar center fill expanding left or right from 0
                         val midX = size.width * 0.5f
                         val startX = minOf(midX, thumbCenterX)
                         val fillW = abs(thumbCenterX - midX).coerceAtLeast(2f)
                         drawRoundRect(
-                            color = KimoPalette.FocusGold.copy(alpha = 0.85f),
-                            topLeft = Offset(startX, 2.dp.toPx()),
-                            size = Size(fillW, h - 4.dp.toPx()),
+                            color = RETOUCH_CRIMSON_ACTIVE.copy(alpha = 0.88f),
+                            topLeft = Offset(startX, 3.dp.toPx()),
+                            size = Size(fillW, h - 6.dp.toPx()),
                             cornerRadius = CornerRadius(r, r)
-                        )
-                        // Subtle neutral center zero tick
-                        drawCircle(
-                            color = Color.White.copy(alpha = 0.55f),
-                            radius = 2.dp.toPx(),
-                            center = Offset(midX, r)
                         )
                     } else {
                         val fillWidth = (thumbCenterX + r).coerceIn(h, size.width)
                         drawRoundRect(
-                            brush = Brush.horizontalGradient(
-                                colors = listOf(
-                                    Color(0xFFEAB308).copy(alpha = 0.72f),
-                                    KimoPalette.FocusGold
-                                ),
-                                startX = 0f,
-                                endX = fillWidth
-                            ),
+                            color = RETOUCH_CRIMSON_ACTIVE.copy(alpha = 0.90f),
                             topLeft = Offset.Zero,
                             size = Size(fillWidth, h),
                             cornerRadius = corner
@@ -569,7 +632,7 @@ fun CameraRetouchBottomDock(
                     // Crisp floating white thumb knob
                     drawCircle(
                         color = Color.White,
-                        radius = r - 1.5.dp.toPx(),
+                        radius = r - 2.dp.toPx(),
                         center = Offset(thumbCenterX, r)
                     )
                 }

@@ -53,6 +53,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -225,6 +227,7 @@ fun CameraStudioDialSelector(
     hapticsEnabled: Boolean,
     onSelectMode: (StudioPortraitMode) -> Unit,
     onChangeBlur: (Float) -> Unit,
+    onLiveDragBlur: (Float) -> Unit = onChangeBlur,
     cutoutBackdropHex: Long = 0xFF1A2436L,
     onSelectCutoutBackdropHex: (Long) -> Unit = {},
     stageWhiteBackdrop: Boolean = false,
@@ -239,11 +242,11 @@ fun CameraStudioDialSelector(
     var dragVelocityLean by remember { mutableFloatStateOf(0f) }
     var continuousPos by remember { mutableFloatStateOf(selectedIdx.toFloat()) }
     var containerWidthPx by remember { mutableFloatStateOf(360f) }
-    var showDepthRuler by remember { mutableStateOf(false) }
 
     val latestSelectedIdx by rememberUpdatedState(selectedIdx)
     val latestOnSelectMode by rememberUpdatedState(onSelectMode)
     val latestOnChangeBlur by rememberUpdatedState(onChangeBlur)
+    val latestOnLiveDragBlur by rememberUpdatedState(onLiveDragBlur)
     val latestHaptics by rememberUpdatedState(hapticsEnabled)
 
     LaunchedEffect(selectedIdx, isDragging) {
@@ -278,69 +281,88 @@ fun CameraStudioDialSelector(
         verticalArrangement = Arrangement.spacedBy(6.dp),
         modifier = modifier.fillMaxWidth()
     ) {
-        // Row 1: Active Studio Lighting Pill + Tactile Odometer f/Stop Depth Toggle
+        val opticalShadow = Shadow(
+            color = Color.Black.copy(alpha = 0.78f),
+            offset = Offset(0f, 1.5f),
+            blurRadius = 5f
+        )
+
+        // Row 1: Integrated borderless Studio Lighting Label + Tactile Odometer f/Stop Depth Stepper
         Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Surface(
-                shape = RoundedCornerShape(6.dp),
-                color = KimoPalette.FocusGold,
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.testTag("camera_studio_active_badge")
             ) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(KimoPalette.FocusGold)
+                )
                 Text(
                     text = StudioCube3dMath.badgeTitle(displayMode),
                     style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 11.sp,
-                        letterSpacing = 0.65.sp,
-                        fontWeight = FontWeight.ExtraBold
+                        fontSize = 11.5.sp,
+                        letterSpacing = 0.9.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        shadow = opticalShadow
                     ),
-                    color = Color(0xFF141414),
+                    color = KimoPalette.FocusGold,
                     maxLines = 1,
-                    softWrap = false,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    softWrap = false
                 )
             }
 
-            Surface(
-                shape = CircleShape,
-                color = if (showDepthRuler) KimoPalette.FocusGold.copy(alpha = 0.24f) else Color.Black.copy(alpha = 0.58f),
-                border = BorderStroke(
-                    width = 1.dp,
-                    color = if (showDepthRuler) KimoPalette.FocusGold else Color.White.copy(alpha = 0.36f)
-                ),
+            Box(
                 modifier = Modifier
-                    .clip(CircleShape)
+                    .width(1.dp)
+                    .height(12.dp)
+                    .background(Color.White.copy(alpha = 0.30f))
+            )
+
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
                     .clickable {
+                        // Step across classic DSLR aperture stops (f/1.4 -> f/2.0 -> f/2.8 -> f/4.0 -> f/8.0 -> f/16)
+                        val quickBlurSteps = floatArrayOf(1.0f, 0.75f, 0.625f, 0.50f, 0.25f, 0.0f)
+                        val nearestIdx = quickBlurSteps.indices.minByOrNull { abs(quickBlurSteps[it] - blurIntensity) } ?: 0
+                        val nextBlur = quickBlurSteps[(nearestIdx + 1) % quickBlurSteps.size]
                         KimoHaptics.performSnapTick(view, hapticsEnabled)
-                        showDepthRuler = !showDepthRuler
+                        latestOnLiveDragBlur(nextBlur)
+                        latestOnChangeBlur(nextBlur)
                     }
+                    .padding(horizontal = 6.dp, vertical = 3.dp)
                     .testTag("camera_studio_blur_toggle")
             ) {
                 StudioOdometerText(
                     text = StudioApertureMath.formatFStop(apertureFStop),
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 11.5.sp,
+                        shadow = opticalShadow
+                    ),
                     fontWeight = FontWeight.Bold,
-                    color = if (showDepthRuler) KimoPalette.FocusGold else Color.White,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    color = Color.White
                 )
             }
         }
 
-        // Optional inline Studio Cutout Backdrop Swatch Strip (only when STUDIO_CUTOUT is active)
+        // Optional inline containerless Studio Cutout Backdrop Swatches (only when STUDIO_CUTOUT is active)
         AnimatedVisibility(
             visible = displayMode == StudioPortraitMode.STUDIO_CUTOUT,
             enter = fadeIn(tween(150)) + expandVertically(spring(dampingRatio = 0.82f, stiffness = 480f)),
             exit = fadeOut(tween(120)) + shrinkVertically(tween(150))
         ) {
             Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.55f))
-                    .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
-                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
                     .testTag("camera_studio_cutout_swatches")
             ) {
                 STUDIO_CUTOUT_BACKDROPS.forEach { swatch ->
@@ -352,7 +374,7 @@ fun CameraStudioDialSelector(
                             .background(Color(swatch.colorHex))
                             .border(
                                 width = if (selected) 2.dp else 1.dp,
-                                color = if (selected) KimoPalette.FocusGold else Color.White.copy(alpha = 0.48f),
+                                color = if (selected) KimoPalette.FocusGold else Color.White.copy(alpha = 0.58f),
                                 shape = CircleShape
                             )
                             .clickable {
@@ -365,83 +387,112 @@ fun CameraStudioDialSelector(
             }
         }
 
-        // Inline Stage Light / Stage Light Mono Black | White background cutout toggle
+        // Integrated borderless Stage Light / Stage Light Mono Black | White background cutout switch
         AnimatedVisibility(
             visible = displayMode == StudioPortraitMode.STAGE_LIGHT || displayMode == StudioPortraitMode.STAGE_MONO,
             enter = fadeIn(tween(150)) + expandVertically(spring(dampingRatio = 0.82f, stiffness = 480f)),
             exit = fadeOut(tween(120)) + shrinkVertically(tween(150))
         ) {
             Row(
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.60f))
-                    .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
-                    .padding(horizontal = 4.dp, vertical = 3.dp)
+                    .padding(vertical = 2.dp)
                     .testTag("camera_studio_stage_backdrop_toggle")
             ) {
-                Surface(
-                    onClick = {
-                        KimoHaptics.performSnapTick(view, hapticsEnabled)
-                        onSelectStageWhiteBackdrop(false)
-                    },
-                    shape = CircleShape,
-                    color = if (!stageWhiteBackdrop) KimoPalette.FocusGold else Color.Transparent,
-                    modifier = Modifier.testTag("camera_studio_stage_black")
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable {
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            onSelectStageWhiteBackdrop(false)
+                        }
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                        .testTag("camera_studio_stage_black")
                 ) {
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(
                             modifier = Modifier
                                 .size(9.dp)
                                 .clip(CircleShape)
                                 .background(Color.Black)
-                                .border(0.75.dp, Color.White.copy(alpha = 0.7f), CircleShape)
+                                .border(0.9.dp, Color.White.copy(alpha = 0.80f), CircleShape)
                         )
                         Text(
-                            text = "Black",
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                            text = "BLACK",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.5.sp,
+                                letterSpacing = 0.7.sp,
+                                shadow = opticalShadow
+                            ),
                             fontWeight = if (!stageWhiteBackdrop) FontWeight.ExtraBold else FontWeight.Medium,
-                            color = if (!stageWhiteBackdrop) Color(0xFF141414) else Color.White.copy(alpha = 0.86f),
+                            color = if (!stageWhiteBackdrop) KimoPalette.FocusGold else Color.White.copy(alpha = 0.72f),
                             maxLines = 1,
                             softWrap = false
                         )
                     }
+                    Box(
+                        modifier = Modifier
+                            .width(24.dp)
+                            .height(2.dp)
+                            .background(if (!stageWhiteBackdrop) KimoPalette.FocusGold else Color.Transparent)
+                    )
                 }
-                Surface(
-                    onClick = {
-                        KimoHaptics.performSnapTick(view, hapticsEnabled)
-                        onSelectStageWhiteBackdrop(true)
-                    },
-                    shape = CircleShape,
-                    color = if (stageWhiteBackdrop) KimoPalette.FocusGold else Color.Transparent,
-                    modifier = Modifier.testTag("camera_studio_stage_white")
+
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .height(11.dp)
+                        .background(Color.White.copy(alpha = 0.24f))
+                )
+
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable {
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            onSelectStageWhiteBackdrop(true)
+                        }
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                        .testTag("camera_studio_stage_white")
                 ) {
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(
                             modifier = Modifier
                                 .size(9.dp)
                                 .clip(CircleShape)
                                 .background(Color.White)
-                                .border(0.75.dp, Color.Black.copy(alpha = 0.35f), CircleShape)
+                                .border(0.9.dp, Color.Black.copy(alpha = 0.35f), CircleShape)
                         )
                         Text(
-                            text = "White",
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                            text = "WHITE",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.5.sp,
+                                letterSpacing = 0.7.sp,
+                                shadow = opticalShadow
+                            ),
                             fontWeight = if (stageWhiteBackdrop) FontWeight.ExtraBold else FontWeight.Medium,
-                            color = if (stageWhiteBackdrop) Color(0xFF141414) else Color.White.copy(alpha = 0.86f),
+                            color = if (stageWhiteBackdrop) KimoPalette.FocusGold else Color.White.copy(alpha = 0.72f),
                             maxLines = 1,
                             softWrap = false
                         )
                     }
+                    Box(
+                        modifier = Modifier
+                            .width(24.dp)
+                            .height(2.dp)
+                            .background(if (stageWhiteBackdrop) KimoPalette.FocusGold else Color.Transparent)
+                    )
                 }
             }
         }
@@ -596,22 +647,17 @@ fun CameraStudioDialSelector(
             }
         }
 
-        // Row 3: Rebuilt Precision Mechanical Vernier Aperture Ring (`ƒ/1.4` .. `ƒ/16`)
-        AnimatedVisibility(
-            visible = showDepthRuler,
-            enter = fadeIn(tween(150)) + expandVertically(spring(dampingRatio = 0.82f, stiffness = 480f)),
-            exit = fadeOut(tween(120)) + shrinkVertically(tween(160))
-        ) {
-            StudioApertureTickRuler(
-                blurIntensity = blurIntensity,
-                onBlurChange = { next -> latestOnChangeBlur(next) },
-                hapticsEnabled = hapticsEnabled,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .testTag("camera_studio_depth_ruler")
-            )
-        }
+        // Row 3: Directly integrated borderless Precision Vernier Aperture Ring (`ƒ/1.4` .. `ƒ/16`)
+        StudioApertureTickRuler(
+            blurIntensity = blurIntensity,
+            onLiveDragBlur = { next -> latestOnLiveDragBlur(next) },
+            onBlurChange = { next -> latestOnChangeBlur(next) },
+            hapticsEnabled = hapticsEnabled,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .testTag("camera_studio_depth_ruler")
+        )
     }
 }
 
@@ -970,11 +1016,13 @@ private fun DrawScope.drawPortraitLightingOrb(mode: StudioPortraitMode) {
 @Composable
 private fun StudioApertureTickRuler(
     blurIntensity: Float,
+    onLiveDragBlur: (Float) -> Unit,
     onBlurChange: (Float) -> Unit,
     hapticsEnabled: Boolean,
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
+    val latestOnLiveDragBlur by rememberUpdatedState(onLiveDragBlur)
     val latestOnBlur by rememberUpdatedState(onBlurChange)
     val latestHaptics by rememberUpdatedState(hapticsEnabled)
 
@@ -1002,15 +1050,16 @@ private fun StudioApertureTickRuler(
     )
 
     val activeFStop = StudioApertureMath.tickCoordToFStop(displayedTick)
+    val labelShadow = Shadow(
+        color = Color.Black.copy(alpha = 0.78f),
+        offset = Offset(0f, 1f),
+        blurRadius = 4f
+    )
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-        modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(Color(0xCC0D1016))
-            .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(14.dp))
-            .padding(horizontal = 10.dp, vertical = 6.dp)
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+        modifier = modifier.padding(horizontal = 4.dp, vertical = 2.dp)
     ) {
         // Quick-jump photographic f-stop labels (`1.4`, `2.0`, `2.8`, `4.0`, `5.6`, `8.0`, `16`)
         Row(
@@ -1027,16 +1076,19 @@ private fun StudioApertureTickRuler(
                     text = if (stopF >= 10f) "${stopF.toInt()}" else String.format(Locale.US, "%.1f", stopF),
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontSize = 9.5.sp,
-                        fontWeight = if (isNear) FontWeight.ExtraBold else FontWeight.Medium
+                        fontWeight = if (isNear) FontWeight.ExtraBold else FontWeight.Medium,
+                        shadow = labelShadow
                     ),
-                    color = if (isNear) KimoPalette.FocusGold else Color.White.copy(alpha = 0.56f),
+                    color = if (isNear) KimoPalette.FocusGold else Color.White.copy(alpha = 0.64f),
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
                         .clickable {
                             workingTick = stopTick.toFloat()
                             lastDetentTick = stopTick
                             KimoHaptics.performSegmentSelect(view, latestHaptics)
-                            latestOnBlur(StudioApertureMath.tickCoordToBlur(stopTick.toFloat()))
+                            val nextBlur = StudioApertureMath.tickCoordToBlur(stopTick.toFloat())
+                            latestOnLiveDragBlur(nextBlur)
+                            latestOnBlur(nextBlur)
                         }
                         .padding(horizontal = 4.dp, vertical = 2.dp)
                 )
@@ -1048,7 +1100,7 @@ private fun StudioApertureTickRuler(
             contentAlignment = Alignment.Center,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(34.dp)
+                .height(30.dp)
                 .onSizeChanged { if (it.width > 0) widthPx = it.width.toFloat() }
                 .pointerInput(Unit) {
                     detectTapGestures { offset ->
@@ -1062,7 +1114,9 @@ private fun StudioApertureTickRuler(
                         } else {
                             KimoHaptics.performSnapTick(view, latestHaptics)
                         }
-                        latestOnBlur(StudioApertureMath.tickCoordToBlur(snapped.toFloat()))
+                        val nextBlur = StudioApertureMath.tickCoordToBlur(snapped.toFloat())
+                        latestOnLiveDragBlur(nextBlur)
+                        latestOnBlur(nextBlur)
                     }
                 }
                 .pointerInput(Unit) {
@@ -1073,8 +1127,6 @@ private fun StudioApertureTickRuler(
                         },
                         onHorizontalDrag = { change, dragAmount ->
                             change.consume()
-                            // Natural mechanical lens-ring direction: dragging left increases f-number (sharper),
-                            // dragging right opens aperture toward f/1.4 (creamier bokeh) — 1:1 immediate tracking!
                             val pxPerTick = (widthPx / 16f).coerceIn(13f, 24f)
                             val nextTick = (workingTick - dragAmount / pxPerTick)
                                 .coerceIn(0f, StudioApertureMath.MAX_TICK_INDEX.toFloat())
@@ -1088,13 +1140,17 @@ private fun StudioApertureTickRuler(
                                     KimoHaptics.performSnapTick(view, latestHaptics)
                                 }
                             }
-                            latestOnBlur(StudioApertureMath.tickCoordToBlur(nextTick))
+                            val liveBlur = StudioApertureMath.tickCoordToBlur(nextTick)
+                            latestOnLiveDragBlur(liveBlur)
+                            latestOnBlur(liveBlur)
                         },
                         onDragEnd = {
                             val snapped = workingTick.roundToInt().coerceIn(0, StudioApertureMath.MAX_TICK_INDEX)
                             workingTick = snapped.toFloat()
                             lastDetentTick = snapped
-                            latestOnBlur(StudioApertureMath.tickCoordToBlur(snapped.toFloat()))
+                            val nextBlur = StudioApertureMath.tickCoordToBlur(snapped.toFloat())
+                            latestOnLiveDragBlur(nextBlur)
+                            latestOnBlur(nextBlur)
                             isDragging = false
                         },
                         onDragCancel = {

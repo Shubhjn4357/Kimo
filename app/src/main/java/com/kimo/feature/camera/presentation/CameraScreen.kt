@@ -50,9 +50,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -108,6 +112,7 @@ import com.kimo.feature.camera.presentation.components.IphoneFilterViewfinderInd
 import com.kimo.feature.camera.presentation.components.IphoneFilterViewfinderSwipeLayer
 import com.kimo.feature.camera.presentation.components.IphoneStyleTelemetryHeader
 import com.kimo.feature.camera.presentation.components.NothingLiveFilterStrip
+import com.kimo.feature.camera.presentation.components.NothingLutBottomDock
 import com.kimo.feature.camera.presentation.components.RecordButtonBar
 import com.kimo.feature.camera.presentation.components.StoryboardSheet
 import com.kimo.feature.camera.presentation.components.TeleprompterOverlay
@@ -227,6 +232,11 @@ fun CameraScreen(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) viewModel.importScriptFromUri(uri)
+    }
+    val cubeLutPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) viewModel.importCubeLutUri(uri)
     }
 
     LaunchedEffect(Unit) {
@@ -353,79 +363,32 @@ fun CameraScreen(
                 )
             }
 
-            // Top Header: Integrated iPhone TONE/COLOR/PALETTE telemetry + STYLES/3D LUTS switcher when Filter HUD is open
+            // Top Header: Single integrated pill-free optical scrim header for Styles & Nothing 3D LUTs
             if (isIphoneFilterHud) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                val activeLutPreset = remember(nothingLutPresets, activeNothingLutSlot) {
+                    nothingLutPresets.firstOrNull { it.atlasSlot == activeNothingLutSlot }
+                }
+                IphoneStyleTelemetryHeader(
+                    dragState = iphoneFilterDragState,
+                    activePreset = state.activeFilter,
+                    hapticsEnabled = hapticsEnabled,
+                    onReset = {
+                        viewModel.resetFilter()
+                        viewModel.resetPhotographicStyle()
+                        viewModel.cameraController.liveGlProcessor.updateStyleUniforms(0f, 0f, 0.8f)
+                        viewModel.cameraController.liveGlProcessor.updateStylePalette(1f)
+                    },
+                    showModeTabs = true,
+                    isLutMode = showNothingLutStrip,
+                    activeLutName = activeLutPreset?.name,
+                    activeLutSlot = activeNothingLutSlot,
+                    lutIntensity = nothingLutIntensity,
+                    onSelectModeLut = { showNothingLutStrip = it },
+                    onImportCubeClick = { runCatching { cubeLutPicker.launch(arrayOf("*/*")) } },
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .fillMaxWidth()
-                ) {
-                    IphoneStyleTelemetryHeader(
-                        dragState = iphoneFilterDragState,
-                        activePreset = state.activeFilter,
-                        hapticsEnabled = hapticsEnabled,
-                        onReset = {
-                            viewModel.resetFilter()
-                            viewModel.resetPhotographicStyle()
-                            viewModel.cameraController.liveGlProcessor.updateStyleUniforms(0f, 0f, 0.8f)
-                            viewModel.cameraController.liveGlProcessor.updateStylePalette(1f)
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Surface(
-                        shape = CircleShape,
-                        color = Color(0xCC141416),
-                        border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.12f)),
-                        modifier = Modifier.testTag("camera_filter_mode_switcher")
-                    ) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(3.dp)
-                        ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = if (!showNothingLutStrip) Color.White else Color.Transparent,
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .clickable {
-                                        KimoHaptics.performSegmentSelect(view, hapticsEnabled)
-                                        showNothingLutStrip = false
-                                    }
-                                    .testTag("camera_filter_tab_styles")
-                            ) {
-                                Text(
-                                    text = "STYLES",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (!showNothingLutStrip) Color.Black else Color.White.copy(alpha = 0.78f),
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-                                )
-                            }
-                            Surface(
-                                shape = CircleShape,
-                                color = if (showNothingLutStrip) Color(0xFFD71921) else Color.Transparent,
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .clickable {
-                                        KimoHaptics.performSegmentSelect(view, hapticsEnabled)
-                                        showNothingLutStrip = true
-                                    }
-                                    .testTag("camera_filter_tab_luts")
-                            ) {
-                                Text(
-                                    text = if (activeNothingLutSlot > 0) "3D LUTS • ON" else "3D LUTS",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (showNothingLutStrip) Color.White else Color.White.copy(alpha = 0.78f),
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-                                )
-                            }
-                        }
-                    }
-                }
+                )
             } else if (isRetouchHud) {
                 CameraRetouchTelemetryHeader(
                     retouch = state.retouch,
@@ -515,21 +478,28 @@ fun CameraScreen(
             }
             if (banner != null) {
                 val isAlert = state.errorBanner != null || state.thermalWarningBanner != null || state.isLowStorage
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = if (isAlert) KimoPalette.HardwareRed.copy(alpha = 0.92f) else Color.Black.copy(alpha = 0.78f),
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
-                        .padding(top = 60.dp, start = 20.dp, end = 20.dp)
+                        .padding(top = 56.dp, start = 20.dp, end = 20.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (isAlert) KimoPalette.HardwareRed.copy(alpha = 0.88f) else Color.Black.copy(alpha = 0.42f))
                         .clickable { viewModel.clearBanners() }
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
                         .testTag("camera_hud_banner")
                 ) {
                     Text(
                         text = banner,
-                        style = MaterialTheme.typography.labelMedium,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            shadow = Shadow(
+                                color = Color.Black.copy(alpha = 0.72f),
+                                offset = Offset(0f, 1f),
+                                blurRadius = 4f
+                            )
+                        ),
                         color = Color.White,
-                        maxLines = 2,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                        maxLines = 2
                     )
                 }
             }
@@ -655,10 +625,11 @@ fun CameraScreen(
                                 lutIntensity = nothingLutIntensity,
                                 glProcessor = viewModel.cameraController.liveGlProcessor,
                                 hapticsEnabled = hapticsEnabled,
+                                liveTileBitmapProvider = { liveTileBitmapState.value },
                                 onSelectSlot = viewModel::selectNothingLutSlot,
                                 onChangeIntensity = viewModel::setNothingLutIntensity,
                                 onImportCubeUri = viewModel::importCubeLutUri,
-                                modifier = Modifier.padding(bottom = 8.dp)
+                                modifier = Modifier.padding(bottom = 10.dp)
                             )
                         } else {
                             IphoneFilterViewfinderIndicator(
@@ -692,61 +663,70 @@ fun CameraScreen(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            // Dedicated aligned Slow-Mo FPS-only control bar (visible ONLY in Slow-Mo mode)
+                            // Integrated borderless Slow-Mo FPS underline bar (visible ONLY in Slow-Mo mode)
                             if (state.captureMode == CameraCaptureMode.SLOW_MO && !isCapturing) {
                                 val slowFpsOptions = state.capabilities.slowMoFpsOptions
-                                Surface(
-                                    shape = CircleShape,
-                                    color = Color.Black.copy(alpha = 0.50f),
-                                    modifier = Modifier.testTag("camera_slomo_speed_fps_bar")
+                                val fpsShadow = Shadow(
+                                    color = Color.Black.copy(alpha = 0.78f),
+                                    offset = Offset(0f, 1.5f),
+                                    blurRadius = 4f
+                                )
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(18.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .padding(vertical = 2.dp)
+                                        .testTag("camera_slomo_speed_fps_bar")
                                 ) {
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 4.dp)
-                                    ) {
-                                        slowFpsOptions.forEach { fpsTarget ->
-                                            val isSelected = state.slowMoTargetFps == fpsTarget
-                                            Surface(
-                                                shape = CircleShape,
-                                                color = if (isSelected) KimoPalette.FocusGold else Color.Transparent,
+                                    slowFpsOptions.forEach { fpsTarget ->
+                                        val isSelected = state.slowMoTargetFps == fpsTarget
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .clickable {
+                                                    KimoHaptics.performSegmentSelect(view, hapticsEnabled)
+                                                    viewModel.selectSlowMoFps(fpsTarget)
+                                                }
+                                                .padding(horizontal = 6.dp, vertical = 3.dp)
+                                                .testTag("camera_slomo_fps_$fpsTarget")
+                                        ) {
+                                            Text(
+                                                text = "$fpsTarget FPS",
+                                                style = MaterialTheme.typography.labelSmall.copy(shadow = fpsShadow),
+                                                fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                                color = if (isSelected) KimoPalette.FocusGold else Color.White.copy(alpha = 0.74f),
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                            Box(
                                                 modifier = Modifier
-                                                    .clip(CircleShape)
-                                                    .clickable {
-                                                        KimoHaptics.performSegmentSelect(view, hapticsEnabled)
-                                                        viewModel.selectSlowMoFps(fpsTarget)
-                                                    }
-                                                    .testTag("camera_slomo_fps_$fpsTarget")
-                                            ) {
-                                                Text(
-                                                    text = "$fpsTarget FPS",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
-                                                    color = if (isSelected) KimoPalette.CameraTrayBackground else Color.White.copy(alpha = 0.90f),
-                                                    maxLines = 1,
-                                                    softWrap = false,
-                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-                                                )
-                                            }
+                                                    .width(24.dp)
+                                                    .height(2.dp)
+                                                    .background(if (isSelected) KimoPalette.FocusGold else Color.Transparent)
+                                            )
                                         }
                                     }
                                 }
                             } else if (state.captureMode == CameraCaptureMode.ACTION && !isCapturing) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = Color.Black.copy(alpha = 0.50f),
-                                    modifier = Modifier.testTag("camera_action_movie_pill")
-                                ) {
-                                    Text(
-                                        text = "ACTION • STEADY ${state.quality.fps} FPS • H-LOCK",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = KimoPalette.FocusGold,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-                                    )
-                                }
+                                Text(
+                                    text = "ACTION · STEADY ${state.quality.fps} FPS · H-LOCK",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        shadow = Shadow(
+                                            color = Color.Black.copy(alpha = 0.80f),
+                                            offset = Offset(0f, 1.5f),
+                                            blurRadius = 4f
+                                        )
+                                    ),
+                                    fontWeight = FontWeight.Bold,
+                                    color = KimoPalette.FocusGold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier
+                                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                                        .testTag("camera_action_movie_pill")
+                                )
                             }
 
                             if (state.captureMode.isPortraitOrStudio) {
@@ -758,6 +738,9 @@ fun CameraScreen(
                                     hapticsEnabled = hapticsEnabled,
                                     onSelectMode = viewModel::selectStudioPortraitMode,
                                     onChangeBlur = viewModel::setStudioBlurIntensity,
+                                    onLiveDragBlur = { liveBlur ->
+                                        viewModel.cameraController.liveGlProcessor.updateStudioBlurUniform(liveBlur)
+                                    },
                                     onSelectCutoutBackdropHex = viewModel::setStudioCutoutBackdropHex,
                                     onSelectStageWhiteBackdrop = viewModel::setStudioStageWhiteBackdrop
                                 )
@@ -813,8 +796,18 @@ fun CameraScreen(
                     }
                 )
 
-                // Bottom Dock: Exact iPhone Filter Dock ([ × | Dot-Matrix Pad + Palette Pill | ↺ ]) OR standard Gallery | Mode | Flip row
-                if (isIphoneFilterHud) {
+                // Bottom Dock: Nothing 3D LUT Scrubber OR iPhone Styles Dot-Matrix Pad OR Effects OR Retouch OR Gallery|Mode|Flip
+                if (hudMode is CameraHudMode.LutStrip) {
+                    NothingLutBottomDock(
+                        activeSlot = activeNothingLutSlot,
+                        lutIntensity = nothingLutIntensity,
+                        sensorUiRotationDeg = sensorUiRotationDeg,
+                        hapticsEnabled = hapticsEnabled,
+                        onChangeIntensity = viewModel::setNothingLutIntensity,
+                        onReset = { viewModel.selectNothingLutSlot(0) },
+                        onDismiss = { viewModel.selectTool(null) }
+                    )
+                } else if (isIphoneFilterHud) {
                     IphoneFilterBottomDock(
                         dragState = iphoneFilterDragState,
                         activePreset = state.activeFilter,
@@ -822,6 +815,9 @@ fun CameraScreen(
                         hapticsEnabled = hapticsEnabled,
                         onLiveDragStyle = { tone, color, skinProtect ->
                             viewModel.cameraController.liveGlProcessor.updateStyleUniforms(tone, color, skinProtect)
+                            if (state.activeFilterId == CameraFilterCatalog.NONE.id) {
+                                viewModel.cameraController.liveGlProcessor.updateStylePalette(1f)
+                            }
                         },
                         onCommitStyle = viewModel::updatePhotographicStyle,
                         onLiveDragPalette = { intensity ->

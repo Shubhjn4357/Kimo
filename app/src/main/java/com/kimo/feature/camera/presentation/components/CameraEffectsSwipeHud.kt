@@ -55,6 +55,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -199,32 +200,33 @@ fun CameraEffectsSwipeCarousel(
         verticalArrangement = Arrangement.spacedBy(8.dp),
         modifier = modifier.fillMaxWidth()
     ) {
-        Surface(
-            onClick = {
-                val nextIdx = (activeIdx + 1) % effects.size
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                KimoHaptics.performSnapTick(view, hapticsEnabled)
-                onSelectEffect(effects[nextIdx])
-                scope.launch { runCatching { listState.animateScrollToItem(nextIdx) } }
-            },
-            shape = RoundedCornerShape(8.dp),
-            color = Color.Black.copy(alpha = 0.56f),
-            border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.14f)),
-            modifier = Modifier.testTag("camera_effects_active_pill")
-        ) {
-            Text(
-                text = currentKind.label.uppercase(),
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.9.sp
-                ),
-                color = Color.White,
-                maxLines = 1,
-                softWrap = false,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-            )
-        }
+        Text(
+            text = currentKind.label.uppercase(),
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontSize = 12.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = 1.1.sp,
+                shadow = Shadow(
+                    color = Color.Black.copy(alpha = 0.78f),
+                    offset = Offset(0f, 1.5f),
+                    blurRadius = 5f
+                )
+            ),
+            color = if (currentKind != CameraEffectKind.NONE) Color(0xFFFFD60A) else Color.White,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .clickable {
+                    val nextIdx = (activeIdx + 1) % effects.size
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                    onSelectEffect(effects[nextIdx])
+                    scope.launch { runCatching { listState.animateScrollToItem(nextIdx) } }
+                }
+                .padding(horizontal = 10.dp, vertical = 4.dp)
+                .testTag("camera_effects_active_pill")
+        )
 
         val cardWidth = 52.dp
         val cardHeight = 58.dp
@@ -485,24 +487,23 @@ fun CameraEffectsBottomDock(
                 }
             }
         } else {
-            Surface(
-                shape = CircleShape,
-                color = Color.Black.copy(alpha = 0.44f),
-                border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.10f))
-            ) {
-                Text(
-                    text = "SWIPE TO CHOOSE EFFECT",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = 0.7.sp
-                    ),
-                    color = Color.White.copy(alpha = 0.78f),
-                    maxLines = 1,
-                    softWrap = false,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                )
-            }
+            Text(
+                text = "SWIPE TO CHOOSE EFFECT",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 0.85.sp,
+                    shadow = Shadow(
+                        color = Color.Black.copy(alpha = 0.78f),
+                        offset = Offset(0f, 1.5f),
+                        blurRadius = 4f
+                    )
+                ),
+                color = Color.White.copy(alpha = 0.82f),
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+            )
         }
 
         // Right: Circular Reset (↺) button

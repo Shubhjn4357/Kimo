@@ -754,13 +754,28 @@ fun CameraPreview(
         CameraLookRecipe.fromUiState(state)
     }
     val activeGrade = remember(lookRecipe) {
-        lookRecipe.resolveEffectiveColorGradeSpec()
+        val base = lookRecipe.resolveEffectiveColorGradeSpec()
+        val style = lookRecipe.photographicStyle
+        if (!style.isActive) {
+            base
+        } else {
+            val b = base ?: com.kimo.core.model.ColorGradeSpec(enabled = true)
+            b.copy(
+                enabled = true,
+                exposure = (b.exposure + style.tone * 0.42f).coerceIn(-1.2f, 1.2f),
+                contrast = (b.contrast - style.tone * 0.22f).coerceIn(-0.6f, 0.9f),
+                saturation = (b.saturation + style.color * 0.85f).coerceIn(-1f, 1f),
+                temperature = (b.temperature + style.color * 0.28f).coerceIn(-0.8f, 0.8f)
+            )
+        }
     }
 
-    val blurRadiusPx = remember(state.activeEffect, state.retouch) {
+    val blurRadiusPx = remember(state.activeEffect, state.retouch, state.captureMode, state.studioBlurIntensity) {
         when {
             state.activeEffect.enabled && state.activeEffect.kind == CameraEffectKind.BG_BLUR ->
                 (state.activeEffect.intensity * 10f).coerceIn(1.5f, 12f)
+            state.captureMode.isPortraitOrStudio && state.studioBlurIntensity > 0.04f ->
+                (state.studioBlurIntensity * 9f).coerceIn(0.8f, 10f)
             state.activeEffect.enabled && state.activeEffect.kind == CameraEffectKind.GLOW_HALATION ->
                 (state.activeEffect.intensity * 2.2f).coerceIn(0f, 2.5f)
             state.retouch.enabled && state.retouch.skinSmoothing > 0.35f ->
@@ -1321,29 +1336,28 @@ fun CameraPreview(
                             add("AF")
                         }
                     }
-                    Surface(
-                        shape = CircleShape,
-                        color = Color.Black.copy(alpha = 0.52f),
-                        border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.16f)),
+                    // Integrated borderless DSLR hardware telemetry readout (zero floating capsule)
+                    Text(
+                        text = parts.joinToString("  ·  "),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 10.sp,
+                            letterSpacing = 0.65.sp,
+                            fontFeatureSettings = "tnum",
+                            shadow = Shadow(
+                                color = Color.Black.copy(alpha = 0.82f),
+                                offset = Offset(0f, 1f),
+                                blurRadius = 5f
+                            )
+                        ),
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (dslr.faceCount > 0) KimoPalette.FocusGold else Color.White.copy(alpha = 0.86f),
+                        maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier
                             .align(Alignment.TopCenter)
                             .padding(top = 56.dp)
                             .testTag("camera_portrait_dslr_telemetry")
-                    ) {
-                        Text(
-                            text = parts.joinToString(" • "),
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 10.sp,
-                                letterSpacing = 0.45.sp,
-                                fontFeatureSettings = "tnum"
-                            ),
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (dslr.faceCount > 0) KimoPalette.FocusGold else Color.White.copy(alpha = 0.90f),
-                            maxLines = 1,
-                            softWrap = false,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                        )
-                    }
+                    )
                 }
             }
 
@@ -1376,74 +1390,69 @@ fun CameraPreview(
                 onUnlockAeAf = onUnlockAeAf
             )
 
-            // Active GPU Green Screen badge on viewfinder (+ quick Reset chip when pinched/dragged)
+            // Integrated borderless Green Screen status indicator (+ quick Reset action when pinched/dragged)
             if (state.greenScreen.enabled) {
                 val isGsTransformed = abs(greenScreenTransformState.fgScale - 1f) > 0.03f ||
                     abs(greenScreenTransformState.fgOffsetX) > 0.02f ||
                     abs(greenScreenTransformState.fgOffsetY) > 0.02f
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(top = 60.dp, end = 12.dp)
+                        .padding(top = 58.dp, end = 16.dp)
                 ) {
                     if (isGsTransformed) {
-                        Surface(
-                            shape = CircleShape,
-                            color = Color.Black.copy(alpha = 0.72f),
-                            border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.25f)),
+                        Text(
+                            text = "RESET",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.sp,
+                                letterSpacing = 0.8.sp,
+                                shadow = Shadow(Color.Black.copy(alpha = 0.82f), Offset(0f, 1f), 4f)
+                            ),
+                            color = KimoPalette.FocusGold,
+                            fontWeight = FontWeight.Bold,
                             modifier = Modifier
-                                .clip(CircleShape)
+                                .clip(RoundedCornerShape(6.dp))
                                 .clickable {
                                     KimoHaptics.performSnapTick(view, latestHaptics)
                                     greenScreenTransformState.resetTransform()
                                     controller.liveGlProcessor.updateGreenScreenSubjectTransform(1f, 0f, 0f)
                                     onResetGreenScreenTransform()
                                 }
+                                .padding(horizontal = 4.dp, vertical = 2.dp)
                                 .testTag("camera_greenscreen_reset_transform")
-                        ) {
-                            Text(
-                                text = "Reset",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = KimoPalette.FocusGold,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                            )
-                        }
+                        )
                     }
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = Color.Black.copy(alpha = 0.62f)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(9.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        if (state.greenScreen.useOfflinePersonSegmentation) Color(0xFF00B140)
-                                        else Color(state.greenScreen.effectiveKeySwatchHex())
-                                    )
-                            )
-                            Text(
-                                text = when {
-                                    state.greenScreen.useOfflinePersonSegmentation && hasSelfieSegmenterModel ->
-                                        "AI Cutout • ${state.greenScreen.backgroundLabel}"
-                                    state.greenScreen.useOfflinePersonSegmentation ->
-                                        "Smart Cutout • ${state.greenScreen.backgroundLabel}"
-                                    else ->
-                                        "Chroma Key • ${state.greenScreen.backgroundLabel}"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color.White,
-                                fontWeight = FontWeight.Medium
-                            )
-                        }
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (state.greenScreen.useOfflinePersonSegmentation) Color(0xFF00B140)
+                                    else Color(state.greenScreen.effectiveKeySwatchHex())
+                                )
+                        )
+                        Text(
+                            text = when {
+                                state.greenScreen.useOfflinePersonSegmentation && hasSelfieSegmenterModel ->
+                                    "AI Cutout · ${state.greenScreen.backgroundLabel}"
+                                state.greenScreen.useOfflinePersonSegmentation ->
+                                    "Smart Cutout · ${state.greenScreen.backgroundLabel}"
+                                else ->
+                                    "Chroma Key · ${state.greenScreen.backgroundLabel}"
+                            },
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.5.sp,
+                                shadow = Shadow(Color.Black.copy(alpha = 0.82f), Offset(0f, 1f), 4f)
+                            ),
+                            color = Color.White,
+                            fontWeight = FontWeight.SemiBold
+                        )
                     }
                 }
             }

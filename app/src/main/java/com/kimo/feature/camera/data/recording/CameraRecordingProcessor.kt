@@ -193,10 +193,29 @@ class CameraRecordingProcessor(
         val hasFilter = filter.id != CameraFilterCatalog.NONE.id && filterIntensity > 0.02f
         val hasStudio = captureMode.isPortraitOrStudio
         val hasStyle = photographicStyle.isActive
-        if (!hasFilter && retouch.isDefault && !hasStudio && !hasStyle) return@withContext
+        val hasActiveLut = liveGlProcessor?.hasActive3dLutForPhotoCapture() == true
+        if (!hasFilter && retouch.isDefault && !hasStudio && !hasStyle && !hasActiveLut) return@withContext
         runCatching {
             val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
-            val maxEdge = if (activityManager?.isLowRamDevice == true) 2048 else 4096
+            val maxEdge = if (activityManager?.isLowRamDevice == true) 2560 else 4096
+
+            // Preserve EXIF camera metadata & orientation so Portrait bokeh/anchor coordinates match upright image
+            val srcExif = runCatching { androidx.exifinterface.media.ExifInterface(photoFile.absolutePath) }.getOrNull()
+            val exifOrientation = srcExif?.getAttributeInt(
+                androidx.exifinterface.media.ExifInterface.TAG_ORIENTATION,
+                androidx.exifinterface.media.ExifInterface.ORIENTATION_NORMAL
+            ) ?: androidx.exifinterface.media.ExifInterface.ORIENTATION_NORMAL
+            val preservedTags = listOf(
+                androidx.exifinterface.media.ExifInterface.TAG_MAKE,
+                androidx.exifinterface.media.ExifInterface.TAG_MODEL,
+                androidx.exifinterface.media.ExifInterface.TAG_DATETIME,
+                androidx.exifinterface.media.ExifInterface.TAG_DATETIME_ORIGINAL,
+                androidx.exifinterface.media.ExifInterface.TAG_EXPOSURE_TIME,
+                androidx.exifinterface.media.ExifInterface.TAG_F_NUMBER,
+                androidx.exifinterface.media.ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY,
+                androidx.exifinterface.media.ExifInterface.TAG_FOCAL_LENGTH,
+                androidx.exifinterface.media.ExifInterface.TAG_WHITE_BALANCE
+            ).mapNotNull { tag -> srcExif?.getAttribute(tag)?.let { tag to it } }
 
             val boundsOpts = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
             android.graphics.BitmapFactory.decodeFile(photoFile.absolutePath, boundsOpts)
@@ -212,7 +231,9 @@ class CameraRecordingProcessor(
                 inSampleSize = sampleSize
                 inPreferredConfig = Bitmap.Config.ARGB_8888
             }
-            val src = android.graphics.BitmapFactory.decodeFile(photoFile.absolutePath, decodeOpts) ?: return@withContext
+            val decoded = android.graphics.BitmapFactory.decodeFile(photoFile.absolutePath, decodeOpts) ?: return@withContext
+            val src = applyExifOrientationToBitmap(decoded, exifOrientation)
+            if (src !== decoded && !decoded.isRecycled) decoded.recycle()
 
             var gpuOut: Bitmap? = null
             var cpuOut: Bitmap? = null
@@ -265,13 +286,13 @@ class CameraRecordingProcessor(
                         mergedSpec
                     } else {
                         val b = mergedSpec ?: com.kimo.core.model.ColorGradeSpec(enabled = true)
-                        val styleDampen = 1f - (photographicStyle.skinProtection * 0.35f)
+                        val styleDampen = 1f - (photographicStyle.skinProtection * 0.25f)
                         b.copy(
                             enabled = true,
-                            exposure = (b.exposure + photographicStyle.tone * 0.22f).coerceIn(-1.2f, 1.2f),
-                            contrast = (b.contrast - photographicStyle.tone * 0.14f).coerceIn(-0.6f, 0.9f),
-                            saturation = (b.saturation + photographicStyle.color * 0.52f * styleDampen).coerceIn(-1f, 1f),
-                            temperature = (b.temperature + photographicStyle.color * 0.18f * styleDampen).coerceIn(-0.8f, 0.8f)
+                            exposure = (b.exposure + photographicStyle.tone * 0.36f).coerceIn(-1.2f, 1.2f),
+                            contrast = (b.contrast - photographicStyle.tone * 0.18f).coerceIn(-0.6f, 0.9f),
+                            saturation = (b.saturation + photographicStyle.color * 0.72f * styleDampen).coerceIn(-1f, 1f),
+                            temperature = (b.temperature + photographicStyle.color * 0.24f * styleDampen).coerceIn(-0.8f, 0.8f)
                         )
                     }
                     if (cpuSpec != null) {
@@ -309,7 +330,16 @@ class CameraRecordingProcessor(
                 }
 
                 FileOutputStream(photoFile).use { fos ->
-                    finalBmp.compress(Bitmap.CompressFormat.JPEG, 94, fos)
+                    finalBmp.compress(Bitmap.CompressFormat.JPEG, 98, fos)
+                }
+                runCatching {
+                    val dstExif = androidx.exifinterface.media.ExifInterface(photoFile.absolutePath)
+                    preservedTags.forEach { (k, v) -> dstExif.setAttribute(k, v) }
+                    dstExif.setAttribute(
+                        androidx.exifinterface.media.ExifInterface.TAG_ORIENTATION,
+                        androidx.exifinterface.media.ExifInterface.ORIENTATION_NORMAL.toString()
+                    )
+                    dstExif.saveAttributes()
                 }
             } finally {
                 if (!src.isRecycled) src.recycle()
@@ -317,6 +347,29 @@ class CameraRecordingProcessor(
                 cpuOut?.takeIf { !it.isRecycled }?.recycle()
             }
         }
+    }
+
+    private fun applyExifOrientationToBitmap(source: Bitmap, orientation: Int): Bitmap {
+        val matrix = android.graphics.Matrix()
+        when (orientation) {
+            androidx.exifinterface.media.ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+            androidx.exifinterface.media.ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+            androidx.exifinterface.media.ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+            androidx.exifinterface.media.ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
+            androidx.exifinterface.media.ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
+            androidx.exifinterface.media.ExifInterface.ORIENTATION_TRANSPOSE -> {
+                matrix.postRotate(90f)
+                matrix.postScale(-1f, 1f)
+            }
+            androidx.exifinterface.media.ExifInterface.ORIENTATION_TRANSVERSE -> {
+                matrix.postRotate(270f)
+                matrix.postScale(-1f, 1f)
+            }
+            else -> return source
+        }
+        return runCatching {
+            Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
+        }.getOrDefault(source)
     }
 
     suspend fun savePhotoToNativeGallery(photoFile: File): String? = withContext(Dispatchers.IO) {

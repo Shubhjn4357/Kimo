@@ -28,10 +28,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
@@ -173,15 +177,13 @@ fun CameraModeCarousel(
             )
         }
 
-        // Centered, Live-Draggable Camera Mode Capsule
+        // Integrated, borderless Live-Draggable Camera Mode Strip
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
-                .width(248.dp)
+                .width(256.dp)
                 .height(38.dp)
-                .clip(CircleShape)
-                .background(Color(0xD0141820))
-                .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                .clipToBounds()
                 .pointerInput(slotWidthPx, modes.size) {
                     detectHorizontalDragGestures(
                         onDragStart = {
@@ -248,16 +250,12 @@ fun CameraModeCarousel(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .fillMaxSize()
-                    .clip(CircleShape)
+                    .clipToBounds()
             ) {
-                // Fixed dead-center focus pill
-                Box(
-                    modifier = Modifier
-                        .width(82.dp)
-                        .height(30.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.16f))
-                        .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+                val modeShadow = Shadow(
+                    color = Color.Black.copy(alpha = 0.78f),
+                    offset = Offset(0f, 1.5f),
+                    blurRadius = 5f
                 )
 
                 val currentLiveDragPx = dragOffsetPx.value
@@ -275,7 +273,7 @@ fun CameraModeCarousel(
                     } else 1f
                     val itemScale = 0.88f + 0.12f * focusWeight
                     val itemAlpha = ((0.44f + 0.56f * focusWeight) * edgeFade).coerceIn(0f, 1f)
-                    val labelColor = lerp(Color.White.copy(alpha = 0.86f), KimoPalette.FocusGold, focusWeight)
+                    val labelColor = lerp(Color.White.copy(alpha = 0.88f), KimoPalette.FocusGold, focusWeight)
 
                     Box(
                         contentAlignment = Alignment.Center,
@@ -318,8 +316,9 @@ fun CameraModeCarousel(
                         Text(
                             text = mode.label.uppercase(),
                             style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 11.sp,
-                                letterSpacing = 0.5.sp
+                                fontSize = 11.5.sp,
+                                letterSpacing = 0.7.sp,
+                                shadow = modeShadow
                             ),
                             fontWeight = if (focusWeight > 0.55f) FontWeight.ExtraBold else FontWeight.SemiBold,
                             color = labelColor,
@@ -330,6 +329,16 @@ fun CameraModeCarousel(
                         )
                     }
                 }
+
+                // Minimal optical 4dp center gold dot indicator under active mode
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 1.dp)
+                        .size(4.dp)
+                        .clip(CircleShape)
+                        .background(KimoPalette.FocusGold)
+                )
             }
         }
     }

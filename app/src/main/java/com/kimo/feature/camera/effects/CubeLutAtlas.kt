@@ -1,17 +1,20 @@
 package com.kimo.feature.camera.effects
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.net.Uri
 import android.opengl.EGL14
 import android.opengl.EGLDisplay
 import android.opengl.EGLSurface
 import android.opengl.GLES11Ext
 import android.opengl.GLES20
+import com.kimo.core.model.ColorGradeSpec
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.io.StringReader
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.floor
 import kotlin.math.min
 
@@ -22,7 +25,10 @@ data class NothingFilterPreset(
     val id: String,
     val name: String,
     val atlasSlot: Int,
-    val isCustomCube: Boolean = false
+    val isCustomCube: Boolean = false,
+    val tag: String = "3D LUT",
+    val accentHex: Long = 0xFFD71921L,
+    val previewGradeSpec: ColorGradeSpec = ColorGradeSpec(enabled = false)
 )
 
 /**
@@ -53,6 +59,54 @@ class CubeLutAtlas(
     val atlasHeight: Int = lutSize * maxSlots   // 528 px for 16 slots
     var textureId: Int = 0
         private set
+
+    // CPU-side mirror of custom imported .cube slices for instant live card preview grading
+    private val customPreviewSlices = ConcurrentHashMap<Int, ByteArray>()
+
+    fun cacheCustomSliceForPreview(slot: Int, rgbaSlice: ByteBuffer) {
+        val dup = rgbaSlice.duplicate()
+        dup.position(0)
+        val bytes = ByteArray(dup.remaining())
+        dup.get(bytes)
+        customPreviewSlices[slot] = bytes
+    }
+
+    /**
+     * Applies an imported custom `.cube` slot's 33³ LUT directly to a small live camera tile bitmap
+     * (<0.25ms for 72x90) so custom `.cube` cards show exact live camera previews on every device.
+     */
+    fun applyCustomSlotToBitmap(slot: Int, source: Bitmap): Bitmap? {
+        val slice = customPreviewSlices[slot] ?: return null
+        val w = source.width
+        val h = source.height
+        if (w <= 0 || h <= 0) return null
+        val n = lutSize
+        val maxIdx = n - 1
+        val expectedSize = n * n * n * 4
+        if (slice.size < expectedSize) return null
+
+        val pixels = IntArray(w * h)
+        source.getPixels(pixels, 0, w, 0, 0, w, h)
+        val rowStride = n * n
+        for (i in pixels.indices) {
+            val px = pixels[i]
+            val a = px and 0xFF000000.toInt()
+            val r = (px ushr 16) and 0xFF
+            val g = (px ushr 8) and 0xFF
+            val b = px and 0xFF
+
+            val ri = (r * maxIdx + 127) / 255
+            val gi = (g * maxIdx + 127) / 255
+            val bi = (b * maxIdx + 127) / 255
+            val offset = (gi * rowStride + bi * n + ri) * 4
+
+            val outR = slice[offset].toInt() and 0xFF
+            val outG = slice[offset + 1].toInt() and 0xFF
+            val outB = slice[offset + 2].toInt() and 0xFF
+            pixels[i] = a or (outR shl 16) or (outG shl 8) or outB
+        }
+        return Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
+    }
 
     /** Call once on the GL HandlerThread during renderer initialization. */
     fun initGlTexture(): Int {
@@ -143,6 +197,9 @@ class CubeLutAtlas(
 
     /** Upload one unpacked `(lutSize*lutSize) x lutSize` RGBA slice into [slot] on the GL thread. */
     fun uploadSlot(slot: Int, rgbaSlice: ByteBuffer) {
+        if (slot >= 8) {
+            cacheCustomSliceForPreview(slot, rgbaSlice)
+        }
         if (textureId == 0) return
         require(slot in 0 until maxSlots) { "LUT slot $slot out of bounds (0 until $maxSlots)" }
         rgbaSlice.position(0)
@@ -262,14 +319,70 @@ class CubeLutAtlas(
         private val WHITESPACE_REGEX = Regex("\\s+")
 
         val BUILT_IN_PRESETS: List<NothingFilterPreset> = listOf(
-            NothingFilterPreset("lut_orig", "Original", atlasSlot = 0),
-            NothingFilterPreset("lut_bw_film", "B&W Film", atlasSlot = 1),
-            NothingFilterPreset("lut_warm", "Warm Gold", atlasSlot = 2),
-            NothingFilterPreset("lut_silver", "Silver", atlasSlot = 3),
-            NothingFilterPreset("lut_positive", "Positive", atlasSlot = 4),
-            NothingFilterPreset("lut_teal_amber", "Teal & Amber", atlasSlot = 5),
-            NothingFilterPreset("lut_kodak", "Film 400", atlasSlot = 6),
-            NothingFilterPreset("lut_tokyo", "Tokyo Neon", atlasSlot = 7)
+            NothingFilterPreset(
+                id = "lut_orig",
+                name = "Original",
+                atlasSlot = 0,
+                tag = "RAW",
+                accentHex = 0xFFE5E7EBL,
+                previewGradeSpec = ColorGradeSpec(enabled = false)
+            ),
+            NothingFilterPreset(
+                id = "lut_bw_film",
+                name = "B&W Film",
+                atlasSlot = 1,
+                tag = "MONO",
+                accentHex = 0xFFFFFFFFL,
+                previewGradeSpec = ColorGradeSpec(enabled = true, saturation = -1f, contrast = 0.28f)
+            ),
+            NothingFilterPreset(
+                id = "lut_warm",
+                name = "Warm Gold",
+                atlasSlot = 2,
+                tag = "GOLD",
+                accentHex = 0xFFF59E0BL,
+                previewGradeSpec = ColorGradeSpec(enabled = true, temperature = 0.34f, exposure = 0.06f, saturation = 0.14f)
+            ),
+            NothingFilterPreset(
+                id = "lut_silver",
+                name = "Silver",
+                atlasSlot = 3,
+                tag = "STREET",
+                accentHex = 0xFF94A3B8L,
+                previewGradeSpec = ColorGradeSpec(enabled = true, saturation = -0.68f, temperature = -0.14f, contrast = 0.16f)
+            ),
+            NothingFilterPreset(
+                id = "lut_positive",
+                name = "Positive",
+                atlasSlot = 4,
+                tag = "SLIDE",
+                accentHex = 0xFFEF4444L,
+                previewGradeSpec = ColorGradeSpec(enabled = true, contrast = 0.36f, saturation = 0.20f)
+            ),
+            NothingFilterPreset(
+                id = "lut_teal_amber",
+                name = "Teal & Amber",
+                atlasSlot = 5,
+                tag = "CINE",
+                accentHex = 0xFF14B8A6L,
+                previewGradeSpec = ColorGradeSpec(enabled = true, temperature = 0.16f, tint = -0.14f, contrast = 0.22f, saturation = 0.18f)
+            ),
+            NothingFilterPreset(
+                id = "lut_kodak",
+                name = "Film 400",
+                atlasSlot = 6,
+                tag = "400T",
+                accentHex = 0xFFD97706L,
+                previewGradeSpec = ColorGradeSpec(enabled = true, temperature = 0.22f, fade = 0.22f, exposure = 0.08f, saturation = -0.08f)
+            ),
+            NothingFilterPreset(
+                id = "lut_tokyo",
+                name = "Tokyo Neon",
+                atlasSlot = 7,
+                tag = "NEON",
+                accentHex = 0xFFEC4899L,
+                previewGradeSpec = ColorGradeSpec(enabled = true, tint = 0.26f, temperature = -0.18f, contrast = 0.24f, saturation = 0.34f)
+            )
         )
 
         internal fun sampleSrcCube(

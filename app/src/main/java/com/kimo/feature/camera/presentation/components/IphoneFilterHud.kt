@@ -153,8 +153,10 @@ internal fun iphoneGroupHeaderForPreset(preset: CameraFilterPreset): String = wh
 }
 
 /**
- * Top telemetry header pill (`TONE -58   COLOR 90   PALETTE 100`) plus subtle viewfinder
- * group pill (`UNDERTONES` / style group) matching the integrated iPhone Photographic Styles HUD.
+ * Integrated, pill-free top optical scrim header for Styles & 3D LUTs:
+ * - Replaces stacked floating pills with a sleek edge-to-edge gradient bar.
+ * - Clean underline tabs (`STYLES` / `3D LUTS`) when mode switching is enabled, paired with
+ *   a single crisp tabular monospace telemetry line right underneath.
  */
 @Composable
 fun IphoneStyleTelemetryHeader(
@@ -162,35 +164,187 @@ fun IphoneStyleTelemetryHeader(
     activePreset: CameraFilterPreset,
     hapticsEnabled: Boolean = true,
     onReset: (() -> Unit)? = null,
+    showModeTabs: Boolean = false,
+    isLutMode: Boolean = false,
+    activeLutName: String? = null,
+    activeLutSlot: Int = 0,
+    lutIntensity: Float = 1f,
+    onSelectModeLut: ((Boolean) -> Unit)? = null,
+    onImportCubeClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
     val toneInt = (dragState.tone * 100f).roundToInt().coerceIn(-100, 100)
     val colorInt = (dragState.color * 100f).roundToInt().coerceIn(-100, 100)
     val paletteInt = (dragState.palette * 100f).roundToInt().coerceIn(0, 100)
+    val lutPct = (lutIntensity * 100f).roundToInt().coerceIn(0, 100)
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
         modifier = modifier
             .fillMaxWidth()
-            .padding(top = 8.dp)
+            .background(
+                Brush.verticalGradient(
+                    colorStops = arrayOf(
+                        0.0f to Color.Black.copy(alpha = 0.68f),
+                        0.72f to Color.Black.copy(alpha = 0.26f),
+                        1.0f to Color.Transparent
+                    )
+                )
+            )
+            .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 14.dp)
     ) {
-        Surface(
-            shape = CircleShape,
-            color = Color(0xE8141416),
-            border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.08f)),
-            modifier = Modifier.testTag("iphone_filter_telemetry_pill")
-        ) {
+        if (showModeTabs && onSelectModeLut != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("camera_filter_mode_switcher")
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(22.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.align(Alignment.Center)
+                ) {
+                    HeaderUnderlineTab(
+                        label = "STYLES",
+                        selected = !isLutMode,
+                        accentColor = Color(0xFFFACC15),
+                        onClick = {
+                            KimoHaptics.performSegmentSelect(view, hapticsEnabled)
+                            onSelectModeLut(false)
+                        },
+                        testTag = "camera_filter_tab_styles"
+                    )
+                    HeaderUnderlineTab(
+                        label = if (activeLutSlot > 0) "3D LUTS •" else "3D LUTS",
+                        selected = isLutMode,
+                        accentColor = Color(0xFFD71921),
+                        onClick = {
+                            KimoHaptics.performSegmentSelect(view, hapticsEnabled)
+                            onSelectModeLut(true)
+                        },
+                        testTag = "camera_filter_tab_luts"
+                    )
+                }
+
+                if (isLutMode && onImportCubeClick != null) {
+                    Text(
+                        text = "+ .CUBE",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.8.sp
+                        ),
+                        color = Color.White.copy(alpha = 0.90f),
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable {
+                                if (hapticsEnabled) {
+                                    runCatching { view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) }
+                                }
+                                onImportCubeClick()
+                            }
+                            .padding(horizontal = 8.dp, vertical = 5.dp)
+                            .testTag("camera_filter_header_import_cube")
+                    )
+                } else if (!isLutMode && onReset != null) {
+                    Text(
+                        text = "↺",
+                        color = Color(0xFFFACC15),
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .clip(CircleShape)
+                            .clickable {
+                                if (hapticsEnabled) {
+                                    runCatching { view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) }
+                                }
+                                dragState.tone = 0f
+                                dragState.color = 0f
+                                dragState.palette = 1f
+                                onReset()
+                            }
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                            .testTag("iphone_filter_telemetry_reset")
+                    )
+                }
+            }
+        }
+
+        // Integrated borderless single-line telemetry readout (zero floating capsule pills)
+        if (isLutMode) {
             Row(
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                modifier = Modifier.testTag("iphone_filter_telemetry_pill")
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(if (activeLutSlot > 0) Color(0xFFD71921) else Color.White.copy(alpha = 0.45f))
+                )
+                Text(
+                    text = (activeLutName ?: "ORIGINAL").uppercase(),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.1.sp
+                    ),
+                    color = Color.White,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.testTag("iphone_filter_category_pill")
+                )
+                if (activeLutSlot > 0) {
+                    Text(
+                        text = "·",
+                        color = Color.White.copy(alpha = 0.40f),
+                        fontSize = 11.sp
+                    )
+                    Text(
+                        text = "$lutPct%",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = Color(0xFFD71921),
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+        } else {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.testTag("iphone_filter_telemetry_pill")
             ) {
                 TelemetryMetricItem(label = "TONE", value = "$toneInt")
                 TelemetryMetricItem(label = "COLOR", value = "$colorInt")
                 TelemetryMetricItem(label = "PALETTE", value = "$paletteInt")
-                if (onReset != null) {
+                Text(
+                    text = "·",
+                    color = Color.White.copy(alpha = 0.35f),
+                    fontSize = 11.sp
+                )
+                Text(
+                    text = iphoneGroupHeaderForPreset(activePreset),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 0.9.sp
+                    ),
+                    color = Color.White.copy(alpha = 0.78f),
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.testTag("iphone_filter_category_pill")
+                )
+                if (!showModeTabs && onReset != null) {
                     Text(
                         text = "↺",
                         color = Color(0xFFFACC15),
@@ -213,26 +367,49 @@ fun IphoneStyleTelemetryHeader(
                 }
             }
         }
+    }
+}
 
-        Surface(
-            shape = CircleShape,
-            color = Color.Black.copy(alpha = 0.54f),
-            border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.10f)),
-            modifier = Modifier.testTag("iphone_filter_category_pill")
-        ) {
-            Text(
-                text = iphoneGroupHeaderForPreset(activePreset),
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 0.9.sp
-                ),
-                color = Color.White.copy(alpha = 0.94f),
-                maxLines = 1,
-                softWrap = false,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-            )
-        }
+@Composable
+private fun HeaderUnderlineTab(
+    label: String,
+    selected: Boolean,
+    accentColor: Color,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    val underlineWidth by animateDpAsState(
+        targetValue = if (selected) 24.dp else 0.dp,
+        animationSpec = spring(dampingRatio = 0.82f, stiffness = 420f),
+        label = "header_tab_underline_$label"
+    )
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 4.dp)
+            .testTag(testTag)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 11.5.sp,
+                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
+                letterSpacing = 1.1.sp
+            ),
+            color = if (selected) Color.White else Color.White.copy(alpha = 0.56f),
+            maxLines = 1,
+            softWrap = false
+        )
+        Box(
+            modifier = Modifier
+                .width(underlineWidth)
+                .height(2.dp)
+                .clip(CircleShape)
+                .background(accentColor)
+        )
     }
 }
 
@@ -242,24 +419,24 @@ private fun TelemetryMetricItem(
     value: String
 ) {
     Row(
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall.copy(
-                fontSize = 10.5.sp,
+                fontSize = 10.sp,
                 fontWeight = FontWeight.Medium,
                 letterSpacing = 0.5.sp
             ),
-            color = Color.White.copy(alpha = 0.58f),
+            color = Color.White.copy(alpha = 0.56f),
             maxLines = 1,
             softWrap = false
         )
         Text(
             text = value,
             style = MaterialTheme.typography.labelSmall.copy(
-                fontSize = 11.5.sp,
+                fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
                 fontFeatureSettings = "tnum"
             ),
@@ -340,32 +517,34 @@ fun IphoneFilterViewfinderIndicator(
         verticalArrangement = Arrangement.spacedBy(8.dp),
         modifier = modifier.fillMaxWidth()
     ) {
-        Surface(
-            onClick = {
-                val nextIdx = (activeIdx + 1) % presets.size
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                KimoHaptics.performSnapTick(view, hapticsEnabled)
-                onSelectPreset(presets[nextIdx].id)
-                scope.launch { runCatching { listState.animateScrollToItem(nextIdx) } }
-            },
-            shape = RoundedCornerShape(8.dp),
-            color = Color.Black.copy(alpha = 0.56f),
-            border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.14f)),
-            modifier = Modifier.testTag("iphone_filter_preset_pill")
-        ) {
-            Text(
-                text = activePreset.name.uppercase(),
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.9.sp
-                ),
-                color = Color.White,
-                maxLines = 1,
-                softWrap = false,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-            )
-        }
+        // Integrated borderless active filter label (zero floating pill box)
+        Text(
+            text = activePreset.name.uppercase(),
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontSize = 12.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = 1.2.sp,
+                shadow = androidx.compose.ui.graphics.Shadow(
+                    color = Color.Black.copy(alpha = 0.82f),
+                    offset = Offset(0f, 1.5f),
+                    blurRadius = 6f
+                )
+            ),
+            color = Color.White,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .clickable {
+                    val nextIdx = (activeIdx + 1) % presets.size
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                    onSelectPreset(presets[nextIdx].id)
+                    scope.launch { runCatching { listState.animateScrollToItem(nextIdx) } }
+                }
+                .padding(horizontal = 10.dp, vertical = 2.dp)
+                .testTag("iphone_filter_preset_pill")
+        )
 
         // Backgroundless center-active live preview card strip
         val cardWidth = 50.dp
@@ -674,57 +853,47 @@ private fun IphoneDotMatrixStylePad(
             .background(Color(0xFF191817))
             .border(0.75.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(22.dp))
             .pointerInput(Unit) {
-                detectTapGestures { offset ->
+                // Zero-slop unified touch-down + continuous drag tracking so even tiny thumb nudges
+                // immediately adjust Tone (Y) and Color (X) live at 60fps without waiting for touch slop.
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    dragState.isDraggingPad = true
                     val w = size.width.coerceAtLeast(1).toFloat()
                     val h = size.height.coerceAtLeast(1).toFloat()
-                    val rawX = ((offset.x / w) * 2f - 1f).coerceIn(-1f, 1f)
-                    val rawY = (1f - (offset.y / h) * 2f).coerceIn(-1f, 1f)
-                    val cx = if (abs(rawX) < 0.06f) 0f else rawX
-                    val cy = if (abs(rawY) < 0.06f) 0f else rawY
-                    dragState.color = cx
-                    dragState.tone = cy
-                    if (latestHaptics) {
-                        runCatching { view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) }
-                    }
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    latestOnLiveDrag(cy, cx, dragState.skinProtection)
-                    latestOnCommit(cy, cx, dragState.skinProtection)
-                }
-            }
-            .pointerInput(Unit) {
-                detectDragGestures(
-                    onDragStart = {
-                        dragState.isDraggingPad = true
-                    },
-                    onDrag = { change, _ ->
-                        change.consume()
-                        val w = size.width.coerceAtLeast(1).toFloat()
-                        val h = size.height.coerceAtLeast(1).toFloat()
-                        val rawX = ((change.position.x / w) * 2f - 1f).coerceIn(-1f, 1f)
-                        val rawY = (1f - (change.position.y / h) * 2f).coerceIn(-1f, 1f)
-                        // Subtle independent magnetic snap (~6% width) when crossing X=0 or Y=0 center axes
-                        val snapThreshold = 0.06f
+                    val snapThreshold = 0.06f
+
+                    fun applyPosition(pos: Offset, isInitialDown: Boolean) {
+                        val rawX = ((pos.x / w) * 2f - 1f).coerceIn(-1f, 1f)
+                        val rawY = (1f - (pos.y / h) * 2f).coerceIn(-1f, 1f)
                         val snappedX = if (abs(rawX) < snapThreshold) 0f else rawX
                         val snappedY = if (abs(rawY) < snapThreshold) 0f else rawY
                         val crossedX = dragState.color != 0f && snappedX == 0f
                         val crossedY = dragState.tone != 0f && snappedY == 0f
-                        if ((crossedX || crossedY) && latestHaptics) {
+                        if ((isInitialDown || crossedX || crossedY) && latestHaptics) {
                             runCatching { view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) }
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         }
                         dragState.color = snappedX
                         dragState.tone = snappedY
                         latestOnLiveDrag(snappedY, snappedX, dragState.skinProtection)
-                    },
-                    onDragEnd = {
-                        dragState.isDraggingPad = false
-                        latestOnCommit(dragState.tone, dragState.color, dragState.skinProtection)
-                    },
-                    onDragCancel = {
-                        dragState.isDraggingPad = false
-                        latestOnCommit(dragState.tone, dragState.color, dragState.skinProtection)
                     }
-                )
+
+                    applyPosition(down.position, isInitialDown = true)
+                    var pointerId = down.id
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == pointerId } ?: event.changes.firstOrNull() ?: break
+                        if (!change.pressed) {
+                            change.consume()
+                            break
+                        }
+                        change.consume()
+                        applyPosition(change.position, isInitialDown = false)
+                    }
+                    dragState.isDraggingPad = false
+                    latestOnCommit(dragState.tone, dragState.color, dragState.skinProtection)
+                }
             }
             .testTag("camera_style_pad_surface")
     ) {

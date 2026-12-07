@@ -108,13 +108,15 @@ class CameraLookController(
         val maxSlots = gl.cubeLutAtlas.maxSlots
         val usedSlots = currentList.map { it.atlasSlot }.toSet()
         val targetSlot = (8 until maxSlots).firstOrNull { it !in usedSlots } ?: (maxSlots - 1)
+        gl.cubeLutAtlas.cacheCustomSliceForPreview(targetSlot, parsed.rgbaSlice)
         gl.uploadLutAtlasSlot(targetSlot, parsed.rgbaSlice)
         val cleanTitle = parsed.title?.trim().orEmpty().ifBlank { "Custom LUT ${targetSlot - 7}" }.take(18)
         val newPreset = NothingFilterPreset(
             id = "custom_cube_$targetSlot",
             name = cleanTitle,
             atlasSlot = targetSlot,
-            isCustomCube = true
+            isCustomCube = true,
+            tag = ".CUBE"
         )
         _nothingLutPresets.value = currentList.filterNot { it.atlasSlot == targetSlot } + newPreset
         _activeNothingLutSlot.value = targetSlot
