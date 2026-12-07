@@ -481,6 +481,15 @@ fun CameraPreview(
         }
     }
 
+    val hasCustomGpuLook = (state.activeFilter.id != CameraFilterCatalog.NONE.id && state.filterIntensity > 0.02f) ||
+        state.photographicStyle.isActive ||
+        (state.retouch.enabled && !state.retouch.isDefault) ||
+        (state.activeEffect.enabled && state.activeEffect.kind != CameraEffectKind.NONE && state.activeEffect.intensity > 0.01f) ||
+        state.greenScreen.enabled ||
+        state.quality.horizontalLockEnabled ||
+        controller.liveGlProcessor.hasActive3dLutForPhotoCapture() ||
+        (state.captureMode.isPortraitOrStudio && (state.studioPortraitMode != StudioPortraitMode.NATURAL || kotlin.math.abs(state.studioBlurIntensity - 0.55f) > 0.08f))
+
     // Rebind CameraX ONLY when hardware session inputs genuinely change (never on Horizon Lock or Video/Photo/Studio switches!)
     val lastAnalysisTs = remember { java.util.concurrent.atomic.AtomicLong(0L) }
     val hardwareSessionGroup = controller.hardwareSessionGroup(state.captureMode)
@@ -493,6 +502,8 @@ fun CameraPreview(
         state.quality.fps,
         state.quality.colorMode,
         state.quality.videoStabilizationEnabled,
+        state.nightBoostEnabled,
+        hasCustomGpuLook,
         needsFrameAnalysis,
         useAiGpuMaskFeed,
         previewViewRef
@@ -506,6 +517,9 @@ fun CameraPreview(
                 qualityConfig = state.quality,
                 flashMode = state.flashMode,
                 captureMode = state.captureMode,
+                nightBoostEnabled = state.nightBoostEnabled,
+                hasCustomGpuLook = hasCustomGpuLook,
+                zoomRatio = state.zoomRatio,
                 enableFrameAnalysis = needsFrameAnalysis,
                 onAnalysisFrame = if (needsFrameAnalysis) {
                     { rawFrame ->

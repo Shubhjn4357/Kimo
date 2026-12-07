@@ -26,6 +26,7 @@ import androidx.camera.core.CameraEffect
 import androidx.camera.core.CameraInfo
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.DynamicRange
+import androidx.camera.core.ExperimentalZeroShutterLag
 import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
@@ -182,6 +183,12 @@ class CameraXController(
         directImageAnalyzer = analyzer
     }
 
+    @Volatile
+    private var activeExtensionMode: Int = ExtensionMode.NONE
+
+    @Volatile
+    private var activeImageCaptureMode: Int = ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY
+
     private var lastBindRequest: BindRequest? = null
 
     private data class BindRequest(
@@ -191,6 +198,9 @@ class CameraXController(
         val qualityConfig: CameraQualityConfig,
         val flashMode: CameraFlashMode,
         val captureMode: CameraCaptureMode,
+        val nightBoostEnabled: Boolean,
+        val hasCustomGpuLook: Boolean,
+        val zoomRatio: Float,
         val enableFrameAnalysis: Boolean,
         val onAnalysisFrame: ((Bitmap) -> Unit)?,
         val onCapabilitiesReady: (CameraCapabilities) -> Unit,
@@ -235,6 +245,7 @@ class CameraXController(
         CameraCaptureMode.VIDEO, CameraCaptureMode.PHOTO, CameraCaptureMode.PORTRAIT -> "STANDARD"
     }
 
+    @androidx.annotation.OptIn(ExperimentalZeroShutterLag::class)
     fun bindCamera(
         lifecycleOwner: LifecycleOwner,
         previewView: PreviewView,
@@ -242,6 +253,9 @@ class CameraXController(
         qualityConfig: CameraQualityConfig,
         flashMode: CameraFlashMode,
         captureMode: CameraCaptureMode = CameraCaptureMode.VIDEO,
+        nightBoostEnabled: Boolean = false,
+        hasCustomGpuLook: Boolean = false,
+        zoomRatio: Float = 1.0f,
         enableFrameAnalysis: Boolean = false,
         onAnalysisFrame: ((Bitmap) -> Unit)? = null,
         onCapabilitiesReady: (CameraCapabilities) -> Unit,
@@ -261,6 +275,9 @@ class CameraXController(
             qualityConfig = qualityConfig,
             flashMode = flashMode,
             captureMode = captureMode,
+            nightBoostEnabled = nightBoostEnabled,
+            hasCustomGpuLook = hasCustomGpuLook,
+            zoomRatio = zoomRatio,
             enableFrameAnalysis = enableFrameAnalysis,
             onAnalysisFrame = onAnalysisFrame,
             onCapabilitiesReady = onCapabilitiesReady,
@@ -273,7 +290,8 @@ class CameraXController(
         val uwFlag = if (activeUsingPhysicalUltraWide && lensFacing == CameraLensFacing.BACK) "UW" else "MAIN"
         val analysisFlag = if (enableFrameAnalysis) "AN1" else "AN0"
         val sessionGroup = hardwareSessionGroup(captureMode)
-        val signature = "$previewIdentity|${lensFacing.name}|$uwFlag|$analysisFlag|$sessionGroup|${qualityConfig.resolution.name}|${qualityConfig.fps}|${qualityConfig.colorMode.name}|${qualityConfig.videoStabilizationEnabled}"
+        val nightExtTag = if (nightBoostEnabled && captureMode == CameraCaptureMode.PHOTO && !hasCustomGpuLook) "N1" else "N0"
+        val signature = "$previewIdentity|${lensFacing.name}|$uwFlag|$analysisFlag|$sessionGroup|${qualityConfig.resolution.name}|${qualityConfig.fps}|${qualityConfig.colorMode.name}|${qualityConfig.videoStabilizationEnabled}|$nightExtTag"
         if (cameraProvider != null && lastBindSignature == signature && camera != null) {
             applyFlashMode(flashMode, lensFacing)
             syncCaptureModeHardwareProfile(captureMode)
@@ -297,6 +315,9 @@ class CameraXController(
                     qualityConfig = qualityConfig,
                     flashMode = flashMode,
                     captureMode = captureMode,
+                    nightBoostEnabled = nightBoostEnabled,
+                    hasCustomGpuLook = hasCustomGpuLook,
+                    zoomRatio = zoomRatio,
                     enableFrameAnalysis = enableFrameAnalysis,
                     onAnalysisFrame = onAnalysisFrame,
                     onCapabilitiesReady = onCapabilitiesReady,
@@ -345,23 +366,55 @@ class CameraXController(
                 runCatching {
                     val extFuture = ExtensionsManager.getInstanceAsync(context, provider)
                     extFuture.addListener({
-                        extensionsManager = runCatching { extFuture.get() }.getOrNull()
+                        val mgr = runCatching { extFuture.get() }.getOrNull()
+                        if (mgr != null) {
+                            extensionsManager = mgr
+                            val curInfo = runCatching {
+                                provider.getCameraInfo(
+                                    if (lensFacing == CameraLensFacing.BACK && hasBack) CameraSelector.DEFAULT_BACK_CAMERA
+                                    else baseSelector
+                                )
+                            }.getOrNull()
+                            val refreshedCaps = queryCapabilities(
+                                cameraInfo = curInfo,
+                                hasBack = hasBack,
+                                hasFront = hasFront,
+                                hasSeparatePhysicalUltraWide = detectedUltraWideId != null && lensFacing == CameraLensFacing.BACK,
+                                extMgr = mgr,
+                                selectorForExt = baseSelector
+                            )
+                            onCapabilitiesReady(refreshedCaps)
+                        }
                     }, mainExecutor)
                 }
             }
 
             val extMgr = extensionsManager
+            val bokehExtensionAvailable = extMgr?.let {
+                runCatching { it.isExtensionAvailable(baseSelector, ExtensionMode.BOKEH) }.getOrDefault(false)
+            } ?: false
             val hdrExtensionAvailable = extMgr?.let {
                 runCatching { it.isExtensionAvailable(baseSelector, ExtensionMode.HDR) }.getOrDefault(false)
             } ?: false
             val nightExtensionAvailable = extMgr?.let {
                 runCatching { it.isExtensionAvailable(baseSelector, ExtensionMode.NIGHT) }.getOrDefault(false)
             } ?: false
-            val glWillBeActive = !glEffectDisabledForSession
-            val selector = when {
-                !glWillBeActive && extMgr != null && qualityConfig.colorMode == CameraColorMode.HDR && hdrExtensionAvailable ->
-                    runCatching { extMgr.getExtensionEnabledCameraSelector(baseSelector, ExtensionMode.HDR) }.getOrDefault(baseSelector)
-                else -> baseSelector
+
+            val requestedExtensionMode = selectVendorExtensionMode(
+                captureMode = captureMode,
+                colorMode = qualityConfig.colorMode,
+                nightBoostEnabled = nightBoostEnabled,
+                hasCustomGpuLook = hasCustomGpuLook || enableFrameAnalysis,
+                supportsBokehExtension = bokehExtensionAvailable,
+                supportsNightExtension = nightExtensionAvailable,
+                supportsHdrExtension = hdrExtensionAvailable
+            )
+            val glWillBeActive = !glEffectDisabledForSession && requestedExtensionMode == ExtensionMode.NONE
+            val selector = if (requestedExtensionMode != ExtensionMode.NONE && extMgr != null) {
+                runCatching { extMgr.getExtensionEnabledCameraSelector(baseSelector, requestedExtensionMode) }
+                    .getOrDefault(baseSelector)
+            } else {
+                baseSelector
             }
 
             val mainBackInfo = if (lensFacing == CameraLensFacing.BACK && hasBack) {
@@ -380,7 +433,9 @@ class CameraXController(
                 cameraInfo = mainBackInfo ?: cameraInfo,
                 hasBack = hasBack,
                 hasFront = hasFront,
-                hasSeparatePhysicalUltraWide = detectedUltraWideId != null && lensFacing == CameraLensFacing.BACK
+                hasSeparatePhysicalUltraWide = detectedUltraWideId != null && lensFacing == CameraLensFacing.BACK,
+                extMgr = extMgr,
+                selectorForExt = baseSelector
             )
             mainBackLogicalMinZoom = (mainBackInfo?.zoomState?.value?.minZoomRatio ?: caps.minZoomRatio).coerceAtLeast(0.1f)
             cachedMinZoom = caps.minZoomRatio
@@ -409,8 +464,11 @@ class CameraXController(
                 requestedHdr = qualityConfig.colorMode == CameraColorMode.HDR,
                 capsSupportsHdr = caps.supportsHdr,
                 captureMode = captureMode,
-                glEffectEnabled = glWillBeActive
+                glEffectEnabled = glWillBeActive,
+                glSupports10BitHlg = liveGlProcessor.supports10BitHlgPipeline(),
+                extensionMode = requestedExtensionMode
             )
+            liveGlProcessor.setHlg10InputActive(useHdr && glWillBeActive)
             val targetFps = when {
                 captureMode == CameraCaptureMode.SLOW_MO -> qualityConfig.fps.coerceAtLeast(30)
                 qualityConfig.fps in caps.supportedFps -> qualityConfig.fps
@@ -494,9 +552,20 @@ class CameraXController(
             }
             val boundVideoCapture = videoCaptureBuilder.build()
 
-            // Always maximize hardware still capture quality (full OEM MFNR/HDR+ pipeline instead of ZSL skip)
+            val willBindVideoAlongWithStill = captureMode.isStillCaptureMode && !enableFrameAnalysis && requestedExtensionMode == ExtensionMode.NONE
+            val chosenImageCaptureMode = selectImageCaptureMode(
+                isZslSupported = caps.supportsZsl,
+                captureMode = captureMode,
+                flashMode = flashMode,
+                hdrActive = qualityConfig.colorMode == CameraColorMode.HDR,
+                nightBoostActive = nightBoostEnabled,
+                zoomRatio = zoomRatio,
+                extensionMode = requestedExtensionMode,
+                videoCaptureCoBound = willBindVideoAlongWithStill
+            )
+            activeImageCaptureMode = chosenImageCaptureMode
             val imageCaptureBuilder = ImageCapture.Builder()
-                .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
+                .setCaptureMode(chosenImageCaptureMode)
                 .setJpegQuality(98)
                 .setResolutionSelector(highResSelector)
             applyImageCaptureQualityTuning(imageCaptureBuilder, cameraInfo)
@@ -629,6 +698,9 @@ class CameraXController(
                                     qualityConfig = req.qualityConfig,
                                     flashMode = req.flashMode,
                                     captureMode = req.captureMode,
+                                    nightBoostEnabled = req.nightBoostEnabled,
+                                    hasCustomGpuLook = req.hasCustomGpuLook,
+                                    zoomRatio = req.zoomRatio,
                                     enableFrameAnalysis = req.enableFrameAnalysis,
                                     onAnalysisFrame = req.onAnalysisFrame,
                                     onCapabilitiesReady = req.onCapabilitiesReady,
@@ -642,7 +714,35 @@ class CameraXController(
                     }
                 }
 
-                val tier1Camera = if (!glEffectDisabledForSession) {
+                var boundExtensionMode = ExtensionMode.NONE
+                val extensionCamera = if (requestedExtensionMode != ExtensionMode.NONE && selector != baseSelector) {
+                    runCatching {
+                        previewView.implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+                        preview.surfaceProvider = previewView.surfaceProvider
+                        activeVideoCapture = null
+                        activeImageCapture = boundImageCapture
+                        activeAnalysis = null
+                        if (viewPort != null) {
+                            val extGroup = UseCaseGroup.Builder()
+                                .addUseCase(preview)
+                                .addUseCase(boundImageCapture)
+                                .setViewPort(viewPort)
+                                .build()
+                            provider.bindToLifecycle(lifecycleOwner, selector, extGroup)
+                        } else {
+                            provider.bindToLifecycle(lifecycleOwner, selector, preview, boundImageCapture)
+                        }
+                    }.getOrNull()?.also {
+                        boundExtensionMode = requestedExtensionMode
+                        glEffectBound = false
+                        glVideoEffectBound = false
+                    }
+                } else {
+                    null
+                }
+                activeExtensionMode = boundExtensionMode
+
+                val tier1Camera = extensionCamera ?: if (!glEffectDisabledForSession) {
                     // Tier 1a: zero-copy OpenGL ES 2.0 SurfaceProcessor feeding BOTH Preview AND VideoCapture (MP4!)
                     // so Horizon Lock, filters, and effects bake directly into recorded video with 0 post-processing delay.
                     val hasVideoTarget = boundVideoCapture in primaryUseCases
@@ -662,7 +762,7 @@ class CameraXController(
                         if (viewPort != null) gb.setViewPort(viewPort)
                         primaryUseCases.forEach { gb.addUseCase(it) }
                         gb.addEffect(dualEffect)
-                        provider.bindToLifecycle(lifecycleOwner, selector, gb.build()).also {
+                        provider.bindToLifecycle(lifecycleOwner, baseSelector, gb.build()).also {
                             glEffectBound = true
                             glVideoEffectBound = hasVideoTarget
                         }
@@ -681,7 +781,7 @@ class CameraXController(
                         if (viewPort != null) gb.setViewPort(viewPort)
                         primaryUseCases.forEach { gb.addUseCase(it) }
                         gb.addEffect(previewOnlyEffect)
-                        provider.bindToLifecycle(lifecycleOwner, selector, gb.build()).also {
+                        provider.bindToLifecycle(lifecycleOwner, baseSelector, gb.build()).also {
                             glEffectBound = true
                             glVideoEffectBound = false
                         }
@@ -794,6 +894,7 @@ class CameraXController(
 
                 isGlPreviewEffectActive = glEffectBound
                 isVideoCaptureGlEffectActive = glVideoEffectBound
+                liveGlProcessor.setHlg10InputActive(useHdr && glEffectBound)
                 onGlProcessorActiveChanged(glEffectBound)
 
                 camera = boundCamera
@@ -1126,13 +1227,15 @@ class CameraXController(
                             )
                         }
 
-                        // 2. Throttled real hardware DSLR telemetry (~6Hz -> zero UI churn)
+                        // 2. Live physical focus/aperture depth modulation for GPU optical bokeh + throttled DSLR telemetry
+                        val focusDist = result.get(CaptureResult.LENS_FOCUS_DISTANCE) ?: 0f
+                        val aperture = result.get(CaptureResult.LENS_APERTURE) ?: 0f
+                        liveGlProcessor.updateHardwareFocusDepth(focusDist, aperture)
+
                         if (now - lastTelemetryEmitMs >= 165L) {
                             lastTelemetryEmitMs = now
                             val iso = result.get(CaptureResult.SENSOR_SENSITIVITY) ?: 0
                             val expNs = result.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: 0L
-                            val aperture = result.get(CaptureResult.LENS_APERTURE) ?: 0f
-                            val focusDist = result.get(CaptureResult.LENS_FOCUS_DISTANCE) ?: 0f
                             val afState = result.get(CaptureResult.CONTROL_AF_STATE)
                             val afLocked = afState == CaptureResult.CONTROL_AF_STATE_FOCUSED_LOCKED ||
                                 afState == CaptureResult.CONTROL_AF_STATE_PASSIVE_FOCUSED
@@ -1472,12 +1575,14 @@ class CameraXController(
             .build()
     }
 
-    @OptIn(ExperimentalCamera2Interop::class)
+    @OptIn(ExperimentalCamera2Interop::class, ExperimentalZeroShutterLag::class)
     private fun queryCapabilities(
         cameraInfo: CameraInfo?,
         hasBack: Boolean,
         hasFront: Boolean,
-        hasSeparatePhysicalUltraWide: Boolean = false
+        hasSeparatePhysicalUltraWide: Boolean = false,
+        extMgr: ExtensionsManager? = extensionsManager,
+        selectorForExt: CameraSelector? = null
     ): CameraCapabilities {
         if (cameraInfo == null) {
             return CameraCapabilities(hasBackCamera = hasBack, hasFrontCamera = hasFront)
@@ -1569,6 +1674,31 @@ class CameraXController(
         val expRange = exposure.exposureCompensationRange
         val expStep = exposure.exposureCompensationStep.toFloat().takeIf { it > 0f } ?: 0.33f
 
+        val supportsZsl = runCatching { cameraInfo.isZslSupported }.getOrDefault(false)
+        val supportsLowLightBoost = runCatching { cameraInfo.isLowLightBoostSupported }.getOrDefault(false)
+        val extSel = selectorForExt ?: CameraSelector.DEFAULT_BACK_CAMERA
+        val supportsBokehExt = extMgr?.let {
+            runCatching { it.isExtensionAvailable(extSel, ExtensionMode.BOKEH) }.getOrDefault(false)
+        } ?: false
+        val supportsNightExt = extMgr?.let {
+            runCatching { it.isExtensionAvailable(extSel, ExtensionMode.NIGHT) }.getOrDefault(false)
+        } ?: false
+        val supportsHdrExt = extMgr?.let {
+            runCatching { it.isExtensionAvailable(extSel, ExtensionMode.HDR) }.getOrDefault(false)
+        } ?: false
+        val availCaps = runCatching {
+            c2Info?.getCameraCharacteristic(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)
+        }.getOrNull()
+        val supportsDepthOutput = availCaps?.contains(
+            CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_DEPTH_OUTPUT
+        ) == true
+        val minFocusDiopters = runCatching {
+            c2Info?.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE)
+        }.getOrNull() ?: 0f
+        val lensApertures = runCatching {
+            c2Info?.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_APERTURES)?.toList()
+        }.getOrNull().orEmpty().filter { it > 0f }
+
         return CameraCapabilities(
             hasBackCamera = hasBack,
             hasFrontCamera = hasFront,
@@ -1583,6 +1713,14 @@ class CameraXController(
             highSpeedFpsOptions = highSpeedFpsOptions,
             supportsHdr = supportsHdr,
             supportsVideoStabilization = videoCaps.isStabilizationSupported,
+            supportsZsl = supportsZsl,
+            supportsBokehExtension = supportsBokehExt,
+            supportsNightExtension = supportsNightExt,
+            supportsHdrExtension = supportsHdrExt,
+            supportsLowLightBoost = supportsLowLightBoost,
+            supportsDepthOutput = supportsDepthOutput,
+            minFocusDistanceDiopters = minFocusDiopters,
+            lensApertures = lensApertures,
             exposureRangeMin = expRange.lower,
             exposureRangeMax = expRange.upper,
             exposureStepEv = expStep
@@ -1614,6 +1752,9 @@ class CameraXController(
                     qualityConfig = req.qualityConfig,
                     flashMode = req.flashMode,
                     captureMode = req.captureMode,
+                    nightBoostEnabled = req.nightBoostEnabled,
+                    hasCustomGpuLook = req.hasCustomGpuLook,
+                    zoomRatio = clamped,
                     enableFrameAnalysis = req.enableFrameAnalysis,
                     onAnalysisFrame = req.onAnalysisFrame,
                     onCapabilitiesReady = req.onCapabilitiesReady,
@@ -1633,6 +1774,9 @@ class CameraXController(
                     qualityConfig = req.qualityConfig,
                     flashMode = req.flashMode,
                     captureMode = req.captureMode,
+                    nightBoostEnabled = req.nightBoostEnabled,
+                    hasCustomGpuLook = req.hasCustomGpuLook,
+                    zoomRatio = clamped,
                     enableFrameAnalysis = req.enableFrameAnalysis,
                     onAnalysisFrame = req.onAnalysisFrame,
                     onCapabilitiesReady = req.onCapabilitiesReady,
@@ -1815,6 +1959,9 @@ class CameraXController(
 
     fun setNightBoostExposure(enabled: Boolean, baseExposureIndex: Int = 0) {
         val cam = camera ?: return
+        if (runCatching { cam.cameraInfo.isLowLightBoostSupported }.getOrDefault(false)) {
+            runCatching { cam.cameraControl.enableLowLightBoostAsync(enabled) }
+        }
         val expState = cam.cameraInfo.exposureState
         val range = expState.exposureCompensationRange
         if (range.lower >= range.upper) return
@@ -1829,12 +1976,15 @@ class CameraXController(
     }
 
     /**
-     * Snapchat-style Fast Snap capture router:
-     * - Reads back directly from the live OpenGL preview buffer (~12–25ms zero-shutter-lag)
-     *   with active shader look/AR/NightBoost already baked in.
+     * Snapchat-style Fast Snap & Hardware ZSL capture router:
+     * - When hardware ZSL (`CAPTURE_MODE_ZERO_SHUTTER_LAG`) or OEM Extensions (`NIGHT`/`HDR`/`BOKEH`)
+     *   are active, routes directly to full-sensor `ImageCapture.takePicture` (~80ms from ring buffer).
+     * - On non-ZSL hardware with live GL preview active, reads back directly from the live OpenGL
+     *   preview buffer (~12–25ms zero-shutter-lag) with active shader look/AR/NightBoost already baked in.
      * - Reserves full HAL [ImageCapture.takePicture] when rear flash fires, zoom > 2x,
      *   HDR mode is active, or the GL processor is unavailable.
      */
+    @androidx.annotation.OptIn(ExperimentalZeroShutterLag::class)
     fun capturePhotoFastSnapAware(
         outputFile: File,
         lensFacing: CameraLensFacing,
@@ -1843,12 +1993,16 @@ class CameraXController(
         colorMode: CameraColorMode,
         onCaptured: (savedFile: File?, usedFastSnap: Boolean, error: String?) -> Unit
     ) {
+        val zslHardwareActive = activeImageCaptureMode == ImageCapture.CAPTURE_MODE_ZERO_SHUTTER_LAG &&
+            imageCapture != null &&
+            activeExtensionMode == ExtensionMode.NONE
         val useFastSnap = shouldUseFastSnap(
             glPreviewActive = isGlPreviewEffectActive,
             lensFacing = lensFacing,
             flashMode = flashMode,
             zoomRatio = zoomRatio,
-            colorMode = colorMode
+            colorMode = colorMode,
+            zslHardwareActive = zslHardwareActive
         )
         if (useFastSnap) {
             val profile = CameraWarmupHolder.profile(context)
@@ -1953,14 +2107,62 @@ class CameraXController(
     }
 
     companion object {
+        internal fun selectVendorExtensionMode(
+            captureMode: CameraCaptureMode,
+            colorMode: CameraColorMode,
+            nightBoostEnabled: Boolean,
+            hasCustomGpuLook: Boolean,
+            supportsBokehExtension: Boolean,
+            supportsNightExtension: Boolean,
+            supportsHdrExtension: Boolean
+        ): Int {
+            if (hasCustomGpuLook) return ExtensionMode.NONE
+            return when {
+                captureMode == CameraCaptureMode.PORTRAIT && supportsBokehExtension -> ExtensionMode.BOKEH
+                captureMode == CameraCaptureMode.PHOTO && nightBoostEnabled && supportsNightExtension -> ExtensionMode.NIGHT
+                captureMode == CameraCaptureMode.PHOTO && colorMode == CameraColorMode.HDR && supportsHdrExtension -> ExtensionMode.HDR
+                else -> ExtensionMode.NONE
+            }
+        }
+
+        @androidx.annotation.OptIn(ExperimentalZeroShutterLag::class)
+        internal fun selectImageCaptureMode(
+            isZslSupported: Boolean,
+            captureMode: CameraCaptureMode,
+            flashMode: CameraFlashMode,
+            hdrActive: Boolean,
+            nightBoostActive: Boolean,
+            zoomRatio: Float,
+            extensionMode: Int,
+            videoCaptureCoBound: Boolean
+        ): Int {
+            val flashMayFire = flashMode == CameraFlashMode.ON || flashMode == CameraFlashMode.AUTO
+            return if (
+                isZslSupported &&
+                captureMode == CameraCaptureMode.PHOTO &&
+                !flashMayFire &&
+                !hdrActive &&
+                !nightBoostActive &&
+                zoomRatio <= 2.0f &&
+                extensionMode == ExtensionMode.NONE &&
+                !videoCaptureCoBound
+            ) {
+                ImageCapture.CAPTURE_MODE_ZERO_SHUTTER_LAG
+            } else {
+                ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY
+            }
+        }
+
         internal fun shouldUseFastSnap(
             glPreviewActive: Boolean,
             lensFacing: CameraLensFacing,
             flashMode: CameraFlashMode,
             zoomRatio: Float,
-            colorMode: CameraColorMode
+            colorMode: CameraColorMode,
+            zslHardwareActive: Boolean = false
         ): Boolean {
             if (!glPreviewActive) return false
+            if (zslHardwareActive) return false
             val rearFlashWillFire = lensFacing == CameraLensFacing.BACK &&
                 (flashMode == CameraFlashMode.ON || flashMode == CameraFlashMode.AUTO)
             if (rearFlashWillFire) return false
@@ -1970,15 +2172,21 @@ class CameraXController(
         }
 
         /**
-         * Avoids feeding 10-bit HLG BT.2020 into our 8-bit SDR OpenGL ES 2.0 SurfaceProcessor
-         * (which would flatten highlights and wash out skin/color vibrance without an HLG LUT).
+         * Enables 10-bit HLG BT.2020 only when CameraX runs natively without an 8-bit SDR
+         * SurfaceProcessor OR when the active GL pipeline explicitly negotiates a 10-bit HLG EGL context.
          */
         internal fun shouldUseHdr10Stream(
             requestedHdr: Boolean,
             capsSupportsHdr: Boolean,
             captureMode: CameraCaptureMode,
-            glEffectEnabled: Boolean
-        ): Boolean = requestedHdr && capsSupportsHdr && captureMode != CameraCaptureMode.SLOW_MO && !glEffectEnabled
+            glEffectEnabled: Boolean,
+            glSupports10BitHlg: Boolean = false,
+            extensionMode: Int = ExtensionMode.NONE
+        ): Boolean = requestedHdr &&
+            capsSupportsHdr &&
+            captureMode != CameraCaptureMode.SLOW_MO &&
+            extensionMode == ExtensionMode.NONE &&
+            (!glEffectEnabled || glSupports10BitHlg)
 
         /**
          * Selects a hardware AE FPS range with a handheld-safe shutter floor (`lower >= 20` preferred)

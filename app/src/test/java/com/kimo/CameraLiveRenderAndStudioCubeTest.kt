@@ -11,6 +11,9 @@ import androidx.test.core.app.ApplicationProvider
 import android.graphics.Bitmap
 import android.util.Range
 import androidx.camera.core.CameraEffect
+import androidx.camera.core.ExperimentalZeroShutterLag
+import androidx.camera.core.ImageCapture
+import androidx.camera.extensions.ExtensionMode
 import androidx.compose.ui.graphics.Color
 import com.kimo.core.model.ColorGradeSpec
 import com.kimo.design.components.KimoProFilterStrip
@@ -1446,5 +1449,173 @@ class CameraLiveRenderAndStudioCubeTest {
         assertTrue("Subject plane must remain near Z=0, got $subjectDepth", subjectDepth < 0.06f)
         assertTrue("Midground must exceed focal plane: $midGroundDepth vs $subjectDepth", midGroundDepth > subjectDepth + 0.10f)
         assertTrue("Far background must exceed midground: $farBackgroundDepth vs $midGroundDepth", farBackgroundDepth > midGroundDepth + 0.15f)
+    }
+
+    @androidx.annotation.OptIn(ExperimentalZeroShutterLag::class)
+    @Test
+    fun `camera extensions routing, zsl capture mode, dual kawase bokeh pyramid, and linear light shaders behave accurately`() {
+        // 1. Vendor Extension routing: hardware BOKEH/NIGHT/HDR activate when no custom GL look overrides
+        assertEquals(
+            ExtensionMode.BOKEH,
+            CameraXController.selectVendorExtensionMode(
+                captureMode = CameraCaptureMode.PORTRAIT,
+                colorMode = CameraColorMode.SDR,
+                nightBoostEnabled = false,
+                hasCustomGpuLook = false,
+                supportsBokehExtension = true,
+                supportsNightExtension = true,
+                supportsHdrExtension = true
+            )
+        )
+        assertEquals(
+            ExtensionMode.NIGHT,
+            CameraXController.selectVendorExtensionMode(
+                captureMode = CameraCaptureMode.PHOTO,
+                colorMode = CameraColorMode.SDR,
+                nightBoostEnabled = true,
+                hasCustomGpuLook = false,
+                supportsBokehExtension = true,
+                supportsNightExtension = true,
+                supportsHdrExtension = true
+            )
+        )
+        assertEquals(
+            ExtensionMode.HDR,
+            CameraXController.selectVendorExtensionMode(
+                captureMode = CameraCaptureMode.PHOTO,
+                colorMode = CameraColorMode.HDR,
+                nightBoostEnabled = false,
+                hasCustomGpuLook = false,
+                supportsBokehExtension = true,
+                supportsNightExtension = true,
+                supportsHdrExtension = true
+            )
+        )
+        // Custom LUT/filter/green screen stays on real-time GL SurfaceProcessor pipeline (ExtensionMode.NONE)
+        assertEquals(
+            ExtensionMode.NONE,
+            CameraXController.selectVendorExtensionMode(
+                captureMode = CameraCaptureMode.PORTRAIT,
+                colorMode = CameraColorMode.HDR,
+                nightBoostEnabled = true,
+                hasCustomGpuLook = true,
+                supportsBokehExtension = true,
+                supportsNightExtension = true,
+                supportsHdrExtension = true
+            )
+        )
+
+        // 2. Hardware Zero-Shutter-Lag capture mode & Fast Snap arbitration
+        assertEquals(
+            ImageCapture.CAPTURE_MODE_ZERO_SHUTTER_LAG,
+            CameraXController.selectImageCaptureMode(
+                isZslSupported = true,
+                captureMode = CameraCaptureMode.PHOTO,
+                flashMode = CameraFlashMode.OFF,
+                hdrActive = false,
+                nightBoostActive = false,
+                zoomRatio = 1.0f,
+                extensionMode = ExtensionMode.NONE,
+                videoCaptureCoBound = false
+            )
+        )
+        assertEquals(
+            ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY,
+            CameraXController.selectImageCaptureMode(
+                isZslSupported = true,
+                captureMode = CameraCaptureMode.PHOTO,
+                flashMode = CameraFlashMode.ON,
+                hdrActive = false,
+                nightBoostActive = false,
+                zoomRatio = 1.0f,
+                extensionMode = ExtensionMode.NONE,
+                videoCaptureCoBound = false
+            )
+        )
+        assertEquals(
+            ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY,
+            CameraXController.selectImageCaptureMode(
+                isZslSupported = true,
+                captureMode = CameraCaptureMode.PHOTO,
+                flashMode = CameraFlashMode.OFF,
+                hdrActive = false,
+                nightBoostActive = false,
+                zoomRatio = 1.0f,
+                extensionMode = ExtensionMode.NONE,
+                videoCaptureCoBound = true
+            )
+        )
+        assertFalse(
+            "When hardware ZSL is bound, full-sensor ZSL capture takes priority over Fast Snap preview grab",
+            CameraXController.shouldUseFastSnap(
+                glPreviewActive = true,
+                lensFacing = CameraLensFacing.BACK,
+                flashMode = CameraFlashMode.OFF,
+                zoomRatio = 1.0f,
+                colorMode = CameraColorMode.SDR,
+                zslHardwareActive = true
+            )
+        )
+
+        // 3. 10-bit HLG stream gating allows HLG when GL pipeline reports explicit 10-bit HLG support, never with extensions
+        assertTrue(
+            CameraXController.shouldUseHdr10Stream(
+                requestedHdr = true,
+                capsSupportsHdr = true,
+                captureMode = CameraCaptureMode.VIDEO,
+                glEffectEnabled = true,
+                glSupports10BitHlg = true,
+                extensionMode = ExtensionMode.NONE
+            )
+        )
+        assertFalse(
+            CameraXController.shouldUseHdr10Stream(
+                requestedHdr = true,
+                capsSupportsHdr = true,
+                captureMode = CameraCaptureMode.PHOTO,
+                glEffectEnabled = false,
+                glSupports10BitHlg = false,
+                extensionMode = ExtensionMode.HDR
+            )
+        )
+
+        // 4. Dual-Kawase bokeh pyramid & Linear-Light ACES/HLG GLSL shader contracts
+        val unified = CameraLiveGlSurfaceProcessor.unifiedShaderSourceForTest()
+        assertTrue(unified.contains("srgbToLinear"))
+        assertTrue(unified.contains("linearToSrgb"))
+        assertTrue(unified.contains("acesFilmicHighlightShoulder"))
+        assertTrue(unified.contains("hlgOetfToLinear"))
+        assertTrue(unified.contains("bt2020To709"))
+        assertTrue(unified.contains("uBokehSampler"))
+        assertTrue(unified.contains("uHwFocusDiopters"))
+        assertTrue(unified.contains("uInputIsHlg"))
+
+        val kd = CameraLiveGlSurfaceProcessor.kawaseDownsampleShaderSourceForTest()
+        assertTrue(kd.contains("uFocusAnchor"))
+        assertTrue(kd.contains("uSpecGain"))
+        assertTrue(kd.contains("uMatteSampler"))
+
+        val kb = CameraLiveGlSurfaceProcessor.kawaseBlurShaderSourceForTest()
+        assertTrue(kb.contains("srgbToLinear"))
+        assertTrue(kb.contains("uOffset"))
+
+        val photoShader = CameraLiveGlSurfaceProcessor.photoShaderSourceForTest()
+        assertTrue(photoShader.contains("acesFilmicHighlightShoulder"))
+        assertTrue(photoShader.contains("srgbToLinear"))
+
+        // 5. Lock-free telemetry updates & extended CameraCapabilities defaults stay safe
+        val proc = CameraLiveGlSurfaceProcessor()
+        try {
+            proc.updateHardwareFocusDepth(focusDistanceDiopters = 3.2f, physicalAperture = 1.8f)
+            proc.setHlg10InputActive(false)
+            assertFalse(proc.supports10BitHlgPipeline())
+        } finally {
+            proc.release()
+        }
+
+        val caps = CameraCapabilities()
+        assertFalse(caps.supportsZsl)
+        assertFalse(caps.supportsBokehExtension)
+        assertEquals(0f, caps.minFocusDistanceDiopters, 0.001f)
     }
 }
