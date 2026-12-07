@@ -850,18 +850,18 @@ class CameraXController(
         preferLockedFps: Boolean = false
     ): Range<Int> {
         val c2Info = runCatching { cameraInfo?.let { Camera2CameraInfo.from(it) } }.getOrNull()
-        val regularRanges: Array<Range<Int>> = runCatching {
+        val regularRanges: List<Range<Int>> = runCatching {
             c2Info?.getCameraCharacteristic(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
-        }.getOrNull() ?: emptyArray()
-        val highSpeedRanges: Array<Range<Int>> = if (preferHighSpeed) {
-            runCatching {
-                c2Info?.getCameraCharacteristic(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
-                    ?.highSpeedVideoFpsRanges ?: emptyArray()
-            }.getOrDefault(emptyArray())
-        } else emptyArray()
+        }.getOrNull()?.toList().orEmpty()
 
-        val ranges = (highSpeedRanges.toList() + regularRanges.toList())
-        if (ranges.isEmpty()) return Range(if (preferLockedFps) targetFps else minOf(15, targetFps), targetFps)
+        // Standard CameraX Preview + VideoCapture sessions only accept ranges from
+        // CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES (passing constrained high-speed 120/240 ranges
+        // that aren't in regular AE ranges causes Camera2 session rejection on many OEMs).
+        val ranges = regularRanges
+        if (ranges.isEmpty()) {
+            val safeCap = targetFps.coerceIn(30, if (preferHighSpeed) 60 else 60)
+            return Range(if (preferLockedFps) safeCap else minOf(15, safeCap), safeCap)
+        }
 
         if (preferLockedFps) {
             // High-speed / 60+ fps modes prefer locked [targetFps, targetFps] for rock-solid frame pacing
@@ -883,6 +883,7 @@ class CameraXController(
         return ranges
             .filter { it.upper >= targetFps }
             .minByOrNull { it.upper - targetFps }
+            ?: ranges.maxByOrNull { it.upper * 1000 + it.lower }
             ?: Range(15, 30)
     }
 

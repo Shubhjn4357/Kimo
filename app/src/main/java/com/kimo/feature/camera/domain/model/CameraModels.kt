@@ -189,6 +189,20 @@ data class CameraCapabilities(
     val maxSlowMoFps: Int
         get() = (highSpeedFpsOptions + supportedFps.filter { it >= 60 }).maxOrNull() ?: 30
 
+    /**
+     * Ordered selectable FPS stops shown in Slow-Mo mode (always at least 2 options so
+     * users can toggle Slow-Mo pacing reliably on every device, including 60fps-only and 30fps devices).
+     */
+    val slowMoFpsOptions: List<Int>
+        get() {
+            val hwHigh = (highSpeedFpsOptions + supportedFps.filter { it >= 60 }).distinct().sorted()
+            return when {
+                hwHigh.size >= 2 -> hwHigh
+                hwHigh.size == 1 -> (listOf(30) + hwHigh).distinct().sorted()
+                else -> listOf(30, 60)
+            }
+        }
+
     val supportsHardwareSlowMo: Boolean
         get() = maxSlowMoFps >= 60
 

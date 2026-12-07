@@ -112,6 +112,7 @@ import com.kimo.feature.camera.presentation.components.RecordButtonBar
 import com.kimo.feature.camera.presentation.components.StoryboardSheet
 import com.kimo.feature.camera.presentation.components.TeleprompterOverlay
 import com.kimo.feature.camera.presentation.components.rememberIphoneFilterLiveDragState
+import com.kimo.feature.camera.presentation.state.CameraHudMode
 import kotlinx.coroutines.delay
 import java.io.File
 
@@ -242,18 +243,24 @@ fun CameraScreen(
         }
     }
 
-    val isCapturing = state.recordingPhase == RecordingPhase.RECORDING || state.recordingPhase == RecordingPhase.PAUSED
-    val isIphoneFilterHud = !isCapturing && state.activeTool == CameraTool.FILTERS
-    val isEffectsSwipeHud = !isCapturing && state.activeTool == CameraTool.EFFECTS
-    val isRetouchHud = !isCapturing && state.activeTool == CameraTool.RETOUCH
+    val hudMode = remember(state.recordingPhase, state.activeTool, state.showSettingsSheet, showNothingLutStrip) {
+        CameraHudMode.resolve(state, showNothingLutStrip)
+    }
+    val isCapturing = hudMode is CameraHudMode.Recording
+    val isIphoneFilterHud = hudMode is CameraHudMode.StylesFilter || hudMode is CameraHudMode.LutStrip
+    val isEffectsSwipeHud = hudMode is CameraHudMode.EffectsSwipe
+    val isRetouchHud = hudMode is CameraHudMode.Retouch
     var activeRetouchParam by remember { mutableStateOf(CameraRetouchParam.GLOW) }
     val iphoneFilterDragState = rememberIphoneFilterLiveDragState(
         style = state.photographicStyle,
         filterIntensity = state.filterIntensity
     )
 
-    BackHandler(enabled = isIphoneFilterHud || isEffectsSwipeHud || isRetouchHud) {
-        viewModel.selectTool(null)
+    BackHandler(enabled = hudMode.supportsBackDismiss) {
+        when (hudMode) {
+            CameraHudMode.ToolsWindow -> viewModel.setShowSettingsSheet(false)
+            else -> viewModel.selectTool(null)
+        }
     }
 
     var flipSpinDeg by remember { mutableFloatStateOf(0f) }
@@ -284,7 +291,7 @@ fun CameraScreen(
                 .onSizeChanged { previewContainerSize = it }
         ) {
             // Stream throttled (~11fps, 72x90 offscreen FBO) live camera frame into GPU Filter & Effect cards
-            val shouldSampleLiveTiles = state.activeTool == CameraTool.FILTERS || state.activeTool == CameraTool.EFFECTS
+            val shouldSampleLiveTiles = hudMode.shouldSampleLiveTiles
 
             CameraPreview(
                 state = state,
@@ -445,8 +452,8 @@ fun CameraScreen(
                 )
             }
 
-            // Left Floating Borderless Creator Tool Rail (hidden during capture, Filter HUD, Effects Swipe HUD, or Retouch HUD)
-            if (!isCapturing && !isIphoneFilterHud && !isEffectsSwipeHud && !isRetouchHud) {
+            // Left Floating Borderless Creator Tool Rail (driven by unified CameraHudMode)
+            if (!hudMode.hidesLeftToolRail) {
                 CameraToolRail(
                     state = state,
                     expanded = railExpanded,
@@ -535,22 +542,11 @@ fun CameraScreen(
                     .padding(bottom = 10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                val activeSheetKey = if (
-                    !isCapturing &&
-                    state.activeTool != CameraTool.MUSIC &&
-                    state.activeTool != CameraTool.TELEPROMPTER &&
-                    state.activeTool != CameraTool.FILTERS &&
-                    state.activeTool != CameraTool.EFFECTS &&
-                    state.activeTool != CameraTool.RETOUCH
-                ) {
-                    state.activeTool
-                } else {
-                    null
-                }
+                val activeSheetKey = hudMode.activeSheetToolOrNull
 
                 // Single-source-of-truth Frosted Tools Option Window (opens on Tools tap OR long-pressing mode pill)
                 CameraToolsOptionWindow(
-                    visible = state.showSettingsSheet && !isCapturing && !isIphoneFilterHud && !isEffectsSwipeHud && !isRetouchHud && activeSheetKey == null,
+                    visible = hudMode is CameraHudMode.ToolsWindow,
                     captureMode = state.captureMode,
                     flashMode = state.flashMode,
                     quality = state.quality,
@@ -698,17 +694,7 @@ fun CameraScreen(
                         ) {
                             // Dedicated aligned Slow-Mo FPS-only control bar (visible ONLY in Slow-Mo mode)
                             if (state.captureMode == CameraCaptureMode.SLOW_MO && !isCapturing) {
-                                val slowFpsOptions = remember(state.capabilities.highSpeedFpsOptions, state.capabilities.supportedFps) {
-                                    val supported = (state.capabilities.highSpeedFpsOptions + state.capabilities.supportedFps)
-                                        .distinct()
-                                        .filter { it >= 60 }
-                                        .sorted()
-                                    if (supported.isNotEmpty()) {
-                                        supported
-                                    } else {
-                                        listOf(30, 60)
-                                    }
-                                }
+                                val slowFpsOptions = state.capabilities.slowMoFpsOptions
                                 Surface(
                                     shape = CircleShape,
                                     color = Color.Black.copy(alpha = 0.50f),
@@ -720,7 +706,7 @@ fun CameraScreen(
                                         modifier = Modifier.padding(horizontal = 5.dp, vertical = 4.dp)
                                     ) {
                                         slowFpsOptions.forEach { fpsTarget ->
-                                            val isSelected = state.slowMoTargetFps == fpsTarget || state.quality.fps == fpsTarget
+                                            val isSelected = state.slowMoTargetFps == fpsTarget
                                             Surface(
                                                 shape = CircleShape,
                                                 color = if (isSelected) KimoPalette.FocusGold else Color.Transparent,
@@ -793,10 +779,10 @@ fun CameraScreen(
                 // Shutter Row (Effects | Shutter | Camera Tools — compact shutter-only when Filter, Effects, or Retouch HUD is active)
                 RecordButtonBar(
                     state = state,
-                    toolsWindowVisible = state.showSettingsSheet,
+                    toolsWindowVisible = hudMode is CameraHudMode.ToolsWindow,
                     hapticsEnabled = hapticsEnabled,
                     sensorUiRotationDeg = sensorUiRotationDeg,
-                    compactShutterOnly = isIphoneFilterHud || isEffectsSwipeHud || isRetouchHud,
+                    compactShutterOnly = hudMode.usesCompactShutterOnly,
                     onOpenEffects = {
                         viewModel.setShowSettingsSheet(false)
                         viewModel.selectTool(CameraTool.EFFECTS)

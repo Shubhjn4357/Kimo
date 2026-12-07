@@ -98,7 +98,6 @@ import com.kimo.core.rendering.HardwarePreviewBuffer
 import com.kimo.core.ui.icons.AppIconSize
 import com.kimo.core.ui.icons.CameraIcons
 import com.kimo.design.components.StudioPrimaryPillButton
-import com.kimo.design.components.combineCameraLookGradeSpec
 import com.kimo.design.tokens.KimoHaptics
 import com.kimo.design.tokens.KimoPalette
 import com.kimo.feature.camera.data.camera.CameraXController
@@ -107,6 +106,7 @@ import com.kimo.feature.camera.domain.model.CameraCaptureMode
 import com.kimo.feature.camera.domain.model.CameraEffectKind
 import com.kimo.feature.camera.domain.model.CameraFilterCatalog
 import com.kimo.feature.camera.domain.model.CameraLensFacing
+import com.kimo.feature.camera.domain.model.CameraLookRecipe
 import com.kimo.feature.camera.domain.model.CameraTool
 import com.kimo.feature.camera.domain.model.CameraUiState
 import com.kimo.feature.camera.domain.model.FocusTapIndicator
@@ -116,8 +116,8 @@ import com.kimo.feature.camera.effects.DoubleBufferedMaskStore
 import com.kimo.feature.camera.effects.GreenScreenBgController
 import com.kimo.feature.camera.effects.GreenScreenGestureLayer
 import com.kimo.feature.camera.effects.GreenScreenTransformState
-import com.kimo.feature.camera.effects.LiveCameraRenderParams
 import com.kimo.feature.camera.effects.StageLightMaskAnalyzer
+import com.kimo.feature.camera.presentation.state.CameraHudMode
 import com.kimo.feature.camera.sensors.CameraOrientationSensor
 import com.kimo.feature.camera.sensors.HorizonGyroBuffer
 import com.kimo.feature.camera.sensors.HorizonRollTrack
@@ -736,39 +736,25 @@ fun CameraPreview(
         }
     }
 
-    // Unified live look spec merging Filters + Retouch + Effects + Studio Portrait mode simultaneously
+    // Single-source-of-truth look recipe merging Filters + Styles + Retouch + Effects + Studio Portrait + Green Screen
     val activeFilter = state.activeFilter
-    val activeGrade = remember(
+    val lookRecipe = remember(
+        state.captureMode,
         activeFilter.id,
         state.filterIntensity,
+        state.photographicStyle,
         state.retouch,
         state.activeEffect,
-        state.captureMode,
-        state.studioPortraitMode
+        state.studioPortraitMode,
+        state.studioBlurIntensity,
+        state.studioCutoutBackdropHex,
+        state.studioStageWhiteBackdrop,
+        state.greenScreen
     ) {
-        val base = combineCameraLookGradeSpec(
-            filter = activeFilter,
-            filterIntensity = state.filterIntensity,
-            retouch = state.retouch,
-            effect = state.activeEffect
-        )
-        if (!state.captureMode.isPortraitOrStudio) {
-            base
-        } else {
-            val sp = state.studioPortraitMode
-            if (sp == StudioPortraitMode.NATURAL && base == null) {
-                null
-            } else {
-                val b = base ?: com.kimo.core.model.ColorGradeSpec(enabled = true)
-                b.copy(
-                    enabled = true,
-                    saturation = if (sp.monochrome) -1f else b.saturation,
-                    contrast = (b.contrast + sp.contrastBoost).coerceIn(-0.6f, 0.9f),
-                    exposure = (b.exposure + if (sp.highKey) 0.14f else 0f).coerceIn(-1.2f, 1.2f),
-                    temperature = (b.temperature + sp.warmth).coerceIn(-0.8f, 0.8f)
-                )
-            }
-        }
+        CameraLookRecipe.fromUiState(state)
+    }
+    val activeGrade = remember(lookRecipe) {
+        lookRecipe.resolveEffectiveColorGradeSpec()
     }
 
     val blurRadiusPx = remember(state.activeEffect, state.retouch) {
@@ -792,36 +778,8 @@ fun CameraPreview(
     }
 
     // Push single-pass live GPU shader uniforms atomically to CameraLiveGlSurfaceProcessor (0 rebinds, 0 allocations per frame)
-    val liveGlParams = remember(
-        activeGrade,
-        activeFilter.id,
-        state.filterIntensity,
-        state.photographicStyle,
-        state.retouch,
-        state.activeEffect,
-        state.captureMode,
-        state.studioPortraitMode,
-        state.studioBlurIntensity,
-        state.studioCutoutBackdropHex,
-        state.studioStageWhiteBackdrop,
-        state.greenScreen,
-        useNeuralPersonCutout
-    ) {
-        LiveCameraRenderParams.fromCameraState(
-            activeGrade = activeGrade,
-            activeFilter = activeFilter,
-            filterIntensity = state.filterIntensity,
-            photographicStyle = state.photographicStyle,
-            retouch = state.retouch,
-            activeEffect = state.activeEffect,
-            captureMode = state.captureMode,
-            studioPortraitMode = state.studioPortraitMode,
-            studioBlurIntensity = state.studioBlurIntensity,
-            studioCutoutBackdropHex = state.studioCutoutBackdropHex,
-            studioStageWhiteBackdrop = state.studioStageWhiteBackdrop,
-            greenScreen = state.greenScreen,
-            useNeuralPersonCutout = useNeuralPersonCutout
-        )
+    val liveGlParams = remember(lookRecipe, useNeuralPersonCutout) {
+        lookRecipe.toLiveRenderParams(useNeuralPersonCutout = useNeuralPersonCutout)
     }
     LaunchedEffect(liveGlParams, controller) {
         controller.liveGlProcessor.updateRenderParams(liveGlParams)
@@ -1073,10 +1031,11 @@ fun CameraPreview(
             )
 
             // Edits-style live Green Screen pinch-to-scale & drag-to-reposition overlay (active ONLY when Green Screen is enabled)
+            val hudMode = remember(state.activeTool, state.recordingPhase, state.showSettingsSheet) {
+                CameraHudMode.resolve(state, showNothingLutStrip = false)
+            }
             GreenScreenGestureLayer(
-                active = state.greenScreen.enabled &&
-                    state.activeTool != CameraTool.FILTERS &&
-                    state.activeTool != CameraTool.EFFECTS,
+                active = state.greenScreen.enabled && hudMode.allowsGreenScreenGestures,
                 transformState = greenScreenTransformState,
                 onLiveTransform = { scale, ox, oy ->
                     controller.liveGlProcessor.updateGreenScreenSubjectTransform(scale, ox, oy)

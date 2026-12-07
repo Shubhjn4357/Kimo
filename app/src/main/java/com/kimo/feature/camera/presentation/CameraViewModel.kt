@@ -99,14 +99,20 @@ class CameraViewModel(
     private val _recordingStartedNonce = MutableStateFlow(0)
     val recordingStartedNonce: StateFlow<Int> = _recordingStartedNonce.asStateFlow()
 
-    private val _nothingLutPresets = MutableStateFlow(com.kimo.feature.camera.effects.CubeLutAtlas.BUILT_IN_PRESETS)
-    val nothingLutPresets: StateFlow<List<com.kimo.feature.camera.effects.NothingFilterPreset>> = _nothingLutPresets.asStateFlow()
+    private val captureSettingsController = com.kimo.feature.camera.presentation.controller.CameraCaptureSettingsController()
+    private val lookController = com.kimo.feature.camera.presentation.controller.CameraLookController(
+        uiState = _uiState,
+        glProcessorProvider = { cameraController.liveGlProcessor }
+    )
 
-    private val _activeNothingLutSlot = MutableStateFlow(0)
-    val activeNothingLutSlot: StateFlow<Int> = _activeNothingLutSlot.asStateFlow()
+    val nothingLutPresets: StateFlow<List<com.kimo.feature.camera.effects.NothingFilterPreset>>
+        get() = lookController.nothingLutPresets
 
-    private val _nothingLutIntensity = MutableStateFlow(1f)
-    val nothingLutIntensity: StateFlow<Float> = _nothingLutIntensity.asStateFlow()
+    val activeNothingLutSlot: StateFlow<Int>
+        get() = lookController.activeNothingLutSlot
+
+    val nothingLutIntensity: StateFlow<Float>
+        get() = lookController.nothingLutIntensity
 
     private var countdownJob: Job? = null
     private var musicSearchJob: Job? = null
@@ -256,23 +262,7 @@ class CameraViewModel(
 
     fun onCapabilitiesReady(capabilities: CameraCapabilities) {
         _uiState.update { cur ->
-            val clampedRes = if (cur.quality.resolution in capabilities.supportedResolutions) {
-                cur.quality.resolution
-            } else {
-                capabilities.supportedResolutions.lastOrNull() ?: CameraResolution.FHD_1080P
-            }
-            val clampedFps = if (cur.quality.fps in capabilities.supportedFps) cur.quality.fps else 30
-            val clampedColor = if (cur.quality.colorMode == CameraColorMode.HDR && !capabilities.supportsHdr) {
-                CameraColorMode.SDR
-            } else cur.quality.colorMode
-            cur.copy(
-                capabilities = capabilities,
-                quality = cur.quality.copy(
-                    resolution = clampedRes,
-                    fps = clampedFps,
-                    colorMode = clampedColor
-                )
-            )
+            captureSettingsController.applyCapabilities(cur, capabilities)
         }
     }
 
@@ -423,163 +413,18 @@ class CameraViewModel(
     }
 
     fun setCaptureMode(mode: CameraCaptureMode) {
-        val state = _uiState.value
-        if (state.recordingPhase != RecordingPhase.IDLE) return
-        val caps = state.capabilities
-        val allowedTools = com.kimo.feature.camera.presentation.components.visibleRailToolsForMode(mode) + CameraTool.EFFECTS
-        val sanitizedActiveTool = state.activeTool?.takeIf { it in allowedTools }
-        val keepTeleprompter = (mode == CameraCaptureMode.VIDEO || mode == CameraCaptureMode.ACTION) && state.teleprompter.visible
-
-        // Restore pre-Action movie settings when leaving ACTION mode
-        val leavingAction = state.captureMode == CameraCaptureMode.ACTION && mode != CameraCaptureMode.ACTION
-        val restoredBaseQuality = if (leavingAction && state.preActionQualitySnapshot != null) {
-            state.preActionQualitySnapshot
-        } else {
-            state.quality
-        }
-        val restoredBaseZoom = if (leavingAction && state.preActionZoomSnapshot != null) {
-            state.preActionZoomSnapshot.coerceIn(caps.minZoomRatio, caps.maxZoomRatio)
-        } else {
-            state.zoomRatio
-        }
-        val clearedActionSnapshotQuality = if (leavingAction) null else state.preActionQualitySnapshot
-        val clearedActionSnapshotZoom = if (leavingAction) null else state.preActionZoomSnapshot
-        if (leavingAction && state.preActionZoomSnapshot != null) {
-            cameraController.setZoomRatio(restoredBaseZoom)
-        }
-
-        when (mode) {
-            CameraCaptureMode.SLOW_MO -> {
-                val availableSlowFps = (caps.highSpeedFpsOptions + caps.supportedFps.filter { it >= 60 })
-                    .distinct()
-                    .sorted()
-                val slowFps = availableSlowFps.lastOrNull() ?: caps.maxSlowMoFps.coerceIn(30, 240)
-                val banner = if (caps.supportsHardwareSlowMo) {
-                    "Slow-Mo • ${slowFps} FPS"
-                } else {
-                    "Slow-Mo • ${slowFps.coerceAtLeast(30)} FPS"
-                }
-                _uiState.update {
-                    it.copy(
-                        captureMode = mode,
-                        activeTool = sanitizedActiveTool,
-                        teleprompter = it.teleprompter.copy(visible = false),
-                        slowMoTargetFps = slowFps.coerceIn(30, 240),
-                        quality = restoredBaseQuality.copy(fps = slowFps.coerceIn(30, 240)),
-                        zoomRatio = restoredBaseZoom,
-                        preActionQualitySnapshot = clearedActionSnapshotQuality,
-                        preActionZoomSnapshot = clearedActionSnapshotZoom,
-                        statusBanner = banner
-                    )
-                }
-            }
-            CameraCaptureMode.VIDEO -> {
-                val restoredFps = if (state.captureMode == CameraCaptureMode.SLOW_MO && restoredBaseQuality.fps > 60) {
-                    if (60 in caps.supportedFps) 60 else 30
-                } else {
-                    restoredBaseQuality.fps
-                }
-                _uiState.update {
-                    it.copy(
-                        captureMode = mode,
-                        activeTool = sanitizedActiveTool,
-                        teleprompter = it.teleprompter.copy(visible = keepTeleprompter),
-                        quality = restoredBaseQuality.copy(fps = restoredFps),
-                        zoomRatio = restoredBaseZoom,
-                        preActionQualitySnapshot = clearedActionSnapshotQuality,
-                        preActionZoomSnapshot = clearedActionSnapshotZoom
-                    )
-                }
-            }
-            CameraCaptureMode.PHOTO -> {
-                val restoredFps = if (state.captureMode == CameraCaptureMode.SLOW_MO && restoredBaseQuality.fps > 60) {
-                    if (60 in caps.supportedFps) 60 else 30
-                } else {
-                    restoredBaseQuality.fps
-                }
-                _uiState.update {
-                    it.copy(
-                        captureMode = mode,
-                        activeTool = sanitizedActiveTool,
-                        teleprompter = it.teleprompter.copy(visible = false),
-                        quality = restoredBaseQuality.copy(fps = restoredFps),
-                        zoomRatio = restoredBaseZoom,
-                        preActionQualitySnapshot = clearedActionSnapshotQuality,
-                        preActionZoomSnapshot = clearedActionSnapshotZoom
-                    )
-                }
-            }
-            CameraCaptureMode.PORTRAIT -> {
-                val restoredFps = if (state.captureMode == CameraCaptureMode.SLOW_MO && restoredBaseQuality.fps > 60) {
-                    if (60 in caps.supportedFps) 60 else 30
-                } else {
-                    restoredBaseQuality.fps
-                }
-                _uiState.update {
-                    it.copy(
-                        captureMode = mode,
-                        activeTool = sanitizedActiveTool,
-                        teleprompter = it.teleprompter.copy(visible = false),
-                        quality = restoredBaseQuality.copy(fps = restoredFps),
-                        zoomRatio = restoredBaseZoom,
-                        preActionQualitySnapshot = clearedActionSnapshotQuality,
-                        preActionZoomSnapshot = clearedActionSnapshotZoom,
-                        statusBanner = "Portrait • ${it.studioPortraitMode.label}"
-                    )
-                }
-            }
-            CameraCaptureMode.ACTION -> {
-                val snapshotQuality = state.preActionQualitySnapshot ?: restoredBaseQuality
-                val snapshotZoom = state.preActionZoomSnapshot ?: restoredBaseZoom
-                val actionFps = when {
-                    60 in caps.supportedFps -> 60
-                    caps.supportedFps.isNotEmpty() -> caps.supportedFps.max()
-                    else -> 30
-                }
-                val actionResolution = when {
-                    CameraResolution.QHD_1440P in caps.supportedResolutions -> CameraResolution.QHD_1440P
-                    CameraResolution.FHD_1080P in caps.supportedResolutions -> CameraResolution.FHD_1080P
-                    else -> snapshotQuality.resolution
-                }
-                val actionZoom = if (caps.minZoomRatio < 0.9f) caps.minZoomRatio else 1.0f.coerceIn(caps.minZoomRatio, caps.maxZoomRatio)
-                cameraController.setZoomRatio(actionZoom)
-                _uiState.update {
-                    it.copy(
-                        captureMode = mode,
-                        activeTool = sanitizedActiveTool,
-                        teleprompter = it.teleprompter.copy(visible = keepTeleprompter),
-                        preActionQualitySnapshot = snapshotQuality,
-                        preActionZoomSnapshot = snapshotZoom,
-                        zoomRatio = actionZoom,
-                        quality = snapshotQuality.copy(
-                            resolution = actionResolution,
-                            fps = actionFps,
-                            videoStabilizationEnabled = true,
-                            horizontalLockEnabled = true
-                        ),
-                        statusBanner = "Action • Steady ${actionFps} FPS • H-Lock"
-                    )
-                }
-            }
-        }
+        val result = captureSettingsController.transitionCaptureMode(_uiState.value, mode)
+        result.hardwareZoomToApply?.let { cameraController.setZoomRatio(it) }
+        _uiState.value = result.nextState
     }
 
     /**
-     * Selects sensor FPS (`60 FPS`, `120 FPS`, `240 FPS`) inside Slow-Mo mode without
+     * Selects sensor FPS (`30`, `60`, `120`, `240`) inside Slow-Mo mode without
      * ever mutating the Video mode speed multiplier (`speedMode`).
      */
     fun selectSlowMoFps(targetFps: Int) {
-        val state = _uiState.value
-        if (state.recordingPhase != RecordingPhase.IDLE) return
-        val caps = state.capabilities
-        val availableFps = (caps.highSpeedFpsOptions + caps.supportedFps).distinct().sorted()
-        val resolvedFps = availableFps.lastOrNull { it <= targetFps } ?: targetFps.coerceIn(30, 240)
-        _uiState.update {
-            it.copy(
-                slowMoTargetFps = resolvedFps,
-                quality = it.quality.copy(fps = resolvedFps),
-                statusBanner = "Slow-Mo • ${resolvedFps} FPS"
-            )
+        _uiState.update { cur ->
+            captureSettingsController.selectSlowMoFps(cur, targetFps)
         }
     }
 
@@ -646,32 +491,25 @@ class CameraViewModel(
     }
 
     fun cycleResolution() {
-        val cur = _uiState.value
-        val supported = cur.capabilities.supportedResolutions
-        if (supported.isEmpty()) return
-        val idx = supported.indexOf(cur.quality.resolution)
-        val next = supported[(idx + 1) % supported.size]
+        val next = captureSettingsController.nextCycledResolution(_uiState.value) ?: return
         updateQuality { it.copy(resolution = next) }
     }
 
     fun cycleFps() {
         val cur = _uiState.value
-        val supported = cur.capabilities.supportedFps.ifEmpty { listOf(30, 60) }
-        val idx = supported.indexOf(cur.quality.fps)
-        val next = supported[(idx + 1) % supported.size]
-        updateQuality { it.copy(fps = next) }
+        val next = captureSettingsController.nextCycledFps(cur)
+        if (cur.captureMode == CameraCaptureMode.SLOW_MO) {
+            selectSlowMoFps(next)
+        } else {
+            updateQuality { it.copy(fps = next) }
+        }
     }
 
     fun toggleHorizontalLock() {
-        val nextEnabled = !_uiState.value.quality.horizontalLockEnabled
-        updateQuality {
-            it.copy(
-                horizontalLockEnabled = nextEnabled,
-                videoStabilizationEnabled = if (nextEnabled) true else it.videoStabilizationEnabled
-            )
-        }
+        val nextQuality = captureSettingsController.toggleHorizontalLockQuality(_uiState.value.quality)
+        updateQuality { nextQuality }
         _uiState.update {
-            it.copy(statusBanner = if (nextEnabled) "Horizontal Lock On" else "Horizontal Lock Off")
+            it.copy(statusBanner = if (nextQuality.horizontalLockEnabled) "Horizontal Lock On" else "Horizontal Lock Off")
         }
     }
 
@@ -696,14 +534,10 @@ class CameraViewModel(
         _uiState.update { it.copy(speedMode = mode) }
     }
 
-    // Filters, Retouch, Effects
-    fun selectFilter(filterId: String) {
-        _uiState.update { it.copy(activeFilterId = filterId) }
-    }
+    // Filters, Photographic Styles, 3D LUTs, Retouch, Effects (delegated to CameraLookController)
+    fun selectFilter(filterId: String) = lookController.selectFilter(filterId)
 
-    fun setFilterIntensity(intensity: Float) {
-        _uiState.update { it.copy(filterIntensity = intensity.coerceIn(0f, 1f)) }
-    }
+    fun setFilterIntensity(intensity: Float) = lookController.setFilterIntensity(intensity)
 
     fun toggleFavoriteFilter(filterId: String) {
         val next = _uiState.value.favoriteFilterIds.toMutableSet().apply {
@@ -717,100 +551,25 @@ class CameraViewModel(
         tone: Float = _uiState.value.photographicStyle.tone,
         color: Float = _uiState.value.photographicStyle.color,
         skinProtection: Float = _uiState.value.photographicStyle.skinProtection
-    ) {
-        _uiState.update {
-            it.copy(
-                photographicStyle = com.kimo.feature.camera.domain.model.PhotographicStylePadConfig(
-                    tone = tone.coerceIn(-1f, 1f),
-                    color = color.coerceIn(-1f, 1f),
-                    skinProtection = skinProtection.coerceIn(0f, 1f)
-                )
-            )
-        }
-    }
+    ) = lookController.updatePhotographicStyle(tone, color, skinProtection)
 
-    fun resetPhotographicStyle() {
-        _uiState.update {
-            it.copy(photographicStyle = com.kimo.feature.camera.domain.model.PhotographicStylePadConfig())
-        }
-    }
+    fun resetPhotographicStyle() = lookController.resetPhotographicStyle()
 
-    fun resetFilter() {
-        _activeNothingLutSlot.value = 0
-        _nothingLutIntensity.value = 1f
-        cameraController.liveGlProcessor.setActiveLutAtlasSlot(0, 1f)
-        cameraController.liveGlProcessor.updateStylePalette(1f)
-        _uiState.update {
-            it.copy(
-                activeFilterId = CameraFilterCatalog.NONE.id,
-                filterIntensity = 0.85f,
-                photographicStyle = com.kimo.feature.camera.domain.model.PhotographicStylePadConfig()
-            )
-        }
-    }
+    fun resetFilter() = lookController.resetFilter()
 
-    fun selectNothingLutSlot(slot: Int) {
-        val clamped = slot.coerceIn(0, cameraController.liveGlProcessor.cubeLutAtlas.maxSlots - 1)
-        _activeNothingLutSlot.value = clamped
-        cameraController.liveGlProcessor.setActiveLutAtlasSlot(clamped, _nothingLutIntensity.value)
-    }
+    fun selectNothingLutSlot(slot: Int) = lookController.selectNothingLutSlot(slot)
 
-    fun setNothingLutIntensity(intensity: Float) {
-        val clamped = intensity.coerceIn(0f, 1f)
-        _nothingLutIntensity.value = clamped
-        cameraController.liveGlProcessor.setActiveLutAtlasSlot(_activeNothingLutSlot.value, clamped)
-    }
+    fun setNothingLutIntensity(intensity: Float) = lookController.setNothingLutIntensity(intensity)
 
     fun importCubeLutUri(uri: Uri) {
-        viewModelScope.launch {
-            val parsed = withContext(Dispatchers.IO) {
-                runCatching {
-                    cameraController.liveGlProcessor.cubeLutAtlas.parseCubeUri(appContext, uri)
-                }.getOrNull()
-            }
-            if (parsed == null) {
-                _uiState.update { it.copy(errorBanner = "Could not parse .cube 3D LUT file.") }
-                return@launch
-            }
-            val currentList = _nothingLutPresets.value
-            val maxSlots = cameraController.liveGlProcessor.cubeLutAtlas.maxSlots
-            val usedSlots = currentList.map { it.atlasSlot }.toSet()
-            val targetSlot = (8 until maxSlots).firstOrNull { it !in usedSlots } ?: (maxSlots - 1)
-            cameraController.liveGlProcessor.uploadLutAtlasSlot(targetSlot, parsed.rgbaSlice)
-            val cleanTitle = parsed.title?.trim().orEmpty().ifBlank { "Custom LUT ${targetSlot - 7}" }.take(18)
-            val newPreset = com.kimo.feature.camera.effects.NothingFilterPreset(
-                id = "custom_cube_$targetSlot",
-                name = cleanTitle,
-                atlasSlot = targetSlot,
-                isCustomCube = true
-            )
-            _nothingLutPresets.value = currentList.filterNot { it.atlasSlot == targetSlot } + newPreset
-            _activeNothingLutSlot.value = targetSlot
-            cameraController.liveGlProcessor.setActiveLutAtlasSlot(targetSlot, _nothingLutIntensity.value)
-            _uiState.update { it.copy(statusBanner = "Imported .cube LUT: $cleanTitle") }
-        }
+        viewModelScope.launch { lookController.importCubeLutUri(appContext, uri) }
     }
 
-    fun updateRetouch(transform: (RetouchConfig) -> RetouchConfig) {
-        _uiState.update { it.copy(retouch = transform(it.retouch)) }
-    }
+    fun updateRetouch(transform: (RetouchConfig) -> RetouchConfig) = lookController.updateRetouch(transform)
 
-    fun resetRetouch() {
-        _uiState.update { it.copy(retouch = RetouchConfig()) }
-    }
+    fun resetRetouch() = lookController.resetRetouch()
 
-    fun selectEffect(kind: CameraEffectKind) {
-        _uiState.update {
-            it.copy(
-                activeEffect = CameraEffectSpec(
-                    id = kind.name.lowercase(),
-                    kind = kind,
-                    enabled = kind != CameraEffectKind.NONE,
-                    intensity = if (it.activeEffect.kind == kind) it.activeEffect.intensity else 0.55f
-                )
-            )
-        }
-    }
+    fun selectEffect(kind: CameraEffectKind) = lookController.selectEffect(kind)
 
     fun selectOpener(openerId: String?) {
         _uiState.update {
@@ -879,59 +638,19 @@ class CameraViewModel(
         }
     }
 
-    fun setEffectIntensity(intensity: Float) {
-        _uiState.update { it.copy(activeEffect = it.activeEffect.copy(intensity = intensity.coerceIn(0f, 1f))) }
-    }
+    fun setEffectIntensity(intensity: Float) = lookController.setEffectIntensity(intensity)
 
-    fun resetEffect() {
-        _uiState.update {
-            it.copy(
-                activeEffect = CameraEffectSpec(),
-                activeOpenerId = null,
-                customOpenerTitle = "",
-                customOpenerSubtitle = "",
-                customOpenerDurationSec = null,
-                customOpenerTextColorHex = null,
-                customOpenerAccentHex = null,
-                customOpenerScale = 1.0f,
-                showOpenerEditDrawer = false
-            )
-        }
-    }
+    fun resetEffect() = lookController.resetEffect()
 
     // Green Screen
     fun updateGreenScreen(transform: (GreenScreenConfig) -> GreenScreenConfig) {
         _uiState.update { it.copy(greenScreen = transform(it.greenScreen)) }
     }
 
-    fun updateGreenScreenSubjectTransform(scale: Float, offsetX: Float, offsetY: Float) {
-        val clampedScale = scale.coerceIn(
-            com.kimo.feature.camera.effects.GreenScreenTransformState.MIN_SCALE,
-            com.kimo.feature.camera.effects.GreenScreenTransformState.MAX_SCALE
-        )
-        val clampedX = offsetX.coerceIn(
-            -com.kimo.feature.camera.effects.GreenScreenTransformState.MAX_OFFSET,
-            com.kimo.feature.camera.effects.GreenScreenTransformState.MAX_OFFSET
-        )
-        val clampedY = offsetY.coerceIn(
-            -com.kimo.feature.camera.effects.GreenScreenTransformState.MAX_OFFSET,
-            com.kimo.feature.camera.effects.GreenScreenTransformState.MAX_OFFSET
-        )
-        cameraController.liveGlProcessor.updateGreenScreenSubjectTransform(clampedScale, clampedX, clampedY)
-        _uiState.update {
-            it.copy(
-                greenScreen = it.greenScreen.copy(
-                    subjectScale = clampedScale,
-                    subjectOffsetX = clampedX,
-                    subjectOffsetY = clampedY
-                )
-            )
-        }
-    }
+    fun updateGreenScreenSubjectTransform(scale: Float, offsetX: Float, offsetY: Float) =
+        lookController.updateGreenScreenSubjectTransform(scale, offsetX, offsetY)
 
-    fun resetGreenScreenSubjectTransform() {
-        updateGreenScreenSubjectTransform(1f, 0f, 0f)
-    }
+    fun resetGreenScreenSubjectTransform() = lookController.resetGreenScreenSubjectTransform()
 
     fun setGreenScreenColor(color: GreenScreenKeyColor) {
         _uiState.update {

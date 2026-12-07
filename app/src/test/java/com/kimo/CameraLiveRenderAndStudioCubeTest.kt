@@ -16,15 +16,20 @@ import com.kimo.design.components.ProFilterItem
 import com.kimo.design.tokens.KimoTheme
 import com.kimo.feature.camera.data.camera.CameraXController
 import com.kimo.feature.camera.data.camera.HardwareDslrTelemetry
+import com.kimo.feature.camera.domain.model.CameraCapabilities
 import com.kimo.feature.camera.domain.model.CameraCaptureMode
 import com.kimo.feature.camera.domain.model.CameraEffectKind
 import com.kimo.feature.camera.domain.model.CameraEffectSpec
 import com.kimo.feature.camera.domain.model.CameraFilterCatalog
 import com.kimo.feature.camera.domain.model.CameraFlashMode
+import com.kimo.feature.camera.domain.model.CameraLookRecipe
 import com.kimo.feature.camera.domain.model.CameraQualityConfig
 import com.kimo.feature.camera.domain.model.CameraResolution
+import com.kimo.feature.camera.domain.model.CameraTool
+import com.kimo.feature.camera.domain.model.CameraUiState
 import com.kimo.feature.camera.domain.model.GreenScreenConfig
 import com.kimo.feature.camera.domain.model.PhotographicStylePadConfig
+import com.kimo.feature.camera.domain.model.RecordingPhase
 import com.kimo.feature.camera.domain.model.RetouchConfig
 import com.kimo.feature.camera.domain.model.StudioPortraitMode
 import com.kimo.feature.camera.domain.model.TimerCountdownMode
@@ -50,13 +55,18 @@ import com.kimo.feature.camera.presentation.components.IphoneStyleTelemetryHeade
 import com.kimo.feature.camera.presentation.components.NothingLiveFilterStrip
 import com.kimo.feature.camera.presentation.components.StudioCube3dMath
 import com.kimo.feature.camera.presentation.components.rememberIphoneFilterLiveDragState
+import com.kimo.feature.camera.presentation.controller.CameraCaptureSettingsController
+import com.kimo.feature.camera.presentation.controller.CameraLookController
+import com.kimo.feature.camera.presentation.state.CameraHudMode
 import com.kimo.feature.camera.sensors.HorizonGyroBuffer
 import com.kimo.feature.camera.sensors.HorizonRollTrack
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlin.math.PI
 import kotlin.math.abs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -795,6 +805,171 @@ class CameraLiveRenderAndStudioCubeTest {
         assertTrue(resetCalled)
         assertTrue(dismissed)
     }
+
+    @Test
+    fun `slow mo fps options always expose at least two choices and switch without getting clobbered on capability refresh`() {
+        val controller = CameraCaptureSettingsController()
+
+        // 240 FPS flagship device
+        val caps240 = CameraCapabilities(
+            supportedFps = listOf(30, 60),
+            highSpeedFpsOptions = listOf(120, 240)
+        )
+        assertEquals(listOf(60, 120, 240), caps240.slowMoFpsOptions)
+
+        // 60 FPS mid-range device still offers 2 selectable options (30 & 60)
+        val caps60 = CameraCapabilities(
+            supportedFps = listOf(30, 60),
+            highSpeedFpsOptions = emptyList()
+        )
+        assertEquals(listOf(30, 60), caps60.slowMoFpsOptions)
+
+        // 30 FPS-only device still offers 30 & 60 instead of silently snapping back to 30
+        val caps30Only = CameraCapabilities(
+            supportedFps = listOf(30),
+            highSpeedFpsOptions = emptyList()
+        )
+        assertEquals(listOf(30, 60), caps30Only.slowMoFpsOptions)
+
+        // Enter SLOW_MO on 240 FPS device (default slowMoTargetFps is 60, which is supported)
+        val initial = CameraUiState(capabilities = caps240)
+        val inSlowMo = controller.transitionCaptureMode(initial, CameraCaptureMode.SLOW_MO).nextState
+        assertEquals(60, inSlowMo.slowMoTargetFps)
+        assertEquals(60, inSlowMo.quality.fps)
+
+        // Switch 60 -> 120 -> 240 FPS
+        val switchedTo120 = controller.selectSlowMoFps(inSlowMo, 120)
+        assertEquals(120, switchedTo120.slowMoTargetFps)
+        assertEquals(120, switchedTo120.quality.fps)
+
+        val switchedTo240 = controller.selectSlowMoFps(switchedTo120, 240)
+        assertEquals(240, switchedTo240.slowMoTargetFps)
+        assertEquals(240, switchedTo240.quality.fps)
+
+        // Rebinding CameraX triggers onCapabilitiesReady — MUST NOT clobber 240 FPS back to 30 FPS!
+        val afterRebind = controller.applyCapabilities(switchedTo240, caps240)
+        assertEquals(240, afterRebind.slowMoTargetFps)
+        assertEquals(240, afterRebind.quality.fps)
+
+        // Cycling FPS in Slow-Mo cycles through slowMoFpsOptions (240 -> 60)
+        assertEquals(60, controller.nextCycledFps(afterRebind))
+
+        // Leaving SLOW_MO back to VIDEO restores valid standard FPS (60 on caps240)
+        val backToVideo = controller.transitionCaptureMode(afterRebind, CameraCaptureMode.VIDEO).nextState
+        assertEquals(CameraCaptureMode.VIDEO, backToVideo.captureMode)
+        assertEquals(60, backToVideo.quality.fps)
+    }
+
+    @Test
+    fun `camera hud mode state machine resolves mutually exclusive overlays and flags`() {
+        val idle = CameraHudMode.resolve(CameraUiState(), showNothingLutStrip = false)
+        assertEquals(CameraHudMode.Idle, idle)
+        assertFalse(idle.hidesLeftToolRail)
+        assertTrue(idle.allowsGreenScreenGestures)
+
+        val recording = CameraHudMode.resolve(
+            CameraUiState(recordingPhase = RecordingPhase.RECORDING, activeTool = CameraTool.FILTERS),
+            showNothingLutStrip = false
+        )
+        assertEquals(CameraHudMode.Recording, recording)
+        assertTrue(recording.hidesLeftToolRail)
+        assertFalse(recording.supportsBackDismiss)
+
+        val styles = CameraHudMode.resolve(
+            CameraUiState(activeTool = CameraTool.FILTERS),
+            showNothingLutStrip = false
+        )
+        assertEquals(CameraHudMode.StylesFilter, styles)
+        assertTrue(styles.isFullScreenLookHud)
+        assertTrue(styles.usesCompactShutterOnly)
+        assertTrue(styles.shouldSampleLiveTiles)
+        assertFalse(styles.allowsGreenScreenGestures)
+
+        val lutStrip = CameraHudMode.resolve(
+            CameraUiState(activeTool = CameraTool.FILTERS),
+            showNothingLutStrip = true
+        )
+        assertEquals(CameraHudMode.LutStrip, lutStrip)
+        assertTrue(lutStrip.isFullScreenLookHud)
+        assertFalse(lutStrip.shouldSampleLiveTiles)
+
+        val retouch = CameraHudMode.resolve(
+            CameraUiState(activeTool = CameraTool.RETOUCH),
+            showNothingLutStrip = false
+        )
+        assertEquals(CameraHudMode.Retouch, retouch)
+        assertTrue(retouch.isFullScreenLookHud)
+        assertFalse(retouch.allowsGreenScreenGestures)
+
+        val tools = CameraHudMode.resolve(
+            CameraUiState(showSettingsSheet = true),
+            showNothingLutStrip = false
+        )
+        assertEquals(CameraHudMode.ToolsWindow, tools)
+        assertTrue(tools.supportsBackDismiss)
+
+        val speedSheet = CameraHudMode.resolve(
+            CameraUiState(activeTool = CameraTool.SPEED),
+            showNothingLutStrip = false
+        )
+        assertEquals(CameraHudMode.ToolSheet(CameraTool.SPEED), speedSheet)
+        assertEquals(CameraTool.SPEED, speedSheet.activeSheetToolOrNull)
+    }
+
+    @Test
+    fun `camera look recipe and look controller keep shader parameters and transforms consistent`() {
+        val glProcessor = CameraLiveGlSurfaceProcessor()
+        try {
+            val stateFlow = MutableStateFlow(
+                CameraUiState(
+                    captureMode = CameraCaptureMode.PORTRAIT,
+                    studioPortraitMode = StudioPortraitMode.STAGE_MONO,
+                    studioStageWhiteBackdrop = true
+                )
+            )
+            val lookController = CameraLookController(
+                uiState = stateFlow,
+                glProcessorProvider = { glProcessor }
+            )
+
+            val filterId = CameraFilterCatalog.presets.first { it.id != CameraFilterCatalog.NONE.id }.id
+            lookController.selectFilter(filterId)
+            lookController.setFilterIntensity(0.75f)
+            lookController.updatePhotographicStyle(tone = -0.35f, color = 0.45f, skinProtection = 0.85f)
+            lookController.updateRetouch { it.copy(enabled = true, skinSmoothing = 0.5f, exposure = 0.15f) }
+            lookController.selectEffect(CameraEffectKind.BG_BLUR)
+            lookController.selectNothingLutSlot(2)
+            lookController.updateGreenScreenSubjectTransform(scale = 9.0f, offsetX = 5.0f, offsetY = -5.0f)
+
+            val current = stateFlow.value
+            assertEquals(filterId, current.activeFilterId)
+            assertEquals(2, lookController.activeNothingLutSlot.value)
+            assertEquals(GreenScreenTransformState.MAX_SCALE, current.greenScreen.subjectScale, 0.001f)
+            assertEquals(GreenScreenTransformState.MAX_OFFSET, current.greenScreen.subjectOffsetX, 0.001f)
+            assertEquals(-GreenScreenTransformState.MAX_OFFSET, current.greenScreen.subjectOffsetY, 0.001f)
+
+            val recipe = CameraLookRecipe.fromUiState(
+                state = current,
+                lutAtlasSlot = lookController.activeNothingLutSlot.value,
+                lutAtlasIntensity = lookController.nothingLutIntensity.value
+            )
+            val grade = recipe.resolveEffectiveColorGradeSpec()
+            assertNotNull(grade)
+            assertEquals(-1f, grade!!.saturation, 0.001f) // STAGE_MONO forces monochrome saturation
+
+            val params = recipe.toLiveRenderParams(useNeuralPersonCutout = false)
+            assertTrue(params.studioStageWhite)
+            assertTrue(params.needsSubjectMatte)
+            assertEquals(-0.35f, params.styleTone, 0.001f)
+
+            lookController.resetFilter()
+            assertEquals(CameraFilterCatalog.NONE.id, stateFlow.value.activeFilterId)
+            assertEquals(0, lookController.activeNothingLutSlot.value)
+        } finally {
+            glProcessor.release()
+        }
+    }
 }
+
 
 
