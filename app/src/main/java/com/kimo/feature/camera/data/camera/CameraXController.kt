@@ -10,6 +10,7 @@ import android.hardware.camera2.CaptureResult
 import android.hardware.camera2.TotalCaptureResult
 import android.os.Build
 import android.os.SystemClock
+import android.util.Log
 import android.util.Range
 import androidx.annotation.OptIn
 import androidx.camera.camera2.interop.Camera2CameraControl
@@ -310,7 +311,7 @@ class CameraXController(
         isInitializing = true
         pendingRebind = null
 
-        val future = ProcessCameraProvider.getInstance(context)
+        val future = CameraWarmupHolder.getOrRequestProviderFuture(context)
         future.addListener({
             isInitializing = false
             val provider = runCatching { future.get() }.getOrElse { err ->
@@ -356,11 +357,10 @@ class CameraXController(
             val nightExtensionAvailable = extMgr?.let {
                 runCatching { it.isExtensionAvailable(baseSelector, ExtensionMode.NIGHT) }.getOrDefault(false)
             } ?: false
+            val glWillBeActive = !glEffectDisabledForSession
             val selector = when {
-                extMgr != null && qualityConfig.colorMode == CameraColorMode.HDR && hdrExtensionAvailable ->
+                !glWillBeActive && extMgr != null && qualityConfig.colorMode == CameraColorMode.HDR && hdrExtensionAvailable ->
                     runCatching { extMgr.getExtensionEnabledCameraSelector(baseSelector, ExtensionMode.HDR) }.getOrDefault(baseSelector)
-                extMgr != null && nightExtensionAvailable && qualityConfig.colorMode == CameraColorMode.SDR ->
-                    baseSelector
                 else -> baseSelector
             }
 
@@ -405,7 +405,12 @@ class CameraXController(
                 FallbackStrategy.lowerQualityOrHigherThan(Quality.SD)
             )
 
-            val useHdr = qualityConfig.colorMode == CameraColorMode.HDR && caps.supportsHdr && captureMode != CameraCaptureMode.SLOW_MO
+            val useHdr = shouldUseHdr10Stream(
+                requestedHdr = qualityConfig.colorMode == CameraColorMode.HDR,
+                capsSupportsHdr = caps.supportsHdr,
+                captureMode = captureMode,
+                glEffectEnabled = glWillBeActive
+            )
             val targetFps = when {
                 captureMode == CameraCaptureMode.SLOW_MO -> qualityConfig.fps.coerceAtLeast(30)
                 qualityConfig.fps in caps.supportedFps -> qualityConfig.fps
@@ -503,7 +508,7 @@ class CameraXController(
                     .setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY)
                     .setResolutionStrategy(
                         ResolutionStrategy(
-                            AndroidSize(320, 240),
+                            AndroidSize(640, 360),
                             ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
                         )
                     )
@@ -640,11 +645,17 @@ class CameraXController(
                 val tier1Camera = if (!glEffectDisabledForSession) {
                     // Tier 1a: zero-copy OpenGL ES 2.0 SurfaceProcessor feeding BOTH Preview AND VideoCapture (MP4!)
                     // so Horizon Lock, filters, and effects bake directly into recorded video with 0 post-processing delay.
+                    val hasVideoTarget = boundVideoCapture in primaryUseCases
+                    val dualTargets = if (hasVideoTarget) {
+                        CameraEffect.PREVIEW or CameraEffect.VIDEO_CAPTURE
+                    } else {
+                        CameraEffect.PREVIEW
+                    }
                     val dualTargetCamera = runCatching {
                         previewView.implementationMode = PreviewView.ImplementationMode.PERFORMANCE
                         preview.surfaceProvider = previewView.surfaceProvider
                         val dualEffect = liveGlProcessor.createCameraEffect(
-                            targets = CameraEffect.PREVIEW or CameraEffect.VIDEO_CAPTURE,
+                            targets = dualTargets,
                             onError = onGlRuntimeError
                         )
                         val gb = UseCaseGroup.Builder()
@@ -653,7 +664,7 @@ class CameraXController(
                         gb.addEffect(dualEffect)
                         provider.bindToLifecycle(lifecycleOwner, selector, gb.build()).also {
                             glEffectBound = true
-                            glVideoEffectBound = true
+                            glVideoEffectBound = hasVideoTarget
                         }
                     }.getOrNull()
 
@@ -898,34 +909,12 @@ class CameraXController(
         // Standard CameraX Preview + VideoCapture sessions only accept ranges from
         // CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES (passing constrained high-speed 120/240 ranges
         // that aren't in regular AE ranges causes Camera2 session rejection on many OEMs).
-        val ranges = regularRanges
-        if (ranges.isEmpty()) {
-            val safeCap = targetFps.coerceIn(30, if (preferHighSpeed) 60 else 60)
-            return Range(if (preferLockedFps) safeCap else minOf(15, safeCap), safeCap)
-        }
-
-        if (preferLockedFps) {
-            // High-speed / 60+ fps modes prefer locked [targetFps, targetFps] for rock-solid frame pacing
-            val exactLocked = ranges.firstOrNull { it.lower == targetFps && it.upper == targetFps }
-            if (exactLocked != null) return exactLocked
-            val upperMatch = ranges.filter { it.upper == targetFps }.maxByOrNull { it.lower }
-            if (upperMatch != null) return upperMatch
-        } else {
-            // Photo, Portrait, and standard 30fps modes prefer variable AE range (e.g. [12, 30] or [15, 30])
-            // so indoor low light can open shutter cleanly instead of cranking ISO grain!
-            val variableRange = ranges
-                .filter { it.upper == targetFps && it.lower < targetFps }
-                .minByOrNull { it.lower }
-            if (variableRange != null) return variableRange
-            val exactLocked = ranges.firstOrNull { it.lower == targetFps && it.upper == targetFps }
-            if (exactLocked != null) return exactLocked
-        }
-
-        return ranges
-            .filter { it.upper >= targetFps }
-            .minByOrNull { it.upper - targetFps }
-            ?: ranges.maxByOrNull { it.upper * 1000 + it.lower }
-            ?: Range(15, 30)
+        return selectSharpHardwareFpsRange(
+            availableRanges = regularRanges,
+            targetFps = targetFps,
+            preferHighSpeed = preferHighSpeed,
+            preferLockedFps = preferLockedFps
+        )
     }
 
     @OptIn(ExperimentalCamera2Interop::class)
@@ -987,53 +976,8 @@ class CameraXController(
                 }
             }
 
-            val availAberration = c2Info?.getCameraCharacteristic(CameraCharacteristics.COLOR_CORRECTION_AVAILABLE_ABERRATION_MODES)
-            if (availAberration != null) {
-                val targetAb = if (!highSpeedOr60 && CaptureRequest.COLOR_CORRECTION_ABERRATION_MODE_HIGH_QUALITY in availAberration) {
-                    CaptureRequest.COLOR_CORRECTION_ABERRATION_MODE_HIGH_QUALITY
-                } else if (CaptureRequest.COLOR_CORRECTION_ABERRATION_MODE_FAST in availAberration) {
-                    CaptureRequest.COLOR_CORRECTION_ABERRATION_MODE_FAST
-                } else null
-                if (targetAb != null) {
-                    extender.setCaptureRequestOption(CaptureRequest.COLOR_CORRECTION_ABERRATION_MODE, targetAb)
-                }
-            }
-
-            val availTonemap = c2Info?.getCameraCharacteristic(CameraCharacteristics.TONEMAP_AVAILABLE_TONE_MAP_MODES)
-            if (availTonemap != null) {
-                val targetTm = if (!highSpeedOr60 && CaptureRequest.TONEMAP_MODE_HIGH_QUALITY in availTonemap) {
-                    CaptureRequest.TONEMAP_MODE_HIGH_QUALITY
-                } else if (CaptureRequest.TONEMAP_MODE_FAST in availTonemap) {
-                    CaptureRequest.TONEMAP_MODE_FAST
-                } else null
-                if (targetTm != null) {
-                    extender.setCaptureRequestOption(CaptureRequest.TONEMAP_MODE, targetTm)
-                }
-            }
-
-            val availHotPixel = c2Info?.getCameraCharacteristic(CameraCharacteristics.HOT_PIXEL_AVAILABLE_HOT_PIXEL_MODES)
-            if (availHotPixel != null) {
-                val targetHp = if (!highSpeedOr60 && CaptureRequest.HOT_PIXEL_MODE_HIGH_QUALITY in availHotPixel) {
-                    CaptureRequest.HOT_PIXEL_MODE_HIGH_QUALITY
-                } else if (CaptureRequest.HOT_PIXEL_MODE_FAST in availHotPixel) {
-                    CaptureRequest.HOT_PIXEL_MODE_FAST
-                } else null
-                if (targetHp != null) {
-                    extender.setCaptureRequestOption(CaptureRequest.HOT_PIXEL_MODE, targetHp)
-                }
-            }
-
-            val availShading = c2Info?.getCameraCharacteristic(CameraCharacteristics.SHADING_AVAILABLE_MODES)
-            if (availShading != null) {
-                val targetSh = if (!highSpeedOr60 && CaptureRequest.SHADING_MODE_HIGH_QUALITY in availShading) {
-                    CaptureRequest.SHADING_MODE_HIGH_QUALITY
-                } else if (CaptureRequest.SHADING_MODE_FAST in availShading) {
-                    CaptureRequest.SHADING_MODE_FAST
-                } else null
-                if (targetSh != null) {
-                    extender.setCaptureRequestOption(CaptureRequest.SHADING_MODE, targetSh)
-                }
-            }
+            // Leave TONEMAP_MODE, SHADING_MODE, and ABERRATION_MODE under OEM ISP auto control on
+            // live Preview so proprietary HDR+/local tone mapping & saturated color science stay vibrant.
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 val availDist = c2Info?.getCameraCharacteristic(CameraCharacteristics.DISTORTION_CORRECTION_AVAILABLE_MODES)
@@ -1338,15 +1282,10 @@ class CameraXController(
             if (bestFaceMode != null) {
                 opts.setCaptureRequestOption(CaptureRequest.STATISTICS_FACE_DETECT_MODE, bestFaceMode)
             }
-            if (captureMode.isPortraitOrStudio) {
-                val sceneModes = c2Info.getCameraCharacteristic(CameraCharacteristics.CONTROL_AVAILABLE_SCENE_MODES)
-                if (sceneModes != null && CaptureRequest.CONTROL_SCENE_MODE_FACE_PRIORITY in sceneModes) {
-                    opts.setCaptureRequestOption(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_USE_SCENE_MODE)
-                    opts.setCaptureRequestOption(CaptureRequest.CONTROL_SCENE_MODE, CaptureRequest.CONTROL_SCENE_MODE_FACE_PRIORITY)
-                }
-            } else {
-                opts.setCaptureRequestOption(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
-            }
+            // Always keep CONTROL_MODE_AUTO (never USE_SCENE_MODE + FACE_PRIORITY) so OEM
+            // Auto-HDR+, MFNR, and vibrant color grading stay active in Portrait mode while
+            // STATISTICS_FACE_DETECT_MODE handles live face tracking.
+            opts.setCaptureRequestOption(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
             c2Control.addCaptureRequestOptions(opts.build())
         }
     }
@@ -1380,13 +1319,7 @@ class CameraXController(
                     CaptureRequest.COLOR_CORRECTION_ABERRATION_MODE_HIGH_QUALITY
                 )
             }
-            val availTm = c2Info?.getCameraCharacteristic(CameraCharacteristics.TONEMAP_AVAILABLE_TONE_MAP_MODES)
-            if (availTm != null && CaptureRequest.TONEMAP_MODE_HIGH_QUALITY in availTm) {
-                extender.setCaptureRequestOption(
-                    CaptureRequest.TONEMAP_MODE,
-                    CaptureRequest.TONEMAP_MODE_HIGH_QUALITY
-                )
-            }
+            // Keep TONEMAP_MODE under OEM ISP control so captured stills retain native contrast & HDR+ vibrance.
             val availHp = c2Info?.getCameraCharacteristic(CameraCharacteristics.HOT_PIXEL_AVAILABLE_HOT_PIXEL_MODES)
             if (availHp != null && CaptureRequest.HOT_PIXEL_MODE_HIGH_QUALITY in availHp) {
                 extender.setCaptureRequestOption(
@@ -1758,6 +1691,9 @@ class CameraXController(
         return runCatching { pv.bitmap }.getOrNull()
     }
 
+    val isVideoCaptureReady: Boolean
+        get() = videoCapture != null
+
     @SuppressLint("MissingPermission")
     fun startRecording(
         outputFile: File,
@@ -1839,6 +1775,67 @@ class CameraXController(
         activeRecording = null
     }
 
+    fun setNightBoostExposure(enabled: Boolean, baseExposureIndex: Int = 0) {
+        val cam = camera ?: return
+        val expState = cam.cameraInfo.exposureState
+        val range = expState.exposureCompensationRange
+        if (range.lower >= range.upper) return
+        val step = expState.exposureCompensationStep.toFloat().takeIf { it > 0f } ?: 0.33f
+        val targetIdx = if (enabled) {
+            val boostSteps = (2.0f / step).toInt().coerceAtLeast(1)
+            (baseExposureIndex + boostSteps).coerceIn(range.lower, range.upper)
+        } else {
+            baseExposureIndex.coerceIn(range.lower, range.upper)
+        }
+        cam.cameraControl.setExposureCompensationIndex(targetIdx)
+    }
+
+    /**
+     * Snapchat-style Fast Snap capture router:
+     * - Reads back directly from the live OpenGL preview buffer (~12–25ms zero-shutter-lag)
+     *   with active shader look/AR/NightBoost already baked in.
+     * - Reserves full HAL [ImageCapture.takePicture] when rear flash fires, zoom > 2x,
+     *   HDR mode is active, or the GL processor is unavailable.
+     */
+    fun capturePhotoFastSnapAware(
+        outputFile: File,
+        lensFacing: CameraLensFacing,
+        flashMode: CameraFlashMode,
+        zoomRatio: Float,
+        colorMode: CameraColorMode,
+        onCaptured: (savedFile: File?, usedFastSnap: Boolean, error: String?) -> Unit
+    ) {
+        val useFastSnap = shouldUseFastSnap(
+            glPreviewActive = isGlPreviewEffectActive,
+            lensFacing = lensFacing,
+            flashMode = flashMode,
+            zoomRatio = zoomRatio,
+            colorMode = colorMode
+        )
+        if (useFastSnap) {
+            val profile = CameraWarmupHolder.profile(context)
+            liveGlProcessor.captureFastSnapToFile(
+                outputFile = outputFile,
+                maxEdge = profile.fastSnapMaxEdge,
+                jpegQuality = 93,
+                ioExecutor = analysisExecutor
+            ) { fastFile, fastErr ->
+                if (fastFile != null) {
+                    onCaptured(fastFile, true, null)
+                } else {
+                    Log.d("CameraXController", "Fast snap fallback to ImageCapture: $fastErr")
+                    capturePhoto(outputFile) { halFile, halErr ->
+                        onCaptured(halFile, false, halErr)
+                    }
+                }
+            }
+        } else {
+            capturePhoto(outputFile) { halFile, halErr ->
+                onCaptured(halFile, false, halErr)
+            }
+        }
+    }
+
     fun capturePhoto(
         outputFile: File,
         onCaptured: (File?, String?) -> Unit
@@ -1868,6 +1865,10 @@ class CameraXController(
             return
         }
         outputFile.parentFile?.mkdirs()
+        runCatching {
+            val rot = lastBindRequest?.previewView?.display?.rotation ?: android.view.Surface.ROTATION_0
+            ic.targetRotation = rot
+        }
         val outputOptions = ImageCapture.OutputFileOptions.Builder(outputFile).build()
         ic.takePicture(
             outputOptions,
@@ -1911,5 +1912,82 @@ class CameraXController(
     fun shutdown() {
         release()
         runCatching { analysisExecutor.shutdown() }
+    }
+
+    companion object {
+        internal fun shouldUseFastSnap(
+            glPreviewActive: Boolean,
+            lensFacing: CameraLensFacing,
+            flashMode: CameraFlashMode,
+            zoomRatio: Float,
+            colorMode: CameraColorMode
+        ): Boolean {
+            if (!glPreviewActive) return false
+            val rearFlashWillFire = lensFacing == CameraLensFacing.BACK &&
+                (flashMode == CameraFlashMode.ON || flashMode == CameraFlashMode.AUTO)
+            if (rearFlashWillFire) return false
+            if (zoomRatio > 2.0f) return false
+            if (colorMode == CameraColorMode.HDR) return false
+            return true
+        }
+
+        /**
+         * Avoids feeding 10-bit HLG BT.2020 into our 8-bit SDR OpenGL ES 2.0 SurfaceProcessor
+         * (which would flatten highlights and wash out skin/color vibrance without an HLG LUT).
+         */
+        internal fun shouldUseHdr10Stream(
+            requestedHdr: Boolean,
+            capsSupportsHdr: Boolean,
+            captureMode: CameraCaptureMode,
+            glEffectEnabled: Boolean
+        ): Boolean = requestedHdr && capsSupportsHdr && captureMode != CameraCaptureMode.SLOW_MO && !glEffectEnabled
+
+        /**
+         * Selects a hardware AE FPS range with a handheld-safe shutter floor (`lower >= 20` preferred)
+         * so indoor scenes stay sharp instead of dropping to ~7-12 FPS motion-blur shutters.
+         */
+        internal fun selectSharpHardwareFpsRange(
+            availableRanges: List<Range<Int>>,
+            targetFps: Int,
+            preferHighSpeed: Boolean = false,
+            preferLockedFps: Boolean = false
+        ): Range<Int> {
+            if (availableRanges.isEmpty()) {
+                val safeCap = targetFps.coerceIn(30, if (preferHighSpeed) 60 else 60)
+                return Range(if (preferLockedFps) safeCap else minOf(20, safeCap), safeCap)
+            }
+
+            if (preferLockedFps) {
+                val exactLocked = availableRanges.firstOrNull { it.lower == targetFps && it.upper == targetFps }
+                if (exactLocked != null) return exactLocked
+                val upperMatch = availableRanges.filter { it.upper == targetFps }.maxByOrNull { it.lower }
+                if (upperMatch != null) return upperMatch
+            } else {
+                val matchingUpper = availableRanges.filter { it.upper == targetFps }
+                val sharpVariable = matchingUpper
+                    .filter { it.lower in 20 until targetFps }
+                    .minByOrNull { it.lower }
+                if (sharpVariable != null) return sharpVariable
+
+                val moderateVariable = matchingUpper
+                    .filter { it.lower in 15 until targetFps }
+                    .maxByOrNull { it.lower }
+                if (moderateVariable != null) return moderateVariable
+
+                val exactLocked = matchingUpper.firstOrNull { it.lower == targetFps }
+                if (exactLocked != null) return exactLocked
+
+                val anyVariable = matchingUpper
+                    .filter { it.lower < targetFps }
+                    .maxByOrNull { it.lower }
+                if (anyVariable != null) return anyVariable
+            }
+
+            return availableRanges
+                .filter { it.upper >= targetFps }
+                .minByOrNull { it.upper - targetFps }
+                ?: availableRanges.maxByOrNull { it.upper * 1000 + it.lower }
+                ?: Range(20, 30)
+        }
     }
 }

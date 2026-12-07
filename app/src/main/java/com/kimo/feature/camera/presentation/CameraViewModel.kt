@@ -24,6 +24,7 @@ import com.kimo.feature.camera.data.audio.CameraSoundEngine
 import com.kimo.feature.camera.data.camera.CameraXController
 import com.kimo.feature.camera.data.recording.CameraRecordingProcessor
 import com.kimo.feature.camera.data.repository.CameraStudioRepository
+import com.kimo.feature.camera.domain.model.CameraArLensPreset
 import com.kimo.feature.camera.domain.model.CameraAudioMixMode
 import com.kimo.feature.camera.domain.model.CameraCapabilities
 import com.kimo.feature.camera.domain.model.CameraCaptureMode
@@ -268,6 +269,10 @@ class CameraViewModel(
 
     fun onCameraReady() {
         _uiState.update { it.copy(isCameraReady = true, errorBanner = null) }
+        val state = _uiState.value
+        if (state.nightBoostEnabled) {
+            cameraController.setNightBoostExposure(true, state.exposureIndex)
+        }
     }
 
     fun onCameraError(message: String) {
@@ -285,6 +290,7 @@ class CameraViewModel(
         if (next == CameraLensFacing.FRONT && !state.capabilities.hasFrontCamera) return
         if (next == CameraLensFacing.BACK && !state.capabilities.hasBackCamera) return
         cameraController.liveGlProcessor.clearUserFocusOverride()
+        cameraController.liveGlProcessor.clearAiPersonMask()
         _uiState.update { it.copy(lensFacing = next, zoomRatio = 1.0f, exposureIndex = 0) }
     }
 
@@ -570,6 +576,31 @@ class CameraViewModel(
     fun resetRetouch() = lookController.resetRetouch()
 
     fun selectEffect(kind: CameraEffectKind) = lookController.selectEffect(kind)
+
+    fun selectArLens(preset: CameraArLensPreset) {
+        _uiState.update { cur ->
+            val next = if (cur.activeArLens == preset || preset == CameraArLensPreset.NONE) {
+                CameraArLensPreset.NONE
+            } else {
+                preset
+            }
+            cur.copy(
+                activeArLens = next,
+                statusBanner = if (next != CameraArLensPreset.NONE) "Lens • ${next.label}" else null
+            )
+        }
+    }
+
+    fun toggleNightBoost() {
+        val next = !_uiState.value.nightBoostEnabled
+        _uiState.update {
+            it.copy(
+                nightBoostEnabled = next,
+                statusBanner = if (next) "Night Boost On" else "Night Boost Off"
+            )
+        }
+        cameraController.setNightBoostExposure(next, _uiState.value.exposureIndex)
+    }
 
     fun selectOpener(openerId: String?) {
         _uiState.update {
@@ -1094,6 +1125,51 @@ class CameraViewModel(
         soundEngine.playCountdownBeep(isFinal)
     }
 
+    fun startHoldVideoRecording() {
+        val state = _uiState.value
+        if (state.recordingPhase != RecordingPhase.IDLE) return
+        if (!state.cameraPermissionGranted) {
+            _uiState.update { it.copy(errorBanner = "Camera permission is required to record.") }
+            return
+        }
+        if (!cameraController.isVideoCaptureReady) {
+            capturePhoto()
+            return
+        }
+        refreshPermissionsAndHardware()
+        if (!CameraPermissionManager.hasEnoughStorageForRecording(
+                recordingProcessor.recordingsDirectory(),
+                state.estimatedRecordingMb
+            )
+        ) {
+            _uiState.update {
+                it.copy(
+                    isLowStorage = true,
+                    errorBanner = "Low storage (${state.availableStorageMb} MB free). Free space before recording."
+                )
+            }
+            return
+        }
+        _uiState.update { it.copy(isHandsFreeLocked = false) }
+        beginHardwareRecording()
+    }
+
+    fun stopHoldVideoRecording(lockHandsFree: Boolean) {
+        val state = _uiState.value
+        if (state.recordingPhase != RecordingPhase.RECORDING && state.recordingPhase != RecordingPhase.PAUSED) return
+        if (lockHandsFree) {
+            _uiState.update {
+                it.copy(
+                    isHandsFreeLocked = true,
+                    statusBanner = "Hands-free locked"
+                )
+            }
+        } else {
+            _uiState.update { it.copy(isHandsFreeLocked = false) }
+            stopRecording()
+        }
+    }
+
     private fun capturePhoto() {
         val state = _uiState.value
         soundEngine.playShutterClick()
@@ -1109,25 +1185,33 @@ class CameraViewModel(
             recordingProcessor.recordingsDirectory(),
             "photo_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}.jpg"
         )
-        cameraController.capturePhoto(photoFile) { savedFile, err ->
+        cameraController.capturePhotoFastSnapAware(
+            outputFile = photoFile,
+            lensFacing = state.lensFacing,
+            flashMode = state.flashMode,
+            zoomRatio = state.zoomRatio,
+            colorMode = state.quality.colorMode
+        ) { savedFile, usedFastSnap, err ->
             if (useFrontScreenFlash) {
                 _uiState.update { it.copy(screenFlashActive = false) }
             }
             if (savedFile != null) {
                 viewModelScope.launch(Dispatchers.IO) {
-                    recordingProcessor.applyCameraLookToPhotoFile(
-                        photoFile = savedFile,
-                        captureMode = state.captureMode,
-                        studioMode = state.studioPortraitMode,
-                        studioBlurIntensity = state.studioBlurIntensity,
-                        studioCutoutBackdropHex = state.studioCutoutBackdropHex,
-                        studioStageWhiteBackdrop = state.studioStageWhiteBackdrop,
-                        filter = state.activeFilter,
-                        filterIntensity = state.filterIntensity,
-                        retouch = state.retouch,
-                        photographicStyle = state.photographicStyle,
-                        liveGlProcessor = cameraController.liveGlProcessor
-                    )
+                    if (!usedFastSnap) {
+                        recordingProcessor.applyCameraLookToPhotoFile(
+                            photoFile = savedFile,
+                            captureMode = state.captureMode,
+                            studioMode = state.studioPortraitMode,
+                            studioBlurIntensity = state.studioBlurIntensity,
+                            studioCutoutBackdropHex = state.studioCutoutBackdropHex,
+                            studioStageWhiteBackdrop = state.studioStageWhiteBackdrop,
+                            filter = state.activeFilter,
+                            filterIntensity = state.filterIntensity,
+                            retouch = state.retouch,
+                            photographicStyle = state.photographicStyle,
+                            liveGlProcessor = cameraController.liveGlProcessor
+                        )
+                    }
                     _uiState.update {
                         it.copy(
                             lastSavedThumbnailPath = savedFile.absolutePath,

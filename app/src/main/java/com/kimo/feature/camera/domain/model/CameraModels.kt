@@ -602,6 +602,54 @@ data class PhotographicStylePadConfig(
         get() = kotlin.math.abs(tone) > 0.02f || kotlin.math.abs(color) > 0.02f
 }
 
+/**
+ * Lock-free face landmark state mapped to OpenGL bottom-up UV coordinates (`0..1`)
+ * for single-pass Snapchat-style facial warp, skin smoothing, and AR overlays.
+ */
+@androidx.compose.runtime.Immutable
+data class SnapFaceState(
+    val hasFace: Boolean = false,
+    val leftEyeX: Float = 0.42f,
+    val leftEyeY: Float = 0.62f,
+    val rightEyeX: Float = 0.58f,
+    val rightEyeY: Float = 0.62f,
+    val noseX: Float = 0.50f,
+    val noseY: Float = 0.56f,
+    val mouthX: Float = 0.50f,
+    val mouthY: Float = 0.48f,
+    val chinY: Float = 0.40f,
+    val eyeDistance: Float = 0.16f,
+    val headRollRad: Float = 0f,
+    val smileProb: Float = 0f
+) {
+    companion object {
+        val NONE = SnapFaceState()
+    }
+}
+
+enum class CameraArLensPreset(
+    val id: String,
+    val label: String,
+    val badge: String,
+    val accentHex: Long,
+    val eyeScale: Float,
+    val jawSlim: Float,
+    val smoothSkin: Float,
+    val overlayKind: Float // 0=none, 1=neon shades, 2=rose blush, 3=golden sparkle, 4=cyber visor
+) {
+    NONE("ar_none", "Normal", "OFF", 0xFFFFFFFFL, 0f, 0f, 0f, 0f),
+    SILK_SKIN("ar_silk", "Glow Skin", "GLOW", 0xFFFFD8A8L, 0.14f, 0.12f, 0.78f, 0f),
+    BIG_EYES("ar_anime", "Big Eyes", "EYES", 0xFF7DD3FCL, 0.36f, 0.20f, 0.45f, 0f),
+    SLIM_SCULPT("ar_sculpt", "Sculpt", "SLIM", 0xFFF9A8D4L, 0.18f, 0.38f, 0.55f, 0f),
+    NEON_SHADES("ar_shades", "Neon Shades", "SHADES", 0xFF38BDF8L, 0.08f, 0.12f, 0.35f, 1f),
+    ROSE_BLUSH("ar_blush", "Rose Blush", "BLUSH", 0xFFFB7185L, 0.22f, 0.18f, 0.62f, 2f),
+    GOLDEN_SPARKLE("ar_sparkle", "Gold Spark", "SPARK", 0xFFFBBF24L, 0.18f, 0.14f, 0.52f, 3f),
+    CYBER_VISOR("ar_cyber", "Cyber Visor", "CYBER", 0xFFA78BFAL, 0.10f, 0.20f, 0.25f, 4f);
+
+    val requiresFaceTracking: Boolean
+        get() = this != NONE
+}
+
 data class CameraUiState(
     val cameraPermissionGranted: Boolean = false,
     val cameraPermissionPermanentlyDenied: Boolean = false,
@@ -612,6 +660,7 @@ data class CameraUiState(
     val lensFacing: CameraLensFacing = CameraLensFacing.FRONT,
     val flashMode: CameraFlashMode = CameraFlashMode.OFF,
     val screenFlashActive: Boolean = false,
+    val nightBoostEnabled: Boolean = false,
     val zoomRatio: Float = 1.0f,
     val exposureIndex: Int = 0,
     val focusIndicator: FocusTapIndicator? = null,
@@ -623,6 +672,7 @@ data class CameraUiState(
     val showStoryboardSheet: Boolean = false,
     val showClipReviewSheet: Boolean = false,
     val recordingPhase: RecordingPhase = RecordingPhase.IDLE,
+    val isHandsFreeLocked: Boolean = false,
     val countdownRemainingSec: Int = 0,
     val recordingDurationMs: Long = 0L,
     val timerMode: TimerCountdownMode = TimerCountdownMode.OFF,
@@ -636,6 +686,7 @@ data class CameraUiState(
     val favoriteFilterIds: Set<String> = emptySet(),
     val retouch: RetouchConfig = RetouchConfig(),
     val activeEffect: CameraEffectSpec = CameraEffectSpec(),
+    val activeArLens: CameraArLensPreset = CameraArLensPreset.NONE,
     val activeOpenerId: String? = null,
     val customOpenerTitle: String = "",
     val customOpenerSubtitle: String = "",

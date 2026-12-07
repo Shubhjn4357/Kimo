@@ -805,8 +805,8 @@ private fun IphoneCircularDockIconButton(
     Surface(
         onClick = onClick,
         shape = CircleShape,
-        color = Color(0xFF1F1F22),
-        border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.08f)),
+        color = Color.Black.copy(alpha = 0.20f),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.30f)),
         modifier = Modifier
             .minimumInteractiveComponentSize()
             .size(48.dp)
@@ -850,8 +850,8 @@ private fun IphoneDotMatrixStylePad(
         modifier = Modifier
             .size(124.dp)
             .clip(RoundedCornerShape(22.dp))
-            .background(Color(0xFF191817))
-            .border(0.75.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(22.dp))
+            .background(Color.Black.copy(alpha = 0.34f))
+            .border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(22.dp))
             .pointerInput(Unit) {
                 // Zero-slop unified touch-down + continuous drag tracking so even tiny thumb nudges
                 // immediately adjust Tone (Y) and Color (X) live at 60fps without waiting for touch slop.
@@ -1079,12 +1079,19 @@ private fun IphonePalettePillScrubber(
             val r = h / 2f
             val corner = CornerRadius(r, r)
 
-            // Translucent dark track
+            // Translucent Ghost dark track
             drawRoundRect(
-                color = Color(0xFF282624),
+                color = Color.Black.copy(alpha = 0.26f),
                 topLeft = Offset.Zero,
                 size = size,
                 cornerRadius = corner
+            )
+            drawRoundRect(
+                color = Color.White.copy(alpha = 0.24f),
+                topLeft = Offset.Zero,
+                size = size,
+                cornerRadius = corner,
+                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 0.8.dp.toPx())
             )
 
             val frac = dragState.palette.coerceIn(0f, 1f)

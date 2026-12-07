@@ -93,7 +93,7 @@ fun CameraBottomDock(
                 CreatorStudioTab.entries.forEach { tab ->
                     val isSelected = tab == selectedTab
                     val pillColor = if (isSelected) {
-                        if (darkCameraStyle) Color.White.copy(alpha = 0.14f) else scheme.primaryContainer
+                        if (darkCameraStyle) Color.White.copy(alpha = 0.16f) else scheme.primaryContainer
                     } else {
                         Color.Transparent
                     }
@@ -105,6 +105,13 @@ fun CameraBottomDock(
                             .minimumInteractiveComponentSize()
                             .clip(RoundedCornerShape(16.dp))
                             .background(pillColor)
+                            .then(
+                                if (isSelected && darkCameraStyle) {
+                                    Modifier.border(0.75.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+                                } else {
+                                    Modifier
+                                }
+                            )
                             .clickable {
                                 KimoHaptics.performSnapTick(view, hapticsEnabled)
                                 onSelectTab(tab)

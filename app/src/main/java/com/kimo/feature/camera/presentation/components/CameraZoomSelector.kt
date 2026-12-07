@@ -4,15 +4,19 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -22,6 +26,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -41,6 +46,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -54,6 +60,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kimo.design.components.StudioOdometerText
+import com.kimo.design.tokens.JetBrainsMonoFontFamily
 import com.kimo.design.tokens.KimoHaptics
 import com.kimo.design.tokens.KimoPalette
 import com.kimo.feature.camera.domain.model.CameraZoomStop
@@ -202,7 +209,7 @@ fun CameraZoomSelector(
         label = "zoom_dial_expand"
     )
     val containerHeight by animateDpAsState(
-        targetValue = if (dialExpanded) 140.dp else 56.dp,
+        targetValue = if (dialExpanded) 140.dp else 46.dp,
         animationSpec = spring(dampingRatio = 0.82f, stiffness = 460f),
         label = "zoom_container_height"
     )
@@ -291,126 +298,94 @@ fun CameraZoomSelector(
             }
             .testTag("camera_zoom_selector")
     ) {
-        // Layer 1: Clean Concentric Curved Crescent Pill hugging the shutter ring (zero center line)
+        // Layer 1: Precision Optical Ghost Zoom Capsule with circular stop medallions
         if (expandProgress < 0.98f) {
-            val stopCount = stops.size
-            val arcRadiusDp = when {
-                stopCount >= 5 -> 104.dp
-                stopCount == 4 -> 96.dp
-                stopCount == 3 -> 88.dp
-                else -> 82.dp
-            }
-            val halfSpanDeg = when {
-                stopCount >= 5 -> 46f
-                stopCount == 4 -> 38f
-                stopCount == 3 -> 27f
-                stopCount == 2 -> 16f
-                else -> 0f
-            }
-            val startDeg = -halfSpanDeg
-            val endDeg = halfSpanDeg
-            val capPadDeg = if (stopCount <= 1) 12f else 6.5f
+            val closestStop = stops.minByOrNull { abs(it.ratio - displayedZoom) }
+            val textShadow = Shadow(
+                color = Color.Black.copy(alpha = 0.72f),
+                offset = Offset(0f, 1f),
+                blurRadius = 3f
+            )
 
-            BoxWithConstraints(
+            Surface(
+                shape = CircleShape,
+                color = Color.Black.copy(alpha = 0.24f),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
                 modifier = Modifier
-                    .width(256.dp)
-                    .height(66.dp)
-                    .offset(y = (10f * (1f - expandProgress)).dp)
+                    .padding(bottom = 2.dp)
                     .graphicsLayer {
                         val inv = 1f - expandProgress
                         alpha = inv
-                        scaleX = 0.88f + 0.12f * inv
-                        scaleY = 0.88f + 0.12f * inv
+                        scaleX = 0.90f + 0.10f * inv
+                        scaleY = 0.90f + 0.10f * inv
                     }
             ) {
-                val density = LocalDensity.current
-                val boxWidthPx = with(density) { maxWidth.toPx() }
-                val arcRadiusPx = with(density) { arcRadiusDp.toPx() }
-                val ribbonThicknessPx = with(density) { 33.dp.toPx() }
-                val topInsetPx = with(density) { 3.dp.toPx() }
-
-                val arcCenterX = boxWidthPx / 2f
-                val arcCenterY = topInsetPx + (ribbonThicknessPx / 2f) + arcRadiusPx
-
-                // Pure smooth concentric dark crescent ribbon — ZERO internal center stroke line
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val topLeft = Offset(arcCenterX - arcRadiusPx, arcCenterY - arcRadiusPx)
-                    val arcSize = Size(arcRadiusPx * 2f, arcRadiusPx * 2f)
-                    drawArc(
-                        color = Color(0xC21D2127),
-                        startAngle = 270f + startDeg - capPadDeg,
-                        sweepAngle = (endDeg - startDeg) + (capPadDeg * 2f),
-                        useCenter = false,
-                        topLeft = topLeft,
-                        size = arcSize,
-                        style = Stroke(width = ribbonThicknessPx, cap = StrokeCap.Round)
-                    )
-                }
-
-                val closestStop = stops.minByOrNull { abs(it.ratio - displayedZoom) }
-                val pillHalfW = with(density) { 18.dp.toPx() }
-                val pillHalfH = with(density) { 12.dp.toPx() }
-
-                stops.forEachIndexed { index, stop ->
-                    val frac = if (stopCount <= 1) 0.5f else index.toFloat() / (stopCount - 1).toFloat()
-                    val angleDeg = if (stopCount <= 1) 0f else startDeg + frac * (endDeg - startDeg)
-                    val rad = angleDeg * (PI / 180.0)
-                    val cx = arcCenterX + (sin(rad) * arcRadiusPx).toFloat()
-                    val cy = arcCenterY - (cos(rad) * arcRadiusPx).toFloat()
-
-                    val isSelected = stop == closestStop
-                    val pillScale by animateFloatAsState(
-                        targetValue = if (isSelected) 1.04f else 1f,
-                        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
-                        label = "zoom_stop_scale"
-                    )
-                    val displayLabel = if (isSelected && abs(displayedZoom - stop.ratio) >= 0.12f) {
-                        String.format(Locale.US, "%.1fx", displayedZoom)
-                    } else {
-                        stop.label
-                    }
-
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .offset {
-                                IntOffset(
-                                    (cx - pillHalfW).roundToInt(),
-                                    (cy - pillHalfH).roundToInt()
-                                )
-                            }
-                            .width(36.dp)
-                            .height(24.dp)
-                            .graphicsLayer {
-                                rotationZ = angleDeg * 0.85f
-                                scaleX = pillScale
-                                scaleY = pillScale
-                            }
-                            .clip(RoundedCornerShape(12.dp))
-                            .then(
-                                if (isSelected) {
-                                    Modifier.background(Color.White.copy(alpha = 0.94f))
-                                } else {
-                                    Modifier
-                                }
-                            )
-                            .clickable(enabled = !dialExpanded) {
-                                KimoHaptics.performSnapTick(view, latestHaptics)
-                                activeZoom = stop.ratio
-                                latestOnAnimateZoom(stop.ratio)
-                            }
-                            .testTag("camera_zoom_stop_${stop.label}")
-                    ) {
-                        Text(
-                            text = displayLabel,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = if (isSelected) 11.sp else 10.5.sp,
-                                fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold
-                            ),
-                            color = if (isSelected) Color(0xFF14171B) else Color.White.copy(alpha = 0.92f),
-                            maxLines = 1,
-                            softWrap = false
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
+                ) {
+                    stops.forEach { stop ->
+                        val isSelected = stop == closestStop
+                        val isFractional = isSelected && abs(displayedZoom - stop.ratio) >= 0.12f
+                        val displayLabel = if (isFractional) {
+                            String.format(Locale.US, "%.1fx", displayedZoom)
+                        } else {
+                            stop.label
+                        }
+                        val pillScale by animateFloatAsState(
+                            targetValue = if (isSelected) 1.04f else 0.96f,
+                            animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+                            label = "zoom_stop_scale_${stop.label}"
                         )
+
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .height(30.dp)
+                                .defaultMinSize(minWidth = if (isFractional) 40.dp else 30.dp)
+                                .graphicsLayer {
+                                    scaleX = pillScale
+                                    scaleY = pillScale
+                                }
+                                .clip(CircleShape)
+                                .background(
+                                    if (isSelected) Color.White.copy(alpha = 0.22f)
+                                    else Color.White.copy(alpha = 0.05f)
+                                )
+                                .then(
+                                    if (isSelected) {
+                                        Modifier.border(
+                                            width = 1.dp,
+                                            color = KimoPalette.FocusGold.copy(alpha = 0.92f),
+                                            shape = CircleShape
+                                        )
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                                .clickable(enabled = !dialExpanded) {
+                                    KimoHaptics.performSnapTick(view, latestHaptics)
+                                    activeZoom = stop.ratio
+                                    latestOnAnimateZoom(stop.ratio)
+                                }
+                                .padding(horizontal = if (isFractional) 8.dp else 6.dp)
+                                .testTag("camera_zoom_stop_${stop.label}")
+                        ) {
+                            Text(
+                                text = displayLabel,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontSize = if (isSelected) 10.5.sp else 10.sp,
+                                    fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                    fontFeatureSettings = "tnum",
+                                    shadow = textShadow
+                                ),
+                                color = if (isSelected) KimoPalette.FocusGold else Color.White.copy(alpha = 0.84f),
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
                     }
                 }
             }
@@ -435,14 +410,17 @@ fun CameraZoomSelector(
                 Box(
                     modifier = Modifier
                         .clip(CircleShape)
-                        .background(Color(0xD9161A22))
-                        .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                        .background(Color.Black.copy(alpha = 0.26f))
+                        .border(1.dp, KimoPalette.FocusGold.copy(alpha = 0.55f), CircleShape)
                         .clickable { dialExpanded = false }
                         .padding(horizontal = 12.dp, vertical = 4.dp)
                 ) {
                     StudioOdometerText(
                         text = String.format(Locale.US, "%.1fx • %dMM", displayedZoom, activeFocalMm),
-                        style = MaterialTheme.typography.labelMedium,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontFamily = JetBrainsMonoFontFamily,
+                            letterSpacing = 0.5.sp
+                        ),
                         fontWeight = FontWeight.Bold,
                         color = KimoPalette.FocusGold
                     )
@@ -479,13 +457,13 @@ fun CameraZoomSelector(
                         val arcTopLeft = Offset(center.x - midRadius, center.y - midRadius)
                         val arcSize = Size(midRadius * 2f, midRadius * 2f)
 
-                        // Smooth concentric curved translucent band — zero horizontal bottom bar or spill
+                        // Smooth concentric curved Ghost translucent band — zero horizontal bottom bar or spill
                         drawArc(
                             brush = Brush.verticalGradient(
                                 colors = listOf(
-                                    Color(0xC8181C22),
-                                    Color(0x9E181C22),
-                                    Color(0x00181C22)
+                                    Color.Black.copy(alpha = 0.26f),
+                                    Color.Black.copy(alpha = 0.14f),
+                                    Color.Transparent
                                 ),
                                 startY = center.y - wheelRadiusPx,
                                 endY = hPx
@@ -500,7 +478,7 @@ fun CameraZoomSelector(
 
                         // Crisp subtle outer rim highlight along the top curve only
                         drawArc(
-                            color = Color.White.copy(alpha = 0.14f),
+                            color = Color.White.copy(alpha = 0.28f),
                             startAngle = 216f,
                             sweepAngle = 108f,
                             useCenter = false,

@@ -398,7 +398,7 @@ fun NothingLiveFilterStrip(
                         }
                         .size(width = cardWidthDp, height = cardHeightDp)
                         .clip(RoundedCornerShape(20.dp))
-                        .background(Color(0xB8111318))
+                        .background(Color.Black.copy(alpha = 0.28f))
                         .clickable {
                             if (hapticsEnabled) {
                                 runCatching { view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) }
@@ -518,8 +518,8 @@ fun NothingLutBottomDock(
                 onDismiss()
             },
             shape = CircleShape,
-            color = Color(0xCC1F1F22),
-            border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.12f)),
+            color = Color.Black.copy(alpha = 0.20f),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.30f)),
             modifier = Modifier
                 .minimumInteractiveComponentSize()
                 .size(48.dp)
@@ -599,10 +599,17 @@ fun NothingLutBottomDock(
                         val corner = CornerRadius(r, r)
 
                         drawRoundRect(
-                            color = Color(0xCC1E1F24),
+                            color = Color.Black.copy(alpha = 0.26f),
                             topLeft = Offset.Zero,
                             size = size,
                             cornerRadius = corner
+                        )
+                        drawRoundRect(
+                            color = Color.White.copy(alpha = 0.24f),
+                            topLeft = Offset.Zero,
+                            size = size,
+                            cornerRadius = corner,
+                            style = Stroke(width = 0.8.dp.toPx())
                         )
 
                         val tickSpan = (size.width - h).coerceAtLeast(1f)
@@ -643,8 +650,8 @@ fun NothingLutBottomDock(
                 onReset()
             },
             shape = CircleShape,
-            color = Color(0xCC1F1F22),
-            border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.12f)),
+            color = Color.Black.copy(alpha = 0.20f),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.30f)),
             modifier = Modifier
                 .minimumInteractiveComponentSize()
                 .size(48.dp)

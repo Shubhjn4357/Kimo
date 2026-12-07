@@ -187,8 +187,8 @@ fun CameraToolRail(
                         )
                     }
                     .clip(RoundedCornerShape(14.dp))
-                    .background(Color(0xC8141820))
-                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(14.dp))
+                    .background(Color.Black.copy(alpha = 0.18f))
+                    .border(1.dp, Color.White.copy(alpha = 0.30f), RoundedCornerShape(14.dp))
                     .clickable {
                         KimoHaptics.performSnapTick(view, hapticsEnabled)
                         onSetExpanded(true)
@@ -199,7 +199,7 @@ fun CameraToolRail(
                 Icon(
                     imageVector = AppIcons.ChevronRight,
                     contentDescription = "Show camera tools",
-                    tint = Color.White.copy(alpha = 0.88f),
+                    tint = Color.White.copy(alpha = 0.90f),
                     modifier = Modifier.size(16.dp)
                 )
             }
@@ -219,12 +219,16 @@ private fun CameraRailIconTile(
     onClick: () -> Unit
 ) {
     val tileTint by animateColorAsState(
-        targetValue = if (selected) Color.White else Color(0xC8141820),
+        targetValue = if (selected) Color.White.copy(alpha = 0.20f) else Color.Black.copy(alpha = 0.18f),
         label = "rail_tile_bg"
     )
     val contentTint by animateColorAsState(
-        targetValue = if (selected) Color(0xFF14171B) else Color.White,
+        targetValue = Color.White,
         label = "rail_tile_tint"
+    )
+    val borderTint by animateColorAsState(
+        targetValue = if (selected) Color.White.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.30f),
+        label = "rail_tile_border"
     )
 
     Box(
@@ -236,7 +240,7 @@ private fun CameraRailIconTile(
             .background(tileTint)
             .border(
                 width = 1.dp,
-                color = if (selected) Color.White else Color.White.copy(alpha = 0.14f),
+                color = borderTint,
                 shape = RoundedCornerShape(12.dp)
             )
             .clickable(onClick = onClick)

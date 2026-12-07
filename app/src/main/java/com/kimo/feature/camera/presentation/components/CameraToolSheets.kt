@@ -507,8 +507,9 @@ fun CameraActiveToolSheet(
 
     Surface(
         shape = RoundedCornerShape(22.dp),
-        color = KimoPalette.CameraTraySurface.copy(alpha = 0.94f),
-        tonalElevation = 6.dp,
+        color = Color.Black.copy(alpha = 0.62f),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.26f)),
+        tonalElevation = 0.dp,
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp)
@@ -1145,8 +1146,8 @@ private fun CameraCompactActionPill(
     Surface(
         onClick = onClick,
         shape = CircleShape,
-        color = Color.White.copy(alpha = 0.12f),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+        color = Color.Black.copy(alpha = 0.20f),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.30f)),
         modifier = Modifier.testTag(testTag)
     ) {
         Row(

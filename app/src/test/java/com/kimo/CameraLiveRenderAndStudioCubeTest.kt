@@ -9,19 +9,26 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import android.graphics.Bitmap
+import android.util.Range
+import androidx.camera.core.CameraEffect
 import androidx.compose.ui.graphics.Color
 import com.kimo.core.model.ColorGradeSpec
 import com.kimo.design.components.KimoProFilterStrip
 import com.kimo.design.components.ProFilterItem
 import com.kimo.design.tokens.KimoTheme
 import com.kimo.feature.camera.data.camera.CameraXController
+import com.kimo.feature.camera.data.camera.DevicePerformanceTierResolver
 import com.kimo.feature.camera.data.camera.HardwareDslrTelemetry
+import com.kimo.feature.camera.data.camera.PerformanceTier
+import com.kimo.feature.camera.domain.model.CameraArLensPreset
 import com.kimo.feature.camera.domain.model.CameraCapabilities
 import com.kimo.feature.camera.domain.model.CameraCaptureMode
+import com.kimo.feature.camera.domain.model.CameraColorMode
 import com.kimo.feature.camera.domain.model.CameraEffectKind
 import com.kimo.feature.camera.domain.model.CameraEffectSpec
 import com.kimo.feature.camera.domain.model.CameraFilterCatalog
 import com.kimo.feature.camera.domain.model.CameraFlashMode
+import com.kimo.feature.camera.domain.model.CameraLensFacing
 import com.kimo.feature.camera.domain.model.CameraLookRecipe
 import com.kimo.feature.camera.domain.model.CameraQualityConfig
 import com.kimo.feature.camera.domain.model.CameraResolution
@@ -40,6 +47,7 @@ import com.kimo.feature.camera.effects.DoubleBufferedMaskStore
 import com.kimo.feature.camera.effects.GreenScreenTransformState
 import com.kimo.feature.camera.effects.LiveCameraMotionTransform
 import com.kimo.feature.camera.effects.LiveCameraRenderParams
+import com.kimo.feature.camera.effects.SnapFaceAnalyzer
 import com.kimo.feature.camera.presentation.components.ArtificialHorizonHud
 import com.kimo.feature.camera.presentation.components.CameraEffectsBottomDock
 import com.kimo.feature.camera.presentation.components.CameraEffectsSwipeCarousel
@@ -1111,5 +1119,272 @@ class CameraLiveRenderAndStudioCubeTest {
         } finally {
             processor.release()
         }
+    }
+
+    @Test
+    fun `live gl target selector always chooses preview surface over video encoder matrix`() {
+        assertEquals(-1, CameraLiveGlSurfaceProcessor.selectPreferredPreviewTargetIndex(emptyList()))
+        assertEquals(0, CameraLiveGlSurfaceProcessor.selectPreferredPreviewTargetIndex(listOf(CameraEffect.VIDEO_CAPTURE)))
+        // VideoCapture listed first -> must pick Preview at index 1 so filter/effect tiles never rotate
+        assertEquals(
+            1,
+            CameraLiveGlSurfaceProcessor.selectPreferredPreviewTargetIndex(
+                listOf(CameraEffect.VIDEO_CAPTURE, CameraEffect.PREVIEW)
+            )
+        )
+        // Preview listed first -> picks index 0
+        assertEquals(
+            0,
+            CameraLiveGlSurfaceProcessor.selectPreferredPreviewTargetIndex(
+                listOf(CameraEffect.PREVIEW, CameraEffect.VIDEO_CAPTURE)
+            )
+        )
+        // Shared bitmask target containing PREVIEW also matches
+        assertEquals(
+            1,
+            CameraLiveGlSurfaceProcessor.selectPreferredPreviewTargetIndex(
+                listOf(CameraEffect.VIDEO_CAPTURE, CameraEffect.PREVIEW or CameraEffect.IMAGE_CAPTURE)
+            )
+        )
+    }
+
+    @Test
+    fun `hdr10 stream disabled when 8bit gl processor active and fps range avoids blurry slow shutters`() {
+        assertFalse(
+            "10-bit HLG stream must be disabled while 8-bit SDR SurfaceProcessor renders live looks",
+            CameraXController.shouldUseHdr10Stream(
+                requestedHdr = true,
+                capsSupportsHdr = true,
+                captureMode = CameraCaptureMode.VIDEO,
+                glEffectEnabled = true
+            )
+        )
+        assertTrue(
+            CameraXController.shouldUseHdr10Stream(
+                requestedHdr = true,
+                capsSupportsHdr = true,
+                captureMode = CameraCaptureMode.VIDEO,
+                glEffectEnabled = false
+            )
+        )
+        assertFalse(
+            CameraXController.shouldUseHdr10Stream(
+                requestedHdr = true,
+                capsSupportsHdr = true,
+                captureMode = CameraCaptureMode.SLOW_MO,
+                glEffectEnabled = false
+            )
+        )
+
+        val blurryAndSharpRanges = listOf(Range(7, 30), Range(12, 30), Range(20, 30), Range(24, 30))
+        assertEquals(
+            Range(20, 30),
+            CameraXController.selectSharpHardwareFpsRange(
+                availableRanges = blurryAndSharpRanges,
+                targetFps = 30,
+                preferHighSpeed = false,
+                preferLockedFps = false
+            )
+        )
+
+        val fallbackRanges = listOf(Range(10, 30), Range(15, 30))
+        assertEquals(
+            Range(15, 30),
+            CameraXController.selectSharpHardwareFpsRange(
+                availableRanges = fallbackRanges,
+                targetFps = 30,
+                preferHighSpeed = false,
+                preferLockedFps = false
+            )
+        )
+
+        val locked60 = listOf(Range(15, 60), Range(30, 60), Range(60, 60))
+        assertEquals(
+            Range(60, 60),
+            CameraXController.selectSharpHardwareFpsRange(
+                availableRanges = locked60,
+                targetFps = 60,
+                preferHighSpeed = true,
+                preferLockedFps = true
+            )
+        )
+    }
+
+    @Test
+    fun `photo still bake handles optional ai subject mask safely without egl context`() {
+        val processor = CameraLiveGlSurfaceProcessor()
+        val src = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
+        val mask = ByteArray(16 * 16) { 200.toByte() }
+        try {
+            val out = processor.renderBitmapWithCurrentLook(
+                source = src,
+                maxEdge = 64,
+                paramsOverride = LiveCameraRenderParams.fromCameraState(
+                    activeGrade = null,
+                    activeFilter = CameraFilterCatalog.NONE,
+                    filterIntensity = 1f,
+                    retouch = RetouchConfig(),
+                    activeEffect = CameraEffectSpec(),
+                    captureMode = CameraCaptureMode.PORTRAIT,
+                    studioPortraitMode = StudioPortraitMode.NATURAL,
+                    studioBlurIntensity = 0.8f,
+                    greenScreen = GreenScreenConfig(enabled = false),
+                    useNeuralPersonCutout = false
+                ),
+                subjectMaskBytes = mask,
+                subjectMaskWidth = 16,
+                subjectMaskHeight = 16
+            )
+            // Under Robolectric without GPU EGL driver, safely returns null without crashing
+            if (out != null && !out.isRecycled) out.recycle()
+        } finally {
+            if (!src.isRecycled) src.recycle()
+            processor.release()
+        }
+    }
+
+    @Test
+    fun `upright portrait rotation and screen transforms eliminate 90 degree preview skew`() {
+        // Portrait output surface needs zero HWComposer un-rotation
+        assertEquals(
+            0,
+            CameraLiveGlSurfaceProcessor.resolveBufferToUprightRotationDegrees(
+                bufferWidth = 1080,
+                bufferHeight = 1920,
+                inputRotationDegrees = 270,
+                isFrontCamera = true
+            )
+        )
+        // Landscape PreviewView SurfaceView buffer un-rotates cleanly by sensor rotation
+        assertEquals(
+            270,
+            CameraLiveGlSurfaceProcessor.resolveBufferToUprightRotationDegrees(
+                bufferWidth = 1920,
+                bufferHeight = 1080,
+                inputRotationDegrees = 270,
+                isFrontCamera = true
+            )
+        )
+        assertEquals(
+            90,
+            CameraLiveGlSurfaceProcessor.resolveBufferToUprightRotationDegrees(
+                bufferWidth = 1920,
+                bufferHeight = 1080,
+                inputRotationDegrees = 90,
+                isFrontCamera = false
+            )
+        )
+
+        val identity = FloatArray(16).also { android.opengl.Matrix.setIdentityM(it, 0) }
+        val out90 = FloatArray(16)
+        CameraLiveGlSurfaceProcessor.computeBufferToUprightPortraitMatrix(
+            surfaceTexMatrix = identity,
+            bufferWidth = 1920,
+            bufferHeight = 1080,
+            inputRotationDegrees = 90,
+            isFrontCamera = false,
+            outMatrix = out90
+        )
+        // Transforming screen UV (0.5, 1.0) top-center by +90deg around (0.5, 0.5) maps to (0.0, 0.5)
+        val srcPt = floatArrayOf(0.5f, 1f, 0f, 1f)
+        val dstPt = FloatArray(4)
+        android.opengl.Matrix.multiplyMV(dstPt, 0, out90, 0, srcPt, 0)
+        assertEquals(0f, dstPt[0], 0.001f)
+        assertEquals(0.5f, dstPt[1], 0.001f)
+
+        // Inverse target buffer -> upright screen matrix maps (0.0, 0.5) back to screen (0.5, 1.0)
+        val inv90 = FloatArray(16)
+        CameraLiveGlSurfaceProcessor.computeTargetBufferToScreenMatrix(90, inv90)
+        val backPt = FloatArray(4)
+        android.opengl.Matrix.multiplyMV(backPt, 0, inv90, 0, dstPt, 0)
+        assertEquals(0.5f, backPt[0], 0.001f)
+        assertEquals(1f, backPt[1], 0.001f)
+    }
+
+    @Test
+    fun `dynamic matte fragment shader contains zero hardcoded oval priors`() {
+        val shader = CameraLiveGlSurfaceProcessor.matteShaderSourceForTest()
+        assertFalse(shader.contains("headCore"))
+        assertFalse(shader.contains("torsoCore"))
+        assertFalse(shader.contains("corePrior"))
+        assertFalse(shader.contains("spatialPrior"))
+        assertFalse(shader.contains("focusCore"))
+        assertTrue(shader.contains("uPortraitMode"))
+        assertTrue(shader.contains("uFocusPoint"))
+    }
+
+    @Test
+    fun `device performance tier, snap face analyzer, fast snap, ar lenses, and night boost work cleanly`() {
+        val budget = DevicePerformanceTierResolver.fromDeviceMetrics(
+            isLowRamDevice = true,
+            totalMemoryBytes = 3_500_000_000L
+        )
+        assertEquals(PerformanceTier.BUDGET, budget.tier)
+        assertEquals(2, budget.mlFrameSkipMod)
+        assertEquals(CameraResolution.HD_720P, budget.defaultVideoResolution)
+
+        val standard = DevicePerformanceTierResolver.fromDeviceMetrics(
+            isLowRamDevice = false,
+            totalMemoryBytes = 8_000_000_000L
+        )
+        assertEquals(PerformanceTier.STANDARD, standard.tier)
+        assertEquals(1, standard.mlFrameSkipMod)
+        assertEquals(CameraResolution.FHD_1080P, standard.defaultVideoResolution)
+
+        // Frame skip & OpenGL UV Y-inversion
+        assertTrue(SnapFaceAnalyzer.shouldRunInferenceForFrame(0, 2))
+        assertFalse(SnapFaceAnalyzer.shouldRunInferenceForFrame(1, 2))
+        assertTrue(SnapFaceAnalyzer.shouldRunInferenceForFrame(2, 2))
+        val (u, v) = SnapFaceAnalyzer.mapBitmapPointToGlUv(xPx = 120f, yPx = 0f, width = 240f, height = 240f)
+        assertEquals(0.5f, u, 0.001f)
+        assertEquals(0.98f, v, 0.001f)
+
+        // Fast Snap routing
+        assertTrue(
+            CameraXController.shouldUseFastSnap(
+                glPreviewActive = true,
+                lensFacing = CameraLensFacing.FRONT,
+                flashMode = CameraFlashMode.ON,
+                zoomRatio = 1.0f,
+                colorMode = CameraColorMode.SDR
+            )
+        )
+        assertFalse(
+            CameraXController.shouldUseFastSnap(
+                glPreviewActive = true,
+                lensFacing = CameraLensFacing.BACK,
+                flashMode = CameraFlashMode.ON,
+                zoomRatio = 1.0f,
+                colorMode = CameraColorMode.SDR
+            )
+        )
+        assertFalse(
+            CameraXController.shouldUseFastSnap(
+                glPreviewActive = true,
+                lensFacing = CameraLensFacing.BACK,
+                flashMode = CameraFlashMode.OFF,
+                zoomRatio = 3.0f,
+                colorMode = CameraColorMode.SDR
+            )
+        )
+
+        // AR Lens & Night Boost break isIdentity cleanly
+        val arAndNight = LiveCameraRenderParams.fromCameraState(
+            activeGrade = null,
+            activeFilter = CameraFilterCatalog.NONE,
+            filterIntensity = 1f,
+            retouch = RetouchConfig(),
+            activeEffect = CameraEffectSpec(),
+            captureMode = CameraCaptureMode.PHOTO,
+            studioPortraitMode = StudioPortraitMode.NATURAL,
+            studioBlurIntensity = 0f,
+            greenScreen = GreenScreenConfig(enabled = false),
+            useNeuralPersonCutout = false,
+            nightBoostEnabled = true,
+            activeArLens = CameraArLensPreset.CYBER_VISOR
+        )
+        assertFalse(arAndNight.isIdentity)
+        assertTrue(arAndNight.nightBoostLevel > 0.5f)
+        assertEquals(CameraArLensPreset.CYBER_VISOR.overlayKind, arAndNight.arOverlayKind, 0.001f)
     }
 }

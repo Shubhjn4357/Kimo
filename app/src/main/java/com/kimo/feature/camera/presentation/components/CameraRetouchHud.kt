@@ -75,7 +75,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private val RETOUCH_CRIMSON_ACTIVE = Color(0xFFEF232C)
-private val RETOUCH_CARD_FROSTED = Color(0xC224262B)
+private val RETOUCH_CARD_FROSTED = Color.Black.copy(alpha = 0.22f)
 
 /**
  * Parameter definitions for the container-free Camera Retouch HUD.
@@ -348,8 +348,8 @@ fun CameraRetouchParamSelector(
                 color = RETOUCH_CARD_FROSTED,
                 border = when {
                     isSelected -> null
-                    isModified -> BorderStroke(1.dp, Color.White.copy(alpha = 0.45f))
-                    else -> BorderStroke(0.6.dp, Color.White.copy(alpha = 0.14f))
+                    isModified -> BorderStroke(1.dp, Color.White.copy(alpha = 0.65f))
+                    else -> BorderStroke(0.9.dp, Color.White.copy(alpha = 0.28f))
                 },
                 modifier = Modifier
                     .size(width = 62.dp, height = 78.dp)
@@ -487,8 +487,8 @@ fun CameraRetouchBottomDock(
                 onDismiss()
             },
             shape = CircleShape,
-            color = Color(0xCC1F1F22),
-            border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.12f)),
+            color = Color.Black.copy(alpha = 0.20f),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.30f)),
             modifier = Modifier
                 .minimumInteractiveComponentSize()
                 .size(48.dp)
@@ -582,12 +582,19 @@ fun CameraRetouchBottomDock(
                     val r = h / 2f
                     val corner = CornerRadius(r, r)
 
-                    // Frosted capsule track with fine ruler ticks
+                    // Ghost capsule track with fine ruler ticks
                     drawRoundRect(
-                        color = Color(0xCC1E1F24),
+                        color = Color.Black.copy(alpha = 0.26f),
                         topLeft = Offset.Zero,
                         size = size,
                         cornerRadius = corner
+                    )
+                    drawRoundRect(
+                        color = Color.White.copy(alpha = 0.24f),
+                        topLeft = Offset.Zero,
+                        size = size,
+                        cornerRadius = corner,
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 0.8.dp.toPx())
                     )
 
                     val tickCount = 17
@@ -648,8 +655,8 @@ fun CameraRetouchBottomDock(
                 onReset()
             },
             shape = CircleShape,
-            color = Color(0xCC1F1F22),
-            border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.12f)),
+            color = Color.Black.copy(alpha = 0.20f),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.30f)),
             modifier = Modifier
                 .minimumInteractiveComponentSize()
                 .size(48.dp)

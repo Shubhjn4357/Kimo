@@ -327,7 +327,9 @@ fun CameraStudioDialSelector(
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.20f))
+                    .border(0.75.dp, Color.White.copy(alpha = 0.30f), CircleShape)
                     .clickable {
                         // Step across classic DSLR aperture stops (f/1.4 -> f/2.0 -> f/2.8 -> f/4.0 -> f/8.0 -> f/16)
                         val quickBlurSteps = floatArrayOf(1.0f, 0.75f, 0.625f, 0.50f, 0.25f, 0.0f)
@@ -337,7 +339,7 @@ fun CameraStudioDialSelector(
                         latestOnLiveDragBlur(nextBlur)
                         latestOnChangeBlur(nextBlur)
                     }
-                    .padding(horizontal = 6.dp, vertical = 3.dp)
+                    .padding(horizontal = 8.dp, vertical = 3.dp)
                     .testTag("camera_studio_blur_toggle")
             ) {
                 StudioOdometerText(
@@ -554,14 +556,14 @@ fun CameraStudioDialSelector(
             val arcCenterY = crestY + arcRadiusPx
             val stepAngleDeg = 12.8f
 
-            // Subtle dark curved wheel haze behind the orbs
+            // Subtle Ghost curved wheel haze behind the orbs
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val bandWidth = 52.dp.toPx()
                 drawArc(
                     brush = Brush.verticalGradient(
                         colors = listOf(
-                            Color.Black.copy(alpha = 0.50f),
-                            Color.Black.copy(alpha = 0.24f),
+                            Color.Black.copy(alpha = 0.26f),
+                            Color.Black.copy(alpha = 0.12f),
                             Color.Transparent
                         ),
                         startY = crestY - 24.dp.toPx(),

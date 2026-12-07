@@ -272,10 +272,16 @@ class CameraRecordingProcessor(
                     greenScreen = GreenScreenConfig(enabled = false),
                     useNeuralPersonCutout = false
                 )
+                val stillMask = if (hasStudio && liveGlProcessor != null) {
+                    com.kimo.feature.camera.effects.StageLightMaskAnalyzer.segmentBitmapMask(src)
+                } else null
                 gpuOut = liveGlProcessor?.renderBitmapWithCurrentLook(
                     source = src,
                     maxEdge = maxEdge,
-                    paramsOverride = gpuParams
+                    paramsOverride = gpuParams,
+                    subjectMaskBytes = stillMask?.maskBytes,
+                    subjectMaskWidth = stillMask?.width ?: 0,
+                    subjectMaskHeight = stillMask?.height ?: 0
                 )
                 val finalBmp = gpuOut ?: run {
                     val out = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888).also { cpuOut = it }

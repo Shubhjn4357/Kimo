@@ -371,8 +371,8 @@ fun CameraEffectsBottomDock(
                 onDismiss()
             },
             shape = CircleShape,
-            color = Color(0xCC1F1F22),
-            border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.12f)),
+            color = Color.Black.copy(alpha = 0.20f),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.30f)),
             modifier = Modifier
                 .minimumInteractiveComponentSize()
                 .size(48.dp)
@@ -457,10 +457,17 @@ fun CameraEffectsBottomDock(
                         val corner = CornerRadius(r, r)
 
                         drawRoundRect(
-                            color = Color(0xB8222226),
+                            color = Color.Black.copy(alpha = 0.26f),
                             topLeft = Offset.Zero,
                             size = size,
                             cornerRadius = corner
+                        )
+                        drawRoundRect(
+                            color = Color.White.copy(alpha = 0.24f),
+                            topLeft = Offset.Zero,
+                            size = size,
+                            cornerRadius = corner,
+                            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 0.8.dp.toPx())
                         )
 
                         val frac = localIntensity.coerceIn(0f, 1f)
@@ -514,8 +521,8 @@ fun CameraEffectsBottomDock(
                 onReset()
             },
             shape = CircleShape,
-            color = Color(0xCC1F1F22),
-            border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.12f)),
+            color = Color.Black.copy(alpha = 0.20f),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.30f)),
             modifier = Modifier
                 .minimumInteractiveComponentSize()
                 .size(48.dp)

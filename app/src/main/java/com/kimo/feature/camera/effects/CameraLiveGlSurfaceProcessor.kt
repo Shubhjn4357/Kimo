@@ -101,7 +101,11 @@ data class LiveCameraRenderParams(
     val bgOffsetY: Float = 0f,
     val subjectScale: Float = 1f,
     val subjectOffsetX: Float = 0f,
-    val subjectOffsetY: Float = 0f
+    val subjectOffsetY: Float = 0f,
+    val nightBoostLevel: Float = 0f,
+    val arEyeScale: Float = 0f,
+    val arJawSlim: Float = 0f,
+    val arOverlayKind: Float = 0f
 ) {
     /**
      * True whenever either Green Screen Smart Cutout OR a subject-isolated Portrait/Studio mode
@@ -113,8 +117,8 @@ data class LiveCameraRenderParams(
             (studioModeActive && (studioStageBlack || studioStageWhite || studioCutoutBackdrop || studioColorPop || studioHighKey || studioRimGlow || blurRadius > 0.01f || studioRelightKind > 0.5f))
 
     /**
-     * True when NO filter, style pad, retouch, blur, studio lighting, glow, vignette, grain, or chroma key
-     * is active — activates the 1-instruction OES passthrough shader (~0.2ms/frame on mobile GPUs).
+     * True when NO filter, style pad, retouch, blur, studio lighting, glow, vignette, grain, chroma key,
+     * Night Boost, or AR face lens is active — activates the 1-instruction OES passthrough shader (~0.2ms/frame).
      */
     val isIdentity: Boolean
         get() = !applyColorMatrix &&
@@ -125,6 +129,10 @@ data class LiveCameraRenderParams(
             glowIntensity <= 0.01f &&
             vignetteStrength <= 0.02f &&
             grainIntensity <= 0.02f &&
+            nightBoostLevel <= 0.01f &&
+            arEyeScale <= 0.01f &&
+            arJawSlim <= 0.01f &&
+            arOverlayKind <= 0.5f &&
             !studioModeActive &&
             !studioSpotlightActive &&
             !chromaEnabled &&
@@ -152,7 +160,9 @@ data class LiveCameraRenderParams(
             studioCutoutBackdropHex: Long = 0xFF1A2436L,
             studioStageWhiteBackdrop: Boolean = false,
             greenScreen: GreenScreenConfig,
-            useNeuralPersonCutout: Boolean
+            useNeuralPersonCutout: Boolean,
+            nightBoostEnabled: Boolean = false,
+            activeArLens: com.kimo.feature.camera.domain.model.CameraArLensPreset = com.kimo.feature.camera.domain.model.CameraArLensPreset.NONE
         ): LiveCameraRenderParams {
             val hasGrade = activeGrade != null
             val rowR = FloatArray(4)
@@ -184,9 +194,10 @@ data class LiveCameraRenderParams(
                 activeEffect.intensity.coerceIn(0f, 1f)
             } else 0f
 
-            val skinSmooth = if (retouch.enabled && retouch.skinSmoothing > 0.02f) {
+            val retouchSmooth = if (retouch.enabled && retouch.skinSmoothing > 0.02f) {
                 retouch.skinSmoothing.coerceIn(0f, 1f)
             } else 0f
+            val skinSmooth = maxOf(retouchSmooth, activeArLens.smoothSkin.coerceIn(0f, 1f))
 
             val (blurNorm, radialBlur) = when {
                 effectActive && activeEffect.kind == CameraEffectKind.BG_BLUR ->
@@ -265,7 +276,11 @@ data class LiveCameraRenderParams(
                 bgOffsetY = greenScreen.backgroundOffsetY,
                 subjectScale = if (greenScreen.enabled) greenScreen.subjectScale.coerceIn(0.5f, 2.2f) else 1f,
                 subjectOffsetX = if (greenScreen.enabled) greenScreen.subjectOffsetX else 0f,
-                subjectOffsetY = if (greenScreen.enabled) greenScreen.subjectOffsetY else 0f
+                subjectOffsetY = if (greenScreen.enabled) greenScreen.subjectOffsetY else 0f,
+                nightBoostLevel = if (nightBoostEnabled) 1f else 0f,
+                arEyeScale = activeArLens.eyeScale.coerceIn(0f, 0.6f),
+                arJawSlim = activeArLens.jawSlim.coerceIn(0f, 0.6f),
+                arOverlayKind = activeArLens.overlayKind
             )
         }
     }
@@ -343,6 +358,88 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
             return if (abs(next - target) < 0.002f) target else next.coerceIn(0f, 1f)
         }
 
+        /**
+         * Selects the [CameraEffect.PREVIEW] target index when both Preview and VideoCapture
+         * outputs are active simultaneously so live filter tiles, LUT strip cards, and Portrait
+         * mattes always receive the upright display-oriented transform matrix instead of a
+         * landscape VideoCapture encoder matrix.
+         */
+        internal fun selectPreferredPreviewTargetIndex(targetMasks: List<Int>): Int {
+            if (targetMasks.isEmpty()) return -1
+            val previewIdx = targetMasks.indexOfFirst { (it and CameraEffect.PREVIEW) != 0 }
+            return if (previewIdx >= 0) previewIdx else 0
+        }
+
+        /**
+         * Returns the clockwise rotation in degrees (0, 90, 180, or 270) applied by Hardware
+         * Composer when presenting [bufferWidth] x [bufferHeight] onto the upright portrait display.
+         * Portrait targets (e.g. VideoCapture 1080x1920 or offscreen FBOs) return 0.
+         */
+        internal fun resolveBufferToUprightRotationDegrees(
+            bufferWidth: Int,
+            bufferHeight: Int,
+            inputRotationDegrees: Int,
+            isFrontCamera: Boolean
+        ): Int {
+            if (bufferWidth <= bufferHeight) return 0
+            val norm = ((inputRotationDegrees % 360) + 360) % 360
+            return when (norm) {
+                90, 270 -> norm
+                else -> if (isFrontCamera) 270 else 90
+            }
+        }
+
+        /**
+         * Computes an upright-portrait OES texture matrix (`outMatrix = surfaceTexMatrix * M_screenToBuf`)
+         * so portrait FBOs (live tiles, 3D LUT strip, matte FBO, bg plate, and Fast Snap) sample
+         * the camera at 0° upright portrait orientation even when PreviewView's SurfaceView uses a
+         * landscape buffer rotated by HWComposer.
+         */
+        internal fun computeBufferToUprightPortraitMatrix(
+            surfaceTexMatrix: FloatArray,
+            bufferWidth: Int,
+            bufferHeight: Int,
+            inputRotationDegrees: Int,
+            isFrontCamera: Boolean,
+            outMatrix: FloatArray,
+            scratchRotMat: FloatArray? = null
+        ) {
+            val rotDeg = resolveBufferToUprightRotationDegrees(
+                bufferWidth = bufferWidth,
+                bufferHeight = bufferHeight,
+                inputRotationDegrees = inputRotationDegrees,
+                isFrontCamera = isFrontCamera
+            )
+            if (rotDeg == 0) {
+                System.arraycopy(surfaceTexMatrix, 0, outMatrix, 0, 16)
+                return
+            }
+            val rotMat = scratchRotMat ?: FloatArray(16)
+            Matrix.setIdentityM(rotMat, 0)
+            Matrix.translateM(rotMat, 0, 0.5f, 0.5f, 0f)
+            Matrix.rotateM(rotMat, 0, rotDeg.toFloat(), 0f, 0f, 1f)
+            Matrix.translateM(rotMat, 0, -0.5f, -0.5f, 0f)
+            Matrix.multiplyMM(outMatrix, 0, surfaceTexMatrix, 0, rotMat, 0)
+        }
+
+        /**
+         * Builds the matrix transforming target buffer UVs (`aTexCoord`) into 0° upright portrait
+         * screen UVs (`vScreenUv`) by inverting the HWComposer rotation angle.
+         */
+        internal fun computeTargetBufferToScreenMatrix(
+            rotationDegrees: Int,
+            outMatrix: FloatArray
+        ) {
+            Matrix.setIdentityM(outMatrix, 0)
+            val norm = ((rotationDegrees % 360) + 360) % 360
+            if (norm == 0) return
+            Matrix.translateM(outMatrix, 0, 0.5f, 0.5f, 0f)
+            Matrix.rotateM(outMatrix, 0, -norm.toFloat(), 0f, 0f, 1f)
+            Matrix.translateM(outMatrix, 0, -0.5f, -0.5f, 0f)
+        }
+
+        internal fun matteShaderSourceForTest(): String = MATTE_FRAGMENT_SHADER
+
         // 12-strip vertical triangle-strip mesh (26 vertices) enabling Samsung VDIS / Gyroflow
         // per-scanline rolling-shutter skew warp directly in the GPU vertex shader with 0 fragment overhead.
         private val STRIP_MESH_POS: FloatArray = FloatArray((STRIP_MESH_ROWS + 1) * 4).also { arr ->
@@ -367,11 +464,14 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
             attribute vec2 aPosition;
             attribute vec2 aTexCoord;
             uniform mat4 uTexMatrix;
+            uniform mat4 uBufToScreenMat;
             varying vec2 vQuadUv;
+            varying vec2 vScreenUv;
             varying vec2 vCamUv;
             void main() {
                 gl_Position = vec4(aPosition, 0.0, 1.0);
                 vQuadUv = aTexCoord;
+                vScreenUv = (uBufToScreenMat * vec4(aTexCoord, 0.0, 1.0)).xy;
                 vCamUv = (uTexMatrix * vec4(aTexCoord, 0.0, 1.0)).xy;
             }
         """
@@ -463,17 +563,26 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
                     float aiAlpha = smoothstep(0.35, 0.72, m);
 
                     // Real Portrait Focus Adjust: if user explicitly tapped OFF the person onto another object,
-                    // shift the sharp focal plane cleanly onto the tapped object with RGB color-affinity snapping!
+                    // isolate the tapped subject dynamically by color-affinity vs perimeter background & edge gradient.
                     if (uPortraitMode > 0.5 && uUserFocusActive > 0.5) {
                         float aiAtFocus = texture2D(uAiMaskSampler, vec2(uFocusPoint.x, 1.0 - uFocusPoint.y)).r;
                         if (aiAtFocus < 0.42) {
-                            vec3 focusRgb = sampleCam(uFocusPoint);
+                            vec3 focusRgb0 = sampleCam(uFocusPoint);
+                            vec3 focusRgb1 = sampleCam(uFocusPoint + vec2(0.025, 0.0));
+                            vec3 focusRgb2 = sampleCam(uFocusPoint - vec2(0.025, 0.0));
                             vec3 curRgb = max(texture2D(uTexSampler, vCamUv).rgb, vec3(0.0));
-                            float dFocus = length((vQuadUv - uFocusPoint) / vec2(0.22, 0.25));
-                            float focusCore = 1.0 - smoothstep(0.55, 1.05, dFocus);
-                            float focusHalo = 1.0 - smoothstep(0.85, 1.55, dFocus);
-                            float colMatch = 1.0 - smoothstep(0.08, 0.28, colorDist(curRgb, focusRgb));
-                            rawAlpha = clamp(max(focusCore, focusHalo * colMatch) * (1.0 - aiAlpha * 0.85), 0.0, 1.0);
+                            float fgDist = min(
+                                colorDist(curRgb, focusRgb0),
+                                min(colorDist(curRgb, focusRgb1), colorDist(curRgb, focusRgb2))
+                            );
+                            float bgD = min(
+                                min(colorDist(curRgb, sampleCam(vec2(0.04, 0.95))), colorDist(curRgb, sampleCam(vec2(0.96, 0.95)))),
+                                min(colorDist(curRgb, sampleCam(vec2(0.04, 0.50))), colorDist(curRgb, sampleCam(vec2(0.96, 0.50))))
+                            );
+                            float objMatch = 1.0 - smoothstep(0.05, 0.22, fgDist);
+                            float marginVsBg = smoothstep(-0.01, 0.14, bgD - fgDist);
+                            float reach = 1.0 - smoothstep(0.28, 0.72, length(vQuadUv - uFocusPoint));
+                            rawAlpha = clamp(max(marginVsBg, objMatch) * reach * (1.0 - aiAlpha * 0.85), 0.0, 1.0);
                         } else {
                             rawAlpha = aiAlpha;
                         }
@@ -483,116 +592,81 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
                 } else {
                     vec3 rgb = max(texture2D(uTexSampler, vCamUv).rgb, vec3(0.0));
                     vec2 stepUv = vec2(1.0 / 160.0, 1.0 / 284.0) * 1.4;
-                    vec3 smoothRgb = (
-                        rgb * 0.40 +
-                        sampleCam(vQuadUv + vec2(stepUv.x, 0.0)) * 0.15 +
-                        sampleCam(vQuadUv - vec2(stepUv.x, 0.0)) * 0.15 +
-                        sampleCam(vQuadUv + vec2(0.0, stepUv.y)) * 0.15 +
-                        sampleCam(vQuadUv - vec2(0.0, stepUv.y)) * 0.15
-                    );
+                    vec3 nR = sampleCam(vQuadUv + vec2(stepUv.x, 0.0));
+                    vec3 nL = sampleCam(vQuadUv - vec2(stepUv.x, 0.0));
+                    vec3 nU = sampleCam(vQuadUv + vec2(0.0, stepUv.y));
+                    vec3 nD = sampleCam(vQuadUv - vec2(0.0, stepUv.y));
+                    vec3 smoothRgb = rgb * 0.40 + (nR + nL + nU + nD) * 0.15;
+                    float edgeMag = length(nR - nL) + length(nU - nD);
 
                     if (uHasBgPlate > 0.5) {
                         vec3 plate = texture2D(uBgPlateSampler, vQuadUv).rgb;
                         float d = colorDist(smoothRgb, plate);
                         float thresh = mix(0.09, 0.36, uThreshold);
                         rawAlpha = smoothstep(thresh, thresh + soft * 0.65, d);
-                    } else if (uPortraitMode > 0.5) {
-                        // Hardware-Face + Tap-Focus Subject-Anchored Bilateral Depth Matte:
-                        // Crisp, realistic portrait proportions so 65-75% of the frame is clean background
-                        // for unmistakable optical bokeh & crisp Stage Light Black/White subject cutout!
-                        bool useTapFocus = (uUserFocusActive > 0.5);
-                        vec2 anchor = useTapFocus ? uFocusPoint : ((uHasFace > 0.5) ? uFaceCenter : uFocusPoint);
-                        vec2 headRad = (!useTapFocus && uHasFace > 0.5)
-                            ? clamp(uFaceRadii * vec2(1.18, 1.28), vec2(0.11, 0.13), vec2(0.24, 0.28))
-                            : vec2(0.15, 0.18);
+                    } else {
+                        // Dynamic Camera-Driven Edge + Perimeter-vs-Anchor Segmentation (zero hardcoded ovals)
+                        vec2 anchor = (uPortraitMode > 0.5)
+                            ? ((uUserFocusActive > 0.5) ? uFocusPoint : ((uHasFace > 0.5) ? uFaceCenter : uFocusPoint))
+                            : ((uUserFocusActive > 0.5) ? uFocusPoint : ((uHasFace > 0.5) ? uFaceCenter : vec2(0.50, 0.54)));
 
-                        vec2 headDelta = (vQuadUv - anchor) / headRad;
-                        float headDist = length(headDelta);
-                        float headCore = 1.0 - smoothstep(0.60, 0.96, headDist);
-                        float headHalo = 1.0 - smoothstep(0.84, 1.24, headDist);
-
-                        // Natural shoulders & torso bell anchored directly below head/focus point
-                        vec2 torsoCenter = vec2(anchor.x, anchor.y - headRad.y * 1.42);
-                        vec2 torsoRad = vec2(headRad.x * 1.52, clamp(anchor.y * 0.68, 0.24, 0.44));
-                        vec2 torsoDelta = (vQuadUv - torsoCenter) / torsoRad;
-                        float torsoDist = length(torsoDelta);
-                        float belowChin = smoothstep(anchor.y + headRad.y * 0.05, anchor.y - headRad.y * 0.62, vQuadUv.y);
-                        float torsoCore = (1.0 - smoothstep(0.62, 0.96, torsoDist)) * belowChin;
-                        float torsoHalo = (1.0 - smoothstep(0.84, 1.22, torsoDist)) * belowChin;
-
-                        float corePrior = max(headCore, torsoCore);
-                        float haloPrior = max(headHalo, torsoHalo);
-
-                        // Sample foreground subject seeds (head + chest) vs exterior background seeds
-                        vec3 fg0 = sampleCam(anchor);
-                        vec3 fg1 = sampleCam(vec2(anchor.x, clamp(anchor.y - headRad.y * 1.15, 0.08, 0.88)));
-                        float fgDist = min(colorDist(smoothRgb, fg0), colorDist(smoothRgb, fg1));
-
-                        vec3 bg0 = sampleCam(vec2(0.04, 0.95));
+                        // 12-point perimeter background ring captures actual room walls/backdrop palette
+                        vec3 bg0 = sampleCam(vec2(0.04, 0.96));
                         vec3 bg1 = sampleCam(vec2(0.50, 0.97));
-                        vec3 bg2 = sampleCam(vec2(0.96, 0.95));
-                        vec3 bg3 = sampleCam(vec2(0.03, 0.68));
-                        vec3 bg4 = sampleCam(vec2(0.97, 0.68));
-                        vec3 bg5 = sampleCam(vec2(0.03, 0.36));
-                        vec3 bg6 = sampleCam(vec2(0.97, 0.36));
+                        vec3 bg2 = sampleCam(vec2(0.96, 0.96));
+                        vec3 bg3 = sampleCam(vec2(0.03, 0.72));
+                        vec3 bg4 = sampleCam(vec2(0.97, 0.72));
+                        vec3 bg5 = sampleCam(vec2(0.03, 0.48));
+                        vec3 bg6 = sampleCam(vec2(0.97, 0.48));
+                        vec3 bg7 = sampleCam(vec2(0.04, 0.22));
+                        vec3 bg8 = sampleCam(vec2(0.96, 0.22));
+                        vec3 bg9 = sampleCam(vec2(0.18, 0.97));
+                        vec3 bg10 = sampleCam(vec2(0.82, 0.97));
                         float bgDist = min(
-                            min(min(colorDist(smoothRgb, bg0), colorDist(smoothRgb, bg1)), min(colorDist(smoothRgb, bg2), colorDist(smoothRgb, bg3))),
-                            min(colorDist(smoothRgb, bg4), min(colorDist(smoothRgb, bg5), colorDist(smoothRgb, bg6)))
+                            min(
+                                min(colorDist(smoothRgb, bg0), colorDist(smoothRgb, bg1)),
+                                min(colorDist(smoothRgb, bg2), colorDist(smoothRgb, bg3))
+                            ),
+                            min(
+                                min(colorDist(smoothRgb, bg4), colorDist(smoothRgb, bg5)),
+                                min(colorDist(smoothRgb, bg6), colorDist(smoothRgb, bg7))
+                            )
+                        );
+                        bgDist = min(bgDist, min(colorDist(smoothRgb, bg8), min(colorDist(smoothRgb, bg9), colorDist(smoothRgb, bg10))));
+
+                        // Multi-point subject seed palette sampled dynamically from live camera around anchor
+                        vec3 fg0 = sampleCam(anchor);
+                        vec3 fg1 = sampleCam(anchor + vec2(0.045, 0.0));
+                        vec3 fg2 = sampleCam(anchor - vec2(0.045, 0.0));
+                        vec3 fg3 = sampleCam(vec2(anchor.x, clamp(anchor.y - 0.14, 0.08, 0.92)));
+                        float fgDist = min(
+                            min(colorDist(smoothRgb, fg0), colorDist(smoothRgb, fg1)),
+                            min(colorDist(smoothRgb, fg2), colorDist(smoothRgb, fg3))
                         );
 
                         vec2 cbcr = rgbToCbCr(smoothRgb);
-                        float skinCb = 1.0 - smoothstep(0.06, 0.15, abs(cbcr.x + 0.085));
-                        float skinCr = 1.0 - smoothstep(0.06, 0.15, abs(cbcr.y - 0.145));
+                        float skinCb = 1.0 - smoothstep(0.06, 0.16, abs(cbcr.x + 0.085));
+                        float skinCr = 1.0 - smoothstep(0.06, 0.16, abs(cbcr.y - 0.145));
                         float luma = dot(smoothRgb, vec3(0.299, 0.587, 0.114));
                         float skinScore = skinCb * skinCr * smoothstep(0.12, 0.26, luma) * smoothstep(0.97, 0.84, luma);
 
-                        // Edge band snaps crisply to subject silhouette using fg-vs-bg contrast while outer room stays 0.0
-                        float fgPreference = smoothstep(-0.02, 0.18, (bgDist - fgDist) + skinScore * 0.14);
-                        float refinedEdge = haloPrior * fgPreference;
-                        rawAlpha = clamp(max(corePrior, refinedEdge), 0.0, 1.0);
-                    } else {
-                        vec3 b0 = sampleCam(vec2(0.04, 0.94));
-                        vec3 b1 = sampleCam(vec2(0.50, 0.96));
-                        vec3 b2 = sampleCam(vec2(0.96, 0.94));
-                        vec3 b3 = sampleCam(vec2(0.04, 0.72));
-                        vec3 b4 = sampleCam(vec2(0.96, 0.72));
-                        vec3 b5 = sampleCam(vec2(0.04, 0.46));
-                        vec3 b6 = sampleCam(vec2(0.96, 0.46));
-                        vec3 b7 = sampleCam(vec2(0.05, 0.20));
-                        vec3 b8 = sampleCam(vec2(0.95, 0.20));
+                        float thresh = mix(0.10, 0.34, uThreshold);
+                        float distinctFromBg = smoothstep(thresh * 0.55, thresh + soft * 0.55, bgDist);
+                        float relativeWin = smoothstep(-0.02, 0.15, (bgDist - fgDist) + skinScore * 0.12);
+                        float fgAffinity = 1.0 - smoothstep(0.05, 0.24, fgDist);
+                        float edgeSnap = smoothstep(0.05, 0.22, edgeMag);
 
-                        float minD = colorDist(smoothRgb, b0);
-                        minD = min(minD, colorDist(smoothRgb, b1));
-                        minD = min(minD, colorDist(smoothRgb, b2));
-                        minD = min(minD, colorDist(smoothRgb, b3));
-                        minD = min(minD, colorDist(smoothRgb, b4));
-                        minD = min(minD, colorDist(smoothRgb, b5));
-                        minD = min(minD, colorDist(smoothRgb, b6));
-                        minD = min(minD, colorDist(smoothRgb, b7));
-                        minD = min(minD, colorDist(smoothRgb, b8));
+                        float borderX = smoothstep(0.015, 0.09, vQuadUv.x) * smoothstep(0.015, 0.09, 1.0 - vQuadUv.x);
+                        float borderTop = smoothstep(0.015, 0.08, 1.0 - vQuadUv.y);
+                        float interiorMask = borderX * borderTop;
 
-                        vec2 headDelta = (vQuadUv - vec2(0.50, 0.60)) / vec2(0.24, 0.26);
-                        float headPrior = 1.0 - smoothstep(0.65, 1.38, length(headDelta));
-                        vec2 torsoDelta = (vQuadUv - vec2(0.50, 0.14)) / vec2(0.44, 0.42);
-                        float torsoPrior = 1.0 - smoothstep(0.72, 1.35, length(torsoDelta));
-                        float spatialPrior = max(headPrior, torsoPrior);
+                        float anchorReach = (uPortraitMode > 0.5)
+                            ? (1.0 - smoothstep(0.34, 0.86, length(vQuadUv - anchor)))
+                            : 1.0;
 
-                        vec2 cbcr = rgbToCbCr(smoothRgb);
-                        float skinCb = 1.0 - smoothstep(0.06, 0.17, abs(cbcr.x + 0.085));
-                        float skinCr = 1.0 - smoothstep(0.06, 0.17, abs(cbcr.y - 0.145));
-                        float luma = dot(smoothRgb, vec3(0.299, 0.587, 0.114));
-                        float skinScore = skinCb * skinCr * smoothstep(0.12, 0.28, luma) * smoothstep(0.97, 0.84, luma);
-
-                        float borderX = smoothstep(0.02, 0.14, vQuadUv.x) * smoothstep(0.02, 0.14, 1.0 - vQuadUv.x);
-                        float borderTop = smoothstep(0.02, 0.12, 1.0 - vQuadUv.y);
-                        float interior = borderX * borderTop;
-
-                        float baseThresh = mix(0.11, 0.40, uThreshold);
-                        float adaptiveThresh = baseThresh * mix(1.28, 0.62, spatialPrior) * mix(1.0, 0.65, skinScore);
-                        float colorFg = smoothstep(adaptiveThresh, adaptiveThresh + soft * 0.72, minD);
-
-                        float combined = max(colorFg * mix(0.32, 1.0, interior), skinScore * spatialPrior * 0.92);
-                        rawAlpha = clamp(combined * smoothstep(0.0, 0.06, min(vQuadUv.x, 1.0 - vQuadUv.x) + (1.0 - vQuadUv.y) * 0.25), 0.0, 1.0);
+                        float segScore = max(distinctFromBg * relativeWin, distinctFromBg * fgAffinity * 0.92);
+                        segScore = mix(segScore, smoothstep(0.25, 0.72, segScore), edgeSnap * 0.55);
+                        rawAlpha = clamp(segScore * interiorMask * mix(1.0, anchorReach, 0.55), 0.0, 1.0);
                     }
                 }
 
@@ -630,6 +704,7 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
             uniform sampler2D uMatteSampler;
             uniform sampler2D uLut3dSampler;
             uniform mat4 uTexMatrix;
+            uniform mat4 uScreenToCamMat;
             uniform mat4 uBgVideoMatrix;
             uniform float uHasLut3d;
             uniform float uLut3dSize;
@@ -692,7 +767,21 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
             uniform float uBgAspect;
             uniform float uLightWrap;
 
+            uniform float uNightBoost;
+            uniform float uArActive;
+            uniform float uArEyeScale;
+            uniform float uArJawSlim;
+            uniform float uArOverlayKind;
+            uniform vec2 uArLeftEye;
+            uniform vec2 uArRightEye;
+            uniform vec2 uArNose;
+            uniform vec2 uArMouth;
+            uniform float uArEyeDist;
+            uniform float uArFaceRoll;
+            uniform float uArTime;
+
             varying vec2 vQuadUv;
+            varying vec2 vScreenUv;
             varying vec2 vCamUv;
 
             vec2 rgbToCbCr(vec3 rgb) {
@@ -709,36 +798,41 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
                 return clamp(cbW * crW * smoothstep(0.10, 0.24, luma) * smoothstep(0.98, 0.85, luma), 0.0, 1.0);
             }
 
+            vec2 screenToCam(vec2 screenUv) {
+                return (uScreenToCamMat * vec4(clamp(screenUv, vec2(0.0), vec2(1.0)), 0.0, 1.0)).xy;
+            }
+
             // Meta Stage 3: Joint Bilateral / RGB Edge-Guided Upsampling snapping 160p/256p matte
-            // cleanly onto razor-sharp full-resolution camera RGB boundaries
-            float sampleEdgeGuidedMatte(vec2 matteUv, vec2 camUv, vec3 centerRgb, float softness) {
+            // cleanly onto razor-sharp full-resolution camera RGB boundaries in upright screen space
+            float sampleEdgeGuidedMatte(vec2 matteUv, vec3 centerRgb, float softness) {
                 vec2 mStep = vec2(1.0 / 160.0, 1.0 / 284.0) * (0.95 + softness * 1.8);
-                vec2 cStep = vec2(0.0042, 0.0024) * (1.0 + softness * 1.4);
 
                 float m0 = texture2D(uMatteSampler, matteUv).r;
                 float wSum = 1.0;
                 float mSum = m0;
 
-                vec2 o1 = vec2(mStep.x, 0.0);
-                vec3 r1 = texture2D(uTexSampler, clamp(camUv + vec2(cStep.x, 0.0), vec2(0.0), vec2(1.0))).rgb;
+                vec2 uv1 = clamp(matteUv + vec2(mStep.x, 0.0), vec2(0.0), vec2(1.0));
+                vec3 r1 = texture2D(uTexSampler, screenToCam(uv1)).rgb;
                 float w1 = exp(-dot(centerRgb - r1, centerRgb - r1) * 20.0);
-                mSum += texture2D(uMatteSampler, clamp(matteUv + o1, vec2(0.0), vec2(1.0))).r * w1;
+                mSum += texture2D(uMatteSampler, uv1).r * w1;
                 wSum += w1;
 
-                vec3 r2 = texture2D(uTexSampler, clamp(camUv - vec2(cStep.x, 0.0), vec2(0.0), vec2(1.0))).rgb;
+                vec2 uv2 = clamp(matteUv - vec2(mStep.x, 0.0), vec2(0.0), vec2(1.0));
+                vec3 r2 = texture2D(uTexSampler, screenToCam(uv2)).rgb;
                 float w2 = exp(-dot(centerRgb - r2, centerRgb - r2) * 20.0);
-                mSum += texture2D(uMatteSampler, clamp(matteUv - o1, vec2(0.0), vec2(1.0))).r * w2;
+                mSum += texture2D(uMatteSampler, uv2).r * w2;
                 wSum += w2;
 
-                vec2 o3 = vec2(0.0, mStep.y);
-                vec3 r3 = texture2D(uTexSampler, clamp(camUv + vec2(0.0, cStep.y), vec2(0.0), vec2(1.0))).rgb;
+                vec2 uv3 = clamp(matteUv + vec2(0.0, mStep.y), vec2(0.0), vec2(1.0));
+                vec3 r3 = texture2D(uTexSampler, screenToCam(uv3)).rgb;
                 float w3 = exp(-dot(centerRgb - r3, centerRgb - r3) * 20.0);
-                mSum += texture2D(uMatteSampler, clamp(matteUv + o3, vec2(0.0), vec2(1.0))).r * w3;
+                mSum += texture2D(uMatteSampler, uv3).r * w3;
                 wSum += w3;
 
-                vec3 r4 = texture2D(uTexSampler, clamp(camUv - vec2(0.0, cStep.y), vec2(0.0), vec2(1.0))).rgb;
+                vec2 uv4 = clamp(matteUv - vec2(0.0, mStep.y), vec2(0.0), vec2(1.0));
+                vec3 r4 = texture2D(uTexSampler, screenToCam(uv4)).rgb;
                 float w4 = exp(-dot(centerRgb - r4, centerRgb - r4) * 20.0);
-                mSum += texture2D(uMatteSampler, clamp(matteUv - o3, vec2(0.0), vec2(1.0))).r * w4;
+                mSum += texture2D(uMatteSampler, uv4).r * w4;
                 wSum += w4;
 
                 float guided = mSum / max(wSum, 0.001);
@@ -788,16 +882,109 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
                 return mix(col0, col1, fracB);
             }
 
+            vec2 snapBulgeWarp(vec2 uv, vec2 center, float radius, float strength) {
+                vec2 d = vec2((uv.x - center.x) * uAspect, uv.y - center.y);
+                float dist = length(d);
+                if (dist < radius && radius > 0.001) {
+                    float normD = dist / radius;
+                    float factor = 1.0 - strength * (1.0 - normD * normD);
+                    vec2 scaled = d * factor;
+                    return center + vec2(scaled.x / max(uAspect, 0.1), scaled.y);
+                }
+                return uv;
+            }
+
+            vec2 snapJawSlimWarp(vec2 uv) {
+                if (uArJawSlim <= 0.01) return uv;
+                vec2 jawCenter = mix(uArMouth, vec2(uArNose.x, uArMouth.y - uArEyeDist * 0.42), 0.35);
+                float jawWidth = max(uArEyeDist * 1.15, 0.08);
+                float dy = abs(uv.y - jawCenter.y);
+                float vWeight = 1.0 - smoothstep(0.0, uArEyeDist * 1.05, dy);
+                float dx = uv.x - jawCenter.x;
+                float adx = abs(dx);
+                if (adx > 0.005 && adx < jawWidth && vWeight > 0.01) {
+                    float band = sin(clamp(adx / jawWidth, 0.0, 1.0) * 3.14159);
+                    float pull = band * vWeight * uArJawSlim * 0.045;
+                    return vec2(uv.x + sign(dx) * pull, uv.y);
+                }
+                return uv;
+            }
+
+            float snapSdBox(vec2 p, vec2 b) {
+                vec2 d = abs(p) - b;
+                return length(max(d, vec2(0.0))) + min(max(d.x, d.y), 0.0);
+            }
+
+            vec3 applyArFaceOverlay(vec3 rgb, vec2 uv) {
+                if (uArOverlayKind < 0.5) return rgb;
+                vec2 eyeMid = (uArLeftEye + uArRightEye) * 0.5;
+                float eyeSep = max(uArEyeDist, 0.06);
+                vec2 delta = vec2((uv.x - eyeMid.x) * uAspect, uv.y - eyeMid.y);
+                float cr = cos(-uArFaceRoll);
+                float sr = sin(-uArFaceRoll);
+                vec2 p = vec2(delta.x * cr - delta.y * sr, delta.x * sr + delta.y * cr);
+                float scaleUnit = eyeSep * max(uAspect, 0.55);
+
+                if (uArOverlayKind < 1.5) {
+                    // Neon Shades across left..right eye
+                    float halfLensW = scaleUnit * 0.46;
+                    float halfLensH = scaleUnit * 0.24;
+                    float lensOffsetX = scaleUnit * 0.56;
+                    float dLeft = snapSdBox(p - vec2(-lensOffsetX, 0.0), vec2(halfLensW, halfLensH)) - halfLensH * 0.32;
+                    float dRight = snapSdBox(p - vec2(lensOffsetX, 0.0), vec2(halfLensW, halfLensH)) - halfLensH * 0.32;
+                    float dBridge = snapSdBox(p - vec2(0.0, halfLensH * 0.32), vec2(scaleUnit * 0.20, halfLensH * 0.14));
+                    float dGlass = min(dLeft, dRight);
+                    float glassFill = 1.0 - smoothstep(-0.004, 0.004, dGlass);
+                    float rimMask = 1.0 - smoothstep(0.0, 0.008, min(abs(dGlass), dBridge));
+                    vec3 tintCol = mix(vec3(0.05, 0.85, 0.98), vec3(0.55, 0.25, 0.98), clamp((p.x / max(scaleUnit * 1.4, 0.05)) * 0.5 + 0.5, 0.0, 1.0));
+                    float sheen = smoothstep(0.015, 0.0, abs(p.x * 0.55 - p.y - 0.012));
+                    vec3 lensRgb = mix(rgb * 0.32, tintCol, 0.62) + vec3(0.85, 0.96, 1.0) * sheen * 0.38;
+                    rgb = mix(rgb, lensRgb, glassFill * 0.86);
+                    rgb = mix(rgb, vec3(0.22, 0.96, 1.0), rimMask * 0.92);
+                } else if (uArOverlayKind < 2.5) {
+                    // Rose Blush + subtle luminous cheek shimmer
+                    vec2 cheekL = vec2(-scaleUnit * 0.54, -scaleUnit * 0.34);
+                    vec2 cheekR = vec2(scaleUnit * 0.54, -scaleUnit * 0.34);
+                    float rCheek = scaleUnit * 0.34;
+                    float bL = exp(-dot(p - cheekL, p - cheekL) / max(rCheek * rCheek, 0.0005));
+                    float bR = exp(-dot(p - cheekR, p - cheekR) / max(rCheek * rCheek, 0.0005));
+                    float blush = clamp((bL + bR) * 0.42, 0.0, 0.55);
+                    rgb = mix(rgb, vec3(1.0, 0.42, 0.58), blush * 0.55);
+                } else if (uArOverlayKind < 3.5) {
+                    // Golden Sparkles twinkling around cheekbones & brow
+                    float tw1 = 0.5 + 0.5 * sin(uArTime * 3.1);
+                    float tw2 = 0.5 + 0.5 * cos(uArTime * 2.6 + 1.4);
+                    vec2 sp1 = p - vec2(-scaleUnit * 0.86, scaleUnit * 0.14);
+                    vec2 sp2 = p - vec2(scaleUnit * 0.88, -scaleUnit * 0.06);
+                    vec2 sp3 = p - vec2(scaleUnit * 0.42, scaleUnit * 0.48);
+                    float star1 = exp(-(abs(sp1.x) + abs(sp1.y)) / max(scaleUnit * 0.10, 0.005)) * (0.45 + 0.55 * tw1);
+                    float star2 = exp(-(abs(sp2.x) + abs(sp2.y)) / max(scaleUnit * 0.09, 0.005)) * (0.45 + 0.55 * tw2);
+                    float star3 = exp(-(abs(sp3.x) + abs(sp3.y)) / max(scaleUnit * 0.08, 0.005)) * (0.45 + 0.55 * tw1);
+                    float glow = clamp((star1 + star2 + star3) * 0.95, 0.0, 1.0);
+                    rgb = clamp(rgb + vec3(1.0, 0.84, 0.32) * glow * 0.88, 0.0, 1.0);
+                } else {
+                    // Cyber Visor neon strip
+                    float dVisor = snapSdBox(p, vec2(scaleUnit * 1.12, scaleUnit * 0.22)) - scaleUnit * 0.06;
+                    float fill = 1.0 - smoothstep(-0.004, 0.004, dVisor);
+                    float border = 1.0 - smoothstep(0.0, 0.007, abs(dVisor));
+                    float scan = 0.5 + 0.5 * sin(p.y * 190.0 + uArTime * 4.0);
+                    vec3 visorCol = mix(vec3(0.45, 0.18, 0.95), vec3(0.18, 0.88, 0.98), scan * 0.35);
+                    rgb = mix(rgb, mix(rgb * 0.45, visorCol, 0.65), fill * 0.78);
+                    rgb = mix(rgb, vec3(0.75, 0.55, 1.0), border * 0.95);
+                }
+                return rgb;
+            }
+
             void main() {
-                vec2 quadUv = vQuadUv;
+                vec2 screenUv = clamp(vScreenUv, vec2(0.0), vec2(1.0));
                 vec2 camUv = vCamUv;
-                vec2 matteUv = quadUv;
+                vec2 matteUv = screenUv;
                 float inBounds = 1.0;
 
                 if (uHasMotion > 0.5) {
                     // Samsung VDIS per-scanline rolling shutter skew + 360° Horizon Lock + micro-shake homography
-                    float scanSkew = uRollingShutterSkew * (quadUv.y - 0.5);
-                    vec2 centered = (quadUv + vec2(scanSkew, 0.0) - vec2(0.5) - uCombinedOffset) / max(uTotalScale, 0.5);
+                    float scanSkew = uRollingShutterSkew * (screenUv.y - 0.5);
+                    vec2 centered = (screenUv + vec2(scanSkew, 0.0) - vec2(0.5) - uCombinedOffset) / max(uTotalScale, 0.5);
                     vec2 metric = vec2(centered.x * uAspect, centered.y);
                     vec2 rot = vec2(
                         metric.x * uRollCos - metric.y * uRollSin,
@@ -807,26 +994,37 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
                     inBounds = step(0.0, warped.x) * step(warped.x, 1.0) * step(0.0, warped.y) * step(warped.y, 1.0);
                     vec2 clampedWarped = clamp(warped, vec2(0.0), vec2(1.0));
                     matteUv = clampedWarped;
-                    camUv = (uTexMatrix * vec4(clampedWarped, 0.0, 1.0)).xy;
+                    camUv = screenToCam(clampedWarped);
+                }
+
+                // Snapchat AR facial warps (Big Eyes + Slim Jaw) executed cleanly before texture sample
+                vec2 arScreenUv = matteUv;
+                if (uArActive > 0.5 && (uArEyeScale > 0.01 || uArJawSlim > 0.01)) {
+                    float eyeR = max(uArEyeDist * 0.55, 0.04);
+                    arScreenUv = snapBulgeWarp(arScreenUv, uArLeftEye, eyeR, uArEyeScale * 0.55);
+                    arScreenUv = snapBulgeWarp(arScreenUv, uArRightEye, eyeR, uArEyeScale * 0.55);
+                    arScreenUv = snapJawSlimWarp(arScreenUv);
+                    arScreenUv = clamp(arScreenUv, vec2(0.0), vec2(1.0));
+                    camUv = screenToCam(arScreenUv);
                 }
 
                 vec4 baseSample = texture2D(uTexSampler, camUv);
                 vec3 rawRgb = max(baseSample.rgb, vec3(0.0));
                 vec3 rgb = rawRgb;
 
-                // Evaluate edge-guided subject matte once if needed by Smart Cutout OR Portrait/Studio Mode
+                // Evaluate edge-guided subject matte once in upright screen space if needed by Smart Cutout OR Portrait/Studio Mode
                 float subjectMask = 1.0;
                 if (uHasMatte > 0.5) {
                     float matteSoft = (uChromaEnabled > 0.5) ? uChromaSoftness : 0.14;
-                    subjectMask = sampleEdgeGuidedMatte(matteUv, camUv, rawRgb, matteSoft) * inBounds;
+                    subjectMask = sampleEdgeGuidedMatte(matteUv, rawRgb, matteSoft) * inBounds;
                 }
 
-                // 1. Pro DSLR 2-Ring 17-Tap Linear-Light Optical Disc Bokeh (f/1.4 creamy shallow DOF -> f/16 tack-sharp!)
+                // 1. Pro DSLR 16-Tap Golden-Angle Spiral Optical Disc Bokeh (f/1.4 creamy shallow DOF -> f/16 tack-sharp!)
                 if (uBlurRadius > 0.01) {
                     float bgBlurWeight = uBlurRadius;
                     if (uRadialDepthBlur > 0.5) {
                         if (uHasMatte > 0.5) {
-                            float matteBg = 1.0 - smoothstep(0.18, 0.62, subjectMask);
+                            float matteBg = 1.0 - smoothstep(0.20, 0.64, subjectMask);
                             bgBlurWeight *= matteBg;
                         } else {
                             float dFocus = distance(matteUv, uPortraitAnchor);
@@ -834,53 +1032,52 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
                         }
                     }
                     if (bgBlurWeight > 0.01) {
-                        // True optical DSLR shallow-DOF circle-of-confusion radius (~f/1.4..f/16) with specular highlight discs
-                        float coc = pow(clamp(bgBlurWeight, 0.0, 1.0), 1.15);
-                        float baseRad = coc * (uStudioCinematicBokeh > 0.5 ? 0.072 : 0.056);
+                        // True optical DSLR shallow-DOF circle-of-confusion radius (~f/1.4..f/16) with specular disc highlights
+                        float coc = pow(clamp(bgBlurWeight, 0.0, 1.0), 1.12);
+                        float baseRad = coc * (uStudioCinematicBokeh > 0.5 ? 0.082 : 0.064);
                         vec2 radScale = vec2(baseRad / max(uAspect, 0.45), baseRad);
-                        float specBoost = uStudioCinematicBokeh > 0.5 ? 3.2 : 1.75;
+                        float specGain = uStudioCinematicBokeh > 0.5 ? 6.5 : 4.2;
 
                         vec3 c0 = rgb * rgb;
-                        float wSum = 1.0 + dot(c0, vec3(0.3, 0.5, 0.2)) * specBoost;
+                        float l0 = dot(rgb, vec3(0.299, 0.587, 0.114));
+                        float wSum = 1.0 + pow(max(0.0, l0 - 0.60) * 2.5, 2.0) * specGain;
                         vec3 linSum = c0 * wSum;
 
-                        // Inner ring (8 taps at 0.50x CoC) + Outer ring (8 taps at 1.0x CoC)
-                        vec2 o1 = vec2(0.50, 0.0) * radScale;
-                        vec2 o2 = vec2(-0.50, 0.0) * radScale;
-                        vec2 o3 = vec2(0.0, 0.50) * radScale;
-                        vec2 o4 = vec2(0.0, -0.50) * radScale;
-                        vec2 o5 = vec2(0.354, 0.354) * radScale;
-                        vec2 o6 = vec2(-0.354, 0.354) * radScale;
-                        vec2 o7 = vec2(0.354, -0.354) * radScale;
-                        vec2 o8 = vec2(-0.354, -0.354) * radScale;
+                        // 16-tap Golden-Angle Fermat spiral disc (zero ring banding + fgGuard suppresses subject halo)
+                        vec2 g0 = vec2(0.177, 0.000) * radScale;
+                        vec2 g1 = vec2(-0.226, 0.207) * radScale;
+                        vec2 g2 = vec2(0.035, -0.394) * radScale;
+                        vec2 g3 = vec2(0.285, 0.371) * radScale;
+                        vec2 g4 = vec2(-0.522, -0.092) * radScale;
+                        vec2 g5 = vec2(0.495, -0.314) * radScale;
+                        vec2 g6 = vec2(-0.165, 0.616) * radScale;
+                        vec2 g7 = vec2(-0.316, -0.608) * radScale;
+                        vec2 g8 = vec2(0.685, 0.250) * radScale;
+                        vec2 g9 = vec2(-0.713, 0.294) * radScale;
+                        vec2 g10 = vec2(0.343, -0.734) * radScale;
+                        vec2 g11 = vec2(0.254, 0.809) * radScale;
+                        vec2 g12 = vec2(-0.764, -0.443) * radScale;
+                        vec2 g13 = vec2(0.897, -0.197) * radScale;
+                        vec2 g14 = vec2(-0.547, 0.779) * radScale;
+                        vec2 g15 = vec2(-0.127, -0.976) * radScale;
 
-                        vec2 p1 = vec2(0.924, 0.383) * radScale;
-                        vec2 p2 = vec2(0.383, 0.924) * radScale;
-                        vec2 p3 = vec2(-0.383, 0.924) * radScale;
-                        vec2 p4 = vec2(-0.924, 0.383) * radScale;
-                        vec2 p5 = vec2(-0.924, -0.383) * radScale;
-                        vec2 p6 = vec2(-0.383, -0.924) * radScale;
-                        vec2 p7 = vec2(0.383, -0.924) * radScale;
-                        vec2 p8 = vec2(0.924, -0.383) * radScale;
-
-                        vec3 s; float w; float fgGuard; vec2 suv;
-                        suv = clamp(matteUv + o1, vec2(0.005), vec2(0.995)); fgGuard = (uHasMatte > 0.5) ? (1.0 - texture2D(uMatteSampler, suv).r * 0.68) : 1.0; s = texture2D(uTexSampler, (uTexMatrix * vec4(suv, 0.0, 1.0)).xy).rgb; s *= s; w = (1.0 + dot(s, vec3(0.3, 0.5, 0.2)) * specBoost) * fgGuard; linSum += s * w; wSum += w;
-                        suv = clamp(matteUv + o2, vec2(0.005), vec2(0.995)); fgGuard = (uHasMatte > 0.5) ? (1.0 - texture2D(uMatteSampler, suv).r * 0.68) : 1.0; s = texture2D(uTexSampler, (uTexMatrix * vec4(suv, 0.0, 1.0)).xy).rgb; s *= s; w = (1.0 + dot(s, vec3(0.3, 0.5, 0.2)) * specBoost) * fgGuard; linSum += s * w; wSum += w;
-                        suv = clamp(matteUv + o3, vec2(0.005), vec2(0.995)); fgGuard = (uHasMatte > 0.5) ? (1.0 - texture2D(uMatteSampler, suv).r * 0.68) : 1.0; s = texture2D(uTexSampler, (uTexMatrix * vec4(suv, 0.0, 1.0)).xy).rgb; s *= s; w = (1.0 + dot(s, vec3(0.3, 0.5, 0.2)) * specBoost) * fgGuard; linSum += s * w; wSum += w;
-                        suv = clamp(matteUv + o4, vec2(0.005), vec2(0.995)); fgGuard = (uHasMatte > 0.5) ? (1.0 - texture2D(uMatteSampler, suv).r * 0.68) : 1.0; s = texture2D(uTexSampler, (uTexMatrix * vec4(suv, 0.0, 1.0)).xy).rgb; s *= s; w = (1.0 + dot(s, vec3(0.3, 0.5, 0.2)) * specBoost) * fgGuard; linSum += s * w; wSum += w;
-                        suv = clamp(matteUv + o5, vec2(0.005), vec2(0.995)); fgGuard = (uHasMatte > 0.5) ? (1.0 - texture2D(uMatteSampler, suv).r * 0.68) : 1.0; s = texture2D(uTexSampler, (uTexMatrix * vec4(suv, 0.0, 1.0)).xy).rgb; s *= s; w = (1.0 + dot(s, vec3(0.3, 0.5, 0.2)) * specBoost) * fgGuard; linSum += s * w; wSum += w;
-                        suv = clamp(matteUv + o6, vec2(0.005), vec2(0.995)); fgGuard = (uHasMatte > 0.5) ? (1.0 - texture2D(uMatteSampler, suv).r * 0.68) : 1.0; s = texture2D(uTexSampler, (uTexMatrix * vec4(suv, 0.0, 1.0)).xy).rgb; s *= s; w = (1.0 + dot(s, vec3(0.3, 0.5, 0.2)) * specBoost) * fgGuard; linSum += s * w; wSum += w;
-                        suv = clamp(matteUv + o7, vec2(0.005), vec2(0.995)); fgGuard = (uHasMatte > 0.5) ? (1.0 - texture2D(uMatteSampler, suv).r * 0.68) : 1.0; s = texture2D(uTexSampler, (uTexMatrix * vec4(suv, 0.0, 1.0)).xy).rgb; s *= s; w = (1.0 + dot(s, vec3(0.3, 0.5, 0.2)) * specBoost) * fgGuard; linSum += s * w; wSum += w;
-                        suv = clamp(matteUv + o8, vec2(0.005), vec2(0.995)); fgGuard = (uHasMatte > 0.5) ? (1.0 - texture2D(uMatteSampler, suv).r * 0.68) : 1.0; s = texture2D(uTexSampler, (uTexMatrix * vec4(suv, 0.0, 1.0)).xy).rgb; s *= s; w = (1.0 + dot(s, vec3(0.3, 0.5, 0.2)) * specBoost) * fgGuard; linSum += s * w; wSum += w;
-
-                        suv = clamp(matteUv + p1, vec2(0.005), vec2(0.995)); fgGuard = (uHasMatte > 0.5) ? (1.0 - texture2D(uMatteSampler, suv).r * 0.68) : 1.0; s = texture2D(uTexSampler, (uTexMatrix * vec4(suv, 0.0, 1.0)).xy).rgb; s *= s; w = (0.92 + dot(s, vec3(0.3, 0.5, 0.2)) * specBoost) * fgGuard; linSum += s * w; wSum += w;
-                        suv = clamp(matteUv + p2, vec2(0.005), vec2(0.995)); fgGuard = (uHasMatte > 0.5) ? (1.0 - texture2D(uMatteSampler, suv).r * 0.68) : 1.0; s = texture2D(uTexSampler, (uTexMatrix * vec4(suv, 0.0, 1.0)).xy).rgb; s *= s; w = (0.92 + dot(s, vec3(0.3, 0.5, 0.2)) * specBoost) * fgGuard; linSum += s * w; wSum += w;
-                        suv = clamp(matteUv + p3, vec2(0.005), vec2(0.995)); fgGuard = (uHasMatte > 0.5) ? (1.0 - texture2D(uMatteSampler, suv).r * 0.68) : 1.0; s = texture2D(uTexSampler, (uTexMatrix * vec4(suv, 0.0, 1.0)).xy).rgb; s *= s; w = (0.92 + dot(s, vec3(0.3, 0.5, 0.2)) * specBoost) * fgGuard; linSum += s * w; wSum += w;
-                        suv = clamp(matteUv + p4, vec2(0.005), vec2(0.995)); fgGuard = (uHasMatte > 0.5) ? (1.0 - texture2D(uMatteSampler, suv).r * 0.68) : 1.0; s = texture2D(uTexSampler, (uTexMatrix * vec4(suv, 0.0, 1.0)).xy).rgb; s *= s; w = (0.92 + dot(s, vec3(0.3, 0.5, 0.2)) * specBoost) * fgGuard; linSum += s * w; wSum += w;
-                        suv = clamp(matteUv + p5, vec2(0.005), vec2(0.995)); fgGuard = (uHasMatte > 0.5) ? (1.0 - texture2D(uMatteSampler, suv).r * 0.68) : 1.0; s = texture2D(uTexSampler, (uTexMatrix * vec4(suv, 0.0, 1.0)).xy).rgb; s *= s; w = (0.92 + dot(s, vec3(0.3, 0.5, 0.2)) * specBoost) * fgGuard; linSum += s * w; wSum += w;
-                        suv = clamp(matteUv + p6, vec2(0.005), vec2(0.995)); fgGuard = (uHasMatte > 0.5) ? (1.0 - texture2D(uMatteSampler, suv).r * 0.68) : 1.0; s = texture2D(uTexSampler, (uTexMatrix * vec4(suv, 0.0, 1.0)).xy).rgb; s *= s; w = (0.92 + dot(s, vec3(0.3, 0.5, 0.2)) * specBoost) * fgGuard; linSum += s * w; wSum += w;
-                        suv = clamp(matteUv + p7, vec2(0.005), vec2(0.995)); fgGuard = (uHasMatte > 0.5) ? (1.0 - texture2D(uMatteSampler, suv).r * 0.68) : 1.0; s = texture2D(uTexSampler, (uTexMatrix * vec4(suv, 0.0, 1.0)).xy).rgb; s *= s; w = (0.92 + dot(s, vec3(0.3, 0.5, 0.2)) * specBoost) * fgGuard; linSum += s * w; wSum += w;
-                        suv = clamp(matteUv + p8, vec2(0.005), vec2(0.995)); fgGuard = (uHasMatte > 0.5) ? (1.0 - texture2D(uMatteSampler, suv).r * 0.68) : 1.0; s = texture2D(uTexSampler, (uTexMatrix * vec4(suv, 0.0, 1.0)).xy).rgb; s *= s; w = (0.92 + dot(s, vec3(0.3, 0.5, 0.2)) * specBoost) * fgGuard; linSum += s * w; wSum += w;
+                        vec3 s; float ls; float w; float fgGuard; vec2 suv;
+                        suv = clamp(matteUv + g0, vec2(0.004), vec2(0.996)); fgGuard = (uHasMatte > 0.5) ? (1.0 - smoothstep(0.24, 0.68, texture2D(uMatteSampler, suv).r)) : 1.0; s = texture2D(uTexSampler, screenToCam(suv)).rgb; ls = dot(s, vec3(0.299, 0.587, 0.114)); s *= s; w = (1.0 + pow(max(0.0, ls - 0.60) * 2.5, 2.0) * specGain) * fgGuard; linSum += s * w; wSum += w;
+                        suv = clamp(matteUv + g1, vec2(0.004), vec2(0.996)); fgGuard = (uHasMatte > 0.5) ? (1.0 - smoothstep(0.24, 0.68, texture2D(uMatteSampler, suv).r)) : 1.0; s = texture2D(uTexSampler, screenToCam(suv)).rgb; ls = dot(s, vec3(0.299, 0.587, 0.114)); s *= s; w = (1.0 + pow(max(0.0, ls - 0.60) * 2.5, 2.0) * specGain) * fgGuard; linSum += s * w; wSum += w;
+                        suv = clamp(matteUv + g2, vec2(0.004), vec2(0.996)); fgGuard = (uHasMatte > 0.5) ? (1.0 - smoothstep(0.24, 0.68, texture2D(uMatteSampler, suv).r)) : 1.0; s = texture2D(uTexSampler, screenToCam(suv)).rgb; ls = dot(s, vec3(0.299, 0.587, 0.114)); s *= s; w = (1.0 + pow(max(0.0, ls - 0.60) * 2.5, 2.0) * specGain) * fgGuard; linSum += s * w; wSum += w;
+                        suv = clamp(matteUv + g3, vec2(0.004), vec2(0.996)); fgGuard = (uHasMatte > 0.5) ? (1.0 - smoothstep(0.24, 0.68, texture2D(uMatteSampler, suv).r)) : 1.0; s = texture2D(uTexSampler, screenToCam(suv)).rgb; ls = dot(s, vec3(0.299, 0.587, 0.114)); s *= s; w = (1.0 + pow(max(0.0, ls - 0.60) * 2.5, 2.0) * specGain) * fgGuard; linSum += s * w; wSum += w;
+                        suv = clamp(matteUv + g4, vec2(0.004), vec2(0.996)); fgGuard = (uHasMatte > 0.5) ? (1.0 - smoothstep(0.24, 0.68, texture2D(uMatteSampler, suv).r)) : 1.0; s = texture2D(uTexSampler, screenToCam(suv)).rgb; ls = dot(s, vec3(0.299, 0.587, 0.114)); s *= s; w = (1.0 + pow(max(0.0, ls - 0.60) * 2.5, 2.0) * specGain) * fgGuard; linSum += s * w; wSum += w;
+                        suv = clamp(matteUv + g5, vec2(0.004), vec2(0.996)); fgGuard = (uHasMatte > 0.5) ? (1.0 - smoothstep(0.24, 0.68, texture2D(uMatteSampler, suv).r)) : 1.0; s = texture2D(uTexSampler, screenToCam(suv)).rgb; ls = dot(s, vec3(0.299, 0.587, 0.114)); s *= s; w = (1.0 + pow(max(0.0, ls - 0.60) * 2.5, 2.0) * specGain) * fgGuard; linSum += s * w; wSum += w;
+                        suv = clamp(matteUv + g6, vec2(0.004), vec2(0.996)); fgGuard = (uHasMatte > 0.5) ? (1.0 - smoothstep(0.24, 0.68, texture2D(uMatteSampler, suv).r)) : 1.0; s = texture2D(uTexSampler, screenToCam(suv)).rgb; ls = dot(s, vec3(0.299, 0.587, 0.114)); s *= s; w = (1.0 + pow(max(0.0, ls - 0.60) * 2.5, 2.0) * specGain) * fgGuard; linSum += s * w; wSum += w;
+                        suv = clamp(matteUv + g7, vec2(0.004), vec2(0.996)); fgGuard = (uHasMatte > 0.5) ? (1.0 - smoothstep(0.24, 0.68, texture2D(uMatteSampler, suv).r)) : 1.0; s = texture2D(uTexSampler, screenToCam(suv)).rgb; ls = dot(s, vec3(0.299, 0.587, 0.114)); s *= s; w = (1.0 + pow(max(0.0, ls - 0.60) * 2.5, 2.0) * specGain) * fgGuard; linSum += s * w; wSum += w;
+                        suv = clamp(matteUv + g8, vec2(0.004), vec2(0.996)); fgGuard = (uHasMatte > 0.5) ? (1.0 - smoothstep(0.24, 0.68, texture2D(uMatteSampler, suv).r)) : 1.0; s = texture2D(uTexSampler, screenToCam(suv)).rgb; ls = dot(s, vec3(0.299, 0.587, 0.114)); s *= s; w = (1.0 + pow(max(0.0, ls - 0.60) * 2.5, 2.0) * specGain) * fgGuard; linSum += s * w; wSum += w;
+                        suv = clamp(matteUv + g9, vec2(0.004), vec2(0.996)); fgGuard = (uHasMatte > 0.5) ? (1.0 - smoothstep(0.24, 0.68, texture2D(uMatteSampler, suv).r)) : 1.0; s = texture2D(uTexSampler, screenToCam(suv)).rgb; ls = dot(s, vec3(0.299, 0.587, 0.114)); s *= s; w = (1.0 + pow(max(0.0, ls - 0.60) * 2.5, 2.0) * specGain) * fgGuard; linSum += s * w; wSum += w;
+                        suv = clamp(matteUv + g10, vec2(0.004), vec2(0.996)); fgGuard = (uHasMatte > 0.5) ? (1.0 - smoothstep(0.24, 0.68, texture2D(uMatteSampler, suv).r)) : 1.0; s = texture2D(uTexSampler, screenToCam(suv)).rgb; ls = dot(s, vec3(0.299, 0.587, 0.114)); s *= s; w = (1.0 + pow(max(0.0, ls - 0.60) * 2.5, 2.0) * specGain) * fgGuard; linSum += s * w; wSum += w;
+                        suv = clamp(matteUv + g11, vec2(0.004), vec2(0.996)); fgGuard = (uHasMatte > 0.5) ? (1.0 - smoothstep(0.24, 0.68, texture2D(uMatteSampler, suv).r)) : 1.0; s = texture2D(uTexSampler, screenToCam(suv)).rgb; ls = dot(s, vec3(0.299, 0.587, 0.114)); s *= s; w = (1.0 + pow(max(0.0, ls - 0.60) * 2.5, 2.0) * specGain) * fgGuard; linSum += s * w; wSum += w;
+                        suv = clamp(matteUv + g12, vec2(0.004), vec2(0.996)); fgGuard = (uHasMatte > 0.5) ? (1.0 - smoothstep(0.24, 0.68, texture2D(uMatteSampler, suv).r)) : 1.0; s = texture2D(uTexSampler, screenToCam(suv)).rgb; ls = dot(s, vec3(0.299, 0.587, 0.114)); s *= s; w = (1.0 + pow(max(0.0, ls - 0.60) * 2.5, 2.0) * specGain) * fgGuard; linSum += s * w; wSum += w;
+                        suv = clamp(matteUv + g13, vec2(0.004), vec2(0.996)); fgGuard = (uHasMatte > 0.5) ? (1.0 - smoothstep(0.24, 0.68, texture2D(uMatteSampler, suv).r)) : 1.0; s = texture2D(uTexSampler, screenToCam(suv)).rgb; ls = dot(s, vec3(0.299, 0.587, 0.114)); s *= s; w = (1.0 + pow(max(0.0, ls - 0.60) * 2.5, 2.0) * specGain) * fgGuard; linSum += s * w; wSum += w;
+                        suv = clamp(matteUv + g14, vec2(0.004), vec2(0.996)); fgGuard = (uHasMatte > 0.5) ? (1.0 - smoothstep(0.24, 0.68, texture2D(uMatteSampler, suv).r)) : 1.0; s = texture2D(uTexSampler, screenToCam(suv)).rgb; ls = dot(s, vec3(0.299, 0.587, 0.114)); s *= s; w = (1.0 + pow(max(0.0, ls - 0.60) * 2.5, 2.0) * specGain) * fgGuard; linSum += s * w; wSum += w;
+                        suv = clamp(matteUv + g15, vec2(0.004), vec2(0.996)); fgGuard = (uHasMatte > 0.5) ? (1.0 - smoothstep(0.24, 0.68, texture2D(uMatteSampler, suv).r)) : 1.0; s = texture2D(uTexSampler, screenToCam(suv)).rgb; ls = dot(s, vec3(0.299, 0.587, 0.114)); s *= s; w = (1.0 + pow(max(0.0, ls - 0.60) * 2.5, 2.0) * specGain) * fgGuard; linSum += s * w; wSum += w;
 
                         vec3 bokehRgb = sqrt(max(linSum / max(wSum, 0.001), vec3(0.0)));
                         rgb = mix(rgb, bokehRgb, clamp(bgBlurWeight * 1.65, 0.0, 1.0));
@@ -982,9 +1179,9 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
                     rgb += vec3(1.0, 0.88, 0.76) * bright * uGlow * 0.20;
                 }
 
-                // 7. Composite Edits-style Green Screen backdrop directly on GPU (aspect-fill + ambient light wrap)
+                // 7. Composite Edits-style Green Screen backdrop directly on GPU in upright screenUv space
                 if (uChromaEnabled > 0.5) {
-                    vec2 fillUv = aspectFillUv(quadUv, uAspect, uBgAspect);
+                    vec2 fillUv = aspectFillUv(screenUv, uAspect, uBgAspect);
                     vec2 bgUv = clamp((fillUv - vec2(0.5)) / max(uBgScale, 0.5) + vec2(0.5) - uBgOffset, vec2(0.0), vec2(1.0));
                     vec3 bgCol;
                     if (uBgMode > 1.5) {
@@ -993,7 +1190,7 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
                     } else if (uBgMode > 0.5) {
                         bgCol = texture2D(uBgPhotoSampler, vec2(bgUv.x, 1.0 - bgUv.y)).rgb;
                     } else {
-                        bgCol = mix(uBgBotColor, uBgTopColor, quadUv.y);
+                        bgCol = mix(uBgBotColor, uBgTopColor, screenUv.y);
                     }
                     // Subtle ambient light wrap along semi-transparent hair/shoulder rim so cutout blends naturally
                     float fgAlpha = chromaMask * inBounds;
@@ -1006,7 +1203,7 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
                 if (uStudioMode > 0.5) {
                     // Synthetic 3D portrait dome surface normal anchored to real Camera2 hardware face / focus center
                     if (uStudioRelightKind > 0.5) {
-                        vec2 faceCoord = (quadUv - uPortraitAnchor) / vec2(0.28, 0.34);
+                        vec2 faceCoord = (screenUv - uPortraitAnchor) / vec2(0.28, 0.34);
                         float r2 = clamp(dot(faceCoord, faceCoord), 0.0, 0.98);
                         vec3 normalN = normalize(vec3(faceCoord.x, faceCoord.y, sqrt(max(0.02, 1.0 - r2))));
                         float faceRegion = subjectMask * (1.0 - smoothstep(0.75, 1.25, length(faceCoord)));
@@ -1029,21 +1226,21 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
                     float cutoutAlpha = smoothstep(0.22, 0.68, subjectMask);
                     if (uStudioStageBlack > 0.5) {
                         // Stage Light / Stage Mono (Black): pure #000000 backdrop + tight face/centroid radial spotlight + contrast pop
-                        float spotDist = distance(quadUv, uPortraitAnchor);
+                        float spotDist = distance(screenUv, uPortraitAnchor);
                         float spotlight = 1.0 - smoothstep(0.18, 0.72, spotDist);
                         vec3 litSubject = rgb * (0.65 + 0.55 * spotlight);
                         litSubject = clamp((litSubject - vec3(0.5)) * 1.12 + vec3(0.5), 0.0, 1.0);
                         rgb = mix(vec3(0.0), litSubject, cutoutAlpha);
                     } else if (uStudioStageWhite > 0.5 || uStudioHighKey > 0.5) {
                         // Stage Light / Stage Mono (White) & High-Key Mono: clean subject cut out on pure studio white backdrop
-                        float spotDist = distance(quadUv, uPortraitAnchor);
+                        float spotDist = distance(screenUv, uPortraitAnchor);
                         float spotlight = 1.0 - smoothstep(0.22, 0.78, spotDist);
                         vec3 litSubject = clamp(rgb * (0.86 + 0.24 * spotlight), 0.0, 1.0);
                         vec3 whiteBackdrop = (uStudioStageWhite > 0.5) ? vec3(0.99) : vec3(0.965);
                         rgb = mix(whiteBackdrop, litSubject, cutoutAlpha);
                     } else if (uStudioCutoutBackdrop > 0.5) {
                         // Studio Cutout: clean isolated subject over user-picked studio cyclorama color
-                        vec3 cycGrad = mix(uStudioCutoutColor * 0.84, uStudioCutoutColor * 1.12, quadUv.y);
+                        vec3 cycGrad = mix(uStudioCutoutColor * 0.84, uStudioCutoutColor * 1.12, screenUv.y);
                         rgb = mix(clamp(cycGrad, 0.0, 1.0), clamp(rgb, 0.0, 1.0), cutoutAlpha);
                     } else if (uStudioColorPop > 0.5) {
                         // Color Pop: full-color subject over desaturated monochrome background
@@ -1057,7 +1254,7 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
                         rgb = clamp(darkenedBg + vec3(1.0, 0.80, 0.56) * rimBand * 0.48, 0.0, 1.0);
                     } else if (uStudioSpotlight > 0.5) {
                         // Subtle directional studio falloff preserving foreground clarity
-                        float d = distance(quadUv, uPortraitAnchor) / 0.76;
+                        float d = distance(screenUv, uPortraitAnchor) / 0.76;
                         float fall = smoothstep(0.28, 1.08, d) * (1.0 - subjectMask * 0.65);
                         float alpha = clamp(fall * uStudioFalloff, 0.0, 0.72);
                         rgb *= (1.0 - alpha);
@@ -1066,14 +1263,27 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
 
                 // 9. Optical cinema vignette (smooth quadratic corner falloff, zero rectangular border shadow)
                 if (uVignette > 0.01) {
-                    float dv = distance(quadUv, vec2(0.5));
+                    float dv = distance(screenUv, vec2(0.5));
                     float v = smoothstep(0.42, 0.96, dv);
                     rgb *= (1.0 - v * v * uVignette * 0.72);
                 }
 
-                // 10. Procedural animated GPU film grain
+                // 10. Snapchat Night Boost adaptive low-light lift (shadow & gamma recovery without blowing highlights)
+                if (uNightBoost > 0.01) {
+                    float lNight = dot(rgb, vec3(0.299, 0.587, 0.114));
+                    vec3 gammaLifted = pow(max(clamp(rgb, 0.0, 1.0), vec3(0.0001)), vec3(0.66)) * 1.08 + vec3(0.025);
+                    float shadowMask = 1.0 - smoothstep(0.45, 0.96, lNight);
+                    rgb = mix(rgb, clamp(gammaLifted, 0.0, 1.0), clamp(uNightBoost * (0.48 + 0.52 * shadowMask), 0.0, 1.0));
+                }
+
+                // 11. Snapchat procedural AR Face Overlays (Neon Shades, Rose Blush, Golden Sparkle, Cyber Visor)
+                if (uArActive > 0.5 && uArOverlayKind > 0.5) {
+                    rgb = applyArFaceOverlay(rgb, matteUv);
+                }
+
+                // 12. Procedural animated GPU film grain
                 if (uGrain > 0.01) {
-                    float n = fastHash(quadUv * vec2(420.0, 740.0) + vec2(uGrainSeed, uGrainSeed * 1.37)) - 0.5;
+                    float n = fastHash(screenUv * vec2(420.0, 740.0) + vec2(uGrainSeed, uGrainSeed * 1.37)) - 0.5;
                     rgb += vec3(n * uGrain * 0.14);
                 }
 
@@ -1152,6 +1362,8 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
 
             uniform sampler2D uTexSampler;
             uniform sampler2D uLut3dSampler;
+            uniform sampler2D uAiMaskSampler;
+            uniform float uHasAiMask;
             uniform float uHasLut3d;
             uniform float uLut3dSize;
             uniform float uLutAtlasIndex;
@@ -1203,16 +1415,66 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
                 return clamp(cbW * crW * smoothstep(0.10, 0.24, luma) * smoothstep(0.98, 0.85, luma), 0.0, 1.0);
             }
 
-            float computePhotoSubjectMask(vec2 uv) {
-                // Photo bitmap upload uses top-down Y (0 = top, 1 = bottom)
+            // Edge-guided bilateral upsampling of ML Kit SegmentationMask onto full-resolution still photo RGB edges
+            float samplePhotoEdgeGuidedMask(vec2 uv, vec3 centerRgb) {
+                vec2 mStep = vec2(1.0 / 256.0, 1.0 / 340.0);
+                vec2 cStep = vec2(0.0028, 0.0022);
+                float m0 = texture2D(uAiMaskSampler, uv).r;
+                float wSum = 1.0;
+                float mSum = m0;
+
+                vec3 r1 = texture2D(uTexSampler, clamp(uv + vec2(cStep.x, 0.0), vec2(0.0), vec2(1.0))).rgb;
+                float w1 = exp(-dot(centerRgb - r1, centerRgb - r1) * 18.0);
+                mSum += texture2D(uAiMaskSampler, clamp(uv + vec2(mStep.x, 0.0), vec2(0.0), vec2(1.0))).r * w1;
+                wSum += w1;
+
+                vec3 r2 = texture2D(uTexSampler, clamp(uv - vec2(cStep.x, 0.0), vec2(0.0), vec2(1.0))).rgb;
+                float w2 = exp(-dot(centerRgb - r2, centerRgb - r2) * 18.0);
+                mSum += texture2D(uAiMaskSampler, clamp(uv - vec2(mStep.x, 0.0), vec2(0.0), vec2(1.0))).r * w2;
+                wSum += w2;
+
+                vec3 r3 = texture2D(uTexSampler, clamp(uv + vec2(0.0, cStep.y), vec2(0.0), vec2(1.0))).rgb;
+                float w3 = exp(-dot(centerRgb - r3, centerRgb - r3) * 18.0);
+                mSum += texture2D(uAiMaskSampler, clamp(uv + vec2(0.0, mStep.y), vec2(0.0), vec2(1.0))).r * w3;
+                wSum += w3;
+
+                vec3 r4 = texture2D(uTexSampler, clamp(uv - vec2(0.0, cStep.y), vec2(0.0), vec2(1.0))).rgb;
+                float w4 = exp(-dot(centerRgb - r4, centerRgb - r4) * 18.0);
+                mSum += texture2D(uAiMaskSampler, clamp(uv - vec2(0.0, mStep.y), vec2(0.0), vec2(1.0))).r * w4;
+                wSum += w4;
+
+                return smoothstep(0.32, 0.68, mSum / max(wSum, 0.001));
+            }
+
+            float photoColorDist(vec3 a, vec3 b) {
+                vec2 ca = rgbToCbCr(a);
+                vec2 cb = rgbToCbCr(b);
+                return max(distance(ca, cb) * 2.15 + abs(dot(a - b, vec3(0.299, 0.587, 0.114))) * 0.30, length(a - b) * 0.42);
+            }
+
+            // Dynamic color-affinity vs perimeter-background segmentation for non-human subjects in still photos (zero ovals)
+            float computePhotoSubjectMask(vec2 uv, vec3 curRgb) {
                 vec2 anchor = vec2(uPortraitAnchor.x, 1.0 - uPortraitAnchor.y);
-                vec2 headRad = clamp(uFaceRadii * vec2(1.18, 1.28), vec2(0.13, 0.15), vec2(0.24, 0.28));
-                float headCore = 1.0 - smoothstep(0.60, 0.98, length((uv - anchor) / headRad));
-                vec2 torsoCenter = vec2(anchor.x, anchor.y + headRad.y * 1.42);
-                vec2 torsoRad = vec2(headRad.x * 1.52, clamp((1.0 - anchor.y) * 0.68, 0.24, 0.44));
-                float belowChin = smoothstep(anchor.y - headRad.y * 0.05, anchor.y + headRad.y * 0.62, uv.y);
-                float torsoCore = (1.0 - smoothstep(0.62, 0.98, length((uv - torsoCenter) / torsoRad))) * belowChin;
-                return clamp(max(headCore, torsoCore), 0.0, 1.0);
+                vec3 fg0 = texture2D(uTexSampler, clamp(anchor, vec2(0.02), vec2(0.98))).rgb;
+                vec3 fg1 = texture2D(uTexSampler, clamp(anchor + vec2(0.04, 0.0), vec2(0.02), vec2(0.98))).rgb;
+                float fgDist = min(photoColorDist(curRgb, fg0), photoColorDist(curRgb, fg1));
+
+                float bgDist = min(
+                    min(
+                        photoColorDist(curRgb, texture2D(uTexSampler, vec2(0.04, 0.04)).rgb),
+                        photoColorDist(curRgb, texture2D(uTexSampler, vec2(0.96, 0.04)).rgb)
+                    ),
+                    min(
+                        photoColorDist(curRgb, texture2D(uTexSampler, vec2(0.03, 0.50)).rgb),
+                        photoColorDist(curRgb, texture2D(uTexSampler, vec2(0.97, 0.50)).rgb)
+                    )
+                );
+
+                float distinctBg = smoothstep(0.08, 0.28, bgDist);
+                float relWin = smoothstep(-0.02, 0.16, bgDist - fgDist);
+                float fgMatch = 1.0 - smoothstep(0.06, 0.26, fgDist);
+                float reach = 1.0 - smoothstep(0.32, 0.86, length(uv - anchor));
+                return clamp(max(relWin, fgMatch) * distinctBg * mix(1.0, reach, 0.55), 0.0, 1.0);
             }
 
             vec3 sample2DStripLut(vec3 c) {
@@ -1243,36 +1505,65 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
                 vec2 uv = vQuadUv;
                 vec3 rawRgb = max(texture2D(uTexSampler, uv).rgb, vec3(0.0));
                 vec3 rgb = rawRgb;
-                float photoMask = (uStudioMode > 0.5) ? computePhotoSubjectMask(uv) : 1.0;
+                float photoMask = 1.0;
+                if (uStudioMode > 0.5 || uRadialDepthBlur > 0.5) {
+                    photoMask = (uHasAiMask > 0.5)
+                        ? samplePhotoEdgeGuidedMask(uv, rawRgb)
+                        : computePhotoSubjectMask(uv, rawRgb);
+                }
 
                 if (uBlurRadius > 0.01) {
                     float bgBlurWeight = uBlurRadius;
                     if (uRadialDepthBlur > 0.5) {
-                        bgBlurWeight *= (1.0 - smoothstep(0.18, 0.62, photoMask));
+                        bgBlurWeight *= (1.0 - smoothstep(0.20, 0.64, photoMask));
                     }
                     if (bgBlurWeight > 0.01) {
-                        float coc = pow(clamp(bgBlurWeight, 0.0, 1.0), 1.15);
-                        float baseRad = coc * (uStudioCinematicBokeh > 0.5 ? 0.048 : 0.036);
+                        float coc = pow(clamp(bgBlurWeight, 0.0, 1.0), 1.12);
+                        float baseRad = coc * (uStudioCinematicBokeh > 0.5 ? 0.068 : 0.052);
                         vec2 radScale = vec2(baseRad / max(uAspect, 0.45), baseRad);
-                        float specBoost = uStudioCinematicBokeh > 0.5 ? 3.0 : 1.65;
+                        float specGain = uStudioCinematicBokeh > 0.5 ? 6.5 : 4.2;
                         vec3 c0 = rgb * rgb;
-                        float wSum = 1.0 + dot(c0, vec3(0.3, 0.5, 0.2)) * specBoost;
+                        float l0 = dot(rgb, vec3(0.299, 0.587, 0.114));
+                        float wSum = 1.0 + pow(max(0.0, l0 - 0.60) * 2.5, 2.0) * specGain;
                         vec3 linSum = c0 * wSum;
-                        vec3 s; float w;
-                        s = texture2D(uTexSampler, clamp(uv + vec2(0.50, 0.0) * radScale, vec2(0.0), vec2(1.0))).rgb; s *= s; w = 1.0 + dot(s, vec3(0.3, 0.5, 0.2)) * specBoost; linSum += s * w; wSum += w;
-                        s = texture2D(uTexSampler, clamp(uv + vec2(-0.50, 0.0) * radScale, vec2(0.0), vec2(1.0))).rgb; s *= s; w = 1.0 + dot(s, vec3(0.3, 0.5, 0.2)) * specBoost; linSum += s * w; wSum += w;
-                        s = texture2D(uTexSampler, clamp(uv + vec2(0.0, 0.50) * radScale, vec2(0.0), vec2(1.0))).rgb; s *= s; w = 1.0 + dot(s, vec3(0.3, 0.5, 0.2)) * specBoost; linSum += s * w; wSum += w;
-                        s = texture2D(uTexSampler, clamp(uv + vec2(0.0, -0.50) * radScale, vec2(0.0), vec2(1.0))).rgb; s *= s; w = 1.0 + dot(s, vec3(0.3, 0.5, 0.2)) * specBoost; linSum += s * w; wSum += w;
-                        s = texture2D(uTexSampler, clamp(uv + vec2(0.924, 0.383) * radScale, vec2(0.0), vec2(1.0))).rgb; s *= s; w = 0.92 + dot(s, vec3(0.3, 0.5, 0.2)) * specBoost; linSum += s * w; wSum += w;
-                        s = texture2D(uTexSampler, clamp(uv + vec2(-0.924, 0.383) * radScale, vec2(0.0), vec2(1.0))).rgb; s *= s; w = 0.92 + dot(s, vec3(0.3, 0.5, 0.2)) * specBoost; linSum += s * w; wSum += w;
-                        s = texture2D(uTexSampler, clamp(uv + vec2(0.383, -0.924) * radScale, vec2(0.0), vec2(1.0))).rgb; s *= s; w = 0.92 + dot(s, vec3(0.3, 0.5, 0.2)) * specBoost; linSum += s * w; wSum += w;
-                        s = texture2D(uTexSampler, clamp(uv + vec2(-0.383, -0.924) * radScale, vec2(0.0), vec2(1.0))).rgb; s *= s; w = 0.92 + dot(s, vec3(0.3, 0.5, 0.2)) * specBoost; linSum += s * w; wSum += w;
-                        s = texture2D(uTexSampler, clamp(uv + vec2(0.383, 0.924) * radScale, vec2(0.0), vec2(1.0))).rgb; s *= s; w = 0.92 + dot(s, vec3(0.3, 0.5, 0.2)) * specBoost; linSum += s * w; wSum += w;
-                        s = texture2D(uTexSampler, clamp(uv + vec2(-0.383, 0.924) * radScale, vec2(0.0), vec2(1.0))).rgb; s *= s; w = 0.92 + dot(s, vec3(0.3, 0.5, 0.2)) * specBoost; linSum += s * w; wSum += w;
-                        s = texture2D(uTexSampler, clamp(uv + vec2(0.924, -0.383) * radScale, vec2(0.0), vec2(1.0))).rgb; s *= s; w = 0.92 + dot(s, vec3(0.3, 0.5, 0.2)) * specBoost; linSum += s * w; wSum += w;
-                        s = texture2D(uTexSampler, clamp(uv + vec2(-0.924, -0.383) * radScale, vec2(0.0), vec2(1.0))).rgb; s *= s; w = 0.92 + dot(s, vec3(0.3, 0.5, 0.2)) * specBoost; linSum += s * w; wSum += w;
+
+                        vec2 g0 = vec2(0.177, 0.000) * radScale;
+                        vec2 g1 = vec2(-0.226, 0.207) * radScale;
+                        vec2 g2 = vec2(0.035, -0.394) * radScale;
+                        vec2 g3 = vec2(0.285, 0.371) * radScale;
+                        vec2 g4 = vec2(-0.522, -0.092) * radScale;
+                        vec2 g5 = vec2(0.495, -0.314) * radScale;
+                        vec2 g6 = vec2(-0.165, 0.616) * radScale;
+                        vec2 g7 = vec2(-0.316, -0.608) * radScale;
+                        vec2 g8 = vec2(0.685, 0.250) * radScale;
+                        vec2 g9 = vec2(-0.713, 0.294) * radScale;
+                        vec2 g10 = vec2(0.343, -0.734) * radScale;
+                        vec2 g11 = vec2(0.254, 0.809) * radScale;
+                        vec2 g12 = vec2(-0.764, -0.443) * radScale;
+                        vec2 g13 = vec2(0.897, -0.197) * radScale;
+                        vec2 g14 = vec2(-0.547, 0.779) * radScale;
+                        vec2 g15 = vec2(-0.127, -0.976) * radScale;
+
+                        vec3 s; float ls; float w; float fgGuard; vec2 suv;
+                        suv = clamp(uv + g0, vec2(0.004), vec2(0.996)); fgGuard = (uHasAiMask > 0.5) ? (1.0 - smoothstep(0.26, 0.68, texture2D(uAiMaskSampler, suv).r)) : 1.0; s = texture2D(uTexSampler, suv).rgb; ls = dot(s, vec3(0.299, 0.587, 0.114)); s *= s; w = (1.0 + pow(max(0.0, ls - 0.60) * 2.5, 2.0) * specGain) * fgGuard; linSum += s * w; wSum += w;
+                        suv = clamp(uv + g1, vec2(0.004), vec2(0.996)); fgGuard = (uHasAiMask > 0.5) ? (1.0 - smoothstep(0.26, 0.68, texture2D(uAiMaskSampler, suv).r)) : 1.0; s = texture2D(uTexSampler, suv).rgb; ls = dot(s, vec3(0.299, 0.587, 0.114)); s *= s; w = (1.0 + pow(max(0.0, ls - 0.60) * 2.5, 2.0) * specGain) * fgGuard; linSum += s * w; wSum += w;
+                        suv = clamp(uv + g2, vec2(0.004), vec2(0.996)); fgGuard = (uHasAiMask > 0.5) ? (1.0 - smoothstep(0.26, 0.68, texture2D(uAiMaskSampler, suv).r)) : 1.0; s = texture2D(uTexSampler, suv).rgb; ls = dot(s, vec3(0.299, 0.587, 0.114)); s *= s; w = (1.0 + pow(max(0.0, ls - 0.60) * 2.5, 2.0) * specGain) * fgGuard; linSum += s * w; wSum += w;
+                        suv = clamp(uv + g3, vec2(0.004), vec2(0.996)); fgGuard = (uHasAiMask > 0.5) ? (1.0 - smoothstep(0.26, 0.68, texture2D(uAiMaskSampler, suv).r)) : 1.0; s = texture2D(uTexSampler, suv).rgb; ls = dot(s, vec3(0.299, 0.587, 0.114)); s *= s; w = (1.0 + pow(max(0.0, ls - 0.60) * 2.5, 2.0) * specGain) * fgGuard; linSum += s * w; wSum += w;
+                        suv = clamp(uv + g4, vec2(0.004), vec2(0.996)); fgGuard = (uHasAiMask > 0.5) ? (1.0 - smoothstep(0.26, 0.68, texture2D(uAiMaskSampler, suv).r)) : 1.0; s = texture2D(uTexSampler, suv).rgb; ls = dot(s, vec3(0.299, 0.587, 0.114)); s *= s; w = (1.0 + pow(max(0.0, ls - 0.60) * 2.5, 2.0) * specGain) * fgGuard; linSum += s * w; wSum += w;
+                        suv = clamp(uv + g5, vec2(0.004), vec2(0.996)); fgGuard = (uHasAiMask > 0.5) ? (1.0 - smoothstep(0.26, 0.68, texture2D(uAiMaskSampler, suv).r)) : 1.0; s = texture2D(uTexSampler, suv).rgb; ls = dot(s, vec3(0.299, 0.587, 0.114)); s *= s; w = (1.0 + pow(max(0.0, ls - 0.60) * 2.5, 2.0) * specGain) * fgGuard; linSum += s * w; wSum += w;
+                        suv = clamp(uv + g6, vec2(0.004), vec2(0.996)); fgGuard = (uHasAiMask > 0.5) ? (1.0 - smoothstep(0.26, 0.68, texture2D(uAiMaskSampler, suv).r)) : 1.0; s = texture2D(uTexSampler, suv).rgb; ls = dot(s, vec3(0.299, 0.587, 0.114)); s *= s; w = (1.0 + pow(max(0.0, ls - 0.60) * 2.5, 2.0) * specGain) * fgGuard; linSum += s * w; wSum += w;
+                        suv = clamp(uv + g7, vec2(0.004), vec2(0.996)); fgGuard = (uHasAiMask > 0.5) ? (1.0 - smoothstep(0.26, 0.68, texture2D(uAiMaskSampler, suv).r)) : 1.0; s = texture2D(uTexSampler, suv).rgb; ls = dot(s, vec3(0.299, 0.587, 0.114)); s *= s; w = (1.0 + pow(max(0.0, ls - 0.60) * 2.5, 2.0) * specGain) * fgGuard; linSum += s * w; wSum += w;
+                        suv = clamp(uv + g8, vec2(0.004), vec2(0.996)); fgGuard = (uHasAiMask > 0.5) ? (1.0 - smoothstep(0.26, 0.68, texture2D(uAiMaskSampler, suv).r)) : 1.0; s = texture2D(uTexSampler, suv).rgb; ls = dot(s, vec3(0.299, 0.587, 0.114)); s *= s; w = (1.0 + pow(max(0.0, ls - 0.60) * 2.5, 2.0) * specGain) * fgGuard; linSum += s * w; wSum += w;
+                        suv = clamp(uv + g9, vec2(0.004), vec2(0.996)); fgGuard = (uHasAiMask > 0.5) ? (1.0 - smoothstep(0.26, 0.68, texture2D(uAiMaskSampler, suv).r)) : 1.0; s = texture2D(uTexSampler, suv).rgb; ls = dot(s, vec3(0.299, 0.587, 0.114)); s *= s; w = (1.0 + pow(max(0.0, ls - 0.60) * 2.5, 2.0) * specGain) * fgGuard; linSum += s * w; wSum += w;
+                        suv = clamp(uv + g10, vec2(0.004), vec2(0.996)); fgGuard = (uHasAiMask > 0.5) ? (1.0 - smoothstep(0.26, 0.68, texture2D(uAiMaskSampler, suv).r)) : 1.0; s = texture2D(uTexSampler, suv).rgb; ls = dot(s, vec3(0.299, 0.587, 0.114)); s *= s; w = (1.0 + pow(max(0.0, ls - 0.60) * 2.5, 2.0) * specGain) * fgGuard; linSum += s * w; wSum += w;
+                        suv = clamp(uv + g11, vec2(0.004), vec2(0.996)); fgGuard = (uHasAiMask > 0.5) ? (1.0 - smoothstep(0.26, 0.68, texture2D(uAiMaskSampler, suv).r)) : 1.0; s = texture2D(uTexSampler, suv).rgb; ls = dot(s, vec3(0.299, 0.587, 0.114)); s *= s; w = (1.0 + pow(max(0.0, ls - 0.60) * 2.5, 2.0) * specGain) * fgGuard; linSum += s * w; wSum += w;
+                        suv = clamp(uv + g12, vec2(0.004), vec2(0.996)); fgGuard = (uHasAiMask > 0.5) ? (1.0 - smoothstep(0.26, 0.68, texture2D(uAiMaskSampler, suv).r)) : 1.0; s = texture2D(uTexSampler, suv).rgb; ls = dot(s, vec3(0.299, 0.587, 0.114)); s *= s; w = (1.0 + pow(max(0.0, ls - 0.60) * 2.5, 2.0) * specGain) * fgGuard; linSum += s * w; wSum += w;
+                        suv = clamp(uv + g13, vec2(0.004), vec2(0.996)); fgGuard = (uHasAiMask > 0.5) ? (1.0 - smoothstep(0.26, 0.68, texture2D(uAiMaskSampler, suv).r)) : 1.0; s = texture2D(uTexSampler, suv).rgb; ls = dot(s, vec3(0.299, 0.587, 0.114)); s *= s; w = (1.0 + pow(max(0.0, ls - 0.60) * 2.5, 2.0) * specGain) * fgGuard; linSum += s * w; wSum += w;
+                        suv = clamp(uv + g14, vec2(0.004), vec2(0.996)); fgGuard = (uHasAiMask > 0.5) ? (1.0 - smoothstep(0.26, 0.68, texture2D(uAiMaskSampler, suv).r)) : 1.0; s = texture2D(uTexSampler, suv).rgb; ls = dot(s, vec3(0.299, 0.587, 0.114)); s *= s; w = (1.0 + pow(max(0.0, ls - 0.60) * 2.5, 2.0) * specGain) * fgGuard; linSum += s * w; wSum += w;
+                        suv = clamp(uv + g15, vec2(0.004), vec2(0.996)); fgGuard = (uHasAiMask > 0.5) ? (1.0 - smoothstep(0.26, 0.68, texture2D(uAiMaskSampler, suv).r)) : 1.0; s = texture2D(uTexSampler, suv).rgb; ls = dot(s, vec3(0.299, 0.587, 0.114)); s *= s; w = (1.0 + pow(max(0.0, ls - 0.60) * 2.5, 2.0) * specGain) * fgGuard; linSum += s * w; wSum += w;
+
                         vec3 bokehRgb = sqrt(max(linSum / max(wSum, 0.001), vec3(0.0)));
-                        rgb = mix(rgb, bokehRgb, clamp(bgBlurWeight * 1.55, 0.0, 1.0));
+                        rgb = mix(rgb, bokehRgb, clamp(bgBlurWeight * 1.65, 0.0, 1.0));
                     }
                 }
 
@@ -1345,7 +1636,8 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
 
                 if (uVignette > 0.01) {
                     float dv = distance(uv, vec2(0.5));
-                    rgb *= (1.0 - smoothstep(0.36, 0.88, dv) * uVignette);
+                    float v = smoothstep(0.42, 0.96, dv);
+                    rgb *= (1.0 - v * v * uVignette * 0.72);
                 }
 
                 gl_FragColor = vec4(clamp(rgb, 0.0, 1.0), 1.0);
@@ -1561,6 +1853,23 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
     private val tileBitmapPool: Array<Bitmap?> = arrayOfNulls(2)
     private var tilePoolSlot: Int = 0
 
+    // Reusable Fast Snap FBO + buffers for zero-shutter-lag (~12ms) GPU photo capture
+    private var fastSnapFboId: Int = 0
+    private var fastSnapTexId: Int = 0
+    private var fastSnapWidth: Int = 0
+    private var fastSnapHeight: Int = 0
+    private var fastSnapReadBuffer: ByteBuffer? = null
+    private var fastSnapIntPixels: IntArray? = null
+
+    // Lock-free ML Kit SnapFaceState pushed from SnapFaceAnalyzer
+    @Volatile
+    private var snapFaceState: com.kimo.feature.camera.domain.model.SnapFaceState =
+        com.kimo.feature.camera.domain.model.SnapFaceState.NONE
+
+    // Reusable render-loop target scratch lists (zero heap allocations per frame at 60-120 FPS)
+    private val targetsScratch = ArrayList<OutputTarget>(3)
+    private val targetsMaskScratch = ArrayList<Int>(3)
+
     private var passthroughProgram: Int = 0
     private var unifiedProgram: Int = 0
     private var matteProgram: Int = 0
@@ -1587,6 +1896,14 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
     private val quadUvBuf: FloatBuffer = createFloatBuffer(STRIP_MESH_UV)
     private val stMatrix = FloatArray(16).apply { Matrix.setIdentityM(this, 0) }
     private val texMatrix = FloatArray(16).apply { Matrix.setIdentityM(this, 0) }
+    private val uprightTexMatrix = FloatArray(16).apply { Matrix.setIdentityM(this, 0) }
+    private val rotScratchMat = FloatArray(16).apply { Matrix.setIdentityM(this, 0) }
+    private val bufToScreenScratch = FloatArray(16).apply { Matrix.setIdentityM(this, 0) }
+    private val screenToCamScratch = FloatArray(16).apply { Matrix.setIdentityM(this, 0) }
+    @Volatile
+    private var inputRotationDegrees: Int = 90
+    @Volatile
+    private var inputIsMirroring: Boolean = false
     private var frameCounter: Int = 0
 
     // Cached uniform & attribute locations (zero per-frame glGetUniformLocation calls!)
@@ -1627,6 +1944,8 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
     private var uniPosLoc = -1
     private var uniUvLoc = -1
     private var uniTexMatLoc = -1
+    private var uniBufToScreenMatLoc = -1
+    private var uniScreenToCamMatLoc = -1
     private var uniBgVidMatLoc = -1
     private var uniSamplerLoc = -1
     private var uniBgPhotoLoc = -1
@@ -1687,6 +2006,18 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
     private var uniBgOffsetLoc = -1
     private var uniBgAspectLoc = -1
     private var uniLightWrapLoc = -1
+    private var uniNightBoostLoc = -1
+    private var uniArActiveLoc = -1
+    private var uniArEyeScaleLoc = -1
+    private var uniArJawSlimLoc = -1
+    private var uniArOverlayKindLoc = -1
+    private var uniArLeftEyeLoc = -1
+    private var uniArRightEyeLoc = -1
+    private var uniArNoseLoc = -1
+    private var uniArMouthLoc = -1
+    private var uniArEyeDistLoc = -1
+    private var uniArFaceRollLoc = -1
+    private var uniArTimeLoc = -1
 
     @Synchronized
     private fun ensureThreadStarted() {
@@ -1802,6 +2133,14 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
     /** Returns Portrait depth tracking back to automatic Camera2 Face / AI person tracking. */
     fun clearUserFocusOverride() {
         userFocusActive = false
+    }
+
+    /**
+     * Lock-free @Volatile push of normalized ML Kit face landmarks (OpenGL bottom-up UV coords)
+     * for single-pass Snapchat-style facial warp & AR lens overlays.
+     */
+    fun updateSnapFaceState(faceState: com.kimo.feature.camera.domain.model.SnapFaceState) {
+        snapFaceState = faceState
     }
 
     /**
@@ -2130,6 +2469,11 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
         hasBgPlate = false
         pendingCaptureBgPlate = false
 
+        request.setTransformationInfoListener(executor) { info ->
+            inputRotationDegrees = info.rotationDegrees
+            inputIsMirroring = info.isMirroring
+        }
+
         cameraTexId = createExternalOesTexture()
         val st = SurfaceTexture(cameraTexId).apply {
             setDefaultBufferSize(request.resolution.width, request.resolution.height)
@@ -2262,14 +2606,31 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
             LiveCameraMotionTransform.IDENTITY
         }
 
-        val targetsSnapshot = outputTargets.values.toList()
-        val primaryTarget = targetsSnapshot.firstOrNull() ?: return
+        targetsScratch.clear()
+        targetsMaskScratch.clear()
+        for (entry in outputTargets.values) {
+            targetsScratch.add(entry)
+            targetsMaskScratch.add(entry.surfaceOutput.targets)
+        }
+        if (targetsScratch.isEmpty()) return
+        val previewTargetIdx = selectPreferredPreviewTargetIndex(targetsMaskScratch)
+        val primaryTarget = targetsScratch.getOrNull(previewTargetIdx) ?: targetsScratch[0]
+        val hasPreviewSurface = (primaryTarget.surfaceOutput.targets and CameraEffect.PREVIEW) != 0
         primaryTarget.surfaceOutput.updateTransformMatrix(texMatrix, stMatrix)
+        computeBufferToUprightPortraitMatrix(
+            surfaceTexMatrix = texMatrix,
+            bufferWidth = primaryTarget.width,
+            bufferHeight = primaryTarget.height,
+            inputRotationDegrees = inputRotationDegrees,
+            isFrontCamera = isFrontLensFacing,
+            outMatrix = uprightTexMatrix,
+            scratchRotMat = rotScratchMat
+        )
 
         // Optional one-tap empty-room background plate capture (pure GPU FBO blit, 0ms CPU stall)
-        if (pendingCaptureBgPlate) {
+        if (pendingCaptureBgPlate && hasPreviewSurface) {
             pendingCaptureBgPlate = false
-            captureBackgroundPlateOnGlThread(texMatrix)
+            captureBackgroundPlateOnGlThread(uprightTexMatrix)
         }
 
         val effBlurRadius = if (hasLiveStudioBlurOverride && params.studioModeActive) {
@@ -2280,11 +2641,11 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
         val effRadialDepthBlur = params.radialDepthBlur || (params.studioModeActive && effBlurRadius > 0.01f)
         val effNeedsMatte = params.needsSubjectMatte || (params.studioModeActive && effBlurRadius > 0.01f)
 
-        // Quarter-res temporal EMA matte pass runs ONCE per camera frame and is shared across Preview + VideoCapture
+        // Quarter-res temporal EMA matte pass runs ONCE per camera frame in 0° upright space across Preview + VideoCapture
         if (effNeedsMatte) {
             uploadDoubleBufferedMaskOnGlThread()
             uploadPendingAiMaskOnGlThread()
-            renderSmartCutoutMatte(params, texMatrix)
+            renderSmartCutoutMatte(params, uprightTexMatrix)
         } else if (maskInitialized) {
             maskInitialized = false
         }
@@ -2309,9 +2670,16 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
         val usePassthrough = effIsIdentity && !resolvedMotion.hasTransform && !constantCropFor360
 
         // Fan out zero-copy GPU pass to EVERY bound SurfaceOutput (Preview + MediaCodec VideoCapture!)
-        for (target in targetsSnapshot) {
+        for (i in 0 until targetsScratch.size) {
+            val target = targetsScratch[i]
             if (!makeCurrent(target.eglSurface)) continue
             target.surfaceOutput.updateTransformMatrix(target.texMatrix, stMatrix)
+            val targetRotDeg = resolveBufferToUprightRotationDegrees(
+                bufferWidth = target.width,
+                bufferHeight = target.height,
+                inputRotationDegrees = inputRotationDegrees,
+                isFrontCamera = isFrontLensFacing
+            )
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
             GLES20.glViewport(0, 0, target.width, target.height)
 
@@ -2324,6 +2692,7 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
                     matrix = target.texMatrix,
                     targetWidth = target.width,
                     targetHeight = target.height,
+                    targetRotDeg = targetRotDeg,
                     effStyleTone = effStyleTone,
                     effStyleColor = effStyleColor,
                     effStyleSkinProtect = effStyleSkinProtect,
@@ -2342,14 +2711,14 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
 
         // Pass 2: Nothing-style shared-context single-TextureView live multi-tile LUT strip (<0.6ms when open, 0ms when closed)
         val stripSurf = stripEglSurface
-        if (stripLayoutState.isVisible && stripSurf != null && stripSurf != EGL14.EGL_NO_SURFACE && stripProgram != 0) {
+        if (hasPreviewSurface && stripLayoutState.isVisible && stripSurf != null && stripSurf != EGL14.EGL_NO_SURFACE && stripProgram != 0) {
             if (cubeLutAtlas.textureId == 0) {
                 makeCurrent(pbufferSurface)
                 cubeLutAtlas.initGlTexture()
             }
             if (makeCurrent(stripSurf)) {
                 GLES20.glUseProgram(stripProgram)
-                GLES20.glUniformMatrix4fv(stripTexMatLoc, 1, false, texMatrix, 0)
+                GLES20.glUniformMatrix4fv(stripTexMatLoc, 1, false, uprightTexMatrix, 0)
                 GLES20.glUniform1i(stripSamplerLoc, 0)
                 GLES20.glUniform1i(stripLutAtlasLoc, 4)
                 GLES20.glUniform1f(stripLutSizeLoc, cubeLutAtlas.lutSize.toFloat())
@@ -2379,15 +2748,15 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
             }
         }
 
-        // Budget-friendly throttled live thumbnail readback (~11fps, 72x90 offscreen FBO)
+        // Budget-friendly throttled live thumbnail readback (~11fps, 72x90 upright portrait offscreen FBO)
         // keeps filter & effect preview cards smoothly animated while main viewfinder stays 60fps.
-        if (tileSamplingEnabled && !recordingActive && tileCallback != null) {
+        if (hasPreviewSurface && tileSamplingEnabled && !recordingActive && tileCallback != null) {
             val nowMs = SystemClock.uptimeMillis()
             if (!tileSnapshotCaptured || (nowMs - lastTileCaptureMs) >= 90L) {
                 tileSnapshotCaptured = true
                 lastTileCaptureMs = nowMs
                 if (makeCurrent(pbufferSurface)) {
-                    captureTinyTileOnGlThread(texMatrix)
+                    captureTinyTileOnGlThread(uprightTexMatrix)
                 }
             }
         }
@@ -2501,6 +2870,7 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
         matrix: FloatArray,
         targetWidth: Int,
         targetHeight: Int,
+        targetRotDeg: Int = 0,
         effStyleTone: Float = params.styleTone,
         effStyleColor: Float = params.styleColor,
         effStyleSkinProtect: Float = params.styleSkinProtect,
@@ -2553,10 +2923,24 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
         GLES20.glUniform1f(uniLutAtlasMaxSlotsLoc, if (useAtlasLut) cubeLutAtlas.maxSlots.toFloat() else 1f)
         GLES20.glUniform1f(uniLutAtlasIntensityLoc, if (useAtlasLut) activeLutAtlasIntensity else 1f)
 
+        computeTargetBufferToScreenMatrix(targetRotDeg, bufToScreenScratch)
+        if (targetRotDeg == 0) {
+            System.arraycopy(matrix, 0, screenToCamScratch, 0, 16)
+        } else {
+            Matrix.setIdentityM(rotScratchMat, 0)
+            Matrix.translateM(rotScratchMat, 0, 0.5f, 0.5f, 0f)
+            Matrix.rotateM(rotScratchMat, 0, targetRotDeg.toFloat(), 0f, 0f, 1f)
+            Matrix.translateM(rotScratchMat, 0, -0.5f, -0.5f, 0f)
+            Matrix.multiplyMM(screenToCamScratch, 0, matrix, 0, rotScratchMat, 0)
+        }
         GLES20.glUniformMatrix4fv(uniTexMatLoc, 1, false, matrix, 0)
+        GLES20.glUniformMatrix4fv(uniBufToScreenMatLoc, 1, false, bufToScreenScratch, 0)
+        GLES20.glUniformMatrix4fv(uniScreenToCamMatLoc, 1, false, screenToCamScratch, 0)
         GLES20.glUniformMatrix4fv(uniBgVidMatLoc, 1, false, bgVideoMatrix, 0)
 
-        val aspect = targetWidth.toFloat() / targetHeight.coerceAtLeast(1).toFloat()
+        val uprightW = if (targetRotDeg % 180 != 0) targetHeight else targetWidth
+        val uprightH = if (targetRotDeg % 180 != 0) targetWidth else targetHeight
+        val aspect = uprightW.coerceAtLeast(1).toFloat() / uprightH.coerceAtLeast(1).toFloat()
         val effSubjectScale = if (hasLiveSubjectTransformOverride) liveSubjectScale else params.subjectScale
         val effSubjectOffsetX = if (hasLiveSubjectTransformOverride) liveSubjectOffsetX else params.subjectOffsetX
         val effSubjectOffsetY = if (hasLiveSubjectTransformOverride) liveSubjectOffsetY else params.subjectOffsetY
@@ -2672,6 +3056,22 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
         GLES20.glUniform1f(uniBgAspectLoc, effBgAspect)
         GLES20.glUniform1f(uniLightWrapLoc, greenScreenLightWrap)
 
+        GLES20.glUniform1f(uniNightBoostLoc, params.nightBoostLevel)
+        val face = snapFaceState
+        val arRequested = params.arEyeScale > 0.01f || params.arJawSlim > 0.01f || params.arOverlayKind > 0.5f
+        val arActive = arRequested && face.hasFace
+        GLES20.glUniform1f(uniArActiveLoc, if (arActive) 1f else 0f)
+        GLES20.glUniform1f(uniArEyeScaleLoc, params.arEyeScale)
+        GLES20.glUniform1f(uniArJawSlimLoc, params.arJawSlim)
+        GLES20.glUniform1f(uniArOverlayKindLoc, params.arOverlayKind)
+        GLES20.glUniform2f(uniArLeftEyeLoc, face.leftEyeX, face.leftEyeY)
+        GLES20.glUniform2f(uniArRightEyeLoc, face.rightEyeX, face.rightEyeY)
+        GLES20.glUniform2f(uniArNoseLoc, face.noseX, face.noseY)
+        GLES20.glUniform2f(uniArMouthLoc, face.mouthX, face.mouthY)
+        GLES20.glUniform1f(uniArEyeDistLoc, face.eyeDistance)
+        GLES20.glUniform1f(uniArFaceRollLoc, face.headRollRad)
+        GLES20.glUniform1f(uniArTimeLoc, (SystemClock.uptimeMillis() % 60_000L) / 1000f)
+
         GLES20.glEnableVertexAttribArray(uniPosLoc)
         GLES20.glVertexAttribPointer(uniPosLoc, 2, GLES20.GL_FLOAT, false, 0, quadPosBuf)
         GLES20.glEnableVertexAttribArray(uniUvLoc)
@@ -2694,7 +3094,10 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
     fun renderBitmapWithCurrentLook(
         source: Bitmap,
         maxEdge: Int = 4096,
-        paramsOverride: LiveCameraRenderParams? = null
+        paramsOverride: LiveCameraRenderParams? = null,
+        subjectMaskBytes: ByteArray? = null,
+        subjectMaskWidth: Int = 0,
+        subjectMaskHeight: Int = 0
     ): Bitmap? {
         if (source.isRecycled || released.get()) return null
         val h = glHandler
@@ -2723,11 +3126,16 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
         val effTone = if (hasLiveStyleOverride && paramsOverride == null) liveStyleTone else params.styleTone
         val effColor = if (hasLiveStyleOverride && paramsOverride == null) liveStyleColor else params.styleColor
         val effSkin = if (hasLiveStyleOverride && paramsOverride == null) liveStyleSkinProtect else params.styleSkinProtect
+        val hasMaskBytes = subjectMaskBytes != null &&
+            subjectMaskWidth > 0 &&
+            subjectMaskHeight > 0 &&
+            subjectMaskBytes.size >= subjectMaskWidth * subjectMaskHeight
 
         activeHandler.post {
             var srcTex = 0
             var outFbo = 0
             var outTex = 0
+            var maskTex = 0
             try {
                 if (released.get() || !ensureEglInitialized()) return@post
                 makeCurrent(pbufferSurface)
@@ -2736,10 +3144,13 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
                 }
                 if (photoProgram == 0) return@post
 
-                val textures = IntArray(2)
-                GLES20.glGenTextures(2, textures, 0)
+                val textures = IntArray(if (hasMaskBytes) 3 else 2)
+                GLES20.glGenTextures(textures.size, textures, 0)
                 srcTex = textures[0]
                 outTex = textures[1]
+                if (hasMaskBytes) {
+                    maskTex = textures[2]
+                }
 
                 GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, srcTex)
                 GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
@@ -2747,6 +3158,27 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
                 GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
                 GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
                 GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, uploadSource, 0)
+
+                if (hasMaskBytes && maskTex != 0) {
+                    val safeMaskBytes = checkNotNull(subjectMaskBytes)
+                    val maskSize = subjectMaskWidth * subjectMaskHeight
+                    val maskBuf = ByteBuffer.allocateDirect(maskSize).order(ByteOrder.nativeOrder()).apply {
+                        put(safeMaskBytes, 0, maskSize)
+                        flip()
+                    }
+                    GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, maskTex)
+                    GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+                    GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+                    GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+                    GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+                    GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 1)
+                    GLES20.glTexImage2D(
+                        GLES20.GL_TEXTURE_2D, 0, GLES20.GL_LUMINANCE,
+                        subjectMaskWidth, subjectMaskHeight, 0,
+                        GLES20.GL_LUMINANCE, GLES20.GL_UNSIGNED_BYTE, maskBuf
+                    )
+                    GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 4)
+                }
 
                 GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, outTex)
                 GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
@@ -2792,6 +3224,13 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
                 }
                 if (photoLutTex != 0) GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, photoLutTex)
                 GLES20.glUniform1i(GLES20.glGetUniformLocation(photoProgram, "uLut3dSampler"), 1)
+
+                GLES20.glActiveTexture(GLES20.GL_TEXTURE2)
+                val photoAiTex = if (hasMaskBytes && maskTex != 0) maskTex else dummy2dTexId
+                if (photoAiTex != 0) GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, photoAiTex)
+                GLES20.glUniform1i(GLES20.glGetUniformLocation(photoProgram, "uAiMaskSampler"), 2)
+                GLES20.glUniform1f(GLES20.glGetUniformLocation(photoProgram, "uHasAiMask"), if (hasMaskBytes && maskTex != 0) 1f else 0f)
+
                 GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
                 GLES20.glUniform1f(GLES20.glGetUniformLocation(photoProgram, "uHasLut3d"), if (lutReady) 1f else 0f)
                 GLES20.glUniform1f(GLES20.glGetUniformLocation(photoProgram, "uLut3dSize"), if (atlasReady) cubeLutAtlas.lutSize.toFloat() else lut3dSize)
@@ -2862,6 +3301,7 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
                 }
                 if (srcTex != 0) GLES20.glDeleteTextures(1, intArrayOf(srcTex), 0)
                 if (outTex != 0) GLES20.glDeleteTextures(1, intArrayOf(outTex), 0)
+                if (maskTex != 0) GLES20.glDeleteTextures(1, intArrayOf(maskTex), 0)
                 if (uploadSource !== source && !uploadSource.isRecycled) {
                     uploadSource.recycle()
                 }
@@ -2870,6 +3310,203 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
         }
         runCatching { latch.await(1800L, TimeUnit.MILLISECONDS) }
         return resultBitmap
+    }
+
+    /**
+     * Snapchat-style "Fast Snap" zero-shutter-lag viewfinder capture:
+     * renders the current live OES camera texture with active shader look into a reusable offscreen
+     * FBO directly on the GL thread (~10ms), reads pixels once via reusable [fastSnapReadBuffer],
+     * and JPEG-compresses on [ioExecutor] without triggering slow 600–1,500ms HAL HDR stalls.
+     */
+    fun captureFastSnapToFile(
+        outputFile: java.io.File,
+        maxEdge: Int,
+        jpegQuality: Int = 92,
+        ioExecutor: Executor,
+        onCaptured: (java.io.File?, String?) -> Unit
+    ) {
+        val h = glHandler
+        if (released.get() || h == null || cameraTexId == 0) {
+            onCaptured(null, "Fast snap buffer not ready")
+            return
+        }
+        h.post {
+            try {
+                if (released.get() || !ensureEglInitialized() || !makeCurrent(pbufferSurface)) {
+                    mainHandler.post { onCaptured(null, "GL context unavailable for fast snap") }
+                    return@post
+                }
+                targetsScratch.clear()
+                targetsMaskScratch.clear()
+                for (entry in outputTargets.values) {
+                    targetsScratch.add(entry)
+                    targetsMaskScratch.add(entry.surfaceOutput.targets)
+                }
+                val idx = selectPreferredPreviewTargetIndex(targetsMaskScratch)
+                val target = targetsScratch.getOrNull(idx)
+                val rawW = target?.width ?: 1080
+                val rawH = target?.height ?: 1920
+                val baseW = minOf(rawW, rawH).coerceAtLeast(360)
+                val baseH = maxOf(rawW, rawH).coerceAtLeast(640)
+                val safeMax = maxEdge.coerceIn(720, 2160)
+                val scale = if (baseW > safeMax || baseH > safeMax) {
+                    safeMax.toFloat() / maxOf(baseW, baseH).toFloat()
+                } else 1f
+                val snapW = (baseW * scale).toInt().coerceAtLeast(320)
+                val snapH = (baseH * scale).toInt().coerceAtLeast(320)
+
+                if (!ensureFastSnapFboInitialized(snapW, snapH)) {
+                    mainHandler.post { onCaptured(null, "Could not allocate fast snap FBO") }
+                    return@post
+                }
+
+                if (target != null) {
+                    target.surfaceOutput.updateTransformMatrix(texMatrix, stMatrix)
+                    computeBufferToUprightPortraitMatrix(
+                        surfaceTexMatrix = texMatrix,
+                        bufferWidth = target.width,
+                        bufferHeight = target.height,
+                        inputRotationDegrees = inputRotationDegrees,
+                        isFrontCamera = isFrontLensFacing,
+                        outMatrix = uprightTexMatrix,
+                        scratchRotMat = rotScratchMat
+                    )
+                } else {
+                    System.arraycopy(texMatrix, 0, uprightTexMatrix, 0, 16)
+                }
+                val params = currentParams
+                val effBlurRadius = if (hasLiveStudioBlurOverride && params.studioModeActive) liveStudioBlur else params.blurRadius
+                val effRadialDepthBlur = params.radialDepthBlur || (params.studioModeActive && effBlurRadius > 0.01f)
+                val effNeedsMatte = params.needsSubjectMatte || (params.studioModeActive && effBlurRadius > 0.01f)
+                val effStyleTone = if (hasLiveStyleOverride) liveStyleTone else params.styleTone
+                val effStyleColor = if (hasLiveStyleOverride) liveStyleColor else params.styleColor
+                val effStyleSkinProtect = if (hasLiveStyleOverride) liveStyleSkinProtect else params.styleSkinProtect
+                val effStylePalette = if (hasLivePaletteOverride) liveStylePalette else 1f
+                val effApplyMatrix = if (hasLiveMatrixOverride) liveApplyMatrix else params.applyColorMatrix
+                val hasActiveAtlasLut = activeLutAtlasSlot > 0 && activeLutAtlasIntensity > 0.001f
+
+                val usePassthrough = params.isIdentity &&
+                    !effApplyMatrix &&
+                    abs(effStyleTone) <= 0.01f &&
+                    abs(effStyleColor) <= 0.01f &&
+                    effBlurRadius <= 0.01f &&
+                    !hasLut3d &&
+                    !hasActiveAtlasLut &&
+                    !hasLiveSubjectTransformOverride &&
+                    !horizonLockDirectEnabled &&
+                    !constantCropFor360
+
+                GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fastSnapFboId)
+                GLES20.glViewport(0, 0, snapW, snapH)
+                if (usePassthrough) {
+                    drawPassthrough(uprightTexMatrix)
+                } else {
+                    drawUnified(
+                        params = params,
+                        motion = if (horizonLockDirectEnabled) currentMotion else LiveCameraMotionTransform.IDENTITY,
+                        matrix = uprightTexMatrix,
+                        targetWidth = snapW,
+                        targetHeight = snapH,
+                        targetRotDeg = 0,
+                        effStyleTone = effStyleTone,
+                        effStyleColor = effStyleColor,
+                        effStyleSkinProtect = effStyleSkinProtect,
+                        effStylePalette = effStylePalette,
+                        effBlurRadius = effBlurRadius,
+                        effRadialDepthBlur = effRadialDepthBlur,
+                        effNeedsMatte = effNeedsMatte
+                    )
+                }
+
+                val neededBytes = snapW * snapH * 4
+                val buf = fastSnapReadBuffer?.takeIf { it.capacity() >= neededBytes }
+                    ?: ByteBuffer.allocateDirect(neededBytes).order(ByteOrder.nativeOrder()).also {
+                        fastSnapReadBuffer = it
+                    }
+                buf.clear()
+                GLES20.glReadPixels(0, 0, snapW, snapH, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buf)
+                GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+
+                val neededPixels = snapW * snapH
+                val pixels = fastSnapIntPixels?.takeIf { it.size == neededPixels }
+                    ?: IntArray(neededPixels).also { fastSnapIntPixels = it }
+                buf.rewind()
+                for (row in 0 until snapH) {
+                    val dstRowOffset = (snapH - 1 - row) * snapW
+                    for (col in 0 until snapW) {
+                        val r = buf.get().toInt() and 0xFF
+                        val g = buf.get().toInt() and 0xFF
+                        val b = buf.get().toInt() and 0xFF
+                        val a = buf.get().toInt() and 0xFF
+                        pixels[dstRowOffset + col] = (a shl 24) or (r shl 16) or (g shl 8) or b
+                    }
+                }
+                val snapBmp = Bitmap.createBitmap(pixels, snapW, snapH, Bitmap.Config.ARGB_8888)
+                ioExecutor.execute {
+                    val savedFile = runCatching {
+                        outputFile.parentFile?.mkdirs()
+                        outputFile.outputStream().use { out ->
+                            snapBmp.compress(Bitmap.CompressFormat.JPEG, jpegQuality.coerceIn(75, 98), out)
+                        }
+                        outputFile
+                    }.getOrNull()
+                    if (!snapBmp.isRecycled) snapBmp.recycle()
+                    mainHandler.post {
+                        if (savedFile != null) onCaptured(savedFile, null)
+                        else onCaptured(null, "Fast snap JPEG write failed")
+                    }
+                }
+            } catch (t: Throwable) {
+                GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+                mainHandler.post { onCaptured(null, t.localizedMessage ?: "Fast snap error") }
+            }
+        }
+    }
+
+    private fun ensureFastSnapFboInitialized(w: Int, h: Int): Boolean {
+        if (fastSnapFboId != 0 && fastSnapTexId != 0 && fastSnapWidth == w && fastSnapHeight == h) {
+            return true
+        }
+        if (fastSnapFboId != 0) {
+            GLES20.glDeleteFramebuffers(1, intArrayOf(fastSnapFboId), 0)
+            fastSnapFboId = 0
+        }
+        if (fastSnapTexId != 0) {
+            GLES20.glDeleteTextures(1, intArrayOf(fastSnapTexId), 0)
+            fastSnapTexId = 0
+        }
+        val fbos = IntArray(1)
+        val texs = IntArray(1)
+        GLES20.glGenFramebuffers(1, fbos, 0)
+        GLES20.glGenTextures(1, texs, 0)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texs[0])
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+        GLES20.glTexImage2D(
+            GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA,
+            w, h, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null
+        )
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fbos[0])
+        GLES20.glFramebufferTexture2D(
+            GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0,
+            GLES20.GL_TEXTURE_2D, texs[0], 0
+        )
+        val ok = GLES20.glCheckFramebufferStatus(GLES20.GL_FRAMEBUFFER) == GLES20.GL_FRAMEBUFFER_COMPLETE
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+        if (ok) {
+            fastSnapFboId = fbos[0]
+            fastSnapTexId = texs[0]
+            fastSnapWidth = w
+            fastSnapHeight = h
+            return true
+        }
+        GLES20.glDeleteFramebuffers(1, fbos, 0)
+        GLES20.glDeleteTextures(1, texs, 0)
+        fastSnapWidth = 0
+        fastSnapHeight = 0
+        return false
     }
 
     /**
@@ -3245,6 +3882,8 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
         uniPosLoc = GLES20.glGetAttribLocation(unifiedProgram, "aPosition")
         uniUvLoc = GLES20.glGetAttribLocation(unifiedProgram, "aTexCoord")
         uniTexMatLoc = GLES20.glGetUniformLocation(unifiedProgram, "uTexMatrix")
+        uniBufToScreenMatLoc = GLES20.glGetUniformLocation(unifiedProgram, "uBufToScreenMat")
+        uniScreenToCamMatLoc = GLES20.glGetUniformLocation(unifiedProgram, "uScreenToCamMat")
         uniBgVidMatLoc = GLES20.glGetUniformLocation(unifiedProgram, "uBgVideoMatrix")
         uniSamplerLoc = GLES20.glGetUniformLocation(unifiedProgram, "uTexSampler")
         uniBgPhotoLoc = GLES20.glGetUniformLocation(unifiedProgram, "uBgPhotoSampler")
@@ -3305,6 +3944,18 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
         uniBgOffsetLoc = GLES20.glGetUniformLocation(unifiedProgram, "uBgOffset")
         uniBgAspectLoc = GLES20.glGetUniformLocation(unifiedProgram, "uBgAspect")
         uniLightWrapLoc = GLES20.glGetUniformLocation(unifiedProgram, "uLightWrap")
+        uniNightBoostLoc = GLES20.glGetUniformLocation(unifiedProgram, "uNightBoost")
+        uniArActiveLoc = GLES20.glGetUniformLocation(unifiedProgram, "uArActive")
+        uniArEyeScaleLoc = GLES20.glGetUniformLocation(unifiedProgram, "uArEyeScale")
+        uniArJawSlimLoc = GLES20.glGetUniformLocation(unifiedProgram, "uArJawSlim")
+        uniArOverlayKindLoc = GLES20.glGetUniformLocation(unifiedProgram, "uArOverlayKind")
+        uniArLeftEyeLoc = GLES20.glGetUniformLocation(unifiedProgram, "uArLeftEye")
+        uniArRightEyeLoc = GLES20.glGetUniformLocation(unifiedProgram, "uArRightEye")
+        uniArNoseLoc = GLES20.glGetUniformLocation(unifiedProgram, "uArNose")
+        uniArMouthLoc = GLES20.glGetUniformLocation(unifiedProgram, "uArMouth")
+        uniArEyeDistLoc = GLES20.glGetUniformLocation(unifiedProgram, "uArEyeDist")
+        uniArFaceRollLoc = GLES20.glGetUniformLocation(unifiedProgram, "uArFaceRoll")
+        uniArTimeLoc = GLES20.glGetUniformLocation(unifiedProgram, "uArTime")
     }
 
     private fun makeCurrent(surface: EGLSurface?): Boolean {
@@ -3446,6 +4097,18 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
                     GLES20.glDeleteTextures(1, intArrayOf(tileFboTexId), 0)
                     tileFboTexId = 0
                 }
+                if (fastSnapFboId != 0) {
+                    GLES20.glDeleteFramebuffers(1, intArrayOf(fastSnapFboId), 0)
+                    fastSnapFboId = 0
+                }
+                if (fastSnapTexId != 0) {
+                    GLES20.glDeleteTextures(1, intArrayOf(fastSnapTexId), 0)
+                    fastSnapTexId = 0
+                }
+                fastSnapWidth = 0
+                fastSnapHeight = 0
+                fastSnapReadBuffer = null
+                fastSnapIntPixels = null
                 if (maskFboIds[0] != 0 || maskFboIds[1] != 0) {
                     GLES20.glDeleteFramebuffers(2, maskFboIds, 0)
                     maskFboIds[0] = 0; maskFboIds[1] = 0

@@ -152,6 +152,8 @@ dependencies {
   implementation(libs.okhttp)
   implementation(libs.onnxruntime.android)
   implementation(libs.mediapipe.tasks.vision)
+  implementation(libs.mlkit.segmentation.selfie)
+  implementation(libs.mlkit.face.detection)
   implementation(libs.android.deepfilternet)
   // implementation(libs.play.services.location)
   // implementation(libs.retrofit)

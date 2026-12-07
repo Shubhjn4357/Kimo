@@ -1,5 +1,6 @@
 package com.kimo.feature.camera.presentation.components
 
+import android.app.Activity
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -100,6 +101,7 @@ import com.kimo.core.ui.icons.CameraIcons
 import com.kimo.design.components.StudioPrimaryPillButton
 import com.kimo.design.tokens.KimoHaptics
 import com.kimo.design.tokens.KimoPalette
+import com.kimo.feature.camera.data.camera.CameraWarmupHolder
 import com.kimo.feature.camera.data.camera.CameraXController
 import com.kimo.feature.camera.domain.model.BuiltInGreenScreenBackdrops
 import com.kimo.feature.camera.domain.model.CameraCaptureMode
@@ -116,6 +118,7 @@ import com.kimo.feature.camera.effects.DoubleBufferedMaskStore
 import com.kimo.feature.camera.effects.GreenScreenBgController
 import com.kimo.feature.camera.effects.GreenScreenGestureLayer
 import com.kimo.feature.camera.effects.GreenScreenTransformState
+import com.kimo.feature.camera.effects.SnapFaceAnalyzer
 import com.kimo.feature.camera.effects.StageLightMaskAnalyzer
 import com.kimo.feature.camera.presentation.state.CameraHudMode
 import com.kimo.feature.camera.sensors.CameraOrientationSensor
@@ -423,22 +426,8 @@ fun CameraPreview(
         } else null
     }
 
-    // Meta Hybrid Pipeline:
-    // - Primary (zero-copy 60fps GPU): MediaPipe SelfieSegmenter runs asynchronously at ~20fps (~256p)
-    //   and pushes raw 8-bit confidence mask bytes straight into CameraLiveGlSurfaceProcessor's GPU
-    //   Temporal EMA + Joint Bilateral RGB Edge-Guided Upsampling shader (zero CPU bitmap compositing!).
-    // - Fallback (only if GL SurfaceProcessor unavailable): CPU cutout overlay.
-    val wantsSubjectCutout = (state.greenScreen.enabled && state.greenScreen.useOfflinePersonSegmentation) ||
-        state.captureMode.isPortraitOrStudio ||
-        (state.activeEffect.enabled && state.activeEffect.kind == CameraEffectKind.BG_BLUR)
-    val useAiGpuMaskFeed = hasSelfieSegmenterModel && glProcessorActive && wantsSubjectCutout
-    val useNeuralPersonCutout = !glProcessorActive &&
-        hasSelfieSegmenterModel &&
-        state.greenScreen.enabled &&
-        state.greenScreen.useOfflinePersonSegmentation
-    val needsFrameAnalysis = useAiGpuMaskFeed || useNeuralPersonCutout
-
-    // Decoupled LIVE_STREAM MediaPipe SelfieSegmenter + Lock-Free DoubleBufferedMaskStore (~20-30 FPS async mask -> 60 FPS GPU)
+    // Decoupled LIVE_STREAM Selfie Segmentation (ML Kit out-of-the-box, or optional MediaPipe override)
+    // + Lock-Free DoubleBufferedMaskStore (~20-30 FPS async mask -> 60 FPS GPU Bilateral Upsampling shader)
     val doubleBufferedMaskStore = remember { DoubleBufferedMaskStore() }
     val selfieSegmenterFile = remember(neuralVisionRuntime, hasSelfieSegmenterModel) {
         neuralVisionRuntime?.resolveSelfieSegmenterFile()
@@ -451,20 +440,61 @@ fun CameraPreview(
             isFrontCamera = state.lensFacing == CameraLensFacing.FRONT
         )
     }
-    DisposableEffect(stageLightMaskAnalyzer, doubleBufferedMaskStore, controller) {
+
+    val snapFaceAnalyzer = remember(context, controller) {
+        val profile = CameraWarmupHolder.profile(context)
+        SnapFaceAnalyzer(
+            isFrontCamera = state.lensFacing == CameraLensFacing.FRONT,
+            frameSkipMod = profile.mlFrameSkipMod
+        ) { faceState ->
+            controller.liveGlProcessor.updateSnapFaceState(faceState)
+        }
+    }
+
+    val wantsSubjectCutout = (state.greenScreen.enabled && state.greenScreen.useOfflinePersonSegmentation) ||
+        state.captureMode.isPortraitOrStudio ||
+        (state.activeEffect.enabled && state.activeEffect.kind == CameraEffectKind.BG_BLUR)
+    val wantsFaceTracking = glProcessorActive && state.activeArLens.requiresFaceTracking && snapFaceAnalyzer.isReady
+    val useAiGpuMaskFeed = glProcessorActive && wantsSubjectCutout && stageLightMaskAnalyzer.isModelReady
+    val useNeuralPersonCutout = !glProcessorActive &&
+        hasSelfieSegmenterModel &&
+        state.greenScreen.enabled &&
+        state.greenScreen.useOfflinePersonSegmentation
+    val needsFrameAnalysis = useAiGpuMaskFeed || useNeuralPersonCutout || wantsFaceTracking
+
+    DisposableEffect(stageLightMaskAnalyzer, snapFaceAnalyzer, doubleBufferedMaskStore, controller) {
         controller.attachMaskStore(doubleBufferedMaskStore)
+        stageLightMaskAnalyzer.onNoPersonDetected = {
+            controller.liveGlProcessor.clearAiPersonMask()
+        }
+        stageLightMaskAnalyzer.uprightBitmapListener = { uprightBmp ->
+            if (snapFaceAnalyzer.isEnabled) {
+                snapFaceAnalyzer.processSharedUprightBitmap(uprightBmp)
+            }
+        }
         onDispose {
+            stageLightMaskAnalyzer.onNoPersonDetected = null
+            stageLightMaskAnalyzer.uprightBitmapListener = null
             controller.setDirectImageAnalyzer(null)
             controller.attachMaskStore(null)
+            snapFaceAnalyzer.close()
             stageLightMaskAnalyzer.close()
         }
     }
 
-    LaunchedEffect(useAiGpuMaskFeed, state.lensFacing, stageLightMaskAnalyzer, controller) {
-        stageLightMaskAnalyzer.isFrontCamera = state.lensFacing == CameraLensFacing.FRONT
-        stageLightMaskAnalyzer.isEnabled = useAiGpuMaskFeed && stageLightMaskAnalyzer.isModelReady
+    LaunchedEffect(useAiGpuMaskFeed, wantsFaceTracking, state.lensFacing, stageLightMaskAnalyzer, snapFaceAnalyzer, controller) {
+        val isFront = state.lensFacing == CameraLensFacing.FRONT
+        stageLightMaskAnalyzer.isFrontCamera = isFront
+        stageLightMaskAnalyzer.enableSegmentation = useAiGpuMaskFeed
+        stageLightMaskAnalyzer.isEnabled = useAiGpuMaskFeed || wantsFaceTracking
+        snapFaceAnalyzer.isFrontCamera = isFront
+        snapFaceAnalyzer.isEnabled = wantsFaceTracking
         controller.setDirectImageAnalyzer(
-            if (useAiGpuMaskFeed && stageLightMaskAnalyzer.isModelReady) stageLightMaskAnalyzer else null
+            when {
+                useAiGpuMaskFeed || (wantsFaceTracking && stageLightMaskAnalyzer.isModelReady) -> stageLightMaskAnalyzer
+                wantsFaceTracking -> snapFaceAnalyzer
+                else -> null
+            }
         )
         if (!useAiGpuMaskFeed) {
             doubleBufferedMaskStore.reset()
@@ -749,7 +779,9 @@ fun CameraPreview(
         state.studioBlurIntensity,
         state.studioCutoutBackdropHex,
         state.studioStageWhiteBackdrop,
-        state.greenScreen
+        state.greenScreen,
+        state.nightBoostEnabled,
+        state.activeArLens
     ) {
         CameraLookRecipe.fromUiState(state)
     }
@@ -1145,47 +1177,6 @@ fun CameraPreview(
                 )
             }
 
-            // Studio Portrait fallback spotlight/cutout overlay ONLY if GL SurfaceProcessor is inactive
-            if (!glProcessorActive && state.captureMode.isPortraitOrStudio) {
-                val sp = state.studioPortraitMode
-                val isStageMode = sp == StudioPortraitMode.STAGE_LIGHT || sp == StudioPortraitMode.STAGE_MONO
-                val useWhiteStage = sp.highKey || (isStageMode && state.studioStageWhiteBackdrop)
-                val falloffAlpha = if (isStageMode || sp.highKey) {
-                    0.96f
-                } else {
-                    (sp.spotlightFalloff + state.studioBlurIntensity * 0.22f).coerceIn(0.10f, 0.92f)
-                }
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val center = Offset(size.width * 0.5f, size.height * 0.42f)
-                    val maxRadius = if (isStageMode || sp.highKey) size.minDimension * 0.62f else size.maxDimension * 0.72f
-                    if (useWhiteStage) {
-                        drawRect(
-                            brush = Brush.radialGradient(
-                                colors = listOf(
-                                    Color.Transparent,
-                                    Color.Transparent,
-                                    Color.White.copy(alpha = if (isStageMode) 0.96f else 0.92f)
-                                ),
-                                center = center,
-                                radius = maxRadius
-                            )
-                        )
-                    } else {
-                        drawRect(
-                            brush = Brush.radialGradient(
-                                colors = listOf(
-                                    Color.Transparent,
-                                    Color.Black.copy(alpha = falloffAlpha * 0.42f),
-                                    Color.Black.copy(alpha = falloffAlpha)
-                                ),
-                                center = center,
-                                radius = maxRadius
-                            )
-                        )
-                    }
-                }
-            }
-
             // Optical edge vignette + film grain run inside single-pass GL shader when active (0 full-screen Canvas overdraw!)
             val vignetteStrength = if (glProcessorActive) 0f else (activeFilter.vignette * state.filterIntensity) +
                 if (state.activeEffect.enabled && state.activeEffect.kind == CameraEffectKind.SOFT_VIGNETTE) {
@@ -1439,7 +1430,7 @@ fun CameraPreview(
                         )
                         Text(
                             text = when {
-                                state.greenScreen.useOfflinePersonSegmentation && hasSelfieSegmenterModel ->
+                                state.greenScreen.useOfflinePersonSegmentation && stageLightMaskAnalyzer.isModelReady ->
                                     "AI Cutout · ${state.greenScreen.backgroundLabel}"
                                 state.greenScreen.useOfflinePersonSegmentation ->
                                     "Smart Cutout · ${state.greenScreen.backgroundLabel}"
@@ -1475,12 +1466,29 @@ fun CameraPreview(
                 )
             }
 
-            // Front Camera Screen-Flash illumination ring
+            // Front Camera warm #FFF8E7 full-screen Screen-Flash + max window brightness boost
+            DisposableEffect(state.screenFlashActive, context) {
+                val window = (context as? Activity)?.window
+                val prevBrightness = window?.attributes?.screenBrightness
+                if (state.screenFlashActive && window != null) {
+                    val attrs = window.attributes
+                    attrs.screenBrightness = 1.0f
+                    window.attributes = attrs
+                }
+                onDispose {
+                    if (state.screenFlashActive && window != null && prevBrightness != null) {
+                        val attrs = window.attributes
+                        attrs.screenBrightness = prevBrightness
+                        window.attributes = attrs
+                    }
+                }
+            }
             if (state.screenFlashActive) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .border(28.dp, Color.White.copy(alpha = 0.92f), RoundedCornerShape(24.dp))
+                        .background(Color(0xFFFFF8E7).copy(alpha = 0.88f))
+                        .border(26.dp, Color(0xFFFFF8E7).copy(alpha = 0.96f), RoundedCornerShape(24.dp))
                 )
             }
         }

@@ -59,8 +59,8 @@ import com.kimo.feature.camera.domain.model.CameraQualityConfig
 import com.kimo.feature.camera.domain.model.CameraResolution
 import com.kimo.feature.camera.domain.model.TimerCountdownMode
 
-private val TOOLS_GRID_BG = Color(0xEB11141B)
-private val TOOLS_GRID_DIVIDER = Color.White.copy(alpha = 0.09f)
+private val TOOLS_GRID_BG = Color.Black.copy(alpha = 0.56f)
+private val TOOLS_GRID_DIVIDER = Color.White.copy(alpha = 0.14f)
 private val TOOLS_GRID_ACTIVE_ACCENT = Color(0xFFFF3B30)
 
 private data class CameraToolGridCell(
@@ -305,7 +305,7 @@ fun CameraToolsOptionWindow(
         Surface(
             shape = RoundedCornerShape(22.dp),
             color = TOOLS_GRID_BG,
-            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
             modifier = Modifier
                 .widthIn(max = 396.dp)
                 .fillMaxWidth()

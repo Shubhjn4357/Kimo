@@ -3,6 +3,7 @@ package com.kimo.feature.camera.presentation.components
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -300,10 +301,11 @@ fun CameraTopBar(
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.92f))
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.20f))
+                            .border(1.dp, Color.White.copy(alpha = 0.80f), CircleShape)
                             .clickable(onClick = onOpenClipReview)
-                            .padding(horizontal = 11.dp, vertical = 7.dp)
+                            .padding(horizontal = 12.dp, vertical = 7.dp)
                             .testTag("camera_review_clips_button")
                     ) {
                         Text(
@@ -312,14 +314,15 @@ fun CameraTopBar(
                                 fontFamily = JetBrainsMonoFontFamily,
                                 fontSize = 10.5.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                letterSpacing = 0.7.sp
+                                letterSpacing = 0.7.sp,
+                                shadow = legibleShadow
                             ),
-                            color = MaterialTheme.colorScheme.onPrimary
+                            color = Color.White
                         )
                         Icon(
                             imageVector = AppIcons.ChevronRight,
                             contentDescription = "Review recorded clips",
-                            tint = MaterialTheme.colorScheme.onPrimary,
+                            tint = Color.White,
                             modifier = Modifier.size(14.dp)
                         )
                     }
