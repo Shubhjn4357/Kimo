@@ -338,6 +338,108 @@ fun StudioAudioCustomPanel(
                         )
                     }
 
+                    // Quick Symmetric Audio Crossfade Handles (0.0s – 1.5s)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Crossfade",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        listOf(0L to "Off", 300L to "0.3s", 600L to "0.6s", 1000L to "1.0s", 1500L to "1.5s").forEach { (ms, label) ->
+                            val targetUs = ms * 1000L
+                            val isSelected = spec.fadeInUs == targetUs && spec.fadeOutUs == targetUs
+                            StudioSelectableChip(
+                                label = label,
+                                selected = isSelected,
+                                onClick = {
+                                    onBeginEdit()
+                                    onUpdateAudioSpec(spec.copy(fadeInUs = targetUs, fadeOutUs = targetUs))
+                                },
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "audio_crossfade_$ms"
+                            )
+                        }
+                    }
+
+                    // Human-language J-Cut / L-Cut Split Audio Overlap Handles
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("audio_jl_cut_section")
+                    ) {
+                        Text(
+                            text = "Smooth Dialogue Overlap (J-Cut & L-Cut)",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            StudioSlider(
+                                label = "Start Early (J-Cut)",
+                                valueText = if (spec.jCutLeadMs == 0L) "Off" else String.format(Locale.US, "+%.1fs", spec.jCutLeadMs / 1000f),
+                                value = (spec.jCutLeadMs / 1000f).coerceIn(0f, 3f),
+                                onValueChange = { sec ->
+                                    onUpdateAudioSpec(spec.copy(jCutLeadMs = (sec * 1000f).roundToInt().toLong()))
+                                },
+                                onValueChangeFinished = onBeginEdit,
+                                valueRange = 0f..3f,
+                                compact = true,
+                                hapticsEnabled = hapticsEnabled,
+                                modifier = Modifier.weight(1f),
+                                testTag = "audio_jcut_slider"
+                            )
+                            StudioSlider(
+                                label = "Carry Over (L-Cut)",
+                                valueText = if (spec.lCutTrailMs == 0L) "Off" else String.format(Locale.US, "+%.1fs", spec.lCutTrailMs / 1000f),
+                                value = (spec.lCutTrailMs / 1000f).coerceIn(0f, 3f),
+                                onValueChange = { sec ->
+                                    onUpdateAudioSpec(spec.copy(lCutTrailMs = (sec * 1000f).roundToInt().toLong()))
+                                },
+                                onValueChangeFinished = onBeginEdit,
+                                valueRange = 0f..3f,
+                                compact = true,
+                                hapticsEnabled = hapticsEnabled,
+                                modifier = Modifier.weight(1f),
+                                testTag = "audio_lcut_slider"
+                            )
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(
+                                Triple("Off", 0L, 0L),
+                                Triple("J-Cut 0.8s", 800L, 0L),
+                                Triple("L-Cut 0.8s", 0L, 800L),
+                                Triple("Both 0.6s", 600L, 600L)
+                            ).forEachIndexed { idx, (label, jMs, lMs) ->
+                                val sel = spec.jCutLeadMs == jMs && spec.lCutTrailMs == lMs
+                                StudioSelectableChip(
+                                    label = label,
+                                    selected = sel,
+                                    onClick = {
+                                        onBeginEdit()
+                                        onUpdateAudioSpec(spec.copy(jCutLeadMs = jMs, lCutTrailMs = lMs))
+                                    },
+                                    hapticsEnabled = hapticsEnabled,
+                                    testTag = "audio_jl_preset_$idx"
+                                )
+                            }
+                        }
+                    }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)

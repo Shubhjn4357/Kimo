@@ -159,174 +159,85 @@ fun StudioCanvasFloatingToolbar(
             )
         }
     }
+    // Streamlined, clutter-free quick actions (3-4 essentials max; full tools live cleanly in bottom bar)
     val actions: List<FloatingToolbarAction> = when (trackType) {
-        TrackType.VIDEO, TrackType.IMAGE, TrackType.OVERLAY, TrackType.STICKER, TrackType.GRAPHIC, TrackType.EFFECT, TrackType.ADJUSTMENT -> buildList {
-            add(
-                FloatingToolbarAction(
-                    id = "keyframe",
-                    label = kfActionLabel,
-                    icon = kfActionIcon,
-                    isActive = keyframeButtonState == KeyframeButtonState.KEYFRAME_AT_CURRENT_TIME,
-                    showIndicatorDot = keyframeButtonState == KeyframeButtonState.KEYFRAME_EXISTS_ELSEWHERE,
-                    testTag = "floating_toolbar_keyframe",
-                    onClick = onActionKeyframe
-                )
-            )
-            if (trackType != TrackType.VIDEO) {
-                addAll(layerArrangeActions)
-            }
-            add(
-                FloatingToolbarAction(
-                    id = "replace",
-                    label = "Replace",
-                    icon = AppIcons.Swap,
-                    testTag = "floating_toolbar_replace",
-                    onClick = onActionReplace
-                )
-            )
-            add(
-                FloatingToolbarAction(
-                    id = "duplicate",
-                    label = "Copy",
-                    icon = AppIcons.Copy,
-                    testTag = "floating_toolbar_duplicate",
-                    onClick = onActionDuplicate
-                )
-            )
-            add(
-                FloatingToolbarAction(
-                    id = "lock",
-                    label = if (isTrackLocked) "Unlock" else "Lock",
-                    icon = if (isTrackLocked) EditorIcons.Lock else EditorIcons.LockOpen,
-                    isActive = isTrackLocked,
-                    testTag = "floating_toolbar_lock",
-                    onClick = onActionToggleLock
-                )
-            )
-            add(
-                FloatingToolbarAction(
-                    id = "delete",
-                    label = "Delete",
-                    icon = AppIcons.Delete,
-                    isDestructive = true,
-                    testTag = "floating_toolbar_delete",
-                    onClick = onActionDelete
-                )
-            )
-            add(
-                FloatingToolbarAction(
-                    id = "more",
-                    label = "More",
-                    icon = AppIcons.More,
-                    testTag = "floating_toolbar_more",
-                    onClick = onActionMore
-                )
-            )
-        }
-        TrackType.TEXT, TrackType.SUBTITLE -> buildList {
-            add(
-                FloatingToolbarAction(
-                    id = "edit",
-                    label = "Edit",
-                    icon = AppIcons.Edit,
-                    testTag = "floating_toolbar_text_edit",
-                    onClick = onActionEditText
-                )
-            )
-            add(
-                FloatingToolbarAction(
-                    id = "style",
-                    label = "Style",
-                    icon = EditorIcons.TextStyle,
-                    testTag = "floating_toolbar_text_style",
-                    onClick = onActionStyleText
-                )
-            )
-            if (trackType == TrackType.TEXT) {
-                addAll(layerArrangeActions)
-            }
-            add(
-                FloatingToolbarAction(
-                    id = "animation",
-                    label = "Animate",
-                    icon = EditorIcons.Motion,
-                    testTag = "floating_toolbar_text_animation",
-                    onClick = onActionAnimateLayer
-                )
-            )
-            add(
-                FloatingToolbarAction(
-                    id = "position",
-                    label = "Move",
-                    icon = EditorIcons.Transform,
-                    testTag = "floating_toolbar_text_position",
-                    onClick = onActionPositionLayer
-                )
-            )
-            add(
-                FloatingToolbarAction(
-                    id = "duplicate",
-                    label = "Copy",
-                    icon = AppIcons.Copy,
-                    testTag = "floating_toolbar_duplicate",
-                    onClick = onActionDuplicate
-                )
-            )
-            add(
-                FloatingToolbarAction(
-                    id = "delete",
-                    label = "Delete",
-                    icon = AppIcons.Delete,
-                    isDestructive = true,
-                    testTag = "floating_toolbar_delete",
-                    onClick = onActionDelete
-                )
-            )
-        }
-        TrackType.AUDIO, TrackType.MUSIC, TrackType.VOICEOVER, TrackType.SFX -> listOf(
-            FloatingToolbarAction(
-                id = "keyframe",
-                label = kfActionLabel,
-                icon = kfActionIcon,
-                isActive = keyframeButtonState == KeyframeButtonState.KEYFRAME_AT_CURRENT_TIME,
-                showIndicatorDot = keyframeButtonState == KeyframeButtonState.KEYFRAME_EXISTS_ELSEWHERE,
-                testTag = "floating_toolbar_keyframe",
-                onClick = onActionKeyframe
-            ),
-            FloatingToolbarAction(
-                id = "volume",
-                label = "Vol",
-                icon = AudioIcons.VolumeOn,
-                testTag = "floating_toolbar_audio_volume",
-                onClick = onActionAudioVolume
-            ),
-            FloatingToolbarAction(
-                id = "fade",
-                label = "Fade",
-                icon = EditorIcons.Tune,
-                testTag = "floating_toolbar_audio_fade",
-                onClick = onActionAudioFade
-            ),
-            FloatingToolbarAction(
-                id = "denoise",
-                label = "Denoise",
-                icon = AudioIcons.Waveform,
-                testTag = "floating_toolbar_audio_denoise",
-                onClick = onActionAudioDenoise
-            ),
-            FloatingToolbarAction(
-                id = "speed",
-                label = "Speed",
-                icon = EditorIcons.Speed,
-                testTag = "floating_toolbar_audio_speed",
-                onClick = onActionAudioSpeed
-            ),
+        TrackType.VIDEO, TrackType.IMAGE, TrackType.OVERLAY, TrackType.STICKER, TrackType.GRAPHIC, TrackType.EFFECT, TrackType.ADJUSTMENT -> listOf(
             FloatingToolbarAction(
                 id = "replace",
                 label = "Replace",
                 icon = AppIcons.Swap,
                 testTag = "floating_toolbar_replace",
                 onClick = onActionReplace
+            ),
+            FloatingToolbarAction(
+                id = "duplicate",
+                label = "Copy",
+                icon = AppIcons.Copy,
+                testTag = "floating_toolbar_duplicate",
+                onClick = onActionDuplicate
+            ),
+            FloatingToolbarAction(
+                id = "lock",
+                label = if (isTrackLocked) "Unlock" else "Lock",
+                icon = if (isTrackLocked) EditorIcons.Lock else EditorIcons.LockOpen,
+                isActive = isTrackLocked,
+                testTag = "floating_toolbar_lock",
+                onClick = onActionToggleLock
+            ),
+            FloatingToolbarAction(
+                id = "delete",
+                label = "Delete",
+                icon = AppIcons.Delete,
+                isDestructive = true,
+                testTag = "floating_toolbar_delete",
+                onClick = onActionDelete
+            )
+        )
+        TrackType.TEXT, TrackType.SUBTITLE -> listOf(
+            FloatingToolbarAction(
+                id = "edit",
+                label = "Edit",
+                icon = AppIcons.Edit,
+                testTag = "floating_toolbar_text_edit",
+                onClick = onActionEditText
+            ),
+            FloatingToolbarAction(
+                id = "style",
+                label = "Style",
+                icon = EditorIcons.TextStyle,
+                testTag = "floating_toolbar_text_style",
+                onClick = onActionStyleText
+            ),
+            FloatingToolbarAction(
+                id = "duplicate",
+                label = "Copy",
+                icon = AppIcons.Copy,
+                testTag = "floating_toolbar_duplicate",
+                onClick = onActionDuplicate
+            ),
+            FloatingToolbarAction(
+                id = "delete",
+                label = "Delete",
+                icon = AppIcons.Delete,
+                isDestructive = true,
+                testTag = "floating_toolbar_delete",
+                onClick = onActionDelete
+            )
+        )
+        TrackType.AUDIO, TrackType.MUSIC, TrackType.VOICEOVER, TrackType.SFX -> listOf(
+            FloatingToolbarAction(
+                id = "volume",
+                label = "Sound",
+                icon = AudioIcons.VolumeOn,
+                testTag = "floating_toolbar_audio_volume",
+                onClick = onActionAudioVolume
+            ),
+            FloatingToolbarAction(
+                id = "denoise",
+                label = "Clean Voice",
+                icon = AudioIcons.Waveform,
+                testTag = "floating_toolbar_audio_denoise",
+                onClick = onActionAudioDenoise
             ),
             FloatingToolbarAction(
                 id = "duplicate",
@@ -346,14 +257,11 @@ fun StudioCanvasFloatingToolbar(
         )
     }
 
-    Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = Color(0xFF171A22),
-        tonalElevation = 0.dp,
-        shadowElevation = 0.dp,
-        border = BorderStroke(0.7.dp, Color.White.copy(alpha = 0.12f)),
+    // Borderless, ultra-clean inline micro-bar (no heavy popup card or noisy option list)
+    Box(
         modifier = modifier
             .fillMaxWidth()
+            .background(Color.Transparent)
             .testTag("studio_canvas_floating_toolbar")
     ) {
         Row(
@@ -483,6 +391,11 @@ fun StudioTransportBar(
     onOpenEditHistory: () -> Unit = {},
     showSafeZoneOverlay: Boolean = false,
     onToggleSafeZoneOverlay: () -> Unit = {},
+    showKeyframeButton: Boolean = false,
+    keyframeButtonState: KeyframeButtonState = KeyframeButtonState.NO_KEYFRAME,
+    keyframeCount: Int = 0,
+    onToggleKeyframe: () -> Unit = {},
+    onOpenKeyframeCurves: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
@@ -579,11 +492,70 @@ fun StudioTransportBar(
             )
         }
 
-        // RIGHT: Clean monochrome Undo (-35° CCW whip), Redo (+35° CW whip), and subtle More overflow
+        // RIGHT: Easy 1-tap Keyframe Pin (when a clip is selected) + Undo/Redo + More
         Row(
-            horizontalArrangement = Arrangement.spacedBy(0.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            if (showKeyframeButton) {
+                val isPinnedHere = keyframeButtonState == KeyframeButtonState.KEYFRAME_AT_CURRENT_TIME
+                val hasKeys = keyframeCount > 0 || keyframeButtonState != KeyframeButtonState.NO_KEYFRAME
+                val pinTint = when {
+                    isPinnedHere -> Color(0xFFFFC107)
+                    hasKeys -> Color(0xFFFFE082)
+                    else -> Color.White.copy(alpha = 0.86f)
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(
+                            if (isPinnedHere) Color(0xFFFFC107).copy(alpha = 0.20f)
+                            else Color.White.copy(alpha = 0.08f)
+                        )
+                        .clickable {
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            onToggleKeyframe()
+                        }
+                        .padding(horizontal = 8.dp, vertical = 5.dp)
+                        .testTag("studio_transport_keyframe_btn")
+                ) {
+                    Text(
+                        text = if (isPinnedHere) "◆" else "◇",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = pinTint
+                    )
+                    Text(
+                        text = when {
+                            isPinnedHere -> "Pinned"
+                            keyframeCount > 0 -> "Pin ($keyframeCount)"
+                            else -> "Pin"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = pinTint,
+                        maxLines = 1
+                    )
+                }
+                if (keyframeCount > 0) {
+                    Text(
+                        text = "Curve",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFF90CAF9),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                onOpenKeyframeCurves()
+                            }
+                            .padding(horizontal = 6.dp, vertical = 5.dp)
+                            .testTag("studio_transport_keyframe_curve_btn")
+                    )
+                }
+            }
             StudioIconButton(
                 icon = EditorIcons.Undo,
                 contentDescription = stringResource(R.string.studio_undo),

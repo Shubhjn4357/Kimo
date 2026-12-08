@@ -82,25 +82,25 @@ enum class StudioToolOption(
     val testTag: String,
     val isDestructive: Boolean = false
 ) {
-    ADD_MEDIA("Media", MediaIcons.Gallery, "dock_tool_media"),
+    ADD_MEDIA("Add Media", MediaIcons.Gallery, "dock_tool_media"),
     MUSIC("Music", AudioIcons.MusicNote, "dock_tool_music"),
-    SFX("Sound FX", AudioIcons.Waveform, "dock_tool_sfx"),
-    STICKERS("Assets", MediaIcons.Sticker, "dock_tool_stickers"),
-    TRANSITIONS("Transitions", AppIcons.Swap, "dock_tool_transitions"),
-    CUT("Edit", EditorIcons.Split, "dock_tool_cut"),
-    TRANSFORM("Transform", EditorIcons.Transform, "dock_tool_transform"),
-    MOTION("Motion", AppIcons.Sparkle, "dock_tool_motion"),
-    COLOR("Adjust", EditorIcons.Tune, "dock_tool_color"),
+    SFX("Sounds", AudioIcons.Waveform, "dock_tool_sfx"),
+    STICKERS("Stickers", MediaIcons.Sticker, "dock_tool_stickers"),
+    TRANSITIONS("Blend", AppIcons.Swap, "dock_tool_transitions"),
+    CUT("Split & Speed", EditorIcons.Split, "dock_tool_cut"),
+    TRANSFORM("Move", EditorIcons.Transform, "dock_tool_transform"),
+    MOTION("Animate", AppIcons.Sparkle, "dock_tool_motion"),
+    COLOR("Color", EditorIcons.Tune, "dock_tool_color"),
     LOOKS("Filters", EditorIcons.ColorPalette, "dock_tool_looks"),
-    AUDIO("Audio", AudioIcons.VolumeOn, "dock_tool_audio"),
-    EXTRACT_AUDIO("Extract Audio", AudioIcons.Waveform, "dock_tool_extract_audio"),
-    VOICEOVER("Voice", AudioIcons.Voiceover, "dock_tool_voiceover"),
+    AUDIO("Sound", AudioIcons.VolumeOn, "dock_tool_audio"),
+    EXTRACT_AUDIO("Detach Sound", AudioIcons.Waveform, "dock_tool_extract_audio"),
+    VOICEOVER("Voiceover", AudioIcons.Voiceover, "dock_tool_voiceover"),
     LINKS("Links", AppIcons.Link, "dock_tool_links"),
     EDIT_TEXT("Text", EditorIcons.Text, "dock_tool_text"),
     SUBTITLES("Captions", EditorIcons.Subtitles, "dock_tool_subtitles"),
-    DOODLES("Doodles", EditorIcons.Doodle, "dock_tool_doodles"),
-    CUTOUTS("Cutouts", EditorIcons.Cutout, "dock_tool_cutouts"),
-    RESTYLE("Restyle", AppIcons.Sparkle, "dock_tool_restyle"),
+    DOODLES("Draw", EditorIcons.Doodle, "dock_tool_doodles"),
+    CUTOUTS("Cutout", EditorIcons.Cutout, "dock_tool_cutouts"),
+    RESTYLE("Style FX", AppIcons.Sparkle, "dock_tool_restyle"),
     LAYERS("Layers", EditorIcons.Layers, "dock_tool_layers"),
     FORMAT("Canvas", EditorIcons.AspectRatio, "dock_tool_format"),
     DELETE("Delete", AppIcons.Delete, "dock_tool_delete", isDestructive = true)
@@ -113,22 +113,22 @@ object StudioContextualTools {
     ): List<StudioToolOption> {
         if (selectedTrackType == null || forceGlobalTools) {
             return listOf(
+                StudioToolOption.ADD_MEDIA,
                 StudioToolOption.AUDIO,
                 StudioToolOption.EDIT_TEXT,
-                StudioToolOption.VOICEOVER,
-                StudioToolOption.LINKS,
                 StudioToolOption.SUBTITLES,
-                StudioToolOption.DOODLES,
                 StudioToolOption.COLOR,
                 StudioToolOption.LOOKS,
-                StudioToolOption.CUTOUTS,
-                StudioToolOption.RESTYLE,
-                StudioToolOption.STICKERS,
-                StudioToolOption.ADD_MEDIA,
-                StudioToolOption.TRANSITIONS,
                 StudioToolOption.MOTION,
+                StudioToolOption.VOICEOVER,
                 StudioToolOption.MUSIC,
                 StudioToolOption.SFX,
+                StudioToolOption.STICKERS,
+                StudioToolOption.CUTOUTS,
+                StudioToolOption.TRANSITIONS,
+                StudioToolOption.DOODLES,
+                StudioToolOption.RESTYLE,
+                StudioToolOption.LINKS,
                 StudioToolOption.LAYERS,
                 StudioToolOption.FORMAT
             )
@@ -138,34 +138,25 @@ object StudioContextualTools {
                 StudioToolOption.CUT,
                 StudioToolOption.COLOR,
                 StudioToolOption.LOOKS,
-                StudioToolOption.CUTOUTS,
-                StudioToolOption.RESTYLE,
-                StudioToolOption.TRANSITIONS,
-                StudioToolOption.EXTRACT_AUDIO,
-                StudioToolOption.DOODLES,
-                StudioToolOption.TRANSFORM,
-                StudioToolOption.MOTION,
                 StudioToolOption.AUDIO,
+                StudioToolOption.MOTION,
+                StudioToolOption.CUTOUTS,
+                StudioToolOption.TRANSITIONS,
                 StudioToolOption.DELETE
             )
             TrackType.IMAGE, TrackType.OVERLAY, TrackType.STICKER, TrackType.GRAPHIC, TrackType.EFFECT, TrackType.ADJUSTMENT -> listOf(
                 StudioToolOption.TRANSFORM,
                 StudioToolOption.CUTOUTS,
-                StudioToolOption.RESTYLE,
-                StudioToolOption.DOODLES,
-                StudioToolOption.TRANSITIONS,
-                StudioToolOption.STICKERS,
                 StudioToolOption.MOTION,
                 StudioToolOption.COLOR,
                 StudioToolOption.LOOKS,
                 StudioToolOption.CUT,
-                StudioToolOption.LAYERS,
                 StudioToolOption.DELETE
             )
             TrackType.TEXT -> listOf(
                 StudioToolOption.EDIT_TEXT,
-                StudioToolOption.TRANSFORM,
                 StudioToolOption.MOTION,
+                StudioToolOption.TRANSFORM,
                 StudioToolOption.CUT,
                 StudioToolOption.DELETE
             )
@@ -176,10 +167,9 @@ object StudioContextualTools {
             )
             TrackType.AUDIO, TrackType.MUSIC, TrackType.VOICEOVER, TrackType.SFX -> listOf(
                 StudioToolOption.AUDIO,
+                StudioToolOption.CUT,
                 StudioToolOption.MUSIC,
                 StudioToolOption.SFX,
-                StudioToolOption.VOICEOVER,
-                StudioToolOption.CUT,
                 StudioToolOption.DELETE
             )
         }

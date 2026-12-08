@@ -103,7 +103,7 @@ fun RecordButtonBar(
     val isRecording = state.recordingPhase == RecordingPhase.RECORDING
     val isPaused = state.recordingPhase == RecordingPhase.PAUSED
     val isActiveCapture = isRecording || isPaused
-    val isPhotoMode = state.captureMode.isStillCaptureMode
+    val isPhotoMode = state.isEffectiveStillCaptureMode
     val shutterEnabled = state.recordingPhase != RecordingPhase.PROCESSING
 
     val uiRot by animateFloatAsState(

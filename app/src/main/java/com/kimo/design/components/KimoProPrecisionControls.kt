@@ -132,7 +132,7 @@ fun KimoGpuFilteredPreviewFrame(
     }
     val vignetteAlpha = (gradeSpec.vignette * 0.65f).coerceIn(0f, 0.7f)
     val softHazeAlpha = (blurRadius.value * 0.09f).coerceIn(0f, 0.32f)
-    val streamBitmap = liveBitmapProvider?.invoke() ?: liveBitmap
+    val streamBitmap = if (liveBitmapProvider == null) liveBitmap else null
     val resolvedBitmap = streamBitmap ?: (previewModel as? ImageBitmap)
     val resolvedAsyncModel = previewModel.takeUnless { it is ImageBitmap }
     val boundedAsyncRequest = remember(resolvedAsyncModel, fallbackDrawableRes, context) {
@@ -148,6 +148,49 @@ fun KimoGpuFilteredPreviewFrame(
 
     Box(modifier = modifier.background(Color(0xFF12141A))) {
         when {
+            liveBitmapProvider != null -> {
+                // Draw-phase-only Canvas reads liveBitmapProvider() inside onDraw so 10fps camera tile updates
+                // never trigger Compose recomposition of filter/effect LazyRow items during fast swiping.
+                if (boundedAsyncRequest != null) {
+                    AsyncImage(
+                        model = boundedAsyncRequest,
+                        contentDescription = contentDescription,
+                        contentScale = ContentScale.Crop,
+                        colorFilter = colorFilter,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val bmp = liveBitmapProvider() ?: return@Canvas
+                    val bw = bmp.width
+                    val bh = bmp.height
+                    if (bw <= 0 || bh <= 0 || size.width <= 0f || size.height <= 0f) return@Canvas
+                    val dstAspect = size.width / size.height
+                    val srcAspect = bw.toFloat() / bh.toFloat()
+                    val srcW: Int
+                    val srcH: Int
+                    val srcX: Int
+                    val srcY: Int
+                    if (srcAspect > dstAspect) {
+                        srcH = bh
+                        srcW = (bh * dstAspect).toInt().coerceIn(1, bw)
+                        srcX = ((bw - srcW) / 2).coerceAtLeast(0)
+                        srcY = 0
+                    } else {
+                        srcW = bw
+                        srcH = (bw / dstAspect).toInt().coerceIn(1, bh)
+                        srcX = 0
+                        srcY = ((bh - srcH) / 2).coerceAtLeast(0)
+                    }
+                    drawImage(
+                        image = bmp,
+                        srcOffset = androidx.compose.ui.unit.IntOffset(srcX, srcY),
+                        srcSize = androidx.compose.ui.unit.IntSize(srcW, srcH),
+                        dstSize = androidx.compose.ui.unit.IntSize(size.width.toInt().coerceAtLeast(1), size.height.toInt().coerceAtLeast(1)),
+                        colorFilter = colorFilter
+                    )
+                }
+            }
             resolvedBitmap != null -> {
                 Image(
                     bitmap = resolvedBitmap,

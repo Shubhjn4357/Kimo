@@ -103,16 +103,17 @@ class CameraRecordingProcessor(
         greenScreen: GreenScreenConfig,
         music: CameraMusicConfig,
         horizonRollTrack: HorizonRollTrack? = null,
-        alreadyGpuBaked: Boolean = false
+        alreadyGpuBaked: Boolean = false,
+        horizonAlreadyGpuBaked: Boolean = alreadyGpuBaked,
+        markersMs: List<Long> = emptyList()
     ): RecordedTake = withContext(Dispatchers.IO) {
-        val needsHorizonLock = !alreadyGpuBaked &&
+        val needsHorizonLock = !horizonAlreadyGpuBaked &&
             quality.horizontalLockEnabled &&
-            horizonRollTrack?.hasMeaningfulTilt() == true
+            horizonRollTrack?.hasMeaningfulMotion() == true
         val needsSpeedChange = kotlin.math.abs(speedMode.multiplier - 1.0f) > 0.01f
-        val needsVideoTransform = needsSpeedChange || (
+        val needsVideoTransform = needsSpeedChange || needsHorizonLock || (
             !alreadyGpuBaked && (
                 greenScreen.enabled ||
-                    needsHorizonLock ||
                     (filter.id != CameraFilterCatalog.NONE.id && filterIntensity > 0.01f) ||
                     !retouch.isDefault ||
                     (effect.enabled && effect.kind != CameraEffectKind.NONE)
@@ -173,7 +174,8 @@ class CameraRecordingProcessor(
             fileSizeBytes = finalFile.length(),
             lensFacing = lensFacing,
             createdAtMs = System.currentTimeMillis(),
-            galleryUri = savedGalleryUri
+            galleryUri = savedGalleryUri,
+            markersMs = markersMs
         )
     }
 
@@ -188,13 +190,22 @@ class CameraRecordingProcessor(
         filterIntensity: Float,
         retouch: RetouchConfig,
         photographicStyle: com.kimo.feature.camera.domain.model.PhotographicStylePadConfig = com.kimo.feature.camera.domain.model.PhotographicStylePadConfig(),
+        proLogEnabled: Boolean = false,
+        anamorphicFactor: Float = 1.0f,
+        manualWbKelvin: Int? = null,
+        cineMistIntensity: Float = 0f,
+        focusNormX: Float = 0.5f,
+        focusNormY: Float = 0.46f,
         liveGlProcessor: com.kimo.feature.camera.effects.CameraLiveGlSurfaceProcessor? = null
     ) = withContext(Dispatchers.IO) {
         val hasFilter = filter.id != CameraFilterCatalog.NONE.id && filterIntensity > 0.02f
         val hasStudio = captureMode.isPortraitOrStudio
         val hasStyle = photographicStyle.isActive
         val hasActiveLut = liveGlProcessor?.hasActive3dLutForPhotoCapture() == true
-        if (!hasFilter && retouch.isDefault && !hasStudio && !hasStyle && !hasActiveLut) return@withContext
+        val hasAnamorphic = anamorphicFactor > 1.01f
+        val hasManualWb = manualWbKelvin != null
+        val hasCineMist = cineMistIntensity > 0.01f
+        if (!hasFilter && retouch.isDefault && !hasStudio && !hasStyle && !hasActiveLut && !proLogEnabled && !hasAnamorphic && !hasManualWb && !hasCineMist) return@withContext
         runCatching {
             val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
             val maxEdge = if (activityManager?.isLowRamDevice == true) 2560 else 4096
@@ -232,6 +243,16 @@ class CameraRecordingProcessor(
                 inPreferredConfig = Bitmap.Config.ARGB_8888
             }
             val decoded = android.graphics.BitmapFactory.decodeFile(photoFile.absolutePath, decodeOpts) ?: return@withContext
+            // Preserve Android 14+ (API 34+) Ultra HDR Gainmap across EXIF rotation & GPU/CPU look baking
+            val preservedGainmap = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE && decoded.hasGainmap()) {
+                runCatching {
+                    val gm = decoded.gainmap
+                    if (gm != null) {
+                        val orientedGmBmp = applyExifOrientationToBitmap(gm.gainmapContents, exifOrientation)
+                        android.graphics.Gainmap(gm, orientedGmBmp)
+                    } else null
+                }.getOrNull()
+            } else null
             val src = applyExifOrientationToBitmap(decoded, exifOrientation)
             if (src !== decoded && !decoded.isRecycled) decoded.recycle()
 
@@ -270,10 +291,19 @@ class CameraRecordingProcessor(
                     studioCutoutBackdropHex = studioCutoutBackdropHex,
                     studioStageWhiteBackdrop = studioStageWhiteBackdrop,
                     greenScreen = GreenScreenConfig(enabled = false),
-                    useNeuralPersonCutout = false
+                    useNeuralPersonCutout = false,
+                    proLogEnabled = proLogEnabled,
+                    anamorphicFactor = anamorphicFactor,
+                    manualWbKelvin = manualWbKelvin,
+                    cineMistIntensity = cineMistIntensity
                 )
                 val stillMask = if (hasStudio && liveGlProcessor != null) {
-                    com.kimo.feature.camera.effects.StageLightMaskAnalyzer.segmentBitmapMask(src)
+                    com.kimo.feature.camera.effects.StageLightMaskAnalyzer.segmentBitmapMask(
+                        source = src,
+                        allowNonHumanDepth = true,
+                        focusNormX = focusNormX,
+                        focusNormY = focusNormY
+                    )
                 } else null
                 gpuOut = liveGlProcessor?.renderBitmapWithCurrentLook(
                     source = src,
@@ -335,6 +365,10 @@ class CameraRecordingProcessor(
                     out
                 }
 
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE && preservedGainmap != null) {
+                    runCatching { finalBmp.gainmap = preservedGainmap }
+                }
+
                 FileOutputStream(photoFile).use { fos ->
                     finalBmp.compress(Bitmap.CompressFormat.JPEG, 98, fos)
                 }
@@ -382,6 +416,10 @@ class CameraRecordingProcessor(
         NativeGallerySaver.savePhotoToGallery(context, photoFile).uri?.toString()
     }
 
+    suspend fun saveRawDngToNativeGallery(dngFile: File): String? = withContext(Dispatchers.IO) {
+        NativeGallerySaver.saveRawDngToGallery(context, dngFile).uri?.toString()
+    }
+
     @OptIn(UnstableApi::class)
     private suspend fun runMedia3Bake(
         inputVideo: File,
@@ -404,7 +442,7 @@ class CameraRecordingProcessor(
         } else null
 
         val videoEffects = mutableListOf<Effect>()
-        if (horizonRollTrack != null && horizonRollTrack.hasMeaningfulTilt()) {
+        if (horizonRollTrack != null && horizonRollTrack.hasMeaningfulMotion()) {
             videoEffects += HorizonLockGlEffect(horizonRollTrack)
         }
         if (greenScreen.enabled) {

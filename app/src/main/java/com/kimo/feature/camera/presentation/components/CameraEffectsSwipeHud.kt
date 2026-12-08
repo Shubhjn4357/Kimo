@@ -46,6 +46,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import java.util.concurrent.atomic.AtomicBoolean
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -162,36 +165,52 @@ fun CameraEffectsSwipeCarousel(
     val latestCurrentKind by rememberUpdatedState(currentKind)
     val latestOnSelect by rememberUpdatedState(onSelectEffect)
     val latestHaptics by rememberUpdatedState(hapticsEnabled)
+    val isProgrammaticScroll = remember { AtomicBoolean(false) }
 
-    val centeredIdx by remember {
-        derivedStateOf {
-            val layout = listState.layoutInfo
-            val items = layout.visibleItemsInfo
-            if (items.isEmpty()) {
-                activeIdx
-            } else {
-                val viewportCenter = (layout.viewportStartOffset + layout.viewportEndOffset) / 2
-                items.minByOrNull { info ->
-                    abs((info.offset + info.size / 2) - viewportCenter)
-                }?.index?.coerceIn(0, effects.lastIndex) ?: activeIdx
-            }
-        }
+    fun currentCenteredIndex(): Int {
+        val layout = listState.layoutInfo
+        val items = layout.visibleItemsInfo
+        if (items.isEmpty()) return activeIdx
+        val viewportCenter = (layout.viewportStartOffset + layout.viewportEndOffset) / 2
+        return items.minByOrNull { info ->
+            abs((info.offset + info.size / 2) - viewportCenter)
+        }?.index?.coerceIn(0, effects.lastIndex) ?: activeIdx
     }
 
-    LaunchedEffect(centeredIdx, listState.isScrollInProgress) {
-        if (listState.isScrollInProgress) {
-            val targetKind = effects.getOrNull(centeredIdx)
-            if (targetKind != null && targetKind != latestCurrentKind) {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                KimoHaptics.performSnapTick(view, latestHaptics)
-                latestOnSelect(targetKind)
-            }
+    LaunchedEffect(listState) {
+        snapshotFlow {
+            val scrolling = listState.isScrollInProgress
+            val centered = currentCenteredIndex()
+            scrolling to centered
         }
+            .distinctUntilChanged()
+            .collect { (scrolling, centered) ->
+                if (scrolling && !isProgrammaticScroll.get()) {
+                    val targetKind = effects.getOrNull(centered)
+                    if (targetKind != null && targetKind != latestCurrentKind) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        KimoHaptics.performSnapTick(view, latestHaptics)
+                        latestOnSelect(targetKind)
+                    }
+                }
+            }
     }
 
     LaunchedEffect(activeIdx) {
-        if (!listState.isScrollInProgress && centeredIdx != activeIdx) {
-            runCatching { listState.animateScrollToItem(activeIdx) }
+        val centered = currentCenteredIndex()
+        if (centered != activeIdx) {
+            isProgrammaticScroll.set(true)
+            try {
+                if (abs(centered - activeIdx) > 2) {
+                    listState.scrollToItem(activeIdx)
+                } else {
+                    listState.animateScrollToItem(activeIdx)
+                }
+            } catch (_: Throwable) {
+                // Cancelled cleanly if user grabs carousel mid-animation
+            } finally {
+                isProgrammaticScroll.set(false)
+            }
         }
     }
 
@@ -222,7 +241,6 @@ fun CameraEffectsSwipeCarousel(
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     KimoHaptics.performSnapTick(view, hapticsEnabled)
                     onSelectEffect(effects[nextIdx])
-                    scope.launch { runCatching { listState.animateScrollToItem(nextIdx) } }
                 }
                 .padding(horizontal = 10.dp, vertical = 4.dp)
                 .testTag("camera_effects_active_pill")
@@ -252,16 +270,6 @@ fun CameraEffectsSwipeCarousel(
                     key = { _, kind -> kind.name }
                 ) { index, kind ->
                     val isSelected = kind == currentKind
-                    val tileScale by animateFloatAsState(
-                        targetValue = if (isSelected) 1.0f else 0.90f,
-                        animationSpec = spring(dampingRatio = 0.80f, stiffness = 460f),
-                        label = "effect_card_scale_$index"
-                    )
-                    val tileAlpha by animateFloatAsState(
-                        targetValue = if (isSelected) 1f else 0.72f,
-                        animationSpec = spring(dampingRatio = 0.85f, stiffness = 420f),
-                        label = "effect_card_alpha_$index"
-                    )
                     val gradeSpec = remember(kind) {
                         cameraEffectToColorGradeSpec(kind, intensity = 0.78f)
                     }
@@ -270,9 +278,10 @@ fun CameraEffectsSwipeCarousel(
                         modifier = Modifier
                             .size(width = cardWidth, height = cardHeight)
                             .graphicsLayer {
-                                scaleX = tileScale
-                                scaleY = tileScale
-                                alpha = tileAlpha
+                                val s = if (isSelected) 1.0f else 0.90f
+                                scaleX = s
+                                scaleY = s
+                                alpha = if (isSelected) 1f else 0.72f
                             }
                             .clip(RoundedCornerShape(10.dp))
                             .border(
@@ -285,8 +294,16 @@ fun CameraEffectsSwipeCarousel(
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     KimoHaptics.performSnapTick(view, hapticsEnabled)
                                     onSelectEffect(kind)
+                                } else {
+                                    scope.launch {
+                                        isProgrammaticScroll.set(true)
+                                        try {
+                                            listState.animateScrollToItem(index)
+                                        } finally {
+                                            isProgrammaticScroll.set(false)
+                                        }
+                                    }
                                 }
-                                scope.launch { runCatching { listState.animateScrollToItem(index) } }
                             }
                             .testTag("camera_effect_card_${kind.name.lowercase()}")
                     ) {
@@ -516,6 +533,7 @@ fun CameraEffectsBottomDock(
         // Right: Circular Reset (↺) button
         Surface(
             onClick = {
+                localIntensity = 0.55f
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 KimoHaptics.performConfirm(view, hapticsEnabled)
                 onReset()

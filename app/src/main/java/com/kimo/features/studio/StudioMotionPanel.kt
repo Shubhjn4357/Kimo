@@ -929,12 +929,13 @@ fun StudioMotionPanel(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Interpolation",
+                    text = "Motion Feel",
                     style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 StudioBorderlessButton(
-                    text = if (showAdvancedCurve) "Hide Curve" else "Curve Graph",
+                    text = if (showAdvancedCurve) "Hide Graph" else "Edit Curve",
                     leadingIcon = if (showAdvancedCurve) AppIcons.ExpandLess else AppIcons.ExpandMore,
                     onClick = { showAdvancedCurve = !showAdvancedCurve },
                     hapticsEnabled = hapticsEnabled,
@@ -942,19 +943,37 @@ fun StudioMotionPanel(
                 )
             }
 
-            StudioExpressiveButtonGroup(
-                items = MotionCurveEvaluator.namedCurves,
-                selectedItem = selectedCurve,
-                labelFor = { it.label },
-                onSelect = { curve ->
-                    selectedCurve = curve
-                    activeEasingSpec = curve.easing
-                    activeEasingLabel = curve.label
-                    onSelectEasingCurve(curve.easing, curve.label)
-                },
-                hapticsEnabled = hapticsEnabled,
-                testTagPrefix = "easing_curve"
-            )
+            // Friendly human-language 1-tap ease curve presets (Smooth, Gentle Start, Gentle Stop, Punchy Whip, Bounce)
+            val friendlyPresets = remember {
+                listOf(
+                    Triple("Smooth", EasingSpec(com.kimo.core.model.EasingType.EASE_IN_OUT, 0.42f, 0f, 0.58f, 1f), "motion_curve_smooth"),
+                    Triple("Gentle Start", EasingSpec(com.kimo.core.model.EasingType.EASE_IN, 0.42f, 0f, 1f, 1f), "motion_curve_gentle_start"),
+                    Triple("Gentle Stop", EasingSpec(com.kimo.core.model.EasingType.EASE_OUT, 0f, 0f, 0.58f, 1f), "motion_curve_gentle_stop"),
+                    Triple("Punchy Whip", EasingSpec(com.kimo.core.model.EasingType.CUBIC_BEZIER, 0.85f, 0f, 0.15f, 1f), "motion_curve_whip"),
+                    Triple("Bounce", EasingSpec(com.kimo.core.model.EasingType.CUBIC_BEZIER, 0.34f, 1.56f, 0.64f, 1f), "motion_curve_bounce")
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                friendlyPresets.forEach { (label, spec, tag) ->
+                    val isSelected = activeEasingLabel.equals(label, ignoreCase = true)
+                    com.kimo.design.components.StudioSelectableChip(
+                        label = label,
+                        selected = isSelected,
+                        onClick = {
+                            activeEasingSpec = spec
+                            activeEasingLabel = label
+                            onSelectEasingCurve(spec, label)
+                        },
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = tag
+                    )
+                }
+            }
 
             if (showAdvancedCurve) {
                 KimoBezierCurveEditor(

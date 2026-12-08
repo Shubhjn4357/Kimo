@@ -76,6 +76,18 @@ class MediaPipeNeuralVisionRuntime(
 
     fun resolveSelfieSegmenterFile(): File? = resolveModelFile(MODEL_SELFIE_SEGMENTER)
 
+    fun resolveMonocularDepthFile(): File? {
+        val registered = resolveModelFile(MODEL_MONOCULAR_DEPTH)
+        if (registered != null && registered.exists() && registered.length() > 0L) return registered
+        val modelsDir = File(context.filesDir, "models")
+        if (!modelsDir.isDirectory) return null
+        return modelsDir.listFiles()?.firstOrNull { f ->
+            f.isFile && f.length() > 1024L &&
+                f.name.endsWith(".onnx", ignoreCase = true) &&
+                f.name.contains("depth", ignoreCase = true)
+        }
+    }
+
     data class SegmentedMaskFrame(
         val maskBytes: ByteArray,
         val width: Int,
@@ -511,6 +523,7 @@ class MediaPipeNeuralVisionRuntime(
         const val MODEL_BLAZE_FACE = "mediapipe_blaze_face_short"
         const val MODEL_SELFIE_SEGMENTER = "mediapipe_selfie_segmenter"
         const val MODEL_EFFICIENTDET = "mediapipe_efficientdet_lite0"
+        const val MODEL_MONOCULAR_DEPTH = "onnx_monocular_depth"
 
         private fun mapFileReadOnly(file: File): MappedByteBuffer {
             FileInputStream(file).use { fis ->

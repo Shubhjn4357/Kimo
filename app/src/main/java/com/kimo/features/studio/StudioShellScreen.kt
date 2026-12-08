@@ -176,6 +176,7 @@ fun StudioShellScreen(
     initialTimelineHeightFraction: Float = 0.46f,
     onTimelineHeightFractionChange: (Float) -> Unit = {},
     optimizeForFasterEditing: Boolean = true,
+    onToggleOptimizeForFasterEditing: ((Boolean) -> Unit)? = null,
     previewFrameRateCap: Int = 60,
     showTimelineWaveforms: Boolean = true,
     notification: StudioNotificationMessage?,
@@ -242,6 +243,7 @@ fun StudioShellScreen(
     onDeleteClipById: (String, String) -> Unit,
     onUpdateSelectedClipLabel: (String) -> Unit,
     onUpdateSelectedClipSpeed: (Float) -> Unit,
+    onUpdateSelectedClipSpeedRamp: (String?, List<com.kimo.core.model.SpeedRampPoint>, Boolean) -> Unit = { _, _, _ -> },
     onAddTextOverlay: (String, Long) -> Unit,
     onUpdateSelectedClipTextStyle: (com.kimo.core.model.TextOverlayStyleSpec) -> Unit = {},
     onUpdateSelectedClipTransitions: (com.kimo.core.model.ClipTransitionSpec, com.kimo.core.model.ClipTransitionSpec) -> Unit = { _, _ -> },
@@ -1314,8 +1316,25 @@ fun StudioShellScreen(
                     }
                 }
 
-                val liveClipSpeed = (activePlayheadClip?.speed ?: selectedClip?.speed ?: 1.0f)
-                    .coerceIn(0.25f, 4.0f)
+                val liveClipSpeed = run {
+                    val clip = activePlayheadClip ?: selectedClip
+                    val pts = clip?.speedRampPoints.orEmpty()
+                    if (clip != null && pts.size >= 2) {
+                        val dur = com.kimo.core.timeline.TimelineEngine.clipDurationUs(clip).coerceAtLeast(1L)
+                        val frac = ((playheadUs - clip.timelineStartUs).toFloat() / dur.toFloat()).coerceIn(0f, 1f)
+                        val sorted = pts.sortedBy { it.positionFraction }
+                        val idx = sorted.indexOfLast { it.positionFraction <= frac }.coerceIn(0, sorted.lastIndex - 1)
+                        val p0 = sorted[idx]
+                        val p1 = sorted[idx + 1]
+                        val span = (p1.positionFraction - p0.positionFraction).coerceAtLeast(0.001f)
+                        val t = ((frac - p0.positionFraction) / span).coerceIn(0f, 1f)
+                        // Smoothstep easing between speed ramp nodes
+                        val smoothT = t * t * (3f - 2f * t)
+                        (p0.speedMultiplier + (p1.speedMultiplier - p0.speedMultiplier) * smoothT).coerceIn(0.25f, 4.0f)
+                    } else {
+                        (clip?.speed ?: 1.0f).coerceIn(0.25f, 4.0f)
+                    }
+                }
                 val liveVoicePitch = activeAudioSpec.pitchFactor.coerceIn(0.65f, 1.45f)
 
                 LaunchedEffect(
@@ -1509,9 +1528,37 @@ fun StudioShellScreen(
                     }
                 }
 
-                fun seekToUs(targetUs: Long) {
+                fun pausePlaybackForScrub() {
+                    if (isPlaying) {
+                        isPlaying = false
+                    }
+                    runCatching {
+                        if (player != null) {
+                            player.playWhenReady = false
+                            player.pause()
+                        }
+                    }
+                    runCatching {
+                        if (secondaryAudioPlayer != null) {
+                            secondaryAudioPlayer.playWhenReady = false
+                            secondaryAudioPlayer.pause()
+                        }
+                    }
+                    runCatching {
+                        if (voiceoverAudioPlayer != null) {
+                            voiceoverAudioPlayer.playWhenReady = false
+                            voiceoverAudioPlayer.pause()
+                        }
+                    }
+                }
+
+                fun seekToUs(targetUs: Long, pausePlayback: Boolean = true) {
+                    if (pausePlayback) {
+                        pausePlaybackForScrub()
+                    }
                     val clamped = targetUs.coerceIn(0L, timelineSnapshot.totalDurationUs.coerceAtLeast(0L))
                     playheadUs = clamped
+                    val shouldKeepPlaying = !pausePlayback && isPlaying
                     if (player != null && !playerErrorOccurred && previewSlices.isNotEmpty()) {
                         val activeIdx = previewSlices.indexOfFirst { s ->
                             clamped >= s.timelineStartUs && clamped < s.timelineStartUs + s.durationUs
@@ -1527,13 +1574,19 @@ fun StudioShellScreen(
                             val slice = previewSlices[targetIdx]
                             val offsetMs = ((clamped - slice.timelineStartUs) / 1000L)
                                 .coerceIn(0L, (slice.durationUs / 1000L).coerceAtLeast(0L))
-                            runCatching { player.seekTo(targetIdx, offsetMs) }
+                            runCatching {
+                                if (!shouldKeepPlaying) {
+                                    player.playWhenReady = false
+                                    player.pause()
+                                }
+                                player.seekTo(targetIdx, offsetMs)
+                            }
                         } else if (player.playWhenReady || player.isPlaying) {
                             runCatching { player.pause() }
                         }
                     }
-                    syncAuxiliaryPlayerToPlayhead(secondaryAudioPlayer, secondaryAudioSlices, clamped, isPlaying)
-                    syncAuxiliaryPlayerToPlayhead(voiceoverAudioPlayer, secondaryVoiceoverSlices, clamped, isPlaying)
+                    syncAuxiliaryPlayerToPlayhead(secondaryAudioPlayer, secondaryAudioSlices, clamped, shouldKeepPlaying)
+                    syncAuxiliaryPlayerToPlayhead(voiceoverAudioPlayer, secondaryVoiceoverSlices, clamped, shouldKeepPlaying)
                 }
 
                 fun togglePlayPause() {
@@ -1651,6 +1704,11 @@ fun StudioShellScreen(
                     projectThumb ?: exportThumb ?: leadPreviewModel
                 }
 
+                // Distraction-free drag state: hides all surrounding chrome while moving timeline clips or canvas cutouts
+                var isTimelineClipDragging by remember(project.id) { mutableStateOf(false) }
+                var isCanvasAssetDragging by remember(project.id) { mutableStateOf(false) }
+                val isDistractionFreeDrag = isTimelineClipDragging || isCanvasAssetDragging
+
                 // Full-bleed obsidian dark studio root (exact reference matte canvas, zero nested card frames)
                 Box(
                     modifier = Modifier
@@ -1664,7 +1722,7 @@ fun StudioShellScreen(
                         modifier = Modifier
                             .fillMaxSize()
                             .navigationBarsPadding()
-                            .padding(bottom = workspaceBottomClearance),
+                            .padding(bottom = if (isDistractionFreeDrag) 0.dp else workspaceBottomClearance),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Column(
@@ -1673,7 +1731,8 @@ fun StudioShellScreen(
                                 .fillMaxSize(),
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            // 1. Minimalist Instagram Edits-style Top Header (flat borderless controls)
+                            // 1. Minimalist Instagram Edits-style Top Header (auto-hides during distraction-free drag)
+                            if (!isDistractionFreeDrag) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1944,6 +2003,16 @@ fun StudioShellScreen(
                                                             }
                                                         }
                                                     }
+                                                    if (onToggleOptimizeForFasterEditing != null) {
+                                                        Spacer(modifier = Modifier.height(6.dp))
+                                                        StudioSelectableChip(
+                                                            label = if (optimizeForFasterEditing) "Proxy Editing (Fast Scrub): ON" else "Proxy Editing (Fast Scrub): OFF",
+                                                            selected = optimizeForFasterEditing,
+                                                            onClick = { onToggleOptimizeForFasterEditing(!optimizeForFasterEditing) },
+                                                            hapticsEnabled = hapticsEnabled,
+                                                            testTag = "studio_proxy_scrub_toggle"
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
@@ -1983,6 +2052,7 @@ fun StudioShellScreen(
                                         }
                                     }
                                 }
+                            }
                             }
 
                             // In-App Notification Banner
@@ -2149,12 +2219,25 @@ fun StudioShellScreen(
                                         },
                                         doodleReplayEpoch = doodleReplayEpoch,
                                         showSafeZoneOverlay = showSafeZoneOverlay,
+                                        onAssetDragActiveChanged = { dragging ->
+                                            isCanvasAssetDragging = dragging
+                                            if (dragging) pausePlaybackForScrub()
+                                        },
                                         modifier = canvasModifier
                                     )
                                 }
 
                                 @Composable
                                 fun TransportStripBlock() {
+                                    val transportKfState = selectedClip?.let { clip ->
+                                        MotionCurveEvaluator.evaluateKeyframeButtonState(
+                                            clip = clip,
+                                            playheadUs = playheadUs
+                                        )
+                                    } ?: com.kimo.core.model.KeyframeButtonState.NO_KEYFRAME
+                                    val transportKfCount = selectedClip?.let { clip ->
+                                        MotionCurveEvaluator.distinctKeyframeTimesUs(clip).size
+                                    } ?: 0
                                     StudioTransportBar(
                                         isPlaying = isPlaying,
                                         canUndo = canUndo,
@@ -2185,34 +2268,49 @@ fun StudioShellScreen(
                                         onAddMediaInline = { onOpenBulkUploadInline(selectedTrackId) },
                                         onStackMediaLayer = { onOpenBulkUploadStack(playheadUs) },
                                         onOpenAiAnalyze = {
-                                            player?.pause()
+                                            pausePlaybackForScrub()
                                             showAiAnalyzeDrawer = true
                                         },
                                         onOpenSubtitles = {
-                                            player?.pause()
+                                            pausePlaybackForScrub()
                                             showSubtitlesDrawer = true
                                         },
                                         onOpenFillerRemoval = {
-                                            player?.pause()
+                                            pausePlaybackForScrub()
                                             showFillerRemovalDrawer = true
                                         },
                                         onOpenSoundLibrary = {
-                                            player?.pause()
+                                            pausePlaybackForScrub()
                                             soundReplaceTargetClipId = null
                                             showSoundLibraryDrawer = true
                                         },
                                         onOpenBrandKit = { showBrandKitDrawer = true },
                                         onOpenThumbnailStudio = {
-                                            player?.pause()
+                                            pausePlaybackForScrub()
                                             onOpenThumbnailStudio(playheadUs)
                                         },
                                         onOpenEditHistory = {
-                                            player?.pause()
+                                            pausePlaybackForScrub()
                                             showEditHistoryDialog = true
                                         },
                                         showSafeZoneOverlay = showSafeZoneOverlay,
                                         onToggleSafeZoneOverlay = {
                                             showSafeZoneOverlay = !showSafeZoneOverlay
+                                        },
+                                        showKeyframeButton = selectedClip != null,
+                                        keyframeButtonState = transportKfState,
+                                        keyframeCount = transportKfCount,
+                                        onToggleKeyframe = {
+                                            pausePlaybackForScrub()
+                                            if (transportKfState == com.kimo.core.model.KeyframeButtonState.KEYFRAME_AT_CURRENT_TIME) {
+                                                onRemoveKeyframesNearPlayhead(playheadUs)
+                                            } else {
+                                                onToggleKeyframeAtPlayhead(playheadUs)
+                                            }
+                                        },
+                                        onOpenKeyframeCurves = {
+                                            pausePlaybackForScrub()
+                                            activeTool = StudioToolOption.MOTION
                                         }
                                     )
                                 }
@@ -2318,14 +2416,19 @@ fun StudioShellScreen(
                                         hapticsEnabled = hapticsEnabled,
                                         onZoomChange = onTimelineZoomChange,
                                         onSeekToUs = { targetUs ->
-                                            player?.pause()
-                                            seekToUs(targetUs)
+                                            seekToUs(targetUs, pausePlayback = true)
+                                        },
+                                        onPauseForScrub = {
+                                            pausePlaybackForScrub()
+                                        },
+                                        onClipDragActiveChanged = { dragging ->
+                                            isTimelineClipDragging = dragging
+                                            if (dragging) pausePlaybackForScrub()
                                         },
                                         onSelectClip = { trackId, clipId, seekTargetUs ->
                                             onSelectClip(trackId, clipId)
                                             if (seekTargetUs != null) {
-                                                player?.pause()
-                                                seekToUs(seekTargetUs)
+                                                seekToUs(seekTargetUs, pausePlayback = true)
                                             }
                                         },
                                         onClearSelection = {
@@ -2341,9 +2444,11 @@ fun StudioShellScreen(
                                         },
                                         onReorderClipInTrack = onReorderClipInTrack,
                                         onTrimClipStart = { trackId, clipId, deltaUs ->
+                                            pausePlaybackForScrub()
                                             onTrimClipStart(trackId, clipId, deltaUs, playheadUs)
                                         },
                                         onTrimClipEnd = { trackId, clipId, deltaUs ->
+                                            pausePlaybackForScrub()
                                             onTrimClipEnd(trackId, clipId, deltaUs, playheadUs)
                                         },
                                         onAddKeyframeAtPlayhead = { prop, value, easing ->
@@ -2359,11 +2464,11 @@ fun StudioShellScreen(
                                         onToggleTrackMute = onToggleTrackMute,
                                         onToggleTrackLock = onToggleTrackLock,
                                         onAddInlineMediaToTrack = { trackId ->
-                                            player?.pause()
+                                            pausePlaybackForScrub()
                                             onOpenBulkUploadInline(trackId)
                                         },
                                         onStackMediaOnNewLayer = {
-                                            player?.pause()
+                                            pausePlaybackForScrub()
                                             onOpenBulkUploadStack(playheadUs)
                                         },
                                         onAddTextClick = {
@@ -2371,7 +2476,7 @@ fun StudioShellScreen(
                                             showAddTextDialog = true
                                         },
                                         onOpenAudioDrawer = {
-                                            player?.pause()
+                                            pausePlaybackForScrub()
                                             showAudioVoiceoverDrawer = true
                                         },
                                         modifier = timelineModifier
@@ -2379,103 +2484,113 @@ fun StudioShellScreen(
                                 }
 
                                 if (isWideWorkspace) {
-                                    // Tablet / Large foldable layout: top split (Canvas left, Compact Inspector right) + full timeline below
+                                    // Tablet / Large foldable layout with automatic distraction-free drag focus
                                     Column(
                                         modifier = Modifier.fillMaxSize(),
                                         verticalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .weight(if (isTimelineHidden) 1f else previewWeight),
-                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                        ) {
-                                            CanvasPreviewBlock(
-                                                canvasModifier = Modifier
-                                                    .weight(1.3f)
-                                                    .fillMaxSize()
-                                            )
-                                            StudioSurfaceCard(
+                                        if (!isTimelineClipDragging) {
+                                            Row(
                                                 modifier = Modifier
-                                                    .weight(0.7f)
-                                                    .fillMaxSize()
+                                                    .fillMaxWidth()
+                                                    .weight(if (isTimelineHidden || isCanvasAssetDragging) 1f else previewWeight),
+                                                horizontalArrangement = Arrangement.spacedBy(12.dp)
                                             ) {
-                                                Text(
-                                                    text = selectedClip?.label?.ifBlank { "Selected Clip" } ?: "Studio Inspector",
-                                                    style = MaterialTheme.typography.titleSmall,
-                                                    color = MaterialTheme.colorScheme.onSurface,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
+                                                CanvasPreviewBlock(
+                                                    canvasModifier = Modifier
+                                                        .weight(1.3f)
+                                                        .fillMaxSize()
                                                 )
-                                                Spacer(modifier = Modifier.height(6.dp))
-                                                Text(
-                                                    text = selectedTrackType?.let {
-                                                        "Track: ${StudioContextualTools.contextBadgeLabel(it)} • ${project.tracks.count { t -> t.clips.isNotEmpty() }} active layers"
-                                                    } ?: "${project.assets.size} media files • Tap a clip to select, tap again to unselect, hold to drag.",
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
+                                                if (!isCanvasAssetDragging) {
+                                                    StudioSurfaceCard(
+                                                        modifier = Modifier
+                                                            .weight(0.7f)
+                                                            .fillMaxSize()
+                                                    ) {
+                                                        Text(
+                                                            text = selectedClip?.label?.ifBlank { "Selected Clip" } ?: "Studio Inspector",
+                                                            style = MaterialTheme.typography.titleSmall,
+                                                            color = MaterialTheme.colorScheme.onSurface,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                        Spacer(modifier = Modifier.height(6.dp))
+                                                        Text(
+                                                            text = selectedTrackType?.let {
+                                                                "Track: ${StudioContextualTools.contextBadgeLabel(it)} • ${project.tracks.count { t -> t.clips.isNotEmpty() }} active layers"
+                                                            } ?: "${project.assets.size} media files • Tap a clip to select, hold to drag ↑↓←→.",
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                    }
+                                                }
                                             }
                                         }
-                                        StudioTimelineResizeHandle(
-                                            workspaceHeightPx = workspaceHeightPx,
-                                            currentFraction = timelineHeightFraction,
-                                            hapticsEnabled = hapticsEnabled,
-                                            onFractionChange = { next ->
-                                                hasUserResizedTimeline = true
-                                                timelineHeightFraction = next
-                                            },
-                                            onCommitFraction = { committed ->
-                                                hasUserResizedTimeline = true
-                                                timelineHeightFraction = committed
-                                                onTimelineHeightFractionChange(committed)
-                                            }
-                                        )
-                                        TransportStripBlock()
-                                        if (!isTimelineHidden) {
+                                        if (!isDistractionFreeDrag) {
+                                            StudioTimelineResizeHandle(
+                                                workspaceHeightPx = workspaceHeightPx,
+                                                currentFraction = timelineHeightFraction,
+                                                hapticsEnabled = hapticsEnabled,
+                                                onFractionChange = { next ->
+                                                    hasUserResizedTimeline = true
+                                                    timelineHeightFraction = next
+                                                },
+                                                onCommitFraction = { committed ->
+                                                    hasUserResizedTimeline = true
+                                                    timelineHeightFraction = committed
+                                                    onTimelineHeightFractionChange(committed)
+                                                }
+                                            )
+                                            TransportStripBlock()
+                                        }
+                                        if (!isTimelineHidden && !isCanvasAssetDragging) {
                                             TimelineBlock(
                                                 timelineModifier = Modifier
                                                     .fillMaxWidth()
-                                                    .weight(timelineWeight)
+                                                    .weight(if (isTimelineClipDragging) 1f else timelineWeight)
                                             )
                                         }
                                     }
                                 } else {
-                                    // Phone portrait layout: Canvas -> Top Drag Handle (drag down to hide, up to 70%) -> Transport -> Timeline
+                                    // Phone portrait layout with distraction-free drag focus (only draggable tracks or canvas remain)
                                     Column(
                                         modifier = Modifier.fillMaxSize(),
                                         verticalArrangement = Arrangement.spacedBy(2.dp)
                                     ) {
-                                        CanvasPreviewBlock(
-                                            canvasModifier = Modifier
-                                                .fillMaxWidth()
-                                                .weight(if (isTimelineHidden) 1f else previewWeight)
-                                                .padding(horizontal = 10.dp)
-                                                .heightIn(min = 112.dp)
-                                        )
+                                        if (!isTimelineClipDragging) {
+                                            CanvasPreviewBlock(
+                                                canvasModifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .weight(if (isTimelineHidden || isCanvasAssetDragging) 1f else previewWeight)
+                                                    .padding(horizontal = if (isCanvasAssetDragging) 2.dp else 10.dp)
+                                                    .heightIn(min = 112.dp)
+                                            )
+                                        }
 
-                                        StudioTimelineResizeHandle(
-                                            workspaceHeightPx = workspaceHeightPx,
-                                            currentFraction = timelineHeightFraction,
-                                            hapticsEnabled = hapticsEnabled,
-                                            onFractionChange = { next ->
-                                                hasUserResizedTimeline = true
-                                                timelineHeightFraction = next
-                                            },
-                                            onCommitFraction = { committed ->
-                                                hasUserResizedTimeline = true
-                                                timelineHeightFraction = committed
-                                                onTimelineHeightFractionChange(committed)
-                                            }
-                                        )
+                                        if (!isDistractionFreeDrag) {
+                                            StudioTimelineResizeHandle(
+                                                workspaceHeightPx = workspaceHeightPx,
+                                                currentFraction = timelineHeightFraction,
+                                                hapticsEnabled = hapticsEnabled,
+                                                onFractionChange = { next ->
+                                                    hasUserResizedTimeline = true
+                                                    timelineHeightFraction = next
+                                                },
+                                                onCommitFraction = { committed ->
+                                                    hasUserResizedTimeline = true
+                                                    timelineHeightFraction = committed
+                                                    onTimelineHeightFractionChange(committed)
+                                                }
+                                            )
 
-                                        TransportStripBlock()
+                                            TransportStripBlock()
+                                        }
 
-                                        if (!isTimelineHidden) {
+                                        if (!isTimelineHidden && !isCanvasAssetDragging) {
                                             TimelineBlock(
                                                 timelineModifier = Modifier
                                                     .fillMaxWidth()
-                                                    .weight(timelineWeight)
+                                                    .weight(if (isTimelineClipDragging) 1f else timelineWeight)
                                             )
                                         }
                                     }
@@ -2484,10 +2599,10 @@ fun StudioShellScreen(
                         }
                     }
 
-                    // 5. Floating Tool Panel Anchored Directly ON TOP of the Bottom Bar (never integrated at page end!)
+                    // 5. Floating Tool Panel Anchored Directly ON TOP of the Bottom Bar (auto-hides during distraction-free drag)
                     val activeFloatingTool = activeTool
                     StudioFloatingToolOverlay(
-                        visible = activeFloatingTool != null,
+                        visible = activeFloatingTool != null && !isDistractionFreeDrag,
                         title = activeFloatingTool?.label.orEmpty(),
                         subtitle = selectedClip?.let {
                             "${StudioContextualTools.contextBadgeLabel(selectedTrackType)} • ${it.label.take(24)}"
@@ -3035,6 +3150,133 @@ fun StudioShellScreen(
                                             hapticsEnabled = hapticsEnabled,
                                             testTagPrefix = "studio_clip_speed"
                                         )
+                                    }
+
+                                    // Visual Speed Ramp Curve Card with friendly 1-tap presets + Smooth Frame Blend
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    val rampPresets = remember {
+                                        listOf(
+                                            "Normal" to emptyList(),
+                                            "Hero Slow-Mo" to listOf(
+                                                com.kimo.core.model.SpeedRampPoint(0f, 2.4f),
+                                                com.kimo.core.model.SpeedRampPoint(0.32f, 0.4f),
+                                                com.kimo.core.model.SpeedRampPoint(0.68f, 0.4f),
+                                                com.kimo.core.model.SpeedRampPoint(1f, 2.2f)
+                                            ),
+                                            "Fast Flash" to listOf(
+                                                com.kimo.core.model.SpeedRampPoint(0f, 1.0f),
+                                                com.kimo.core.model.SpeedRampPoint(0.5f, 3.5f),
+                                                com.kimo.core.model.SpeedRampPoint(1f, 1.0f)
+                                            ),
+                                            "Beat Drop" to listOf(
+                                                com.kimo.core.model.SpeedRampPoint(0f, 0.5f),
+                                                com.kimo.core.model.SpeedRampPoint(0.45f, 3.0f),
+                                                com.kimo.core.model.SpeedRampPoint(0.72f, 0.45f),
+                                                com.kimo.core.model.SpeedRampPoint(1f, 1.4f)
+                                            ),
+                                            "Jump Cut" to listOf(
+                                                com.kimo.core.model.SpeedRampPoint(0f, 3.6f),
+                                                com.kimo.core.model.SpeedRampPoint(0.4f, 0.5f),
+                                                com.kimo.core.model.SpeedRampPoint(0.6f, 0.5f),
+                                                com.kimo.core.model.SpeedRampPoint(1f, 3.6f)
+                                            )
+                                        )
+                                    }
+                                    val activeRampName = selectedClip.speedRampPresetName ?: "Normal"
+                                    Column(
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("studio_speed_ramp_card")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "Speed Curve",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            StudioSelectableChip(
+                                                label = if (selectedClip.speedRampOpticalBlend) "Smooth Blend: ON" else "Smooth Blend: OFF",
+                                                selected = selectedClip.speedRampOpticalBlend,
+                                                onClick = {
+                                                    onUpdateSelectedClipSpeedRamp(
+                                                        selectedClip.speedRampPresetName,
+                                                        selectedClip.speedRampPoints,
+                                                        !selectedClip.speedRampOpticalBlend
+                                                    )
+                                                },
+                                                hapticsEnabled = hapticsEnabled,
+                                                testTag = "studio_speed_ramp_blend_toggle"
+                                            )
+                                        }
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .horizontalScroll(rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            rampPresets.forEachIndexed { idx, (label, pts) ->
+                                                StudioSelectableChip(
+                                                    label = label,
+                                                    selected = activeRampName == label,
+                                                    onClick = {
+                                                        onUpdateSelectedClipSpeedRamp(
+                                                            if (pts.isEmpty()) null else label,
+                                                            pts,
+                                                            selectedClip.speedRampOpticalBlend
+                                                        )
+                                                    },
+                                                    hapticsEnabled = hapticsEnabled,
+                                                    testTag = "studio_speed_ramp_preset_$idx"
+                                                )
+                                            }
+                                        }
+                                        val drawPoints = selectedClip.speedRampPoints.ifEmpty {
+                                            listOf(
+                                                com.kimo.core.model.SpeedRampPoint(0f, selectedClip.speed),
+                                                com.kimo.core.model.SpeedRampPoint(1f, selectedClip.speed)
+                                            )
+                                        }
+                                        val curveTint = MaterialTheme.colorScheme.primary
+                                        androidx.compose.foundation.Canvas(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(54.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(Color(0xFF14171F))
+                                                .padding(horizontal = 10.dp, vertical = 8.dp)
+                                        ) {
+                                            val midY = size.height * (1f - (1f - 0.25f) / 3.75f)
+                                            drawLine(
+                                                color = Color.White.copy(alpha = 0.16f),
+                                                start = androidx.compose.ui.geometry.Offset(0f, midY),
+                                                end = androidx.compose.ui.geometry.Offset(size.width, midY),
+                                                strokeWidth = 1.dp.toPx()
+                                            )
+                                            val path = androidx.compose.ui.graphics.Path()
+                                            drawPoints.forEachIndexed { i, pt ->
+                                                val x = pt.positionFraction.coerceIn(0f, 1f) * size.width
+                                                val normY = ((pt.speedMultiplier - 0.25f) / 3.75f).coerceIn(0f, 1f)
+                                                val y = size.height * (1f - normY)
+                                                if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                                            }
+                                            drawPath(
+                                                path = path,
+                                                color = curveTint,
+                                                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.2.dp.toPx())
+                                            )
+                                            drawPoints.forEach { pt ->
+                                                val x = pt.positionFraction.coerceIn(0f, 1f) * size.width
+                                                val normY = ((pt.speedMultiplier - 0.25f) / 3.75f).coerceIn(0f, 1f)
+                                                val y = size.height * (1f - normY)
+                                                drawCircle(color = Color.White, radius = 4.dp.toPx(), center = androidx.compose.ui.geometry.Offset(x, y))
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -3727,8 +3969,8 @@ fun StudioShellScreen(
                         }
                     }
 
-                    // 6. Pinned Context-Aware Bottom Tab Bar (swaps cleanly to Slim Voiceover Record Bar when recording!)
-                    if (!showVoiceoverRecordBar) {
+                    // 6. Pinned Context-Aware Bottom Tab Bar (hides cleanly during voiceover recording OR distraction-free drag!)
+                    if (!showVoiceoverRecordBar && !isDistractionFreeDrag) {
                         val modifiedTools = remember(
                             effectiveVisualClip,
                             activeAudioSpec,

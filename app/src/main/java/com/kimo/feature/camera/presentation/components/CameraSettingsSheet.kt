@@ -26,11 +26,13 @@ import com.kimo.core.ui.icons.AppIcons
 import com.kimo.design.components.StudioBottomDrawer
 import com.kimo.design.components.StudioExpressiveSwitch
 import com.kimo.design.components.StudioSelectableChip
+import com.kimo.feature.camera.domain.model.AnamorphicDeSqueeze
 import com.kimo.feature.camera.domain.model.CameraColorMode
 import com.kimo.feature.camera.domain.model.CameraMicSource
 import com.kimo.feature.camera.domain.model.CameraQualityConfig
 import com.kimo.feature.camera.domain.model.CameraResolution
 import com.kimo.feature.camera.domain.model.CameraUiState
+import com.kimo.feature.camera.domain.model.CinemaFrameGuide
 
 @Composable
 fun CameraSettingsSheet(
@@ -133,13 +135,15 @@ fun CameraSettingsSheet(
                 }
             }
 
-            // Color Mode (SDR / HDR)
+            // Color Mode (SDR / HDR / Pro Log)
             SettingsChipGroup(
                 title = "Dynamic Range",
-                subtitle = if (!state.capabilities.supportsHdr) "HLG 10-bit HDR unavailable on this lens." else null
+                subtitle = if (!state.capabilities.supportsHdr) {
+                    "HLG 10-bit HDR unavailable on this lens; Pro Log is available."
+                } else null
             ) {
                 CameraColorMode.entries.forEach { mode ->
-                    val supported = mode == CameraColorMode.SDR || state.capabilities.supportsHdr
+                    val supported = mode != CameraColorMode.HDR || state.capabilities.supportsHdr
                     StudioSelectableChip(
                         label = mode.label,
                         selected = state.quality.colorMode == mode,
@@ -191,6 +195,97 @@ fun CameraSettingsSheet(
                     )
                 }
             }
+
+            // Pro Photo Capture Switches
+            SettingsSwitchRow(
+                title = "Ultra HDR Photos",
+                subtitle = if (state.capabilities.supportsUltraHdr) {
+                    "10-bit gainmap HDR on Android 14+ displays"
+                } else {
+                    "Not supported on this device"
+                },
+                checked = state.quality.ultraHdrEnabled && state.capabilities.supportsUltraHdr,
+                enabled = state.capabilities.supportsUltraHdr,
+                testTag = "switch_ultra_hdr",
+                onCheckedChange = { v ->
+                    onUpdateQuality {
+                        it.copy(
+                            ultraHdrEnabled = v,
+                            rawCaptureEnabled = if (v) false else it.rawCaptureEnabled
+                        )
+                    }
+                }
+            )
+            SettingsSwitchRow(
+                title = "RAW (DNG) Capture",
+                subtitle = when {
+                    state.capabilities.supportsRawJpegCapture -> "Saves uncompressed DNG + JPEG"
+                    state.capabilities.supportsRawCapture -> "Saves uncompressed DNG"
+                    else -> "Not supported on this sensor"
+                },
+                checked = state.quality.rawCaptureEnabled && state.capabilities.supportsRawCapture,
+                enabled = state.capabilities.supportsRawCapture,
+                testTag = "switch_raw_dng",
+                onCheckedChange = { v ->
+                    onUpdateQuality {
+                        it.copy(
+                            rawCaptureEnabled = v,
+                            ultraHdrEnabled = if (v) false else it.ultraHdrEnabled
+                        )
+                    }
+                }
+            )
+            SettingsSwitchRow(
+                title = "Night Burst Stack",
+                subtitle = "3-frame aligned noise reduction in Night Boost",
+                checked = state.quality.burstLowLightStackEnabled,
+                testTag = "switch_night_burst_stack",
+                onCheckedChange = { v -> onUpdateQuality { it.copy(burstLowLightStackEnabled = v) } }
+            )
+
+            // Cinema Optics & Framing
+            SettingsChipGroup(title = "Anamorphic De-Squeeze") {
+                AnamorphicDeSqueeze.entries.forEach { mode ->
+                    StudioSelectableChip(
+                        label = mode.label,
+                        selected = state.quality.anamorphicDeSqueeze == mode,
+                        onClick = { onUpdateQuality { it.copy(anamorphicDeSqueeze = mode) } },
+                        testTag = "camera_anamorphic_${mode.name.lowercase()}"
+                    )
+                }
+            }
+            SettingsChipGroup(title = "Cinema Frame Guides") {
+                CinemaFrameGuide.entries.forEach { guide ->
+                    StudioSelectableChip(
+                        label = guide.label,
+                        selected = state.quality.cinemaFrameGuide == guide,
+                        onClick = { onUpdateQuality { it.copy(cinemaFrameGuide = guide) } },
+                        testTag = "camera_guide_${guide.name.lowercase()}"
+                    )
+                }
+            }
+            SettingsSwitchRow(
+                title = "Live Audio Level Meter",
+                subtitle = "Real-time dB bar with peak-hold and clipping warning",
+                checked = state.quality.audioMeterEnabled,
+                testTag = "switch_audio_meter",
+                onCheckedChange = { v -> onUpdateQuality { it.copy(audioMeterEnabled = v) } }
+            )
+            SettingsSwitchRow(
+                title = "Voice Isolation",
+                subtitle = "Hardware NoiseSuppressor for clearer dialogue",
+                checked = state.quality.voiceIsolationEnabled,
+                enabled = state.quality.recordAudio && state.micAvailable,
+                testTag = "switch_voice_isolation",
+                onCheckedChange = { v ->
+                    onUpdateQuality {
+                        it.copy(
+                            voiceIsolationEnabled = v,
+                            micSource = if (v) CameraMicSource.VOICE_ISOLATION else CameraMicSource.UNPROCESSED
+                        )
+                    }
+                }
+            )
 
             // Hardware & Framing Switches
             SettingsSwitchRow(
@@ -265,6 +360,7 @@ private fun SettingsSwitchRow(
     subtitle: String,
     checked: Boolean,
     enabled: Boolean = true,
+    testTag: String? = null,
     onCheckedChange: (Boolean) -> Unit
 ) {
     Row(
@@ -272,10 +368,15 @@ private fun SettingsSwitchRow(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(modifier = Modifier.weight(1f)) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
             Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        StudioExpressiveSwitch(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled)
+        StudioExpressiveSwitch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            enabled = enabled,
+            testTag = testTag ?: "sheet_switch_${title.lowercase().replace(" ", "_")}"
+        )
     }
 }

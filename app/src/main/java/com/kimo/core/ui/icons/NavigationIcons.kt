@@ -302,4 +302,42 @@ object NavigationIcons {
             }
         }
     }
+
+    val Dashboard: ImageVector by lazy {
+        build("NavDashboard") {
+            stroke {
+                moveTo(4.2f, 10.6f)
+                lineTo(12f, 4.4f)
+                lineTo(19.8f, 10.6f)
+                lineTo(19.8f, 19.2f)
+                quadTo(19.8f, 20f, 18.8f, 20f)
+                lineTo(5.2f, 20f)
+                quadTo(4.2f, 20f, 4.2f, 19.2f)
+                close()
+                moveTo(9.6f, 20f)
+                lineTo(9.6f, 14f)
+                lineTo(14.4f, 14f)
+                lineTo(14.4f, 20f)
+            }
+        }
+    }
+
+    val DashboardSelected: ImageVector by lazy {
+        build("NavDashboardSelected") {
+            fill {
+                moveTo(4.2f, 10.6f)
+                lineTo(12f, 4.4f)
+                lineTo(19.8f, 10.6f)
+                lineTo(19.8f, 19.2f)
+                quadTo(19.8f, 20f, 18.8f, 20f)
+                lineTo(14.5f, 20f)
+                lineTo(14.5f, 14.2f)
+                lineTo(9.5f, 14.2f)
+                lineTo(9.5f, 20f)
+                lineTo(5.2f, 20f)
+                quadTo(4.2f, 20f, 4.2f, 19.2f)
+                close()
+            }
+        }
+    }
 }

@@ -222,6 +222,32 @@ class CameraCaptureSettingsController {
                     hardwareZoomToApply = actionZoom
                 )
             }
+            CameraCaptureMode.DUAL -> CaptureModeResult(
+                nextState = current.copy(
+                    captureMode = mode,
+                    activeTool = sanitizedActiveTool,
+                    teleprompter = current.teleprompter.copy(visible = false),
+                    quality = restoredBaseQuality.copy(fps = restoredStandardFps),
+                    zoomRatio = restoredBaseZoom,
+                    preActionQualitySnapshot = clearedActionSnapshotQuality,
+                    preActionZoomSnapshot = clearedActionSnapshotZoom,
+                    statusBanner = "Dual Panel • ${current.multiPanel.layout.label}"
+                ),
+                hardwareZoomToApply = zoomToRestore
+            )
+            CameraCaptureMode.PRO -> CaptureModeResult(
+                nextState = current.copy(
+                    captureMode = mode,
+                    activeTool = sanitizedActiveTool,
+                    teleprompter = current.teleprompter.copy(visible = current.teleprompter.visible && current.manualPro.proSubModeVideo),
+                    quality = restoredBaseQuality.copy(fps = restoredStandardFps),
+                    zoomRatio = restoredBaseZoom,
+                    preActionQualitySnapshot = clearedActionSnapshotQuality,
+                    preActionZoomSnapshot = clearedActionSnapshotZoom,
+                    statusBanner = if (current.manualPro.proSubModeVideo) "Pro Video • Manual" else "Pro Photo • Manual"
+                ),
+                hardwareZoomToApply = zoomToRestore
+            )
         }
     }
 

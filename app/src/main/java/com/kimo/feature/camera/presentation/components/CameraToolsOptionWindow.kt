@@ -289,6 +289,17 @@ fun CameraToolsOptionWindow(
                 add(settingsCell)
                 add(closeCell)
             }
+            CameraCaptureMode.PRO, CameraCaptureMode.DUAL -> buildList {
+                add(flashCell)
+                add(timerCell)
+                add(resCell)
+                add(fpsCell)
+                add(micCell)
+                add(gridCell)
+                add(levelCell)
+                add(settingsCell)
+                add(closeCell)
+            }
             CameraCaptureMode.SLOW_MO -> listOf(
                 flashCell,
                 hLockCell,

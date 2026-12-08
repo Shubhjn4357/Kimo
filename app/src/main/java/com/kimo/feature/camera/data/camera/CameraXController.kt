@@ -25,6 +25,7 @@ import androidx.camera.core.Camera
 import androidx.camera.core.CameraEffect
 import androidx.camera.core.CameraInfo
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.ConcurrentCamera
 import androidx.camera.core.DynamicRange
 import androidx.camera.core.ExperimentalZeroShutterLag
 import androidx.camera.core.FocusMeteringAction
@@ -59,6 +60,7 @@ import com.kimo.feature.camera.domain.model.CameraFlashMode
 import com.kimo.feature.camera.domain.model.CameraLensFacing
 import com.kimo.feature.camera.domain.model.CameraQualityConfig
 import com.kimo.feature.camera.domain.model.CameraResolution
+import com.kimo.feature.camera.domain.model.ManualProConfig
 import com.kimo.feature.camera.sensors.HorizonGyroBuffer
 import java.io.File
 import java.util.concurrent.Executors
@@ -189,6 +191,15 @@ class CameraXController(
     @Volatile
     private var activeImageCaptureMode: Int = ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY
 
+    @Volatile
+    private var activeImageOutputFormat: Int = ImageCapture.OUTPUT_FORMAT_JPEG
+
+    val currentImageOutputFormat: Int
+        get() = activeImageOutputFormat
+
+    val currentExtensionMode: Int
+        get() = activeExtensionMode
+
     private var lastBindRequest: BindRequest? = null
 
     private data class BindRequest(
@@ -242,8 +253,16 @@ class CameraXController(
     internal fun hardwareSessionGroup(captureMode: CameraCaptureMode): String = when (captureMode) {
         CameraCaptureMode.SLOW_MO -> "SLOW_MO"
         CameraCaptureMode.ACTION -> "ACTION"
-        CameraCaptureMode.VIDEO, CameraCaptureMode.PHOTO, CameraCaptureMode.PORTRAIT -> "STANDARD"
+        CameraCaptureMode.VIDEO, CameraCaptureMode.PHOTO, CameraCaptureMode.PORTRAIT, CameraCaptureMode.PRO, CameraCaptureMode.DUAL -> "STANDARD"
     }
+
+    @Volatile
+    private var dualCameraBound: Boolean = false
+
+    @Volatile
+    private var dualConcurrentCamera: ConcurrentCamera? = null
+
+    fun isDualConcurrentCameraActive(): Boolean = dualCameraBound && dualConcurrentCamera != null
 
     @androidx.annotation.OptIn(ExperimentalZeroShutterLag::class)
     fun bindCamera(
@@ -286,12 +305,18 @@ class CameraXController(
             onReady = onReady,
             onError = onError
         )
+        if (dualCameraBound) {
+            dualCameraBound = false
+            dualConcurrentCamera = null
+            lastBindSignature = null
+        }
         val previewIdentity = System.identityHashCode(previewView)
         val uwFlag = if (activeUsingPhysicalUltraWide && lensFacing == CameraLensFacing.BACK) "UW" else "MAIN"
         val analysisFlag = if (enableFrameAnalysis) "AN1" else "AN0"
         val sessionGroup = hardwareSessionGroup(captureMode)
         val nightExtTag = if (nightBoostEnabled && captureMode == CameraCaptureMode.PHOTO && !hasCustomGpuLook) "N1" else "N0"
-        val signature = "$previewIdentity|${lensFacing.name}|$uwFlag|$analysisFlag|$sessionGroup|${qualityConfig.resolution.name}|${qualityConfig.fps}|${qualityConfig.colorMode.name}|${qualityConfig.videoStabilizationEnabled}|$nightExtTag"
+        val proFmtTag = "${if (qualityConfig.ultraHdrEnabled) "UH1" else "UH0"}_${if (qualityConfig.rawCaptureEnabled) "R1" else "R0"}"
+        val signature = "$previewIdentity|${lensFacing.name}|$uwFlag|$analysisFlag|$sessionGroup|${qualityConfig.resolution.name}|${qualityConfig.fps}|${qualityConfig.colorMode.name}|${qualityConfig.videoStabilizationEnabled}|$nightExtTag|$proFmtTag"
         if (cameraProvider != null && lastBindSignature == signature && camera != null) {
             applyFlashMode(flashMode, lensFacing)
             syncCaptureModeHardwareProfile(captureMode)
@@ -407,7 +432,9 @@ class CameraXController(
                 hasCustomGpuLook = hasCustomGpuLook || enableFrameAnalysis,
                 supportsBokehExtension = bokehExtensionAvailable,
                 supportsNightExtension = nightExtensionAvailable,
-                supportsHdrExtension = hdrExtensionAvailable
+                supportsHdrExtension = hdrExtensionAvailable,
+                ultraHdrEnabled = qualityConfig.ultraHdrEnabled,
+                rawCaptureEnabled = qualityConfig.rawCaptureEnabled
             )
             val glWillBeActive = !glEffectDisabledForSession && requestedExtensionMode == ExtensionMode.NONE
             val selector = if (requestedExtensionMode != ExtensionMode.NONE && extMgr != null) {
@@ -552,7 +579,24 @@ class CameraXController(
             }
             val boundVideoCapture = videoCaptureBuilder.build()
 
-            val willBindVideoAlongWithStill = captureMode.isStillCaptureMode && !enableFrameAnalysis && requestedExtensionMode == ExtensionMode.NONE
+            val chosenOutputFormat = selectImageCaptureOutputFormat(
+                captureMode = captureMode,
+                ultraHdrRequested = qualityConfig.ultraHdrEnabled,
+                rawRequested = qualityConfig.rawCaptureEnabled,
+                supportsUltraHdr = caps.supportsUltraHdr,
+                supportsRaw = caps.supportsRawCapture,
+                supportsRawJpeg = caps.supportsRawJpegCapture,
+                extensionMode = requestedExtensionMode,
+                apiLevel = Build.VERSION.SDK_INT
+            )
+            activeImageOutputFormat = chosenOutputFormat
+            val isRawOutputFormat = chosenOutputFormat == ImageCapture.OUTPUT_FORMAT_RAW ||
+                chosenOutputFormat == ImageCapture.OUTPUT_FORMAT_RAW_JPEG
+
+            val willBindVideoAlongWithStill = captureMode.isStillCaptureMode &&
+                !enableFrameAnalysis &&
+                !isRawOutputFormat &&
+                requestedExtensionMode == ExtensionMode.NONE
             val chosenImageCaptureMode = selectImageCaptureMode(
                 isZslSupported = caps.supportsZsl,
                 captureMode = captureMode,
@@ -561,13 +605,23 @@ class CameraXController(
                 nightBoostActive = nightBoostEnabled,
                 zoomRatio = zoomRatio,
                 extensionMode = requestedExtensionMode,
-                videoCaptureCoBound = willBindVideoAlongWithStill
+                videoCaptureCoBound = willBindVideoAlongWithStill,
+                outputFormat = chosenOutputFormat
             )
             activeImageCaptureMode = chosenImageCaptureMode
             val imageCaptureBuilder = ImageCapture.Builder()
                 .setCaptureMode(chosenImageCaptureMode)
-                .setJpegQuality(98)
                 .setResolutionSelector(highResSelector)
+            if (chosenOutputFormat != ImageCapture.OUTPUT_FORMAT_RAW) {
+                imageCaptureBuilder.setJpegQuality(98)
+            }
+            if (chosenOutputFormat != ImageCapture.OUTPUT_FORMAT_JPEG) {
+                runCatching { imageCaptureBuilder.setOutputFormat(chosenOutputFormat) }
+                    .onFailure { err ->
+                        Log.w("CameraXController", "OutputFormat $chosenOutputFormat unavailable, reverting to JPEG: ${err.message}")
+                        activeImageOutputFormat = ImageCapture.OUTPUT_FORMAT_JPEG
+                    }
+            }
             applyImageCaptureQualityTuning(imageCaptureBuilder, cameraInfo)
             val boundImageCapture = imageCaptureBuilder.build()
 
@@ -641,6 +695,9 @@ class CameraXController(
                         add(boundImageCapture)
                         if (boundAnalysis != null) {
                             add(boundAnalysis)
+                            activeVideoCapture = null
+                        } else if (isRawOutputFormat) {
+                            // Keep RAW DNG sensor stream uncluttered for reliable multi-stream HAL allocation
                             activeVideoCapture = null
                         } else {
                             add(boundVideoCapture)
@@ -1428,6 +1485,234 @@ class CameraXController(
         }
     }
 
+    /**
+     * Applies Camera2 Manual Pro Controls (ISO, Shutter Speed, Manual Focus Distance, and Manual Kelvin WB).
+     * When [isProMode] is false or parameters are null ("AUTO"), cleanly restores automatic Camera2 AE/AF/AWB
+     * and clears GPU fallback WB multipliers.
+     */
+    @OptIn(ExperimentalCamera2Interop::class)
+    fun applyManualProControls(
+        config: ManualProConfig,
+        isProMode: Boolean,
+        currentTelemetry: HardwareDslrTelemetry = _dslrTelemetry.value
+    ) {
+        val cam = camera ?: return
+        runCatching {
+            val c2Control = Camera2CameraControl.from(cam.cameraControl)
+            val c2Info = Camera2CameraInfo.from(cam.cameraInfo)
+            val opts = CaptureRequestOptions.Builder()
+            val availCaps = c2Info.getCameraCharacteristic(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)
+            val hwManualSensor = availCaps?.contains(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR) == true
+            val minFocusDist = c2Info.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f
+            val awbModes = c2Info.getCameraCharacteristic(CameraCharacteristics.CONTROL_AWB_AVAILABLE_MODES)
+            val hwManualAwb = awbModes != null && CaptureRequest.CONTROL_AWB_MODE_OFF in awbModes
+
+            if (!isProMode) {
+                opts.setCaptureRequestOption(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
+                opts.setCaptureRequestOption(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
+                opts.setCaptureRequestOption(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_AUTO)
+                opts.setCaptureRequestOption(CaptureRequest.COLOR_CORRECTION_MODE, CaptureRequest.COLOR_CORRECTION_MODE_FAST)
+                liveGlProcessor.updateManualWbKelvin(null)
+                c2Control.setCaptureRequestOptions(opts.build())
+                return
+            }
+
+            // 1. Manual ISO + Shutter Speed (requires Camera2 AE_MODE_OFF)
+            if (hwManualSensor && config.hasManualExposure) {
+                val isoRange = c2Info.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)
+                val expRange = c2Info.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)
+                val targetIso = (config.iso ?: currentTelemetry.iso.takeIf { it > 0 } ?: 200)
+                    .let { v -> if (isoRange != null) v.coerceIn(isoRange.lower, isoRange.upper) else v.coerceIn(50, 6400) }
+                val targetExpNs = (config.shutterSpeedNs ?: currentTelemetry.exposureTimeNs.takeIf { it > 0L } ?: 16_666_666L)
+                    .let { v -> if (expRange != null) v.coerceIn(expRange.lower, expRange.upper) else v.coerceIn(100_000L, 500_000_000L) }
+                opts.setCaptureRequestOption(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF)
+                opts.setCaptureRequestOption(CaptureRequest.SENSOR_SENSITIVITY, targetIso)
+                opts.setCaptureRequestOption(CaptureRequest.SENSOR_EXPOSURE_TIME, targetExpNs)
+            } else {
+                opts.setCaptureRequestOption(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
+            }
+
+            // 2. Manual Focus Distance (diopters: 0.0 = infinity .. minFocusDist = macro)
+            if (minFocusDist > 0.05f && config.focusDistanceDiopters != null) {
+                opts.setCaptureRequestOption(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF)
+                opts.setCaptureRequestOption(
+                    CaptureRequest.LENS_FOCUS_DISTANCE,
+                    config.focusDistanceDiopters.coerceIn(0f, minFocusDist)
+                )
+            } else {
+                opts.setCaptureRequestOption(
+                    CaptureRequest.CONTROL_AF_MODE,
+                    if (config.proSubModeVideo) CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO else CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE
+                )
+            }
+
+            // 3. Manual Kelvin White Balance (Camera2 RggbChannelVector when supported + GPU fallback)
+            val wbKelvin = config.whiteBalanceKelvin
+            if (wbKelvin != null) {
+                val (rGain, gGain, bGain) = com.kimo.feature.camera.effects.CameraLiveGlSurfaceProcessor.kelvinToRgbMultipliers(wbKelvin)
+                if (hwManualAwb && hwManualSensor) {
+                    opts.setCaptureRequestOption(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_OFF)
+                    opts.setCaptureRequestOption(
+                        CaptureRequest.COLOR_CORRECTION_MODE,
+                        CaptureRequest.COLOR_CORRECTION_MODE_TRANSFORM_MATRIX
+                    )
+                    opts.setCaptureRequestOption(
+                        CaptureRequest.COLOR_CORRECTION_GAINS,
+                        android.hardware.camera2.params.RggbChannelVector(rGain, gGain, gGain, bGain)
+                    )
+                    liveGlProcessor.updateManualWbKelvin(null)
+                } else {
+                    opts.setCaptureRequestOption(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_AUTO)
+                    liveGlProcessor.updateManualWbKelvin(wbKelvin)
+                }
+            } else {
+                opts.setCaptureRequestOption(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_AUTO)
+                opts.setCaptureRequestOption(CaptureRequest.COLOR_CORRECTION_MODE, CaptureRequest.COLOR_CORRECTION_MODE_FAST)
+                liveGlProcessor.updateManualWbKelvin(null)
+            }
+
+            c2Control.setCaptureRequestOptions(opts.build())
+        }
+    }
+
+    /**
+     * Resilient hardware-gated CameraX ConcurrentCamera binding for Dual-Camera & Multi-Panel Mode.
+     *
+     * Fixes hardware binding failures by:
+     * 1. Selecting the exact [CameraInfo.cameraSelector] returned by [ProcessCameraProvider.availableConcurrentCameraInfos]
+     *    (instead of a generic lens-facing selector that may resolve to a non-concurrent logical camera).
+     * 2. Cascading gracefully from (Preview + VideoCapture HD) -> (Preview + ImageCapture) -> (Preview + Preview)
+     *    so devices with strict 2-stream concurrent ISP ceilings still render live Dual-Camera smoothly.
+     * 3. Signaling [onFallbackSingleLens] cleanly when concurrent hardware isn't supported instead of crashing
+     *    or leaving the primary viewfinder black/unbound.
+     */
+    fun bindDualConcurrentCamera(
+        lifecycleOwner: LifecycleOwner,
+        primaryPreviewView: PreviewView,
+        secondaryPreviewView: PreviewView,
+        swapped: Boolean,
+        onBound: (hasConcurrentDualHardware: Boolean) -> Unit,
+        onFallbackSingleLens: (String) -> Unit
+    ) {
+        val provider = cameraProvider
+        if (provider == null) {
+            val future = CameraWarmupHolder.getOrRequestProviderFuture(context)
+            future.addListener({
+                val resolved = runCatching { future.get() }.getOrNull()
+                if (resolved != null) {
+                    cameraProvider = resolved
+                    bindDualConcurrentCamera(
+                        lifecycleOwner = lifecycleOwner,
+                        primaryPreviewView = primaryPreviewView,
+                        secondaryPreviewView = secondaryPreviewView,
+                        swapped = swapped,
+                        onBound = onBound,
+                        onFallbackSingleLens = onFallbackSingleLens
+                    )
+                } else {
+                    onFallbackSingleLens("Single-lens multi-panel mode active")
+                }
+            }, mainExecutor)
+            return
+        }
+        val concurrentSets = runCatching { provider.availableConcurrentCameraInfos }.getOrDefault(emptyList())
+        val pair = concurrentSets.firstOrNull { infos ->
+            val hasFront = infos.any { it.lensFacing == CameraSelector.LENS_FACING_FRONT }
+            val hasBack = infos.any { it.lensFacing == CameraSelector.LENS_FACING_BACK }
+            hasFront && hasBack
+        }
+        if (pair == null) {
+            dualCameraBound = false
+            dualConcurrentCamera = null
+            onFallbackSingleLens("Live Multi-Panel Split (tap any frame to freeze or swap lens)")
+            return
+        }
+
+        val backInfo = pair.first { it.lensFacing == CameraSelector.LENS_FACING_BACK }
+        val frontInfo = pair.first { it.lensFacing == CameraSelector.LENS_FACING_FRONT }
+        val primarySelector = if (swapped) frontInfo.cameraSelector else backInfo.cameraSelector
+        val secondarySelector = if (swapped) backInfo.cameraSelector else frontInfo.cameraSelector
+
+        primaryPreviewView.implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+        secondaryPreviewView.implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+
+        fun attemptBind(includeVideo: Boolean, includeImage: Boolean): ConcurrentCamera? {
+            return runCatching {
+                val primaryPreview = Preview.Builder().build().apply {
+                    surfaceProvider = primaryPreviewView.surfaceProvider
+                }
+                val secondaryPreview = Preview.Builder().build().apply {
+                    surfaceProvider = secondaryPreviewView.surfaceProvider
+                }
+                val primaryGroupBuilder = UseCaseGroup.Builder().addUseCase(primaryPreview)
+                var boundVideo: VideoCapture<Recorder>? = null
+                var boundImage: ImageCapture? = null
+
+                if (includeVideo) {
+                    val primaryRecorder = Recorder.Builder()
+                        .setQualitySelector(
+                            QualitySelector.from(
+                                Quality.HD,
+                                FallbackStrategy.lowerQualityOrHigherThan(Quality.SD)
+                            )
+                        )
+                        .build()
+                    boundVideo = VideoCapture.withOutput(primaryRecorder)
+                    primaryGroupBuilder.addUseCase(boundVideo)
+                } else if (includeImage) {
+                    boundImage = ImageCapture.Builder()
+                        .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+                        .build()
+                    primaryGroupBuilder.addUseCase(boundImage)
+                }
+
+                val primaryConfig = ConcurrentCamera.SingleCameraConfig(
+                    primarySelector,
+                    primaryGroupBuilder.build(),
+                    lifecycleOwner
+                )
+                val secondaryConfig = ConcurrentCamera.SingleCameraConfig(
+                    secondarySelector,
+                    UseCaseGroup.Builder().addUseCase(secondaryPreview).build(),
+                    lifecycleOwner
+                )
+                provider.unbindAll()
+                lastBindSignature = null
+                val concurrent = provider.bindToLifecycle(listOf(primaryConfig, secondaryConfig))
+                dualConcurrentCamera = concurrent
+                dualCameraBound = true
+                camera = concurrent.cameras.firstOrNull()
+                videoCapture = boundVideo
+                imageCapture = boundImage
+                isGlPreviewEffectActive = false
+                concurrent
+            }.getOrNull()
+        }
+
+        val bound = attemptBind(includeVideo = true, includeImage = false)
+            ?: attemptBind(includeVideo = false, includeImage = true)
+            ?: attemptBind(includeVideo = false, includeImage = false)
+
+        if (bound != null) {
+            onBound(true)
+        } else {
+            dualCameraBound = false
+            dualConcurrentCamera = null
+            lastBindSignature = null
+            onFallbackSingleLens("Live Multi-Panel Split (single-ISP device)")
+        }
+    }
+
+    fun unbindDualConcurrentCamera(unbindProvider: Boolean = false) {
+        if (!dualCameraBound && dualConcurrentCamera == null) return
+        dualCameraBound = false
+        dualConcurrentCamera = null
+        lastBindSignature = null
+        if (unbindProvider) {
+            runCatching { cameraProvider?.unbindAll() }
+        }
+    }
+
     @OptIn(ExperimentalCamera2Interop::class)
     private fun applyImageCaptureQualityTuning(
         imageCaptureBuilder: ImageCapture.Builder,
@@ -1692,12 +1977,41 @@ class CameraXController(
         val supportsDepthOutput = availCaps?.contains(
             CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_DEPTH_OUTPUT
         ) == true
+        val c2SupportsRaw = availCaps?.contains(
+            CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_RAW
+        ) == true
+        val supportedImageFormats: Set<Int> = runCatching {
+            ImageCapture.getImageCaptureCapabilities(cameraInfo).supportedOutputFormats
+        }.getOrDefault(setOf(ImageCapture.OUTPUT_FORMAT_JPEG))
+        val supportsUltraHdr = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+            ImageCapture.OUTPUT_FORMAT_JPEG_ULTRA_HDR in supportedImageFormats
+        val supportsRawJpeg = c2SupportsRaw && ImageCapture.OUTPUT_FORMAT_RAW_JPEG in supportedImageFormats
+        val supportsRawCapture = supportsRawJpeg || (c2SupportsRaw && ImageCapture.OUTPUT_FORMAT_RAW in supportedImageFormats)
         val minFocusDiopters = runCatching {
             c2Info?.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE)
         }.getOrNull() ?: 0f
         val lensApertures = runCatching {
             c2Info?.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_APERTURES)?.toList()
         }.getOrNull().orEmpty().filter { it > 0f }
+        val supportsManualSensor = availCaps?.contains(
+            CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR
+        ) == true
+        val isoRange = runCatching {
+            c2Info?.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)
+        }.getOrNull()
+        val shutterRange = runCatching {
+            c2Info?.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)
+        }.getOrNull()
+        val awbModes = runCatching {
+            c2Info?.getCameraCharacteristic(CameraCharacteristics.CONTROL_AWB_AVAILABLE_MODES)
+        }.getOrNull()
+        val supportsManualWb = supportsManualSensor && awbModes != null && CaptureRequest.CONTROL_AWB_MODE_OFF in awbModes
+        val supportsConcurrentDual = runCatching {
+            cameraProvider?.availableConcurrentCameraInfos?.any { infos ->
+                infos.any { it.lensFacing == CameraSelector.LENS_FACING_FRONT } &&
+                    infos.any { it.lensFacing == CameraSelector.LENS_FACING_BACK }
+            } == true
+        }.getOrDefault(false)
 
         return CameraCapabilities(
             hasBackCamera = hasBack,
@@ -1719,8 +2033,20 @@ class CameraXController(
             supportsHdrExtension = supportsHdrExt,
             supportsLowLightBoost = supportsLowLightBoost,
             supportsDepthOutput = supportsDepthOutput,
+            supportsUltraHdr = supportsUltraHdr,
+            supportsRawCapture = supportsRawCapture,
+            supportsRawJpegCapture = supportsRawJpeg,
+            supportsHalfFloatGpu = liveGlProcessor.supportsHalfFloatGpu(),
             minFocusDistanceDiopters = minFocusDiopters,
             lensApertures = lensApertures,
+            supportsManualSensor = supportsManualSensor,
+            isoRangeMin = isoRange?.lower ?: 100,
+            isoRangeMax = isoRange?.upper ?: 3200,
+            shutterRangeMinNs = shutterRange?.lower ?: 1_000_000L,
+            shutterRangeMaxNs = (shutterRange?.upper ?: 250_000_000L).coerceAtMost(1_000_000_000L),
+            supportsManualFocus = minFocusDiopters > 0.05f,
+            supportsManualWhiteBalance = supportsManualWb,
+            supportsConcurrentDualCamera = supportsConcurrentDual,
             exposureRangeMin = expRange.lower,
             exposureRangeMax = expRange.upper,
             exposureStepEv = expStep
@@ -1885,7 +2211,8 @@ class CameraXController(
         onDurationTick: (Long) -> Unit,
         onPaused: () -> Unit,
         onResumed: () -> Unit,
-        onFinalized: (File?, String?) -> Unit
+        onFinalized: (File?, String?) -> Unit,
+        onAudioAmplitude: ((Double) -> Unit)? = null
     ) {
         val vc = videoCapture
         if (vc == null) {
@@ -1918,6 +2245,9 @@ class CameraXController(
                 is VideoRecordEvent.Status -> {
                     val ms = event.recordingStats.recordedDurationNanos / 1_000_000L
                     onDurationTick(ms)
+                    if (withAudio && onAudioAmplitude != null) {
+                        runCatching { onAudioAmplitude(event.recordingStats.audioStats.audioAmplitude) }
+                    }
                     if (maxDurationMs > 0L && ms >= maxDurationMs) {
                         stopRecording()
                     }
@@ -2077,6 +2407,116 @@ class CameraXController(
         )
     }
 
+    /**
+     * Format-aware full-sensor still capture supporting:
+     * - CameraX 1.5 `OUTPUT_FORMAT_RAW_JPEG` simultaneous DNG + JPEG capture
+     * - Pure `OUTPUT_FORMAT_RAW` DNG sensor capture
+     * - Android 14+ `OUTPUT_FORMAT_JPEG_ULTRA_HDR` (ISO 21496-1 Gainmap JPEG)
+     * - Multi-frame aligned [BurstFrameStacker] when Night Boost is active without vendor NIGHT extension
+     * - Standard full-sensor `OUTPUT_FORMAT_JPEG`
+     */
+    fun capturePhotoWithFormat(
+        jpegFile: File,
+        rawDngFile: File?,
+        useNightBurstStack: Boolean,
+        onCaptured: (savedJpeg: File?, savedRawDng: File?, usedBurst: Boolean, isUltraHdr: Boolean, error: String?) -> Unit
+    ) {
+        val ic = imageCapture
+        val format = activeImageOutputFormat
+        if (ic == null) {
+            capturePhoto(jpegFile) { saved, err ->
+                onCaptured(saved, null, false, false, err)
+            }
+            return
+        }
+        runCatching {
+            val rot = lastBindRequest?.previewView?.display?.rotation ?: android.view.Surface.ROTATION_0
+            ic.targetRotation = rot
+        }
+
+        if (format == ImageCapture.OUTPUT_FORMAT_RAW_JPEG && rawDngFile != null) {
+            jpegFile.parentFile?.mkdirs()
+            rawDngFile.parentFile?.mkdirs()
+            val rawOpts = ImageCapture.OutputFileOptions.Builder(rawDngFile).build()
+            val jpegOpts = ImageCapture.OutputFileOptions.Builder(jpegFile).build()
+            var callbackCount = 0
+            ic.takePicture(
+                rawOpts,
+                jpegOpts,
+                mainExecutor,
+                object : ImageCapture.OnImageSavedCallback {
+                    override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
+                        callbackCount++
+                        if (callbackCount >= 2 || (jpegFile.exists() && jpegFile.length() > 0L && rawDngFile.exists() && rawDngFile.length() > 0L)) {
+                            onCaptured(
+                                jpegFile.takeIf { it.exists() && it.length() > 0L },
+                                rawDngFile.takeIf { it.exists() && it.length() > 0L },
+                                false,
+                                false,
+                                null
+                            )
+                        }
+                    }
+
+                    override fun onError(exception: ImageCaptureException) {
+                        onCaptured(
+                            jpegFile.takeIf { it.exists() && it.length() > 0L },
+                            rawDngFile.takeIf { it.exists() && it.length() > 0L },
+                            false,
+                            false,
+                            exception.localizedMessage ?: "RAW + JPEG capture failed"
+                        )
+                    }
+                }
+            )
+            return
+        }
+
+        if (format == ImageCapture.OUTPUT_FORMAT_RAW && rawDngFile != null) {
+            rawDngFile.parentFile?.mkdirs()
+            val rawOpts = ImageCapture.OutputFileOptions.Builder(rawDngFile).build()
+            ic.takePicture(
+                rawOpts,
+                mainExecutor,
+                object : ImageCapture.OnImageSavedCallback {
+                    override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
+                        onCaptured(null, rawDngFile, false, false, null)
+                    }
+
+                    override fun onError(exception: ImageCaptureException) {
+                        onCaptured(null, null, false, false, exception.localizedMessage ?: "RAW capture failed")
+                    }
+                }
+            )
+            return
+        }
+
+        if (useNightBurstStack && format == ImageCapture.OUTPUT_FORMAT_JPEG && activeExtensionMode == ExtensionMode.NONE) {
+            BurstFrameStacker.captureBurstToFile(
+                imageCapture = ic,
+                outputFile = jpegFile,
+                frameCount = 3,
+                executor = analysisExecutor,
+                mainExecutor = mainExecutor
+            ) { saved, usedBurst, err ->
+                if (saved != null) {
+                    onCaptured(saved, null, usedBurst, false, null)
+                } else {
+                    Log.d("CameraXController", "Night burst fallback to single capture: $err")
+                    capturePhoto(jpegFile) { singleFile, singleErr ->
+                        onCaptured(singleFile, null, false, false, singleErr)
+                    }
+                }
+            }
+            return
+        }
+
+        val isUltraHdr = format == ImageCapture.OUTPUT_FORMAT_JPEG_ULTRA_HDR
+        capturePhoto(jpegFile) { saved, err ->
+            onCaptured(saved, null, false, isUltraHdr && saved != null, err)
+        }
+    }
+
     fun release() {
         stopRecording()
         detachZoomObserver()
@@ -2114,15 +2554,40 @@ class CameraXController(
             hasCustomGpuLook: Boolean,
             supportsBokehExtension: Boolean,
             supportsNightExtension: Boolean,
-            supportsHdrExtension: Boolean
+            supportsHdrExtension: Boolean,
+            ultraHdrEnabled: Boolean = false,
+            rawCaptureEnabled: Boolean = false
         ): Int {
-            if (hasCustomGpuLook) return ExtensionMode.NONE
+            if (hasCustomGpuLook || ultraHdrEnabled || rawCaptureEnabled) return ExtensionMode.NONE
             return when {
                 captureMode == CameraCaptureMode.PORTRAIT && supportsBokehExtension -> ExtensionMode.BOKEH
                 captureMode == CameraCaptureMode.PHOTO && nightBoostEnabled && supportsNightExtension -> ExtensionMode.NIGHT
                 captureMode == CameraCaptureMode.PHOTO && colorMode == CameraColorMode.HDR && supportsHdrExtension -> ExtensionMode.HDR
                 else -> ExtensionMode.NONE
             }
+        }
+
+        internal fun selectImageCaptureOutputFormat(
+            captureMode: CameraCaptureMode,
+            ultraHdrRequested: Boolean,
+            rawRequested: Boolean,
+            supportsUltraHdr: Boolean,
+            supportsRaw: Boolean,
+            supportsRawJpeg: Boolean,
+            extensionMode: Int = ExtensionMode.NONE,
+            apiLevel: Int = Build.VERSION.SDK_INT
+        ): Int {
+            if (extensionMode != ExtensionMode.NONE) return ImageCapture.OUTPUT_FORMAT_JPEG
+            val allowRaw = captureMode == CameraCaptureMode.PHOTO || captureMode == CameraCaptureMode.PRO
+            if (rawRequested && allowRaw) {
+                if (supportsRawJpeg) return ImageCapture.OUTPUT_FORMAT_RAW_JPEG
+                if (supportsRaw) return ImageCapture.OUTPUT_FORMAT_RAW
+            }
+            val allowUltraHdr = captureMode.isStillCaptureMode || captureMode == CameraCaptureMode.PRO
+            if (ultraHdrRequested && apiLevel >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && supportsUltraHdr && allowUltraHdr) {
+                return ImageCapture.OUTPUT_FORMAT_JPEG_ULTRA_HDR
+            }
+            return ImageCapture.OUTPUT_FORMAT_JPEG
         }
 
         @androidx.annotation.OptIn(ExperimentalZeroShutterLag::class)
@@ -2134,12 +2599,14 @@ class CameraXController(
             nightBoostActive: Boolean,
             zoomRatio: Float,
             extensionMode: Int,
-            videoCaptureCoBound: Boolean
+            videoCaptureCoBound: Boolean,
+            outputFormat: Int = ImageCapture.OUTPUT_FORMAT_JPEG
         ): Int {
             val flashMayFire = flashMode == CameraFlashMode.ON || flashMode == CameraFlashMode.AUTO
             return if (
                 isZslSupported &&
                 captureMode == CameraCaptureMode.PHOTO &&
+                outputFormat == ImageCapture.OUTPUT_FORMAT_JPEG &&
                 !flashMayFire &&
                 !hdrActive &&
                 !nightBoostActive &&

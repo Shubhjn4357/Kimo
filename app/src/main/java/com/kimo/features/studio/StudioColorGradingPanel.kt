@@ -7,6 +7,7 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -22,6 +24,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -66,6 +71,12 @@ private enum class ColorStudioTab(val label: String) {
     WHEELS_LUT("Wheels")
 }
 
+private enum class VideoScopeMode(val label: String) {
+    WAVEFORM("Waveform"),
+    RGB_PARADE("RGB Parade"),
+    VECTORSCOPE("Vectorscope")
+}
+
 @Composable
 fun StudioColorGradingPanel(
     colorGrade: ColorGradeSpec,
@@ -88,6 +99,8 @@ fun StudioColorGradingPanel(
     var presetIntensity by rememberSaveable(colorGrade.presetId) { mutableFloatStateOf(colorGrade.intensity) }
     var showSaveDialog by remember { mutableStateOf(false) }
     var presetNameInput by rememberSaveable { mutableStateOf("") }
+    var showScopes by rememberSaveable { mutableStateOf(true) }
+    var scopeMode by rememberSaveable { mutableStateOf(VideoScopeMode.WAVEFORM) }
 
     val lutLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -141,20 +154,40 @@ fun StudioColorGradingPanel(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Instagram Edits Top Action Row: Save adjustment + Apply All + Compare
+        // Top Action Row: Log→Rec.709 + Apply All + Scopes + Save + Compare
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            val isLogRec709 = colorGrade.enabled && colorGrade.presetId == "log_rec709"
             StudioBorderlessButton(
-                text = "Save preset",
-                leadingIcon = AppIcons.Save,
-                onClick = { showSaveDialog = true },
+                text = "Log→709",
+                leadingIcon = AppIcons.Sparkle,
+                selected = isLogRec709,
+                onClick = {
+                    onBeginEdit()
+                    if (isLogRec709) {
+                        onResetColorGrade()
+                    } else {
+                        onUpdateColorGrade(
+                            colorGrade.copy(
+                                enabled = true,
+                                presetId = "log_rec709",
+                                contrast = 0.28f,
+                                saturation = 0.26f,
+                                vibrance = 0.16f,
+                                shadows = -0.14f,
+                                highlights = 0.10f,
+                                intensity = 1f
+                            )
+                        )
+                    }
+                },
                 hapticsEnabled = hapticsEnabled,
-                testTag = "color_save_preset_button"
+                testTag = "color_log_to_rec709_button"
             )
             if (onApplyToAllClips != null) {
                 StudioBorderlessButton(
@@ -170,12 +203,36 @@ fun StudioColorGradingPanel(
                 )
             }
             StudioBorderlessButton(
+                text = if (showScopes) "Scopes" else "Scopes",
+                selected = showScopes,
+                onClick = { showScopes = !showScopes },
+                hapticsEnabled = hapticsEnabled,
+                testTag = "color_toggle_scopes_button"
+            )
+            StudioBorderlessButton(
+                text = "Save",
+                leadingIcon = AppIcons.Save,
+                onClick = { showSaveDialog = true },
+                hapticsEnabled = hapticsEnabled,
+                testTag = "color_save_preset_button"
+            )
+            StudioBorderlessButton(
                 text = if (compareBefore) "Original" else "Compare",
                 leadingIcon = EditorIcons.Compare,
                 selected = compareBefore,
                 onClick = { onCompareBeforeChange(!compareBefore) },
                 hapticsEnabled = hapticsEnabled,
                 testTag = "color_before_after_button"
+            )
+        }
+
+        // Live Video Scopes Analyzer (Waveform / RGB Parade / Vectorscope reacting to active grade matrix)
+        if (showScopes) {
+            LiveColorScopesCard(
+                colorGrade = if (compareBefore) ColorGradeSpec(enabled = false) else colorGrade,
+                scopeMode = scopeMode,
+                hapticsEnabled = hapticsEnabled,
+                onSelectScopeMode = { scopeMode = it }
             )
         }
 
@@ -499,4 +556,148 @@ private fun ColorSliderRow(
         valueRange = valueRange,
         testTag = testTag
     )
+}
+
+/**
+ * Live Video Scopes (Waveform / RGB Parade / Vectorscope) responding dynamically to the active ColorGradeSpec matrix.
+ */
+@Composable
+private fun LiveColorScopesCard(
+    colorGrade: ColorGradeSpec,
+    scopeMode: VideoScopeMode,
+    hapticsEnabled: Boolean,
+    onSelectScopeMode: (VideoScopeMode) -> Unit
+) {
+    val matrix = remember(colorGrade) {
+        if (colorGrade.enabled) ColorGradingEngine.computeColorMatrixArray(colorGrade)
+        else floatArrayOf(
+            1f, 0f, 0f, 0f, 0f,
+            0f, 1f, 0f, 0f, 0f,
+            0f, 0f, 1f, 0f, 0f,
+            0f, 0f, 0f, 1f, 0f
+        )
+    }
+
+    StudioSurfaceCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("color_live_scopes_card")
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                VideoScopeMode.entries.forEach { mode ->
+                    StudioSelectableChip(
+                        label = mode.label,
+                        selected = scopeMode == mode,
+                        onClick = { onSelectScopeMode(mode) },
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "scope_mode_${mode.name.lowercase()}"
+                    )
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(86.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0xFF0A0D12))
+                    .padding(6.dp)
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    // Subtle IRE graticule lines (0%, 25%, 50%, 75%, 100%)
+                    for (step in 1..3) {
+                        val y = size.height * (step / 4f)
+                        drawLine(
+                            color = Color.White.copy(alpha = 0.10f),
+                            start = Offset(0f, y),
+                            end = Offset(size.width, y),
+                            strokeWidth = 1f
+                        )
+                    }
+
+                    fun transformRgb(r: Float, g: Float, b: Float): Triple<Float, Float, Float> {
+                        val ro = (matrix[0] * r + matrix[1] * g + matrix[2] * b + matrix[4] / 255f).coerceIn(0f, 1f)
+                        val go = (matrix[5] * r + matrix[6] * g + matrix[7] * b + matrix[9] / 255f).coerceIn(0f, 1f)
+                        val bo = (matrix[10] * r + matrix[11] * g + matrix[12] * b + matrix[14] / 255f).coerceIn(0f, 1f)
+                        return Triple(ro, go, bo)
+                    }
+
+                    val samples = 48
+                    when (scopeMode) {
+                        VideoScopeMode.WAVEFORM -> {
+                            val path = Path()
+                            for (i in 0 until samples) {
+                                val t = i.toFloat() / (samples - 1).toFloat()
+                                val baseLuma = (0.14f + 0.72f * t + 0.08f * kotlin.math.sin(t * 9.4f)).coerceIn(0f, 1f)
+                                val (ro, go, bo) = transformRgb(baseLuma, baseLuma * 0.98f, baseLuma * 0.96f)
+                                val luma = (0.2126f * ro + 0.7152f * go + 0.0722f * bo).coerceIn(0f, 1f)
+                                val x = t * size.width
+                                val y = size.height * (1f - luma)
+                                if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                            }
+                            drawPath(path, color = Color(0xFF80DEEA), style = Stroke(width = 2.2f))
+                        }
+                        VideoScopeMode.RGB_PARADE -> {
+                            val thirdW = size.width / 3f
+                            val chColors = listOf(Color(0xFFFF5252), Color(0xFF69F0AE), Color(0xFF448AFF))
+                            for (ch in 0..2) {
+                                val path = Path()
+                                val startX = ch * thirdW
+                                for (i in 0 until 24) {
+                                    val t = i.toFloat() / 23f
+                                    val ramp = (0.12f + 0.76f * t + 0.07f * kotlin.math.cos(t * 7.5f + ch)).coerceIn(0f, 1f)
+                                    val (ro, go, bo) = transformRgb(ramp, ramp, ramp)
+                                    val v = when (ch) {
+                                        0 -> ro
+                                        1 -> go
+                                        else -> bo
+                                    }
+                                    val x = startX + t * (thirdW - 4f) + 2f
+                                    val y = size.height * (1f - v)
+                                    if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                                }
+                                drawPath(path, color = chColors[ch], style = Stroke(width = 2f))
+                            }
+                        }
+                        VideoScopeMode.VECTORSCOPE -> {
+                            val cx = size.width * 0.5f
+                            val cy = size.height * 0.5f
+                            val radius = (minOf(size.width, size.height) * 0.44f).coerceAtLeast(14f)
+                            drawCircle(Color.White.copy(alpha = 0.22f), radius, Offset(cx, cy), style = Stroke(1.2f))
+                            drawCircle(Color.White.copy(alpha = 0.12f), radius * 0.5f, Offset(cx, cy), style = Stroke(1f))
+                            // Skin-tone I-line (~123 deg)
+                            drawLine(
+                                color = Color(0xFFFFCC80).copy(alpha = 0.45f),
+                                start = Offset(cx, cy),
+                                end = Offset(cx - radius * 0.55f, cy - radius * 0.82f),
+                                strokeWidth = 1.2f
+                            )
+                            val swatches = listOf(
+                                Triple(0.85f, 0.22f, 0.22f) to Color(0xFFFF5252),
+                                Triple(0.85f, 0.78f, 0.20f) to Color(0xFFFFD54F),
+                                Triple(0.24f, 0.80f, 0.30f) to Color(0xFF69F0AE),
+                                Triple(0.20f, 0.78f, 0.82f) to Color(0xFF40C4FF),
+                                Triple(0.28f, 0.38f, 0.88f) to Color(0xFF536DFE),
+                                Triple(0.82f, 0.26f, 0.78f) to Color(0xFFFF4081)
+                            )
+                            swatches.forEach { (rgb, col) ->
+                                val (ro, go, bo) = transformRgb(rgb.first, rgb.second, rgb.third)
+                                val luma = 0.2126f * ro + 0.7152f * go + 0.0722f * bo
+                                val cb = (bo - luma) * 0.9f
+                                val cr = (ro - luma) * 0.9f
+                                val px = (cx + cb * radius * 1.45f).coerceIn(cx - radius, cx + radius)
+                                val py = (cy - cr * radius * 1.45f).coerceIn(cy - radius, cy + radius)
+                                drawCircle(col.copy(alpha = 0.85f), radius = 3.6f, center = Offset(px, py))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

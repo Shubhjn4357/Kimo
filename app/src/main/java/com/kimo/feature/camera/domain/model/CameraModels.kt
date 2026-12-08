@@ -6,6 +6,7 @@ import com.kimo.core.audio.MusicSourceFilter
 import com.kimo.core.audio.StudioMusicTrack
 import com.kimo.core.model.AspectRatioPreset
 import com.kimo.feature.camera.data.audio.CameraSoundConfig
+import com.kimo.feature.camera.sensors.CameraLiveStampData
 import kotlinx.serialization.Serializable
 
 enum class CameraLensFacing { FRONT, BACK }
@@ -15,13 +16,21 @@ enum class CameraCaptureMode(val label: String) {
     SLOW_MO("Slow-Mo"),
     VIDEO("Video"),
     PHOTO("Photo"),
-    PORTRAIT("Portrait");
+    PORTRAIT("Portrait"),
+    DUAL("Dual"),
+    PRO("Pro");
 
     val isPortraitOrStudio: Boolean
         get() = this == PORTRAIT
 
     val isStillCaptureMode: Boolean
         get() = this == PHOTO || this == PORTRAIT
+
+    val isProMode: Boolean
+        get() = this == PRO
+
+    val isDualPanelMode: Boolean
+        get() = this == DUAL
 }
 
 @Serializable
@@ -66,6 +75,7 @@ enum class CameraTool(val label: String) {
     SPEED("Speed"),
     TELEPROMPTER("Teleprompter"),
     FILTERS("Filters"),
+    FRAMES("Frames"),
     RETOUCH("Retouch"),
     EFFECTS("Effects")
 }
@@ -82,7 +92,8 @@ enum class CameraResolution(val label: String, val shortHeight: Int, val estimat
 @Serializable
 enum class CameraColorMode(val label: String) {
     SDR("SDR"),
-    HDR("HDR10")
+    HDR("HDR10"),
+    LOG("Pro Log")
 }
 
 @Serializable
@@ -90,7 +101,159 @@ enum class CameraMicSource(val label: String) {
     DEFAULT("Auto Mic"),
     UNPROCESSED("Raw / Studio"),
     VOICE_RECOGNITION("Voice Focus"),
+    VOICE_ISOLATION("Voice Isolation"),
     CAMCORDER("Camcorder")
+}
+
+@Serializable
+enum class AnamorphicDeSqueeze(val label: String, val factor: Float) {
+    OFF("Off", 1.0f),
+    X1_33("1.33×", 1.33f),
+    X1_55("1.55×", 1.55f)
+}
+
+@Serializable
+enum class CinemaFrameGuide(val label: String, val targetAspectRatio: Float?, val isSocialSafeZone: Boolean = false) {
+    OFF("Off", null),
+    SCOPE_239("2.39:1", 2.39f),
+    FLAT_185("1.85:1", 1.85f),
+    SOCIAL_SAFE("9:16 Safe", null, isSocialSafeZone = true)
+}
+
+@Serializable
+enum class DualCameraMode(val label: String) {
+    OFF("Off"),
+    PIP("PiP"),
+    SPLIT("Split 50/50")
+}
+
+enum class ProControlParameter(val shortLabel: String, val fullLabel: String) {
+    ISO("ISO", "ISO Sensitivity"),
+    SHUTTER("S", "Shutter Speed"),
+    FOCUS("MF", "Manual Focus"),
+    WHITE_BALANCE("WB", "White Balance")
+}
+
+@Serializable
+enum class CineMistStrength(val label: String, val intensity: Float) {
+    OFF("Off", 0f),
+    EIGHTH("1/8", 0.32f),
+    QUARTER("1/4", 0.58f),
+    HALF("1/2", 0.88f)
+}
+
+@Serializable
+enum class RackFocusSpeed(val label: String, val durationMs: Long) {
+    FAST("0.9s", 900L),
+    CINEMA("1.8s", 1800L),
+    SLOW("3.2s", 3200L)
+}
+
+@Serializable
+enum class ProPresetSlot(val label: String) {
+    C1("C1"),
+    C2("C2"),
+    C3("C3")
+}
+
+@Serializable
+data class SavedProPreset(
+    val slot: ProPresetSlot,
+    val label: String = slot.label,
+    val proSubModeVideo: Boolean = false,
+    val iso: Int? = null,
+    val shutterSpeedNs: Long? = null,
+    val shutterAngle180Locked: Boolean = false,
+    val focusDistanceDiopters: Float? = null,
+    val whiteBalanceKelvin: Int? = null,
+    val cineMistStrength: CineMistStrength = CineMistStrength.OFF,
+    val anamorphicDeSqueeze: AnamorphicDeSqueeze = AnamorphicDeSqueeze.OFF,
+    val cinemaFrameGuide: CinemaFrameGuide = CinemaFrameGuide.OFF,
+    val activeFilterId: String = CameraFilterCatalog.NONE.id,
+    val filterIntensity: Float = 0.85f,
+    val styleTone: Float = 0f,
+    val styleColor: Float = 0f,
+    val styleSkinProtect: Float = 0.8f
+)
+
+@Serializable
+enum class IntervalometerMode(val label: String, val intervalSec: Int) {
+    OFF("OFF", 0),
+    SEC_2("2s", 2),
+    SEC_5("5s", 5),
+    SEC_10("10s", 10)
+}
+
+@Serializable
+enum class MicGainPreset(val label: String, val boostDb: Float) {
+    DB_0("0dB", 0f),
+    DB_6("+6dB", 6f),
+    DB_12("+12dB", 12f)
+}
+
+@Serializable
+data class ManualProConfig(
+    val iso: Int? = null,
+    val shutterSpeedNs: Long? = null,
+    val focusDistanceDiopters: Float? = null,
+    val whiteBalanceKelvin: Int? = null,
+    val focusPeakingEnabled: Boolean = false,
+    val zebraStripesEnabled: Boolean = false,
+    val zebraThreshold: Float = 0.94f,
+    val falseColorEnabled: Boolean = false,
+    val cineMistStrength: CineMistStrength = CineMistStrength.OFF,
+    val shutterAngle180Locked: Boolean = false,
+    val histogramEnabled: Boolean = true,
+    val proSubModeVideo: Boolean = false,
+    val selectedParameter: ProControlParameter = ProControlParameter.ISO,
+    val rackFocusPointA: Float? = null,
+    val rackFocusPointB: Float? = null,
+    val rackFocusSpeed: RackFocusSpeed = RackFocusSpeed.CINEMA,
+    val rackFocusAtB: Boolean = false,
+    val rackFocusPulling: Boolean = false,
+    val activePresetSlot: ProPresetSlot? = null,
+    val splitScreenEnabled: Boolean = false,
+    val splitScreenPosition: Float = 0.5f,
+    val lightTrailsEnabled: Boolean = false,
+    val intervalometerMode: IntervalometerMode = IntervalometerMode.OFF,
+    val intervalRunning: Boolean = false,
+    val intervalShotsCaptured: Int = 0,
+    val micGainPreset: MicGainPreset = MicGainPreset.DB_0,
+    val headphoneMonitorEnabled: Boolean = false
+) {
+    val hasManualExposure: Boolean
+        get() = iso != null || shutterSpeedNs != null || shutterAngle180Locked
+
+    val hasAnyManualOverride: Boolean
+        get() = iso != null || shutterSpeedNs != null || shutterAngle180Locked ||
+            focusDistanceDiopters != null || whiteBalanceKelvin != null
+
+    val canRackFocusPull: Boolean
+        get() = rackFocusPointA != null && rackFocusPointB != null
+
+    companion object {
+        /**
+         * Cinema 180° shutter rule: `shutter = 1 / (2 * fps)` in nanoseconds
+         * (e.g., 24fps -> 1/48s, 30fps -> 1/60s, 60fps -> 1/120s).
+         */
+        fun computeShutterAngle180Ns(fps: Int): Long {
+            val safeFps = fps.coerceIn(12, 240)
+            return (1_000_000_000.0 / (safeFps * 2.0)).toLong().coerceIn(500_000L, 100_000_000L)
+        }
+
+        /**
+         * Smooth cubic ease-in-out interpolation between Rack Focus points A and B (diopters).
+         */
+        fun interpolateRackFocus(startDiopters: Float, endDiopters: Float, progress: Float): Float {
+            val t = progress.coerceIn(0f, 1f)
+            val eased = if (t < 0.5f) {
+                4f * t * t * t
+            } else {
+                1f - (-2f * t + 2f) * (-2f * t + 2f) * (-2f * t + 2f) / 2f
+            }
+            return startDiopters + (endDiopters - startDiopters) * eased
+        }
+    }
 }
 
 @Serializable
@@ -136,7 +299,14 @@ data class CameraQualityConfig(
     val aspectRatio: AspectRatioPreset = AspectRatioPreset.PORTRAIT_9_16,
     val maxDurationSeconds: Int = 0, // 0 = Unlimited
     val saveToGalleryCopy: Boolean = true,
-    val saveLocationLabel: String = "Gallery & Studio"
+    val saveLocationLabel: String = "Gallery & Studio",
+    val ultraHdrEnabled: Boolean = false,
+    val rawCaptureEnabled: Boolean = false,
+    val burstLowLightStackEnabled: Boolean = true,
+    val anamorphicDeSqueeze: AnamorphicDeSqueeze = AnamorphicDeSqueeze.OFF,
+    val cinemaFrameGuide: CinemaFrameGuide = CinemaFrameGuide.OFF,
+    val audioMeterEnabled: Boolean = true,
+    val voiceIsolationEnabled: Boolean = false
 ) {
     /**
      * Estimates megabytes required for a recording of [durationSeconds] (defaults to 60s when unlimited).
@@ -149,7 +319,11 @@ data class CameraQualityConfig(
             fps <= 24 -> 0.85f
             else -> 1.0f
         }
-        val hdrScale = if (colorMode == CameraColorMode.HDR) 1.25f else 1.0f
+        val hdrScale = when (colorMode) {
+            CameraColorMode.HDR -> 1.25f
+            CameraColorMode.LOG -> 1.15f
+            CameraColorMode.SDR -> 1.0f
+        }
         val effectiveMbps = resolution.estimatedMbps * fpsScale * hdrScale
         val megabytes = (effectiveMbps / 8f) * sampleSeconds.coerceAtLeast(1)
         return megabytes.toLong().coerceAtLeast(2L)
@@ -188,8 +362,21 @@ data class CameraCapabilities(
     val supportsHdrExtension: Boolean = false,
     val supportsLowLightBoost: Boolean = false,
     val supportsDepthOutput: Boolean = false,
+    val supportsUltraHdr: Boolean = false,
+    val supportsRawCapture: Boolean = false,
+    val supportsRawJpegCapture: Boolean = false,
+    val supportsHalfFloatGpu: Boolean = false,
+    val supportsNeuralDepthModel: Boolean = false,
     val minFocusDistanceDiopters: Float = 0f,
     val lensApertures: List<Float> = emptyList(),
+    val supportsManualSensor: Boolean = false,
+    val isoRangeMin: Int = 100,
+    val isoRangeMax: Int = 3200,
+    val shutterRangeMinNs: Long = 1_000_000L,       // 1/1000s
+    val shutterRangeMaxNs: Long = 250_000_000L,     // 1/4s
+    val supportsManualFocus: Boolean = false,
+    val supportsManualWhiteBalance: Boolean = false,
+    val supportsConcurrentDualCamera: Boolean = false,
     val exposureRangeMin: Int = -6,
     val exposureRangeMax: Int = 6,
     val exposureStepEv: Float = 0.33f
@@ -521,7 +708,8 @@ data class RecordedTake(
     val createdAtMs: Long = System.currentTimeMillis(),
     val trimStartMs: Long = 0L,
     val trimEndMs: Long? = null,
-    val galleryUri: String? = null
+    val galleryUri: String? = null,
+    val markersMs: List<Long> = emptyList()
 ) {
     val effectiveDurationMs: Long
         get() {
@@ -577,6 +765,9 @@ data class CreatorIdea(
     val collectionName: String = "General",
     val stickyOverlayNote: String = "",
     val isPinned: Boolean = false,
+    val isShotList: Boolean = false,
+    val linkedProjectId: String? = null,
+    val voiceMemoPath: String? = null,
     val updatedAtMs: Long = System.currentTimeMillis()
 )
 
@@ -702,8 +893,30 @@ data class CameraUiState(
     val musicSource: MusicSourceFilter = MusicSourceFilter.ALL,
     val isLoadingMusicCatalog: Boolean = false,
     val downloadingMusicTrackId: String? = null,
-    val shutterFlashNonce: Int = 0
+    val shutterFlashNonce: Int = 0,
+    val manualPro: ManualProConfig = ManualProConfig(),
+    val savedProPresets: Map<ProPresetSlot, SavedProPreset> = emptyMap(),
+    val dualCameraMode: DualCameraMode = DualCameraMode.OFF,
+    val dualCameraSwapped: Boolean = false,
+    val multiPanel: MultiPanelState = MultiPanelState(),
+    val isDualHardwareConcurrentActive: Boolean = false,
+    val activeFrame: CameraFrameCustomization = CameraFrameCustomization(),
+    val locationPermissionGranted: Boolean = false,
+    val liveStampData: CameraLiveStampData = CameraLiveStampData(),
+    val liveAudioLevelDb: Float = -60f,
+    val liveAudioPeakHoldDb: Float = -60f,
+    val liveAudioClipping: Boolean = false,
+    val liveHistogramBins: List<Float> = emptyList(),
+    val activeRecordingMarkersMs: List<Long> = emptyList()
 ) {
+    val isDualOrMultiPanelActive: Boolean
+        get() = captureMode == CameraCaptureMode.DUAL || dualCameraMode != DualCameraMode.OFF
+
+    val isEffectiveStillCaptureMode: Boolean
+        get() = captureMode.isStillCaptureMode ||
+            (captureMode == CameraCaptureMode.PRO && !manualPro.proSubModeVideo) ||
+            (captureMode == CameraCaptureMode.DUAL && !manualPro.proSubModeVideo)
+
     val activeOpener: TitleCardSpec?
         get() {
             val base = BuiltInTitleCards.cards.firstOrNull { it.id == activeOpenerId } ?: return null

@@ -161,6 +161,7 @@ fun StudioInteractiveCanvas(
     onDoodleDragEnd: (() -> Unit)? = null,
     doodleReplayEpoch: Int = 0,
     showSafeZoneOverlay: Boolean = false,
+    onAssetDragActiveChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
@@ -250,6 +251,10 @@ fun StudioInteractiveCanvas(
     }
     var activeTransformClipId by remember { mutableStateOf<String?>(null) }
     var isTransforming by remember { mutableStateOf(false) }
+    val latestOnAssetDragActiveChanged by rememberUpdatedState(onAssetDragActiveChanged)
+    LaunchedEffect(isTransforming) {
+        latestOnAssetDragActiveChanged(isTransforming)
+    }
 
     LaunchedEffect(
         selectedLayer?.clip?.id,

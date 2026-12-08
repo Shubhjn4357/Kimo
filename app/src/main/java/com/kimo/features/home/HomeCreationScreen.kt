@@ -1,7 +1,10 @@
 package com.kimo.features.home
 import com.kimo.core.ui.icons.AppIcons
 import com.kimo.core.ui.icons.AudioIcons
+import com.kimo.core.ui.icons.CameraIcons
+import com.kimo.core.ui.icons.EditorIcons
 import com.kimo.core.ui.icons.MediaIcons
+import com.kimo.core.ui.icons.NavigationIcons
 
 import android.Manifest
 import android.app.Activity
@@ -84,9 +87,14 @@ import com.kimo.design.components.StudioPrimaryPillButton
 import com.kimo.design.components.StudioSegmentedCapsule
 import com.kimo.design.components.StudioSelectableChip
 import com.kimo.design.components.StudioSurfaceCard
+import androidx.compose.ui.layout.ContentScale
+import coil.compose.AsyncImage
 import com.kimo.design.tokens.KimoDesign
 import com.kimo.design.tokens.KimoHaptics
 import com.kimo.design.tokens.KimoSpacing
+import com.kimo.feature.camera.domain.model.RecordedTake
+import java.io.File
+import java.util.Locale
 
 private data class HomeModelChoice(
     val id: String?,
@@ -117,6 +125,11 @@ fun HomeCreationScreen(
     onViewAllProjects: () -> Unit,
     onSelectAsrModel: (String?) -> Unit = {},
     onSelectVisionModel: (String?) -> Unit = {},
+    recentTakes: List<RecordedTake> = emptyList(),
+    onLaunchProCamera: () -> Unit = {},
+    onLaunchTeleprompter: () -> Unit = {},
+    onOpenTemplates: () -> Unit = {},
+    onOpenTakeInEditor: (RecordedTake) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
@@ -249,6 +262,71 @@ fun HomeCreationScreen(
                 fontWeight = FontWeight.ExtraBold,
                 color = MaterialTheme.colorScheme.onBackground
             )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // 1. Continue Editing Hero Card (most recent project + 1-tap Resume)
+            val heroProject = remember(recentProjects) {
+                recentProjects.maxByOrNull { it.updatedAt }
+            }
+            if (heroProject != null) {
+                ContinueEditingHeroCard(
+                    project = heroProject,
+                    hapticsEnabled = settings.hapticsEnabled,
+                    onResume = { onOpenProject(heroProject.id) }
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+            }
+
+            // 2. One-Tap Creator Shortcuts Row
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .testTag("home_creator_shortcuts_row"),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                DashboardShortcutTile(
+                    label = "Pro Camera",
+                    icon = CameraIcons.VideoCamera,
+                    accent = MaterialTheme.colorScheme.primary,
+                    testTag = "home_shortcut_pro_camera",
+                    onClick = {
+                        KimoHaptics.performSnapTick(view, settings.hapticsEnabled)
+                        onLaunchProCamera()
+                    }
+                )
+                DashboardShortcutTile(
+                    label = "Teleprompter",
+                    icon = CameraIcons.Teleprompter,
+                    accent = MaterialTheme.colorScheme.secondary,
+                    testTag = "home_shortcut_teleprompter",
+                    onClick = {
+                        KimoHaptics.performSnapTick(view, settings.hapticsEnabled)
+                        onLaunchTeleprompter()
+                    }
+                )
+                DashboardShortcutTile(
+                    label = "Import Takes",
+                    icon = MediaIcons.Upload,
+                    accent = MaterialTheme.colorScheme.tertiary,
+                    testTag = "home_shortcut_import_takes",
+                    onClick = {
+                        KimoHaptics.performSnapTick(view, settings.hapticsEnabled)
+                        onOpenBulkUpload()
+                    }
+                )
+                DashboardShortcutTile(
+                    label = "Templates",
+                    icon = NavigationIcons.Inspiration,
+                    accent = MaterialTheme.colorScheme.primary,
+                    testTag = "home_shortcut_templates",
+                    onClick = {
+                        KimoHaptics.performSnapTick(view, settings.hapticsEnabled)
+                        onOpenTemplates()
+                    }
+                )
+            }
 
             Spacer(modifier = Modifier.height(12.dp))
 
@@ -602,6 +680,43 @@ fun HomeCreationScreen(
                     }
                 }
             }
+
+            // 3. Recent Camera Takes Strip (instant 1-tap open into Editor)
+            if (recentTakes.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(KimoSpacing.lg))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Recent Camera Takes",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Text(
+                        text = "${recentTakes.size} clips",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                LazyRow(
+                    modifier = Modifier.testTag("home_recent_takes_strip"),
+                    horizontalArrangement = Arrangement.spacedBy(KimoSpacing.sm)
+                ) {
+                    items(recentTakes.take(10), key = { it.id }) { take ->
+                        RecentTakeCard(
+                            take = take,
+                            onClick = {
+                                KimoHaptics.performSnapTick(view, settings.hapticsEnabled)
+                                onOpenTakeInEditor(take)
+                            }
+                        )
+                    }
+                }
+            }
+
             Spacer(modifier = Modifier.height(104.dp))
         }
     }
@@ -781,6 +896,199 @@ private fun RecentProjectCard(
                     color = MaterialTheme.colorScheme.secondary
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun ContinueEditingHeroCard(
+    project: ProjectEntity,
+    hapticsEnabled: Boolean,
+    onResume: () -> Unit
+) {
+    val thumbFile = remember(project.thumbnailUri) {
+        project.thumbnailUri?.takeIf { it.startsWith("/") }?.let { File(it) }?.takeIf { it.exists() }
+    }
+    val durationSec = (project.durationUs / 1_000_000L).coerceAtLeast(0L)
+    val durationLabel = String.format(Locale.US, "%d:%02d", durationSec / 60L, durationSec % 60L)
+
+    StudioSurfaceCard(
+        onClick = onResume,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("home_continue_editing_card")
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(width = 72.dp, height = 54.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                contentAlignment = Alignment.Center
+            ) {
+                if (thumbFile != null) {
+                    AsyncImage(
+                        model = thumbFile,
+                        contentDescription = project.name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Icon(
+                        imageVector = MediaIcons.FilmSlate,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "CONTINUE EDITING",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = project.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${project.resolutionLabel} • ${project.frameRate}fps • $durationLabel",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            com.kimo.design.components.StudioBorderlessButton(
+                text = "Resume",
+                leadingIcon = EditorIcons.Play,
+                selected = true,
+                onClick = onResume,
+                hapticsEnabled = hapticsEnabled,
+                testTag = "home_continue_editing_resume"
+            )
+        }
+    }
+}
+
+@Composable
+private fun DashboardShortcutTile(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    accent: Color,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+        modifier = Modifier
+            .defaultMinSize(minHeight = 48.dp)
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = accent,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun RecentTakeCard(
+    take: RecordedTake,
+    onClick: () -> Unit
+) {
+    val thumbFile = remember(take.thumbnailPath) {
+        take.thumbnailPath?.let { File(it) }?.takeIf { it.exists() }
+    }
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)),
+        modifier = Modifier
+            .width(142.dp)
+            .testTag("home_recent_take_${take.id}")
+    ) {
+        Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(82.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                contentAlignment = Alignment.Center
+            ) {
+                if (thumbFile != null) {
+                    AsyncImage(
+                        model = thumbFile,
+                        contentDescription = "Recorded take",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Icon(
+                        imageVector = CameraIcons.VideoCamera,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(26.dp)
+                    )
+                }
+                if (take.markersMs.isNotEmpty()) {
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.65f),
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(5.dp)
+                    ) {
+                        Text(
+                            text = "★${take.markersMs.size}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFFFFD54F),
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                        )
+                    }
+                }
+            }
+            Text(
+                text = String.format(Locale.US, "%.1fs • %dfps", take.durationMs / 1000.0, take.fps),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1
+            )
+            Text(
+                text = "${take.width}×${take.height}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+            )
         }
     }
 }

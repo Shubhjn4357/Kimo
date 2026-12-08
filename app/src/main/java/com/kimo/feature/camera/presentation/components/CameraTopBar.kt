@@ -61,6 +61,7 @@ fun CameraTopBar(
     onOpenStoryboard: () -> Unit,
     onImportToEditor: () -> Unit,
     onOpenClipReview: () -> Unit,
+    onSetProSubModeVideo: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val isRecording = state.recordingPhase == RecordingPhase.RECORDING || state.recordingPhase == RecordingPhase.PAUSED
@@ -208,6 +209,77 @@ fun CameraTopBar(
                                 color = Color.White.copy(alpha = 0.90f)
                             )
                         }
+                    }
+                }
+            }
+
+            // Center: Clean pill-free top PHOTO · VIDEO option selector in PRO and DUAL modes
+            if (!isRecording && (state.captureMode == com.kimo.feature.camera.domain.model.CameraCaptureMode.PRO ||
+                    state.captureMode == com.kimo.feature.camera.domain.model.CameraCaptureMode.DUAL)
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.testTag("pro_submode_toggle")
+                ) {
+                    val photoSelected = !state.manualPro.proSubModeVideo
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { onSetProSubModeVideo(false) }
+                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                            .testTag("pro_submode_photo")
+                    ) {
+                        Text(
+                            text = "PHOTO",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 11.sp,
+                                fontWeight = if (photoSelected) FontWeight.ExtraBold else FontWeight.Medium,
+                                letterSpacing = 0.9.sp,
+                                shadow = legibleShadow
+                            ),
+                            color = if (photoSelected) Color.White else Color.White.copy(alpha = 0.56f),
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        Box(
+                            modifier = Modifier
+                                .width(22.dp)
+                                .height(2.dp)
+                                .background(if (photoSelected) KimoPalette.FocusGold else Color.Transparent)
+                        )
+                    }
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { onSetProSubModeVideo(true) }
+                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                            .testTag("pro_submode_video")
+                    ) {
+                        Text(
+                            text = "VIDEO",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 11.sp,
+                                fontWeight = if (!photoSelected) FontWeight.ExtraBold else FontWeight.Medium,
+                                letterSpacing = 0.9.sp,
+                                shadow = legibleShadow
+                            ),
+                            color = if (!photoSelected) KimoPalette.RecordingCrimson else Color.White.copy(alpha = 0.56f),
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        Box(
+                            modifier = Modifier
+                                .width(22.dp)
+                                .height(2.dp)
+                                .background(if (!photoSelected) KimoPalette.RecordingCrimson else Color.Transparent)
+                        )
                     }
                 }
             }

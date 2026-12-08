@@ -39,10 +39,12 @@ import com.kimo.design.components.StudioIconButton
 import com.kimo.design.components.StudioSelectableChip
 import com.kimo.design.components.StudioSurfaceCard
 import com.kimo.design.tokens.KimoSpacing
+import com.kimo.feature.camera.domain.model.AnamorphicDeSqueeze
 import com.kimo.feature.camera.domain.model.CameraColorMode
 import com.kimo.feature.camera.domain.model.CameraMicSource
 import com.kimo.feature.camera.domain.model.CameraQualityConfig
 import com.kimo.feature.camera.domain.model.CameraResolution
+import com.kimo.feature.camera.domain.model.CinemaFrameGuide
 
 /**
  * Dedicated full-screen Camera Settings page (iPhone-inspired):
@@ -182,7 +184,7 @@ fun CameraSettingsScreen(
 
                         CameraOptionChipRow(title = "Color") {
                             CameraColorMode.entries.forEach { mode ->
-                                val supported = mode == CameraColorMode.SDR || state.capabilities.supportsHdr
+                                val supported = mode != CameraColorMode.HDR || state.capabilities.supportsHdr
                                 StudioSelectableChip(
                                     label = mode.label,
                                     selected = state.quality.colorMode == mode,
@@ -219,6 +221,118 @@ fun CameraSettingsScreen(
                                     onClick = { cameraViewModel.updateQuality { it.copy(maxDurationSeconds = sec) } },
                                     hapticsEnabled = appSettings.hapticsEnabled,
                                     testTag = "cam_set_len_$sec"
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Pro Photo Capture Card
+                StudioSurfaceCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = "Pro Capture",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        CameraSwitchItem(
+                            title = "Ultra HDR Photos",
+                            subtitle = if (state.capabilities.supportsUltraHdr) {
+                                "10-bit gainmap HDR on Android 14+ displays"
+                            } else {
+                                "Not supported on this device"
+                            },
+                            checked = state.quality.ultraHdrEnabled && state.capabilities.supportsUltraHdr,
+                            enabled = state.capabilities.supportsUltraHdr,
+                            testTag = "switch_ultra_hdr",
+                            onCheckedChange = { v ->
+                                cameraViewModel.updateQuality {
+                                    it.copy(
+                                        ultraHdrEnabled = v,
+                                        rawCaptureEnabled = if (v) false else it.rawCaptureEnabled
+                                    )
+                                }
+                            }
+                        )
+                        CameraSwitchItem(
+                            title = "RAW (DNG) Capture",
+                            subtitle = when {
+                                state.capabilities.supportsRawJpegCapture -> "Saves uncompressed DNG + JPEG"
+                                state.capabilities.supportsRawCapture -> "Saves uncompressed DNG"
+                                else -> "Not supported on this sensor"
+                            },
+                            checked = state.quality.rawCaptureEnabled && state.capabilities.supportsRawCapture,
+                            enabled = state.capabilities.supportsRawCapture,
+                            testTag = "switch_raw_dng",
+                            onCheckedChange = { v ->
+                                cameraViewModel.updateQuality {
+                                    it.copy(
+                                        rawCaptureEnabled = v,
+                                        ultraHdrEnabled = if (v) false else it.ultraHdrEnabled
+                                    )
+                                }
+                            }
+                        )
+                        CameraSwitchItem(
+                            title = "Night Burst Stack",
+                            subtitle = "3-frame aligned noise reduction in Night Boost",
+                            checked = state.quality.burstLowLightStackEnabled,
+                            testTag = "switch_night_burst_stack",
+                            onCheckedChange = { v ->
+                                cameraViewModel.updateQuality { it.copy(burstLowLightStackEnabled = v) }
+                            }
+                        )
+                        CameraSwitchItem(
+                            title = "Live Audio Level Meter",
+                            subtitle = "Real-time dB peak/clipping bar in Video & Pro modes",
+                            checked = state.quality.audioMeterEnabled,
+                            testTag = "switch_audio_meter",
+                            onCheckedChange = { v ->
+                                cameraViewModel.updateQuality { it.copy(audioMeterEnabled = v) }
+                            }
+                        )
+                        CameraSwitchItem(
+                            title = "Voice Isolation",
+                            subtitle = "Hardware NoiseSuppressor for crisp speech",
+                            checked = state.quality.voiceIsolationEnabled,
+                            enabled = state.quality.recordAudio && state.micAvailable,
+                            testTag = "switch_voice_isolation",
+                            onCheckedChange = { v ->
+                                cameraViewModel.updateQuality {
+                                    it.copy(
+                                        voiceIsolationEnabled = v,
+                                        micSource = if (v) CameraMicSource.VOICE_ISOLATION else CameraMicSource.UNPROCESSED
+                                    )
+                                }
+                            }
+                        )
+                        Text(
+                            text = "Anamorphic De-Squeeze",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            AnamorphicDeSqueeze.entries.forEach { mode ->
+                                StudioSelectableChip(
+                                    label = mode.label,
+                                    selected = state.quality.anamorphicDeSqueeze == mode,
+                                    onClick = { cameraViewModel.updateQuality { it.copy(anamorphicDeSqueeze = mode) } },
+                                    testTag = "settings_anamorphic_${mode.name.lowercase()}"
+                                )
+                            }
+                        }
+                        Text(
+                            text = "Cinema Frame Guides",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            CinemaFrameGuide.entries.forEach { guide ->
+                                StudioSelectableChip(
+                                    label = guide.label,
+                                    selected = state.quality.cinemaFrameGuide == guide,
+                                    onClick = { cameraViewModel.updateQuality { it.copy(cinemaFrameGuide = guide) } },
+                                    testTag = "settings_guide_${guide.name.lowercase()}"
                                 )
                             }
                         }
@@ -364,6 +478,8 @@ private fun CameraSwitchItem(
     title: String,
     checked: Boolean,
     enabled: Boolean = true,
+    subtitle: String? = null,
+    testTag: String? = null,
     onCheckedChange: (Boolean) -> Unit
 ) {
     Row(
@@ -371,19 +487,29 @@ private fun CameraSwitchItem(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.Medium,
-            color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            softWrap = false
-        )
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                softWrap = false
+            )
+            if (subtitle != null) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2
+                )
+            }
+        }
         StudioExpressiveSwitch(
             checked = checked,
             enabled = enabled,
             onCheckedChange = onCheckedChange,
-            testTag = "cam_set_switch_${title.lowercase().replace(" ", "_")}"
+            testTag = testTag ?: "cam_set_switch_${title.lowercase().replace(" ", "_")}"
         )
     }
 }

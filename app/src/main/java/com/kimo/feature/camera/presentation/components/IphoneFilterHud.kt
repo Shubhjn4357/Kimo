@@ -52,6 +52,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import java.util.concurrent.atomic.AtomicBoolean
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -264,7 +267,7 @@ fun IphoneStyleTelemetryHeader(
                                 }
                                 dragState.tone = 0f
                                 dragState.color = 0f
-                                dragState.palette = 1f
+                                dragState.palette = 0.85f
                                 onReset()
                             }
                             .padding(horizontal = 8.dp, vertical = 4.dp)
@@ -358,7 +361,7 @@ fun IphoneStyleTelemetryHeader(
                                 }
                                 dragState.tone = 0f
                                 dragState.color = 0f
-                                dragState.palette = 1f
+                                dragState.palette = 0.85f
                                 onReset()
                             }
                             .padding(horizontal = 4.dp, vertical = 1.dp)
@@ -476,39 +479,55 @@ fun IphoneFilterViewfinderIndicator(
     val latestActiveId by rememberUpdatedState(activePresetId)
     val latestOnSelect by rememberUpdatedState(onSelectPreset)
     val latestHaptics by rememberUpdatedState(hapticsEnabled)
+    val isProgrammaticScroll = remember { AtomicBoolean(false) }
 
-    // Detect which card sits closest to the viewport center during swipe/fling
-    val centeredIdx by remember(presets) {
-        derivedStateOf {
-            val layout = listState.layoutInfo
-            val items = layout.visibleItemsInfo
-            if (items.isEmpty()) {
-                activeIdx
-            } else {
-                val viewportCenter = (layout.viewportStartOffset + layout.viewportEndOffset) / 2
-                items.minByOrNull { info ->
-                    abs((info.offset + info.size / 2) - viewportCenter)
-                }?.index?.coerceIn(0, presets.lastIndex) ?: activeIdx
-            }
-        }
+    fun currentCenteredIndex(): Int {
+        val layout = listState.layoutInfo
+        val items = layout.visibleItemsInfo
+        if (items.isEmpty()) return activeIdx
+        val viewportCenter = (layout.viewportStartOffset + layout.viewportEndOffset) / 2
+        return items.minByOrNull { info ->
+            abs((info.offset + info.size / 2) - viewportCenter)
+        }?.index?.coerceIn(0, presets.lastIndex) ?: activeIdx
     }
 
-    // Apply filter live with a tactile tick whenever a dragged/flung card crosses the center reticle
-    LaunchedEffect(centeredIdx, listState.isScrollInProgress) {
-        if (listState.isScrollInProgress) {
-            val targetPreset = presets.getOrNull(centeredIdx)
-            if (targetPreset != null && targetPreset.id != latestActiveId) {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                KimoHaptics.performSnapTick(view, latestHaptics)
-                latestOnSelect(targetPreset.id)
-            }
+    // Observe user-driven center crossings via snapshotFlow (ZERO composable recompositions per scroll frame,
+    // and completely ignores programmatic Reset / tap scrolls so intermediate items never flash or fight!)
+    LaunchedEffect(listState, presets) {
+        snapshotFlow {
+            val scrolling = listState.isScrollInProgress
+            val centered = currentCenteredIndex()
+            scrolling to centered
         }
+            .distinctUntilChanged()
+            .collect { (scrolling, centered) ->
+                if (scrolling && !isProgrammaticScroll.get()) {
+                    val targetPreset = presets.getOrNull(centered)
+                    if (targetPreset != null && targetPreset.id != latestActiveId) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        KimoHaptics.performSnapTick(view, latestHaptics)
+                        latestOnSelect(targetPreset.id)
+                    }
+                }
+            }
     }
 
-    // Keep carousel aligned whenever selection changes from viewfinder swipe or Reset button
+    // Keep carousel cleanly aligned when selection changes externally (Reset button, viewfinder swipe, or card tap)
     LaunchedEffect(activeIdx) {
-        if (!listState.isScrollInProgress && centeredIdx != activeIdx) {
-            runCatching { listState.animateScrollToItem(activeIdx) }
+        val centered = currentCenteredIndex()
+        if (centered != activeIdx) {
+            isProgrammaticScroll.set(true)
+            try {
+                if (abs(centered - activeIdx) > 3) {
+                    listState.scrollToItem(activeIdx)
+                } else {
+                    listState.animateScrollToItem(activeIdx)
+                }
+            } catch (_: Throwable) {
+                // Cancelled cleanly when user grabs carousel mid-animation
+            } finally {
+                isProgrammaticScroll.set(false)
+            }
         }
     }
 
@@ -540,7 +559,6 @@ fun IphoneFilterViewfinderIndicator(
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     KimoHaptics.performSnapTick(view, hapticsEnabled)
                     onSelectPreset(presets[nextIdx].id)
-                    scope.launch { runCatching { listState.animateScrollToItem(nextIdx) } }
                 }
                 .padding(horizontal = 10.dp, vertical = 2.dp)
                 .testTag("iphone_filter_preset_pill")
@@ -571,16 +589,6 @@ fun IphoneFilterViewfinderIndicator(
                     key = { _, preset -> preset.id }
                 ) { index, preset ->
                     val isSelected = preset.id == activePresetId
-                    val tileScale by animateFloatAsState(
-                        targetValue = if (isSelected) 1.0f else 0.90f,
-                        animationSpec = spring(dampingRatio = 0.80f, stiffness = 460f),
-                        label = "iphone_filter_card_scale_$index"
-                    )
-                    val tileAlpha by animateFloatAsState(
-                        targetValue = if (isSelected) 1f else 0.72f,
-                        animationSpec = spring(dampingRatio = 0.85f, stiffness = 420f),
-                        label = "iphone_filter_card_alpha_$index"
-                    )
                     val gradeSpec = remember(preset.id) {
                         cameraFilterToColorGradeSpec(preset, intensity = 0.92f)
                     }
@@ -589,9 +597,10 @@ fun IphoneFilterViewfinderIndicator(
                         modifier = Modifier
                             .size(width = cardWidth, height = cardHeight)
                             .graphicsLayer {
-                                scaleX = tileScale
-                                scaleY = tileScale
-                                alpha = tileAlpha
+                                val s = if (isSelected) 1.0f else 0.90f
+                                scaleX = s
+                                scaleY = s
+                                alpha = if (isSelected) 1f else 0.72f
                             }
                             .clip(RoundedCornerShape(10.dp))
                             .border(
@@ -604,8 +613,16 @@ fun IphoneFilterViewfinderIndicator(
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     KimoHaptics.performSnapTick(view, hapticsEnabled)
                                     onSelectPreset(preset.id)
+                                } else {
+                                    scope.launch {
+                                        isProgrammaticScroll.set(true)
+                                        try {
+                                            listState.animateScrollToItem(index)
+                                        } finally {
+                                            isProgrammaticScroll.set(false)
+                                        }
+                                    }
                                 }
-                                scope.launch { runCatching { listState.animateScrollToItem(index) } }
                             }
                             .testTag("iphone_filter_card_${preset.id}")
                     ) {
@@ -788,6 +805,7 @@ fun IphoneFilterBottomDock(
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 KimoHaptics.performConfirm(view, hapticsEnabled)
                 onLiveDragStyle(0f, 0f, dragState.skinProtection)
+                onLiveDragPalette(0.85f)
                 onReset()
             }
         )

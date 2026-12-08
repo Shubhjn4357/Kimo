@@ -22,7 +22,16 @@ data class CameraLookRecipe(
     val studioCutoutBackdropHex: Long = 0xFF1A2436L,
     val studioStageWhiteBackdrop: Boolean = false,
     val greenScreen: GreenScreenConfig = GreenScreenConfig(),
-    val nightBoostEnabled: Boolean = false
+    val nightBoostEnabled: Boolean = false,
+    val proLogEnabled: Boolean = false,
+    val anamorphicFactor: Float = 1.0f,
+    val manualWbKelvin: Int? = null,
+    val focusPeakingEnabled: Boolean = false,
+    val zebraThreshold: Float = 0f,
+    val falseColorEnabled: Boolean = false,
+    val cineMistIntensity: Float = 0f,
+    val splitScreenPosition: Float = 0f,
+    val lightTrailsIntensity: Float = 0f
 ) {
     /**
      * Merges Filter + Retouch + Effect + Studio Portrait color grading into one ColorGradeSpec.
@@ -51,10 +60,40 @@ data class CameraLookRecipe(
 
     /**
      * Builds the single-pass OpenGL ES render parameter snapshot from this recipe.
+     * For live GPU rendering, when a filter is active we pass its full 1.0 matrix and let
+     * `stylePalette` (`filterIntensity`) linearly modulate the entire look (Filter + LUT +
+     * Photographic Style Tone/Color) without double-scaling!
      */
     fun toLiveRenderParams(useNeuralPersonCutout: Boolean): LiveCameraRenderParams {
+        val liveFilterGrade = if (activeFilter.id != CameraFilterCatalog.NONE.id) {
+            val fullBase = combineCameraLookGradeSpec(
+                filter = activeFilter,
+                filterIntensity = 1.0f,
+                retouch = retouch,
+                effect = activeEffect
+            )
+            if (!captureMode.isPortraitOrStudio) {
+                fullBase
+            } else {
+                val sp = studioPortraitMode
+                if (sp == StudioPortraitMode.NATURAL && fullBase == null) null
+                else {
+                    val b = fullBase ?: ColorGradeSpec(enabled = true)
+                    b.copy(
+                        enabled = true,
+                        saturation = if (sp.monochrome) -1f else b.saturation,
+                        contrast = (b.contrast + sp.contrastBoost).coerceIn(-0.6f, 0.9f),
+                        exposure = (b.exposure + if (sp.highKey) 0.14f else 0f).coerceIn(-1.2f, 1.2f),
+                        temperature = (b.temperature + sp.warmth).coerceIn(-0.8f, 0.8f)
+                    )
+                }
+            }
+        } else {
+            resolveEffectiveColorGradeSpec()
+        }
+
         return LiveCameraRenderParams.fromCameraState(
-            activeGrade = resolveEffectiveColorGradeSpec(),
+            activeGrade = liveFilterGrade,
             activeFilter = activeFilter,
             filterIntensity = filterIntensity,
             photographicStyle = photographicStyle,
@@ -67,7 +106,16 @@ data class CameraLookRecipe(
             studioStageWhiteBackdrop = studioStageWhiteBackdrop,
             greenScreen = greenScreen,
             useNeuralPersonCutout = useNeuralPersonCutout,
-            nightBoostEnabled = nightBoostEnabled
+            nightBoostEnabled = nightBoostEnabled,
+            proLogEnabled = proLogEnabled,
+            anamorphicFactor = anamorphicFactor,
+            manualWbKelvin = manualWbKelvin,
+            focusPeakingEnabled = focusPeakingEnabled,
+            zebraThreshold = zebraThreshold,
+            falseColorEnabled = falseColorEnabled,
+            cineMistIntensity = cineMistIntensity,
+            splitScreenPosition = splitScreenPosition,
+            lightTrailsIntensity = lightTrailsIntensity
         )
     }
 
@@ -90,7 +138,32 @@ data class CameraLookRecipe(
             studioCutoutBackdropHex = state.studioCutoutBackdropHex,
             studioStageWhiteBackdrop = state.studioStageWhiteBackdrop,
             greenScreen = state.greenScreen,
-            nightBoostEnabled = state.nightBoostEnabled
+            nightBoostEnabled = state.nightBoostEnabled,
+            proLogEnabled = state.quality.colorMode == CameraColorMode.LOG,
+            anamorphicFactor = state.quality.anamorphicDeSqueeze.factor,
+            manualWbKelvin = if (state.captureMode == CameraCaptureMode.PRO) state.manualPro.whiteBalanceKelvin else null,
+            focusPeakingEnabled = state.captureMode == CameraCaptureMode.PRO && state.manualPro.focusPeakingEnabled,
+            zebraThreshold = if (state.captureMode == CameraCaptureMode.PRO && state.manualPro.zebraStripesEnabled) {
+                state.manualPro.zebraThreshold
+            } else {
+                0f
+            },
+            falseColorEnabled = state.captureMode == CameraCaptureMode.PRO && state.manualPro.falseColorEnabled,
+            cineMistIntensity = if (state.captureMode == CameraCaptureMode.PRO) {
+                state.manualPro.cineMistStrength.intensity
+            } else {
+                0f
+            },
+            splitScreenPosition = if (state.captureMode == CameraCaptureMode.PRO && state.manualPro.splitScreenEnabled) {
+                state.manualPro.splitScreenPosition.coerceIn(0.08f, 0.92f)
+            } else {
+                0f
+            },
+            lightTrailsIntensity = if (state.captureMode == CameraCaptureMode.PRO && state.manualPro.lightTrailsEnabled) {
+                0.85f
+            } else {
+                0f
+            }
         )
     }
 }

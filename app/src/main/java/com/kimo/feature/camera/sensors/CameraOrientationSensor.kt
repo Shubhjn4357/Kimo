@@ -38,16 +38,25 @@ data class CameraOrientationState(
 @Immutable
 data class HorizonRollSample(
     val timestampMs: Long,
-    val rollDegrees: Float
+    val rollDegrees: Float,
+    val shakeOffsetX: Float = 0f,
+    val shakeOffsetY: Float = 0f
+)
+
+@Immutable
+data class HorizonMotionSample(
+    val rollDegrees: Float = 0f,
+    val shakeOffsetX: Float = 0f,
+    val shakeOffsetY: Float = 0f
 )
 
 /**
- * Thread-safe horizon roll telemetry track recorded during capture and queried by
+ * Thread-safe horizon roll + micro-shake telemetry track recorded during capture and queried by
  * [com.kimo.feature.camera.effects.HorizonLockGlEffect] during Media3 GPU baking.
  */
 class HorizonRollTrack(
     initialSamples: List<HorizonRollSample> = emptyList(),
-    private val maxAbsRollDegreesLimit: Float = 45f
+    private val maxAbsRollDegreesLimit: Float = 180f
 ) {
     private val samples = CopyOnWriteArrayList<HorizonRollSample>(initialSamples)
 
@@ -55,15 +64,23 @@ class HorizonRollTrack(
         samples.clear()
     }
 
-    fun recordSample(timestampMs: Long, rollDegrees: Float) {
+    fun recordSample(
+        timestampMs: Long,
+        rollDegrees: Float,
+        shakeOffsetX: Float = 0f,
+        shakeOffsetY: Float = 0f
+    ) {
         val clampedMs = timestampMs.coerceAtLeast(0L)
         val limit = maxAbsRollDegreesLimit.coerceIn(1f, 180f)
         val normalizedRoll = normalizeAngleDegrees(rollDegrees).coerceIn(-limit, limit)
+        val clampedShakeX = shakeOffsetX.coerceIn(-0.08f, 0.08f)
+        val clampedShakeY = shakeOffsetY.coerceIn(-0.08f, 0.08f)
+        val sample = HorizonRollSample(clampedMs, normalizedRoll, clampedShakeX, clampedShakeY)
         val last = samples.lastOrNull()
         if (last != null && clampedMs <= last.timestampMs) {
-            samples[samples.lastIndex] = HorizonRollSample(clampedMs, normalizedRoll)
+            samples[samples.lastIndex] = sample
         } else {
-            samples.add(HorizonRollSample(clampedMs, normalizedRoll))
+            samples.add(sample)
         }
     }
 
@@ -73,19 +90,32 @@ class HorizonRollTrack(
 
     fun maxAbsRollDegrees(): Float = samples.maxOfOrNull { abs(it.rollDegrees) } ?: 0f
 
-    fun hasMeaningfulTilt(): Boolean = samples.isNotEmpty() && maxAbsRollDegrees() >= 0.35f
+    fun maxAbsShake(): Float = samples.maxOfOrNull { max(abs(it.shakeOffsetX), abs(it.shakeOffsetY)) } ?: 0f
+
+    fun hasMeaningfulTilt(): Boolean = samples.isNotEmpty() && maxAbsRollDegrees() >= 0.25f
+
+    fun hasMeaningfulMotion(): Boolean = samples.isNotEmpty() && (maxAbsRollDegrees() >= 0.25f || maxAbsShake() >= 0.002f)
 
     /**
-     * Shortest-arc linearly interpolates smoothed roll angle (degrees) at [presentationTimeUs].
+     * Shortest-arc linearly interpolates smoothed roll angle (degrees) and micro-shake offsets at [presentationTimeUs].
      */
-    fun rollAtTimeUs(presentationTimeUs: Long): Float {
+    fun sampleAtTimeUs(presentationTimeUs: Long): HorizonMotionSample {
         val list = samples
-        if (list.isEmpty()) return 0f
-        if (list.size == 1) return list[0].rollDegrees
+        if (list.isEmpty()) return HorizonMotionSample()
+        if (list.size == 1) {
+            val s = list[0]
+            return HorizonMotionSample(s.rollDegrees, s.shakeOffsetX, s.shakeOffsetY)
+        }
 
         val timeMs = (presentationTimeUs / 1000L).coerceAtLeast(0L)
-        if (timeMs <= list.first().timestampMs) return list.first().rollDegrees
-        if (timeMs >= list.last().timestampMs) return list.last().rollDegrees
+        if (timeMs <= list.first().timestampMs) {
+            val s = list.first()
+            return HorizonMotionSample(s.rollDegrees, s.shakeOffsetX, s.shakeOffsetY)
+        }
+        if (timeMs >= list.last().timestampMs) {
+            val s = list.last()
+            return HorizonMotionSample(s.rollDegrees, s.shakeOffsetX, s.shakeOffsetY)
+        }
 
         var low = 0
         var high = list.lastIndex
@@ -102,8 +132,17 @@ class HorizonRollTrack(
         val span = (b.timestampMs - a.timestampMs).coerceAtLeast(1L)
         val t = ((timeMs - a.timestampMs).toFloat() / span.toFloat()).coerceIn(0f, 1f)
         val delta = shortestAngleDeltaDegrees(a.rollDegrees, b.rollDegrees)
-        return normalizeAngleDegrees(a.rollDegrees + delta * t)
+        return HorizonMotionSample(
+            rollDegrees = normalizeAngleDegrees(a.rollDegrees + delta * t),
+            shakeOffsetX = a.shakeOffsetX + (b.shakeOffsetX - a.shakeOffsetX) * t,
+            shakeOffsetY = a.shakeOffsetY + (b.shakeOffsetY - a.shakeOffsetY) * t
+        )
     }
+
+    /**
+     * Shortest-arc linearly interpolates smoothed roll angle (degrees) at [presentationTimeUs].
+     */
+    fun rollAtTimeUs(presentationTimeUs: Long): Float = sampleAtTimeUs(presentationTimeUs).rollDegrees
 
     companion object {
         fun normalizeAngleDegrees(angle: Float): Float {

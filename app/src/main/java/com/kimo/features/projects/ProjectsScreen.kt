@@ -100,6 +100,7 @@ import com.kimo.design.components.kimoPressScale
 import com.kimo.design.tokens.KimoDesign
 import com.kimo.design.tokens.KimoHaptics
 import com.kimo.design.tokens.KimoSpacing
+import com.kimo.feature.camera.domain.model.RecordedTake
 import java.io.File
 import java.text.DateFormat
 import java.util.Date
@@ -138,6 +139,9 @@ fun ProjectsScreen(
     onSetProjectFolder: (String, String) -> Unit = { _, _ -> },
     onBackupProjectToUri: (String, Uri) -> Unit = { _, _ -> },
     onImportProjectBackupUri: (Uri) -> Unit = {},
+    cameraTakes: List<RecordedTake> = emptyList(),
+    onCreateProjectFromTakes: (List<RecordedTake>) -> Unit = {},
+    onBranchProjectCutB: (String) -> Unit = onDuplicateProject,
     onRefresh: suspend () -> Unit = { delay(280L) },
     modifier: Modifier = Modifier
 ) {
@@ -151,6 +155,12 @@ fun ProjectsScreen(
     var fabMenuExpanded by remember { mutableStateOf(false) }
     var isRefreshing by remember { mutableStateOf(false) }
     var selectedProjectForActions by remember { mutableStateOf<ProjectEntity?>(null) }
+    var multiSelectMode by remember { mutableStateOf(false) }
+    var selectedProjectIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showBatchFolderDialog by remember { mutableStateOf(false) }
+    var showBatchDeleteDialog by remember { mutableStateOf(false) }
+    var showTakesPickerDialog by remember { mutableStateOf(false) }
+    var selectedTakeIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var renameTarget by remember { mutableStateOf<ProjectEntity?>(null) }
     var renameText by rememberSaveable { mutableStateOf("") }
     var folderTarget by remember { mutableStateOf<ProjectEntity?>(null) }
@@ -158,11 +168,14 @@ fun ProjectsScreen(
     var deleteTarget by remember { mutableStateOf<ProjectEntity?>(null) }
     var pendingBackupProjectId by remember { mutableStateOf<String?>(null) }
 
-    BackHandler(enabled = fabMenuExpanded || selectedProjectForActions != null) {
-        if (fabMenuExpanded) {
-            fabMenuExpanded = false
-        } else {
-            selectedProjectForActions = null
+    BackHandler(enabled = fabMenuExpanded || selectedProjectForActions != null || multiSelectMode) {
+        when {
+            fabMenuExpanded -> fabMenuExpanded = false
+            multiSelectMode -> {
+                multiSelectMode = false
+                selectedProjectIds = emptySet()
+            }
+            else -> selectedProjectForActions = null
         }
     }
 
@@ -244,7 +257,101 @@ fun ProjectsScreen(
             val contextProject = selectedProjectForActions?.let { sel ->
                 projects.firstOrNull { it.id == sel.id }
             }
-            if (contextProject != null) {
+            if (multiSelectMode) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.90f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("projects_batch_action_bar")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            StudioIconButton(
+                                icon = AppIcons.Close,
+                                contentDescription = "Exit batch select",
+                                onClick = {
+                                    multiSelectMode = false
+                                    selectedProjectIds = emptySet()
+                                },
+                                containerColor = Color.Transparent,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "projects_batch_close"
+                            )
+                            Text(
+                                text = "${selectedProjectIds.size} selected",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                maxLines = 1
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                            StudioBorderlessButton(
+                                text = if (selectedProjectIds.size == filtered.size && filtered.isNotEmpty()) "None" else "All",
+                                onClick = {
+                                    selectedProjectIds = if (selectedProjectIds.size == filtered.size) {
+                                        emptySet()
+                                    } else {
+                                        filtered.map { it.id }.toSet()
+                                    }
+                                },
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "projects_batch_select_all"
+                            )
+                            StudioIconButton(
+                                icon = AppIcons.StarFilled,
+                                contentDescription = "Batch favorite",
+                                onClick = {
+                                    selectedProjectIds.forEach { onToggleFavorite(it) }
+                                    multiSelectMode = false
+                                    selectedProjectIds = emptySet()
+                                },
+                                containerColor = Color.Transparent,
+                                tint = KimoDesign.colors.warning,
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "projects_batch_fav"
+                            )
+                            StudioIconButton(
+                                icon = MediaIcons.Folder,
+                                contentDescription = "Batch move to folder",
+                                onClick = {
+                                    if (selectedProjectIds.isNotEmpty()) {
+                                        folderInputText = ""
+                                        showBatchFolderDialog = true
+                                    }
+                                },
+                                containerColor = Color.Transparent,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "projects_batch_folder"
+                            )
+                            StudioIconButton(
+                                icon = AppIcons.Delete,
+                                contentDescription = "Batch delete",
+                                onClick = {
+                                    if (selectedProjectIds.isNotEmpty()) showBatchDeleteDialog = true
+                                },
+                                containerColor = Color.Transparent,
+                                tint = MaterialTheme.colorScheme.error,
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "projects_batch_delete"
+                            )
+                        }
+                    }
+                }
+            } else if (contextProject != null) {
                 Surface(
                     shape = RoundedCornerShape(18.dp),
                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
@@ -379,8 +486,32 @@ fun ProjectsScreen(
                     )
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
+                        if (cameraTakes.isNotEmpty()) {
+                            StudioBorderlessButton(
+                                text = "Takes",
+                                leadingIcon = CameraIcons.VideoCamera,
+                                onClick = {
+                                    selectedTakeIds = cameraTakes.take(3).map { it.id }.toSet()
+                                    showTakesPickerDialog = true
+                                },
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "projects_from_takes_header_btn"
+                            )
+                        }
+                        if (filtered.isNotEmpty()) {
+                            StudioBorderlessButton(
+                                text = "Select",
+                                onClick = {
+                                    selectedProjectForActions = null
+                                    multiSelectMode = true
+                                    selectedProjectIds = emptySet()
+                                },
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "projects_batch_select_toggle"
+                            )
+                        }
                         StudioBorderlessButton(
                             text = "Import",
                             leadingIcon = MediaIcons.Upload,
@@ -388,15 +519,8 @@ fun ProjectsScreen(
                                 backupImportLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
                             },
                             hapticsEnabled = hapticsEnabled,
-                            modifier = Modifier.defaultMinSize(minWidth = 88.dp, minHeight = 44.dp),
+                            modifier = Modifier.defaultMinSize(minWidth = 76.dp, minHeight = 44.dp),
                             testTag = "projects_import_backup_button"
-                        )
-                        Text(
-                            text = "${filtered.size} saved",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            softWrap = false
                         )
                     }
                 }
@@ -582,14 +706,26 @@ fun ProjectsScreen(
                         modifier = Modifier.fillMaxSize()
                     ) {
                         itemsIndexed(filtered, key = { _, p -> p.id }) { index, project ->
-                            val isCtxSelected = contextProject?.id == project.id
+                            val isCtxSelected = if (multiSelectMode) {
+                                project.id in selectedProjectIds
+                            } else {
+                                contextProject?.id == project.id
+                            }
                             StudioStaggeredReveal(index = index) {
                                 ProjectListCard(
                                     project = project,
                                     selected = isCtxSelected,
+                                    multiSelectMode = multiSelectMode,
                                     hapticsEnabled = hapticsEnabled,
                                     onOpen = {
-                                        if (contextProject != null) {
+                                        if (multiSelectMode) {
+                                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                            selectedProjectIds = if (project.id in selectedProjectIds) {
+                                                selectedProjectIds - project.id
+                                            } else {
+                                                selectedProjectIds + project.id
+                                            }
+                                        } else if (contextProject != null) {
                                             selectedProjectForActions = if (isCtxSelected) null else project
                                         } else {
                                             KimoHaptics.performSnapTick(view, hapticsEnabled)
@@ -598,9 +734,17 @@ fun ProjectsScreen(
                                     },
                                     onLongPress = {
                                         KimoHaptics.performPrimaryAction(view, hapticsEnabled)
-                                        selectedProjectForActions = if (isCtxSelected) null else project
+                                        if (multiSelectMode) {
+                                            selectedProjectIds = selectedProjectIds + project.id
+                                        } else {
+                                            selectedProjectForActions = if (isCtxSelected) null else project
+                                        }
                                     },
                                     onOpenThumbnailStudio = { onOpenThumbnailStudio(project.id) },
+                                    onBranchCutB = {
+                                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                        onBranchProjectCutB(project.id)
+                                    },
                                     onToggleFavorite = {
                                         KimoHaptics.performSnapTick(view, hapticsEnabled)
                                         onToggleFavorite(project.id)
@@ -724,6 +868,20 @@ fun ProjectsScreen(
                                 },
                                 testTag = "projects_menu_upload"
                             )
+                        }
+                        if (cameraTakes.isNotEmpty()) {
+                            StudioStaggeredReveal(index = 4) {
+                                ProjectsFabMenuItem(
+                                    label = "From Camera Takes (${cameraTakes.size})",
+                                    icon = MediaIcons.FilmSlate,
+                                    onClick = {
+                                        fabMenuExpanded = false
+                                        selectedTakeIds = cameraTakes.take(3).map { it.id }.toSet()
+                                        showTakesPickerDialog = true
+                                    },
+                                    testTag = "projects_menu_from_takes"
+                                )
+                            }
                         }
                     }
                 }
@@ -857,6 +1015,138 @@ fun ProjectsScreen(
             hapticsEnabled = hapticsEnabled
         )
     }
+
+    // Batch Move to Folder dialog
+    if (showBatchFolderDialog) {
+        StudioAlertDialog(
+            title = "Move ${selectedProjectIds.size} Projects",
+            body = "Assign a folder to all selected projects or leave blank to unassign.",
+            confirmLabel = stringResource(R.string.action_save),
+            dismissLabel = stringResource(R.string.action_cancel),
+            onConfirm = {
+                val dest = folderInputText.trim()
+                selectedProjectIds.forEach { onSetProjectFolder(it, dest) }
+                showBatchFolderDialog = false
+                multiSelectMode = false
+                selectedProjectIds = emptySet()
+            },
+            onDismiss = { showBatchFolderDialog = false },
+            hapticsEnabled = hapticsEnabled
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    availableFolders.forEach { preset ->
+                        StudioSelectableChip(
+                            label = preset,
+                            selected = folderInputText.equals(preset, ignoreCase = true),
+                            onClick = { folderInputText = preset },
+                            hapticsEnabled = hapticsEnabled
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = folderInputText,
+                    onValueChange = { folderInputText = it },
+                    placeholder = { Text("Folder name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+    }
+
+    // Batch Delete confirmation dialog
+    if (showBatchDeleteDialog) {
+        StudioAlertDialog(
+            title = "Delete ${selectedProjectIds.size} Projects?",
+            body = "All selected timelines and synced draft data will be permanently removed.",
+            confirmLabel = stringResource(R.string.action_confirm_delete),
+            dismissLabel = stringResource(R.string.action_cancel),
+            isDestructive = true,
+            onConfirm = {
+                selectedProjectIds.forEach { onDeleteProject(it) }
+                showBatchDeleteDialog = false
+                multiSelectMode = false
+                selectedProjectIds = emptySet()
+            },
+            onDismiss = { showBatchDeleteDialog = false },
+            hapticsEnabled = hapticsEnabled
+        )
+    }
+
+    // Instant Project from Camera Takes multi-select dialog
+    if (showTakesPickerDialog) {
+        StudioAlertDialog(
+            title = "Build Project from Takes",
+            body = "Pick one or more recorded camera takes to assemble into a fresh Editor timeline.",
+            confirmLabel = "Create (${selectedTakeIds.size})",
+            dismissLabel = stringResource(R.string.action_cancel),
+            onConfirm = {
+                val chosen = cameraTakes.filter { it.id in selectedTakeIds }
+                if (chosen.isNotEmpty()) {
+                    onCreateProjectFromTakes(chosen)
+                }
+                showTakesPickerDialog = false
+            },
+            onDismiss = { showTakesPickerDialog = false },
+            hapticsEnabled = hapticsEnabled
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(220.dp)
+                    .verticalScroll(rememberScrollState())
+                    .testTag("projects_takes_picker_dialog"),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                cameraTakes.forEach { take ->
+                    val checked = take.id in selectedTakeIds
+                    Surface(
+                        onClick = {
+                            selectedTakeIds = if (checked) selectedTakeIds - take.id else selectedTakeIds + take.id
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (checked) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f) else MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(1.dp, if (checked) MaterialTheme.colorScheme.primary else Color.Transparent),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = String.format(Locale.US, "Take • %.1fs (%dx%d)", take.durationMs / 1000.0, take.width, take.height),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = buildString {
+                                        append("${take.fps}fps • ${(take.fileSizeBytes / (1024L * 1024L)).coerceAtLeast(1L)} MB")
+                                        if (take.markersMs.isNotEmpty()) append(" • ★${take.markersMs.size}")
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Icon(
+                                imageVector = if (checked) AppIcons.CheckCircleFilled else AppIcons.Check,
+                                contentDescription = if (checked) "Selected" else "Unselected",
+                                tint = if (checked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -864,10 +1154,12 @@ fun ProjectsScreen(
 private fun ProjectListCard(
     project: ProjectEntity,
     selected: Boolean,
+    multiSelectMode: Boolean = false,
     hapticsEnabled: Boolean,
     onOpen: () -> Unit,
     onLongPress: () -> Unit,
     onOpenThumbnailStudio: () -> Unit,
+    onBranchCutB: () -> Unit = {},
     onToggleFavorite: () -> Unit,
     onRename: () -> Unit,
     onDuplicate: () -> Unit,
@@ -887,6 +1179,17 @@ private fun ProjectListCard(
         ProjectStatus.entries.firstOrNull { it.name == project.status } ?: ProjectStatus.DRAFT
     }
     val context = LocalContext.current
+    val storageLabel = remember(project.id, project.thumbnailUri, project.exportThumbnailPath, project.assetCount) {
+        var bytes = 0L
+        project.thumbnailUri?.takeIf { it.startsWith("/") }?.let { bytes += File(it).takeIf { f -> f.exists() }?.length() ?: 0L }
+        project.exportThumbnailPath?.takeIf { it.startsWith("/") }?.let { bytes += File(it).takeIf { f -> f.exists() }?.length() ?: 0L }
+        val projDir = File(context.filesDir, "projects/${project.id}")
+        if (projDir.exists()) {
+            projDir.walkTopDown().filter { it.isFile }.forEach { bytes += it.length() }
+        }
+        val mb = bytes / (1024.0 * 1024.0)
+        if (mb >= 0.1) String.format(Locale.US, "%.1f MB", mb) else "<0.1 MB"
+    }
     val thumbModel: Any? = remember(project.thumbnailUri) {
         val raw = project.thumbnailUri?.trim()?.takeIf { it.isNotEmpty() } ?: return@remember null
         val lower = raw.lowercase(Locale.US)
@@ -1011,7 +1314,7 @@ private fun ProjectListCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "${project.assetCount} assets • Updated $dateLabel",
+                    text = "${project.assetCount} clips • $storageLabel • $dateLabel",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -1119,14 +1422,21 @@ private fun ProjectListCard(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 StudioBorderlessButton(
-                    text = "Resume",
-                    leadingIcon = EditorIcons.Play,
+                    text = if (multiSelectMode) (if (selected) "Selected" else "Pick") else "Resume",
+                    leadingIcon = if (multiSelectMode) AppIcons.Check else EditorIcons.Play,
                     selected = true,
                     onClick = onOpen,
                     hapticsEnabled = hapticsEnabled,
                     testTag = "project_resume_${project.id}"
+                )
+                StudioBorderlessButton(
+                    text = "Cut B",
+                    leadingIcon = AppIcons.Copy,
+                    onClick = onBranchCutB,
+                    hapticsEnabled = hapticsEnabled,
+                    testTag = "project_branch_cut_b_${project.id}"
                 )
                 StudioBorderlessButton(
                     text = "Cover",

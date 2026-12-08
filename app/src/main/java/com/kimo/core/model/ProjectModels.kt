@@ -240,7 +240,10 @@ data class AudioEnhancementSpec(
     val loopEnabled: Boolean = false,
     val autoDuckEnabled: Boolean = true,
     val deepFilterEnabled: Boolean = true,
-    val forceLiveNeuralPreview: Boolean = false
+    val forceLiveNeuralPreview: Boolean = false,
+    // J-Cut (sound starts early before video) & L-Cut (sound carries over after video) overlap in ms
+    val jCutLeadMs: Long = 0L,
+    val lCutTrailMs: Long = 0L
 )
 
 @Serializable
@@ -625,7 +628,17 @@ data class EditorClip(
     val beatMarkersUs: List<Long> = emptyList(),
     val motionRecipeId: String? = null,
     val motionRecipeIntensity: Float = 0.85f,
-    val motionRecipeSpeed: Float = 1.0f
+    val motionRecipeSpeed: Float = 1.0f,
+    // Multi-point Speed Ramping Curve with optional smooth frame blending
+    val speedRampPresetName: String? = null,
+    val speedRampPoints: List<SpeedRampPoint> = emptyList(),
+    val speedRampOpticalBlend: Boolean = true
+)
+
+@Serializable
+data class SpeedRampPoint(
+    val positionFraction: Float,
+    val speedMultiplier: Float
 )
 
 @Serializable

@@ -272,4 +272,56 @@ object CameraIcons {
             }
         }
     }
+
+    val Frames: ImageVector by lazy {
+        build("Frames") {
+            stroke {
+                roundRect(3.5f, 4f, 20.5f, 20f, 2.2f)
+                roundRect(6.5f, 7f, 17.5f, 15.5f, 1.2f)
+                moveTo(8.5f, 18f); lineTo(15.5f, 18f)
+            }
+        }
+    }
+
+    val MultiPanel: ImageVector by lazy {
+        build("MultiPanel") {
+            stroke {
+                roundRect(3.5f, 4f, 20.5f, 20f, 2.4f)
+                moveTo(12f, 4f); lineTo(12f, 20f)
+                moveTo(12f, 12f); lineTo(20.5f, 12f)
+            }
+        }
+    }
+
+    val LocationPin: ImageVector by lazy {
+        build("LocationPin") {
+            stroke {
+                moveTo(12f, 20.5f)
+                curveTo(12f, 20.5f, 18f, 14.8f, 18f, 10f)
+                arcTo(6f, 6f, 0f, false, false, 6f, 10f)
+                curveTo(6f, 14.8f, 12f, 20.5f, 12f, 20.5f)
+                close()
+                circle(12f, 10f, 2.1f)
+            }
+        }
+    }
+
+    val ClockStamp: ImageVector by lazy {
+        build("ClockStamp") {
+            stroke {
+                circle(12f, 12f, 8.6f)
+                moveTo(12f, 7.2f); lineTo(12f, 12f); lineTo(15.6f, 14.2f)
+            }
+        }
+    }
+
+    val FreezeSlot: ImageVector by lazy {
+        build("FreezeSlot") {
+            stroke {
+                moveTo(12f, 3.5f); lineTo(12f, 20.5f)
+                moveTo(4.6f, 7.8f); lineTo(19.4f, 16.2f)
+                moveTo(19.4f, 7.8f); lineTo(4.6f, 16.2f)
+            }
+        }
+    }
 }

@@ -490,7 +490,7 @@ fun CameraActiveToolSheet(
     modifier: Modifier = Modifier
 ) {
     val activeTool = state.activeTool ?: return
-    if (activeTool == CameraTool.MUSIC || activeTool == CameraTool.TELEPROMPTER || activeTool == CameraTool.FILTERS || activeTool == CameraTool.EFFECTS) return
+    if (activeTool == CameraTool.MUSIC || activeTool == CameraTool.TELEPROMPTER || activeTool == CameraTool.FILTERS || activeTool == CameraTool.FRAMES || activeTool == CameraTool.EFFECTS) return
 
     val density = androidx.compose.ui.platform.LocalDensity.current
     val configuration = androidx.compose.ui.platform.LocalConfiguration.current
@@ -629,7 +629,7 @@ fun CameraActiveToolSheet(
                     onUpdate = onUpdateRetouch,
                     onReset = onResetRetouch
                 )
-                CameraTool.FILTERS, CameraTool.EFFECTS, CameraTool.MUSIC, CameraTool.TELEPROMPTER -> Unit
+                CameraTool.FILTERS, CameraTool.FRAMES, CameraTool.EFFECTS, CameraTool.MUSIC, CameraTool.TELEPROMPTER -> Unit
             }
             }
         }

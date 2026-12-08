@@ -251,6 +251,8 @@ fun StudioTimelineSection(
     selectionActionBar: (@Composable () -> Unit)? = null,
     splitPulseNonce: Int = 0,
     splitCutUs: Long = -1L,
+    onPauseForScrub: () -> Unit = {},
+    onClipDragActiveChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
@@ -322,6 +324,12 @@ fun StudioTimelineSection(
     var quickKfProperty by remember(selectedClipId) { mutableStateOf(TIMELINE_QUICK_PROPERTIES.first()) }
     var showKeyframeStrip by remember(project.id) { mutableStateOf(false) }
 
+    val latestOnPauseForScrub by rememberUpdatedState(onPauseForScrub)
+    val latestOnClipDragActiveChanged by rememberUpdatedState(onClipDragActiveChanged)
+    LaunchedEffect(activeDrag != null) {
+        latestOnClipDragActiveChanged(activeDrag != null)
+    }
+
     // Keep the sliding filmstrip locked to the centered white playhead during playback or external seeks
     LaunchedEffect(playheadUs, pxPerSecPx, isPlaying, isPlayheadScrubbing, activeDrag) {
         if (!isPlayheadScrubbing && activeDrag == null && (isPlaying || !timelineScrollState.isScrollInProgress)) {
@@ -338,14 +346,26 @@ fun StudioTimelineSection(
         }
     }
 
-    // Smooth live scrubbing whenever the user drags the timeline filmstrip left/right beneath the fixed center playhead
+    // Smooth live scrubbing: scrolling the filmstrip IMMEDIATELY pauses playback and stops strictly on the exact frame where user stops
     LaunchedEffect(timelineScrollState) {
+        var wasUserScrolling = false
         snapshotFlow { timelineScrollState.value to timelineScrollState.isScrollInProgress }
             .collect { (scrollPx, inProgress) ->
-                if (inProgress && !isProgrammaticScroll && !isPlayheadScrubbing && activeDrag == null && !latestIsPlaying) {
+                if (inProgress && !isProgrammaticScroll && !isPlayheadScrubbing && activeDrag == null) {
+                    wasUserScrolling = true
+                    if (latestIsPlaying) {
+                        latestOnPauseForScrub()
+                    }
                     val targetUs = scrollPxToPlayheadUs(scrollPx, latestPxPerSecPx, latestTotalDurationUs)
-                    if (abs(targetUs - latestPlayheadUs) >= 16_000L) {
+                    if (abs(targetUs - latestPlayheadUs) >= 12_000L) {
                         latestOnSeekToUs(targetUs)
+                    }
+                } else if (!inProgress && wasUserScrolling) {
+                    wasUserScrolling = false
+                    if (!isProgrammaticScroll && !isPlayheadScrubbing && activeDrag == null) {
+                        val finalUs = scrollPxToPlayheadUs(scrollPx, latestPxPerSecPx, latestTotalDurationUs)
+                        latestOnPauseForScrub()
+                        latestOnSeekToUs(finalUs)
                     }
                 }
             }
@@ -721,9 +741,11 @@ fun StudioTimelineSection(
                                                     onReorderClipInTrack(track.id, fromIdx, toIdx)
                                                 },
                                                 onTrimStart = { clip, deltaUs ->
+                                                    latestOnPauseForScrub()
                                                     onTrimClipStart(track.id, clip.id, deltaUs)
                                                 },
                                                 onTrimEnd = { clip, deltaUs ->
+                                                    latestOnPauseForScrub()
                                                     onTrimClipEnd(track.id, clip.id, deltaUs)
                                                 },
                                                 onAddInlineClick = {
@@ -778,18 +800,25 @@ fun StudioTimelineSection(
                                                 if (latestGestureOwner == TimelineGestureOwner.RULER_DRAG) return@detectHorizontalDragGestures
                                                 gestureOwner = TimelineGestureOwner.POSITION_BAR
                                                 isPlayheadScrubbing = true
+                                                latestOnPauseForScrub()
                                                 scrubbingPlayheadUs = latestPlayheadUs
                                                 lastSnappedBoundaryUs = Long.MIN_VALUE
                                                 KimoHaptics.performSnapTick(view, hapticsEnabled)
                                             },
                                             onDragEnd = {
+                                                val settledUs = scrubbingPlayheadUs.coerceIn(0L, latestTotalDurationUs.coerceAtLeast(0L))
                                                 isPlayheadScrubbing = false
+                                                latestOnPauseForScrub()
+                                                latestOnSeekToUs(settledUs)
                                                 if (latestGestureOwner == TimelineGestureOwner.POSITION_BAR) {
                                                     gestureOwner = TimelineGestureOwner.NONE
                                                 }
                                             },
                                             onDragCancel = {
+                                                val settledUs = scrubbingPlayheadUs.coerceIn(0L, latestTotalDurationUs.coerceAtLeast(0L))
                                                 isPlayheadScrubbing = false
+                                                latestOnPauseForScrub()
+                                                latestOnSeekToUs(settledUs)
                                                 if (latestGestureOwner == TimelineGestureOwner.POSITION_BAR) {
                                                     gestureOwner = TimelineGestureOwner.NONE
                                                 }
@@ -940,7 +969,7 @@ fun StudioTimelineSection(
                 dynamicTracks.firstOrNull { it.type == TrackType.VIDEO }?.id
                     ?: project.tracks.firstOrNull { it.type == TrackType.VIDEO }?.id
             }
-            if (primaryVideoTrackId != null) {
+            if (primaryVideoTrackId != null && activeDrag == null) {
                 val floatingAddBtnSize = 36.dp
                 val scrollOffsetDp = with(density) { verticalRowsScroll.value.toDp() }
                 val videoRowCenterDp = if (primaryVideoRowIndex in animatedTrackHeights.indices) {
@@ -983,133 +1012,15 @@ fun StudioTimelineSection(
                 }
             }
             }
-
-        // Collapsible Keyframe Quick-Bar (keeps timeline clutter-free until user wants keyframe controls)
-        if (selectedClip != null) {
-            val localTimeUs = (playheadUs - selectedClip.timelineStartUs).coerceAtLeast(0L)
-            val prevKfUs = MotionCurveEvaluator.findPrevKeyframeTimelineUs(selectedClip, playheadUs)
-            val nextKfUs = MotionCurveEvaluator.findNextKeyframeTimelineUs(selectedClip, playheadUs)
-            val kfButtonState = MotionCurveEvaluator.evaluateKeyframeButtonState(selectedClip, playheadUs)
-            val evaluatedTransform = MotionCurveEvaluator.evaluateTransformAt(selectedClip, localTimeUs)
-            val totalKfTimes = MotionCurveEvaluator.distinctKeyframeTimesUs(selectedClip).size
-
-            Spacer(modifier = Modifier.height(4.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                StudioBorderlessButton(
-                    text = if (showKeyframeStrip) "Hide Keys" else "Keys ($totalKfTimes)",
-                    leadingIcon = EditorIcons.Tune,
-                    selected = showKeyframeStrip || totalKfTimes > 0,
-                    onClick = { showKeyframeStrip = !showKeyframeStrip },
-                    hapticsEnabled = hapticsEnabled,
-                    testTag = "timeline_kf_collapse_toggle"
-                )
-                Text(
-                    text = "${String.format(java.util.Locale.US, "%.1f", timelineZoom)}x",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    softWrap = false
-                )
-            }
-
-            androidx.compose.animation.AnimatedVisibility(visible = showKeyframeStrip) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 4.dp)
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    StudioIconButton(
-                        icon = AppIcons.ChevronLeft,
-                        contentDescription = "Previous keyframe",
-                        enabled = prevKfUs != null,
-                        onClick = { prevKfUs?.let(onSeekToUs) },
-                        hapticsEnabled = hapticsEnabled,
-                        testTag = "timeline_kf_prev"
-                    )
-                    StudioBorderlessButton(
-                        text = when (kfButtonState) {
-                            KeyframeButtonState.NO_KEYFRAME -> "+ Keyframe"
-                            KeyframeButtonState.KEYFRAME_AT_CURRENT_TIME -> "Remove ◆"
-                            KeyframeButtonState.KEYFRAME_EXISTS_ELSEWHERE -> "+ ◆ ($totalKfTimes)"
-                        },
-                        leadingIcon = if (kfButtonState == KeyframeButtonState.KEYFRAME_AT_CURRENT_TIME) {
-                            AppIcons.Sweep
-                        } else {
-                            AppIcons.Add
-                        },
-                        selected = kfButtonState != KeyframeButtonState.NO_KEYFRAME,
-                        tint = if (kfButtonState == KeyframeButtonState.KEYFRAME_AT_CURRENT_TIME) {
-                            KimoDesign.colors.destructive
-                        } else null,
-                        onClick = {
-                            KimoHaptics.performSnapTick(view, hapticsEnabled)
-                            if (kfButtonState == KeyframeButtonState.KEYFRAME_AT_CURRENT_TIME) {
-                                onRemoveKeyframesNearPlayhead()
-                            } else {
-                                onToggleKeyframeAtPlayhead()
-                            }
-                        },
-                        hapticsEnabled = hapticsEnabled,
-                        testTag = "timeline_kf_toggle"
-                    )
-                    StudioIconButton(
-                        icon = AppIcons.ChevronRight,
-                        contentDescription = "Next keyframe",
-                        enabled = nextKfUs != null,
-                        onClick = { nextKfUs?.let(onSeekToUs) },
-                        hapticsEnabled = hapticsEnabled,
-                        testTag = "timeline_kf_next"
-                    )
-                    StudioExpressiveButtonGroup(
-                        items = TIMELINE_QUICK_PROPERTIES,
-                        selectedItem = quickKfProperty,
-                        labelFor = { it.second },
-                        onSelect = { quickKfProperty = it },
-                        scrollable = false,
-                        hapticsEnabled = hapticsEnabled,
-                        testTagPrefix = "timeline_kf_prop"
-                    )
-                    val targetValue = when (quickKfProperty.first) {
-                        KeyframeProperty.OPACITY -> evaluatedTransform.opacity
-                        KeyframeProperty.SCALE -> evaluatedTransform.scaleX
-                        KeyframeProperty.ROTATION -> evaluatedTransform.rotationDegrees
-                        KeyframeProperty.TRANSLATE_X -> evaluatedTransform.translateX
-                        KeyframeProperty.TRANSLATE_Y -> evaluatedTransform.translateY
-                        else -> 1f
-                    }
-                    StudioBorderlessButton(
-                        text = "Pin ${quickKfProperty.second}",
-                        leadingIcon = AppIcons.Add,
-                        onClick = {
-                            KimoHaptics.performSnapTick(view, hapticsEnabled)
-                            onAddKeyframeAtPlayhead(
-                                quickKfProperty.first,
-                                targetValue,
-                                EasingSpec(EasingType.EASE_IN_OUT, 0.25f, 0.1f, 0.25f, 1f)
-                            )
-                        },
-                        hapticsEnabled = hapticsEnabled,
-                        testTag = "timeline_kf_add"
-                    )
-                }
-            }
-        }
         }
 
-        // Absolute-floating drag feedback pill while arranging clips across layers
+        // Distraction-free floating directional drop hint while rearranging clips ↑↓←→
         activeDrag?.let { drag ->
             val targetTrack = dynamicTracks.getOrNull(drag.targetRowIndex)
             val targetLabel = when {
-                drag.targetRowIndex < 0 -> "Release to Stack Above ↑"
-                targetTrack != null -> "Drop on ${targetTrack.name} • ${formatTimelineClock(drag.previewStartUs)}"
-                else -> "Moving ${drag.clipLabel} • ${formatTimelineClock(drag.previewStartUs)}"
+                drag.targetRowIndex < 0 -> "Drop ↑ to create a new layer above"
+                targetTrack != null -> "↑↓ ${targetTrack.name}  •  ←→ ${formatTimelineClock(drag.previewStartUs)}"
+                else -> "Move ↑↓ row • ←→ ${formatTimelineClock(drag.previewStartUs)}"
             }
             Surface(
                 shape = RoundedCornerShape(10.dp),

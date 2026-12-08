@@ -10,6 +10,7 @@ import android.opengl.EGLExt
 import android.opengl.EGLSurface
 import android.opengl.GLES11Ext
 import android.opengl.GLES20
+import android.opengl.GLES30
 import android.opengl.GLUtils
 import android.opengl.Matrix
 import android.os.Handler
@@ -102,7 +103,19 @@ data class LiveCameraRenderParams(
     val subjectScale: Float = 1f,
     val subjectOffsetX: Float = 0f,
     val subjectOffsetY: Float = 0f,
-    val nightBoostLevel: Float = 0f
+    val nightBoostLevel: Float = 0f,
+    val proLogEnabled: Boolean = false,
+    val stylePalette: Float = 0.85f,
+    val anamorphicFactor: Float = 1.0f,
+    val manualWbR: Float = 1.0f,
+    val manualWbG: Float = 1.0f,
+    val manualWbB: Float = 1.0f,
+    val focusPeakingEnabled: Boolean = false,
+    val zebraThreshold: Float = 0f,
+    val falseColorEnabled: Boolean = false,
+    val cineMistIntensity: Float = 0f,
+    val splitScreenPosition: Float = 0f,
+    val lightTrailsIntensity: Float = 0f
 ) {
     /**
      * True whenever either Green Screen Smart Cutout OR a subject-isolated Portrait/Studio mode
@@ -115,7 +128,8 @@ data class LiveCameraRenderParams(
 
     /**
      * True when NO filter, style pad, retouch, blur, studio lighting, glow, vignette, grain, chroma key,
-     * or Night Boost is active — activates the 1-instruction OES passthrough shader (~0.2ms/frame).
+     * Night Boost, Pro Log, Anamorphic de-squeeze, Manual WB, Focus Peaking, or Zebras are active —
+     * activates the 1-instruction OES passthrough shader (~0.2ms/frame).
      */
     val isIdentity: Boolean
         get() = !applyColorMatrix &&
@@ -127,12 +141,24 @@ data class LiveCameraRenderParams(
             vignetteStrength <= 0.02f &&
             grainIntensity <= 0.02f &&
             nightBoostLevel <= 0.01f &&
+            !proLogEnabled &&
             !studioModeActive &&
             !studioSpotlightActive &&
             !chromaEnabled &&
             abs(subjectScale - 1f) <= 0.005f &&
             abs(subjectOffsetX) <= 0.001f &&
-            abs(subjectOffsetY) <= 0.001f
+            abs(subjectOffsetY) <= 0.001f &&
+            abs(anamorphicFactor - 1f) <= 0.005f &&
+            abs(manualWbR - 1f) <= 0.005f &&
+            abs(manualWbG - 1f) <= 0.005f &&
+            abs(manualWbB - 1f) <= 0.005f &&
+            !focusPeakingEnabled &&
+            zebraThreshold <= 0.01f &&
+            !falseColorEnabled &&
+            cineMistIntensity <= 0.01f &&
+            splitScreenPosition <= 0.01f &&
+            lightTrailsIntensity <= 0.01f &&
+            (stylePalette >= 0.99f || abs(stylePalette - 0.85f) <= 0.015f)
 
     companion object {
         val IDENTITY = LiveCameraRenderParams()
@@ -155,7 +181,16 @@ data class LiveCameraRenderParams(
             studioStageWhiteBackdrop: Boolean = false,
             greenScreen: GreenScreenConfig,
             useNeuralPersonCutout: Boolean,
-            nightBoostEnabled: Boolean = false
+            nightBoostEnabled: Boolean = false,
+            proLogEnabled: Boolean = false,
+            anamorphicFactor: Float = 1.0f,
+            manualWbKelvin: Int? = null,
+            focusPeakingEnabled: Boolean = false,
+            zebraThreshold: Float = 0f,
+            falseColorEnabled: Boolean = false,
+            cineMistIntensity: Float = 0f,
+            splitScreenPosition: Float = 0f,
+            lightTrailsIntensity: Float = 0f
         ): LiveCameraRenderParams {
             val hasGrade = activeGrade != null
             val rowR = FloatArray(4)
@@ -270,7 +305,19 @@ data class LiveCameraRenderParams(
                 subjectScale = if (greenScreen.enabled) greenScreen.subjectScale.coerceIn(0.5f, 2.2f) else 1f,
                 subjectOffsetX = if (greenScreen.enabled) greenScreen.subjectOffsetX else 0f,
                 subjectOffsetY = if (greenScreen.enabled) greenScreen.subjectOffsetY else 0f,
-                nightBoostLevel = if (nightBoostEnabled) 1f else 0f
+                nightBoostLevel = if (nightBoostEnabled) 1f else 0f,
+                proLogEnabled = proLogEnabled,
+                stylePalette = filterIntensity.coerceIn(0f, 1f),
+                anamorphicFactor = anamorphicFactor.coerceIn(1.0f, 2.0f),
+                manualWbR = manualWbKelvin?.let { CameraLiveGlSurfaceProcessor.kelvinToRgbMultipliers(it).first } ?: 1f,
+                manualWbG = manualWbKelvin?.let { CameraLiveGlSurfaceProcessor.kelvinToRgbMultipliers(it).second } ?: 1f,
+                manualWbB = manualWbKelvin?.let { CameraLiveGlSurfaceProcessor.kelvinToRgbMultipliers(it).third } ?: 1f,
+                focusPeakingEnabled = focusPeakingEnabled,
+                zebraThreshold = zebraThreshold.coerceIn(0f, 1f),
+                falseColorEnabled = falseColorEnabled,
+                cineMistIntensity = cineMistIntensity.coerceIn(0f, 1f),
+                splitScreenPosition = splitScreenPosition.coerceIn(0f, 1f),
+                lightTrailsIntensity = lightTrailsIntensity.coerceIn(0f, 1f)
             )
         }
     }
@@ -331,6 +378,7 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
     companion object {
         private const val TAG = "KimoCameraLiveGL"
         private const val EGL_RECORDABLE_ANDROID = 0x3142
+        private const val EGL_OPENGL_ES3_BIT_KHR = 0x0040
         private const val TILE_WIDTH = 144
         private const val TILE_HEIGHT = 180
         private const val MATTE_WIDTH = 160
@@ -339,6 +387,8 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
         private const val BOKEH_HALF_H = 640
         private const val BOKEH_QUARTER_W = 180
         private const val BOKEH_QUARTER_H = 320
+        private const val TEMPORAL_DENOISE_W = 540
+        private const val TEMPORAL_DENOISE_H = 960
 
         private const val STRIP_MESH_ROWS = 12
 
@@ -469,7 +519,85 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
         internal fun unifiedShaderSourceForTest(): String = UNIFIED_FRAGMENT_SHADER
         internal fun kawaseDownsampleShaderSourceForTest(): String = KAWASE_DOWNSAMPLE_FRAGMENT_SHADER
         internal fun kawaseBlurShaderSourceForTest(): String = KAWASE_BLUR_FRAGMENT_SHADER
+        internal fun temporalDenoiseShaderSourceForTest(): String = TEMPORAL_DENOISE_FRAGMENT_SHADER
         internal fun photoShaderSourceForTest(): String = PHOTO_2D_FRAGMENT_SHADER
+
+        /**
+         * Converts a manual white-balance Kelvin target (2200K..9000K, anchored at 5500K daylight = 1,1,1)
+         * into normalized RGB channel multipliers (green normalized to 1.0f) for Camera2 RggbChannelVector
+         * and real-time GPU fallback white balance.
+         */
+        fun kelvinToRgbMultipliers(kelvin: Int): Triple<Float, Float, Float> {
+            val k = kelvin.coerceIn(2200, 9000)
+            val t = (k - 5500f) / 3000f // -1.1 cool .. 0 neutral .. +1.16 warm
+            val rawR = if (t >= 0f) 1f + t * 0.34f else (1f + t * 0.28f).coerceAtLeast(0.60f)
+            val rawG = 1f + t * 0.035f
+            val rawB = if (t >= 0f) (1f - t * 0.30f).coerceAtLeast(0.55f) else 1f - t * 0.38f
+            val invG = 1f / rawG.coerceAtLeast(0.5f)
+            return Triple(
+                (rawR * invG).coerceIn(0.55f, 1.65f),
+                1.0f,
+                (rawB * invG).coerceIn(0.55f, 1.75f)
+            )
+        }
+
+        /**
+         * Zero-allocation Rec.709 luminance histogram computation into [outBins] (typically 32 bins, normalized 0..1).
+         */
+        fun computeLuminanceHistogramBins(
+            rgba: ByteBuffer,
+            width: Int,
+            height: Int,
+            outBins: FloatArray
+        ) {
+            val binCount = outBins.size
+            if (binCount <= 0 || width <= 0 || height <= 0) return
+            java.util.Arrays.fill(outBins, 0f)
+            val totalBytes = width * height * 4
+            if (rgba.capacity() < totalBytes) return
+            val stride = if (width >= 120) 2 else 1
+            var maxCount = 1f
+            var y = 0
+            while (y < height) {
+                val rowOff = y * width * 4
+                var x = 0
+                while (x < width) {
+                    val idx = rowOff + x * 4
+                    val r = rgba.get(idx).toInt() and 0xFF
+                    val g = rgba.get(idx + 1).toInt() and 0xFF
+                    val b = rgba.get(idx + 2).toInt() and 0xFF
+                    val luma = (0.2126f * r + 0.7152f * g + 0.0722f * b) / 255f
+                    val bin = (luma * (binCount - 1)).toInt().coerceIn(0, binCount - 1)
+                    val next = outBins[bin] + 1f
+                    outBins[bin] = next
+                    if (next > maxCount) maxCount = next
+                    x += stride
+                }
+                y += stride
+            }
+            val invMax = 1f / maxCount
+            for (i in 0 until binCount) {
+                outBins[i] = (outBins[i] * invMax).coerceIn(0f, 1f)
+            }
+        }
+
+        /**
+         * Maps normalized Rec.709 luminance [0..1] to standard cinema monitor False Color IRE zones
+         * matching the exact thresholds in [UNIFIED_FRAGMENT_SHADER].
+         */
+        fun evaluateFalseColorIreBand(luma: Float): String {
+            val y = luma.coerceIn(0f, 1f)
+            return when {
+                y < 0.03f -> "CRUSHED_PURPLE"
+                y < 0.10f -> "SHADOW_BLUE"
+                y < 0.20f -> "LOW_CYAN"
+                y in 0.42f..0.48f -> "MID_GREY_GREEN"
+                y in 0.56f..0.66f -> "SKIN_PINK"
+                y >= 0.92f -> "CLIPPED_RED"
+                y >= 0.82f -> "HOT_AMBER"
+                else -> "NEUTRAL_MONO"
+            }
+        }
 
         // 12-strip vertical triangle-strip mesh (26 vertices) enabling Samsung VDIS / Gyroflow
         // per-scanline rolling-shutter skew warp directly in the GPU vertex shader with 0 fragment overhead.
@@ -749,10 +877,13 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
             uniform sampler2D uMatteSampler;
             uniform sampler2D uLut3dSampler;
             uniform sampler2D uBokehSampler;
+            uniform sampler2D uTemporalSampler;
             uniform mat4 uTexMatrix;
             uniform mat4 uScreenToCamMat;
             uniform mat4 uBgVideoMatrix;
             uniform float uHasBokehPyramid;
+            uniform float uHasTemporalDenoise;
+            uniform float uProLog;
             uniform float uInputIsHlg;
             uniform float uHwFocusDiopters;
             uniform float uHwAperture;
@@ -819,6 +950,15 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
             uniform float uLightWrap;
 
             uniform float uNightBoost;
+            uniform float uAnamorphicFactor;
+            uniform vec3 uManualWbGains;
+            uniform float uIsPreviewTarget;
+            uniform float uFocusPeaking;
+            uniform float uZebraThreshold;
+            uniform float uFalseColor;
+            uniform float uCineMist;
+            uniform float uSplitPosition;
+            uniform float uLightTrails;
 
             varying vec2 vQuadUv;
             varying vec2 vScreenUv;
@@ -858,6 +998,13 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
                 float luma = dot(lin, vec3(0.2126, 0.7152, 0.0722));
                 float rollW = smoothstep(0.62, 1.25, luma);
                 return mix(lin, compressed, rollW * max(knee.r, max(knee.g, knee.b)));
+            }
+
+            // Cinema Pro Log OETF curve (Apple Log / LogC inspired) preserving highlight & shadow latitude for LUT grading
+            vec3 linearToProLog(vec3 lin) {
+                vec3 safeLin = max(lin, vec3(0.0));
+                vec3 logCurve = (0.24719 * log(safeLin * 5.55556 + vec3(0.05227)) / 2.302585) + vec3(0.38554);
+                return clamp(logCurve, vec3(0.0), vec3(1.0));
             }
 
             vec2 rgbToCbCr(vec3 rgb) {
@@ -984,11 +1131,34 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
                     camUv = screenToCam(clampedWarped);
                 }
 
+                if (uAnamorphicFactor > 1.01) {
+                    vec2 anamUv = vec2(matteUv.x, (matteUv.y - 0.5) * uAnamorphicFactor + 0.5);
+                    inBounds *= step(0.0, anamUv.y) * step(anamUv.y, 1.0);
+                    vec2 clampedAnam = clamp(anamUv, vec2(0.0), vec2(1.0));
+                    matteUv = clampedAnam;
+                    camUv = screenToCam(clampedAnam);
+                }
+
                 vec4 baseSample = texture2D(uTexSampler, camUv);
                 vec3 sampledRaw = max(baseSample.rgb, vec3(0.0));
                 vec3 rawRgb = (uInputIsHlg > 0.5)
                     ? clamp(linearToSrgb(acesFilmicHighlightShoulder(bt2020To709(hlgOetfToLinear(sampledRaw)))), 0.0, 1.0)
                     : sampledRaw;
+                if (uHasTemporalDenoise > 0.5 && uNightBoost > 0.01) {
+                    vec3 tClean = texture2D(uTemporalSampler, clamp(matteUv, vec2(0.003), vec2(0.997))).rgb;
+                    float motionDiff = length(rawRgb - tClean);
+                    float shadowWeight = 1.0 - smoothstep(0.18, 0.62, dot(rawRgb, vec3(0.299, 0.587, 0.114)));
+                    float staticBlend = (1.0 - smoothstep(0.04, 0.16, motionDiff)) * (0.42 + 0.40 * shadowWeight) * clamp(uNightBoost, 0.0, 1.0);
+                    rawRgb = mix(rawRgb, tClean, staticBlend);
+                }
+                if (uHasTemporalDenoise > 0.5 && uLightTrails > 0.01) {
+                    vec3 trailPrev = texture2D(uTemporalSampler, clamp(matteUv, vec2(0.003), vec2(0.997))).rgb;
+                    float trailLuma = dot(trailPrev, vec3(0.2126, 0.7152, 0.0722));
+                    float highlightMask = smoothstep(0.32, 0.85, trailLuma);
+                    vec3 peakHold = max(rawRgb, trailPrev * (0.86 + 0.12 * clamp(uLightTrails, 0.0, 1.0)));
+                    rawRgb = mix(rawRgb, peakHold, clamp(uLightTrails, 0.0, 1.0) * (0.35 + 0.65 * highlightMask));
+                }
+                rawRgb = clamp(rawRgb * uManualWbGains, 0.0, 1.0);
                 vec3 rgb = rawRgb;
 
                 // Evaluate edge-guided subject matte + continuous depth once in upright screen space
@@ -1186,8 +1356,16 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
 
                     rgb = clamp(linearToSrgb(acesFilmicHighlightShoulder(linGrade)), 0.0, 1.0);
                 }
-                if (uStylePalette < 0.995 && (uApplyMatrix > 0.5 || uHasLut3d > 0.5)) {
+                // Master Palette blend: smoothly scales Filter Matrix + 3D LUT + Photographic Style Tone/Color.
+                // When neutral (Original + zero Tone/Color) and Palette is actively adjusted, applies subtle tonal depth.
+                bool hasPaletteGrade = (uApplyMatrix > 0.5 || uHasLut3d > 0.5 || abs(uStyleTone) > 0.01 || abs(uStyleColor) > 0.01);
+                if (hasPaletteGrade) {
                     rgb = mix(rawRgb, clamp(rgb, 0.0, 1.0), clamp(uStylePalette, 0.0, 1.0));
+                } else if (abs(uStylePalette - 0.85) > 0.02 && uStylePalette < 0.995) {
+                    float palDelta = (clamp(uStylePalette, 0.0, 1.0) - 0.5) * 0.36;
+                    float lPal = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
+                    rgb = mix(vec3(lPal), rgb, clamp(1.0 + palDelta * 0.90, 0.55, 1.48));
+                    rgb = clamp(((rgb - vec3(0.5)) * (1.0 + palDelta * 0.32)) + vec3(0.5), 0.0, 1.0);
                 }
 
                 // 6. Optional halation glow
@@ -1300,7 +1478,175 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
                     rgb += vec3(n * uGrain * 0.14);
                 }
 
+                // 11b. Optical Cine Mist / Black Pro-Mist soft highlight halation (baked into preview & recordings!)
+                if (uCineMist > 0.01 && inBounds > 0.5) {
+                    vec2 mistR1 = vec2(0.0085, 0.0052) * (0.65 + uCineMist * 0.75);
+                    vec2 mistR2 = mistR1 * 2.15;
+                    vec3 bloomAccum = vec3(0.0);
+                    vec3 m0 = texture2D(uTexSampler, screenToCam(clamp(matteUv + vec2(mistR1.x, 0.0), vec2(0.0), vec2(1.0)))).rgb;
+                    vec3 m1 = texture2D(uTexSampler, screenToCam(clamp(matteUv - vec2(mistR1.x, 0.0), vec2(0.0), vec2(1.0)))).rgb;
+                    vec3 m2 = texture2D(uTexSampler, screenToCam(clamp(matteUv + vec2(0.0, mistR1.y), vec2(0.0), vec2(1.0)))).rgb;
+                    vec3 m3 = texture2D(uTexSampler, screenToCam(clamp(matteUv - vec2(0.0, mistR1.y), vec2(0.0), vec2(1.0)))).rgb;
+                    vec3 m4 = texture2D(uTexSampler, screenToCam(clamp(matteUv + vec2(mistR2.x, mistR2.y) * 0.707, vec2(0.0), vec2(1.0)))).rgb;
+                    vec3 m5 = texture2D(uTexSampler, screenToCam(clamp(matteUv + vec2(-mistR2.x, mistR2.y) * 0.707, vec2(0.0), vec2(1.0)))).rgb;
+                    vec3 m6 = texture2D(uTexSampler, screenToCam(clamp(matteUv + vec2(mistR2.x, -mistR2.y) * 0.707, vec2(0.0), vec2(1.0)))).rgb;
+                    vec3 m7 = texture2D(uTexSampler, screenToCam(clamp(matteUv + vec2(-mistR2.x, -mistR2.y) * 0.707, vec2(0.0), vec2(1.0)))).rgb;
+                    bloomAccum += m0 * smoothstep(0.66, 0.98, dot(m0, vec3(0.2126, 0.7152, 0.0722)));
+                    bloomAccum += m1 * smoothstep(0.66, 0.98, dot(m1, vec3(0.2126, 0.7152, 0.0722)));
+                    bloomAccum += m2 * smoothstep(0.66, 0.98, dot(m2, vec3(0.2126, 0.7152, 0.0722)));
+                    bloomAccum += m3 * smoothstep(0.66, 0.98, dot(m3, vec3(0.2126, 0.7152, 0.0722)));
+                    bloomAccum += m4 * smoothstep(0.66, 0.98, dot(m4, vec3(0.2126, 0.7152, 0.0722))) * 0.75;
+                    bloomAccum += m5 * smoothstep(0.66, 0.98, dot(m5, vec3(0.2126, 0.7152, 0.0722))) * 0.75;
+                    bloomAccum += m6 * smoothstep(0.66, 0.98, dot(m6, vec3(0.2126, 0.7152, 0.0722))) * 0.75;
+                    bloomAccum += m7 * smoothstep(0.66, 0.98, dot(m7, vec3(0.2126, 0.7152, 0.0722))) * 0.75;
+                    bloomAccum /= 7.0;
+                    vec3 mistTint = bloomAccum * vec3(1.04, 1.01, 0.96);
+                    // Screen-style soft bloom + gentle black-mist shadow veil lift
+                    rgb = 1.0 - (1.0 - clamp(rgb, 0.0, 1.0)) * (1.0 - clamp(mistTint * uCineMist * 0.82, 0.0, 0.85));
+                    rgb = mix(rgb, rgb * 0.96 + vec3(0.028), uCineMist * 0.45);
+                }
+
+                // 12. Cinema Pro Log OETF curve (flat shadow/highlight latitude for colorists)
+                if (uProLog > 0.5) {
+                    rgb = linearToProLog(srgbToLinear(clamp(rgb, 0.0, 1.0)));
+                }
+
+                // 13. Triangular sub-LSB dithering eliminating 8-bit gradient banding in dark skies & bokeh
+                float d1 = fastHash(screenUv * vec2(1080.0, 1920.0) + vec2(uGrainSeed * 0.71, 17.3));
+                float d2 = fastHash(screenUv * vec2(1080.0, 1920.0) + vec2(31.7, uGrainSeed * 1.13));
+                rgb += vec3((d1 + d2 - 1.0) * (0.75 / 255.0));
+
+                if (uAnamorphicFactor > 1.01) {
+                    rgb *= inBounds;
+                }
+
+                // 14. Pro Viewfinder-Only Overlays (NEVER burned into VideoCapture or Still Photos!)
+                if (uIsPreviewTarget > 0.5 && inBounds > 0.5) {
+                    // Before/After Look Split-Screen: left of divider shows raw sensor feed, right shows active graded look
+                    if (uSplitPosition > 0.02 && uSplitPosition < 0.98) {
+                        if (screenUv.x < uSplitPosition) {
+                            rgb = rawRgb;
+                        } else if (abs(screenUv.x - uSplitPosition) < 0.0028) {
+                            rgb = vec3(1.0);
+                        }
+                    }
+                    if (uFalseColor > 0.5) {
+                        float fcLuma = dot(clamp(rgb, 0.0, 1.0), vec3(0.2126, 0.7152, 0.0722));
+                        if (fcLuma < 0.03) {
+                            rgb = vec3(0.42, 0.08, 0.66);      // 0-3 IRE Crushed Blacks (Purple)
+                        } else if (fcLuma < 0.10) {
+                            rgb = vec3(0.08, 0.24, 0.86);      // 3-10 IRE Deep Shadows (Blue)
+                        } else if (fcLuma < 0.20) {
+                            rgb = vec3(0.06, 0.72, 0.86);      // 10-20 IRE Shadows (Cyan)
+                        } else if (fcLuma >= 0.42 && fcLuma <= 0.48) {
+                            rgb = vec3(0.14, 0.82, 0.34);      // 42-48 IRE 18% Middle Grey (Green)
+                        } else if (fcLuma >= 0.56 && fcLuma <= 0.66) {
+                            rgb = vec3(0.96, 0.52, 0.68);      // 56-66 IRE Skin Tone (Pink)
+                        } else if (fcLuma >= 0.92) {
+                            rgb = vec3(0.96, 0.14, 0.14);      // 92-100 IRE Clipped Highlights (Red)
+                        } else if (fcLuma >= 0.82) {
+                            rgb = vec3(0.98, 0.78, 0.14);      // 82-92 IRE Hot Highlights (Amber)
+                        } else {
+                            rgb = vec3(fcLuma * 0.92);         // Safe neutral monochrome context
+                        }
+                    }
+                    if (uFocusPeaking > 0.5) {
+                        vec2 pStep = vec2(0.0022, 0.0014);
+                        vec3 cL = texture2D(uTexSampler, screenToCam(clamp(matteUv - vec2(pStep.x, 0.0), vec2(0.0), vec2(1.0)))).rgb;
+                        vec3 cR = texture2D(uTexSampler, screenToCam(clamp(matteUv + vec2(pStep.x, 0.0), vec2(0.0), vec2(1.0)))).rgb;
+                        vec3 cU = texture2D(uTexSampler, screenToCam(clamp(matteUv + vec2(0.0, pStep.y), vec2(0.0), vec2(1.0)))).rgb;
+                        vec3 cD = texture2D(uTexSampler, screenToCam(clamp(matteUv - vec2(0.0, pStep.y), vec2(0.0), vec2(1.0)))).rgb;
+                        float lL = dot(cL, vec3(0.299, 0.587, 0.114));
+                        float lR = dot(cR, vec3(0.299, 0.587, 0.114));
+                        float lU = dot(cU, vec3(0.299, 0.587, 0.114));
+                        float lD = dot(cD, vec3(0.299, 0.587, 0.114));
+                        float grad = length(vec2(lR - lL, lU - lD));
+                        float peakMask = smoothstep(0.14, 0.28, grad);
+                        rgb = mix(rgb, vec3(0.0, 0.94, 1.0), peakMask * 0.85);
+                    }
+                    if (uZebraThreshold > 0.5) {
+                        float zLuma = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
+                        if (zLuma >= uZebraThreshold) {
+                            float diag = sin((screenUv.x * 160.0 + screenUv.y * 280.0) + uGrainSeed * 1.4);
+                            vec3 stripeCol = (diag > 0.0) ? vec3(0.08, 0.08, 0.10) : vec3(1.0, 0.26, 0.22);
+                            rgb = mix(rgb, stripeCol, 0.68);
+                        }
+                    }
+                }
+
                 gl_FragColor = vec4(clamp(rgb, 0.0, 1.0), 1.0);
+            }
+        """
+
+        // Motion-adaptive temporal low-light denoiser (runs at 540x960 ping-pong half-float FBO when Night Boost is active).
+        // Accumulates static shadow detail across frames while immediately rejecting moving edges to avoid ghosting.
+        private const val TEMPORAL_DENOISE_FRAGMENT_SHADER = """
+            #extension GL_OES_EGL_image_external : require
+            #ifdef GL_FRAGMENT_PRECISION_HIGH
+            precision highp float;
+            #else
+            precision mediump float;
+            #endif
+
+            uniform samplerExternalOES uTexSampler;
+            uniform sampler2D uPrevFrameSampler;
+            uniform mat4 uTexMatrix;
+            uniform float uTemporalInit;
+            uniform float uInputIsHlg;
+            uniform vec2 uTexelSize;
+
+            varying vec2 vQuadUv;
+
+            vec3 srgbToLinear(vec3 c) {
+                return pow(max(c, vec3(0.0)), vec3(2.2));
+            }
+
+            vec3 linearToSrgb(vec3 c) {
+                return pow(max(c, vec3(0.0)), vec3(1.0 / 2.2));
+            }
+
+            vec3 hlgOetfToLinear(vec3 hlg) {
+                vec3 e = clamp(hlg, vec3(0.0), vec3(1.0));
+                float a = 0.17883277;
+                float b = 0.28466892;
+                float c = 0.55991073;
+                vec3 lo = (e * e) / 3.0;
+                vec3 hi = (exp((e - vec3(c)) / a) + vec3(b)) / 12.0;
+                return mix(lo, hi, step(vec3(0.5), e));
+            }
+
+            vec3 sampleUpright(vec2 uv) {
+                vec2 camUv = (uTexMatrix * vec4(clamp(uv, vec2(0.002), vec2(0.998)), 0.0, 1.0)).xy;
+                vec3 c = max(texture2D(uTexSampler, camUv).rgb, vec3(0.0));
+                if (uInputIsHlg > 0.5) {
+                    c = clamp(linearToSrgb(hlgOetfToLinear(c)), 0.0, 1.0);
+                }
+                return c;
+            }
+
+            void main() {
+                vec2 uv = clamp(vQuadUv, vec2(0.002), vec2(0.998));
+                vec3 cur = sampleUpright(uv);
+                if (uTemporalInit < 0.5) {
+                    gl_FragColor = vec4(cur, 1.0);
+                    return;
+                }
+                // 3x3 neighborhood clamping (TAA-style variance clip) to eliminate ghost trails on motion
+                vec3 nL = sampleUpright(uv - vec2(uTexelSize.x, 0.0));
+                vec3 nR = sampleUpright(uv + vec2(uTexelSize.x, 0.0));
+                vec3 nU = sampleUpright(uv + vec2(0.0, uTexelSize.y));
+                vec3 nD = sampleUpright(uv - vec2(0.0, uTexelSize.y));
+                vec3 cMin = min(cur, min(min(nL, nR), min(nU, nD)));
+                vec3 cMax = max(cur, max(max(nL, nR), max(nU, nD)));
+
+                vec3 prev = clamp(texture2D(uPrevFrameSampler, uv).rgb, cMin - vec3(0.025), cMax + vec3(0.025));
+                float delta = length(cur - prev);
+                float luma = dot(cur, vec3(0.299, 0.587, 0.114));
+                float shadowBoost = 1.0 - smoothstep(0.14, 0.55, luma);
+                float motionReject = 1.0 - smoothstep(0.035, 0.15, delta);
+                float histWeight = clamp(motionReject * (0.45 + 0.37 * shadowBoost), 0.0, 0.82);
+                vec3 denoised = mix(cur, prev, histWeight);
+                gl_FragColor = vec4(clamp(denoised, 0.0, 1.0), 1.0);
             }
         """
 
@@ -1509,6 +1855,10 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
             uniform float uStyleTone;
             uniform float uStyleColor;
             uniform float uStyleSkinProtect;
+            uniform float uStylePalette;
+            uniform float uAnamorphicFactor;
+            uniform vec3 uManualWbGains;
+            uniform float uCineMist;
 
             uniform float uBlurRadius;
             uniform float uRadialDepthBlur;
@@ -1529,6 +1879,7 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
             uniform vec2 uPortraitAnchor;
             uniform vec2 uFaceRadii;
             uniform float uAspect;
+            uniform float uProLog;
 
             varying vec2 vQuadUv;
 
@@ -1548,6 +1899,18 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
                 float luma = dot(lin, vec3(0.2126, 0.7152, 0.0722));
                 float rollW = smoothstep(0.62, 1.25, luma);
                 return mix(lin, compressed, rollW * max(knee.r, max(knee.g, knee.b)));
+            }
+
+            vec3 linearToProLog(vec3 lin) {
+                vec3 safeLin = max(lin, vec3(0.0));
+                vec3 logCurve = (0.24719 * log(safeLin * 5.55556 + vec3(0.05227)) / 2.302585) + vec3(0.38554);
+                return clamp(logCurve, vec3(0.0), vec3(1.0));
+            }
+
+            float fastPhotoHash(vec2 p) {
+                vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+                p3 += dot(p3, p3.yzx + 33.33);
+                return fract((p3.x + p3.y) * p3.z);
             }
 
             vec2 rgbToCbCr(vec3 rgb) {
@@ -1653,7 +2016,13 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
 
             void main() {
                 vec2 uv = vQuadUv;
-                vec3 rawRgb = max(texture2D(uTexSampler, uv).rgb, vec3(0.0));
+                float photoInBounds = 1.0;
+                if (uAnamorphicFactor > 1.01) {
+                    vec2 anamUv = vec2(uv.x, (uv.y - 0.5) * uAnamorphicFactor + 0.5);
+                    photoInBounds = step(0.0, anamUv.y) * step(anamUv.y, 1.0);
+                    uv = clamp(anamUv, vec2(0.0), vec2(1.0));
+                }
+                vec3 rawRgb = clamp(max(texture2D(uTexSampler, uv).rgb, vec3(0.0)) * uManualWbGains, 0.0, 1.0);
                 vec3 rgb = rawRgb;
                 float photoMask = 1.0;
                 float photoDepth = 0.0;
@@ -1773,6 +2142,16 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
                     rgb = clamp(linearToSrgb(acesFilmicHighlightShoulder(linGrade)), 0.0, 1.0);
                 }
 
+                bool hasPhotoGrade = (uApplyMatrix > 0.5 || uHasLut3d > 0.5 || abs(uStyleTone) > 0.01 || abs(uStyleColor) > 0.01);
+                if (hasPhotoGrade) {
+                    rgb = mix(rawRgb, clamp(rgb, 0.0, 1.0), clamp(uStylePalette, 0.0, 1.0));
+                } else if (abs(uStylePalette - 0.85) > 0.02 && uStylePalette < 0.995) {
+                    float palDelta = (clamp(uStylePalette, 0.0, 1.0) - 0.5) * 0.36;
+                    float lPal = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
+                    rgb = mix(vec3(lPal), rgb, clamp(1.0 + palDelta * 0.90, 0.55, 1.48));
+                    rgb = clamp(((rgb - vec3(0.5)) * (1.0 + palDelta * 0.32)) + vec3(0.5), 0.0, 1.0);
+                }
+
                 if (uGlow > 0.01) {
                     float luma = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
                     rgb += vec3(1.0, 0.88, 0.76) * smoothstep(0.62, 1.0, luma) * uGlow * 0.20;
@@ -1813,6 +2192,44 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
                     float dv = distance(uv, vec2(0.5));
                     float v = smoothstep(0.42, 0.96, dv);
                     rgb *= (1.0 - v * v * uVignette * 0.72);
+                }
+
+                if (uCineMist > 0.01) {
+                    vec2 pmR1 = vec2(0.008, 0.006) * (0.65 + uCineMist * 0.75);
+                    vec2 pmR2 = pmR1 * 2.15;
+                    vec3 pBloom = vec3(0.0);
+                    vec3 p0 = texture2D(uPhotoTex, clamp(uv + vec2(pmR1.x, 0.0), vec2(0.0), vec2(1.0))).rgb;
+                    vec3 p1 = texture2D(uPhotoTex, clamp(uv - vec2(pmR1.x, 0.0), vec2(0.0), vec2(1.0))).rgb;
+                    vec3 p2 = texture2D(uPhotoTex, clamp(uv + vec2(0.0, pmR1.y), vec2(0.0), vec2(1.0))).rgb;
+                    vec3 p3 = texture2D(uPhotoTex, clamp(uv - vec2(0.0, pmR1.y), vec2(0.0), vec2(1.0))).rgb;
+                    vec3 p4 = texture2D(uPhotoTex, clamp(uv + vec2(pmR2.x, pmR2.y) * 0.707, vec2(0.0), vec2(1.0))).rgb;
+                    vec3 p5 = texture2D(uPhotoTex, clamp(uv + vec2(-pmR2.x, pmR2.y) * 0.707, vec2(0.0), vec2(1.0))).rgb;
+                    vec3 p6 = texture2D(uPhotoTex, clamp(uv + vec2(pmR2.x, -pmR2.y) * 0.707, vec2(0.0), vec2(1.0))).rgb;
+                    vec3 p7 = texture2D(uPhotoTex, clamp(uv + vec2(-pmR2.x, -pmR2.y) * 0.707, vec2(0.0), vec2(1.0))).rgb;
+                    pBloom += p0 * smoothstep(0.66, 0.98, dot(p0, vec3(0.2126, 0.7152, 0.0722)));
+                    pBloom += p1 * smoothstep(0.66, 0.98, dot(p1, vec3(0.2126, 0.7152, 0.0722)));
+                    pBloom += p2 * smoothstep(0.66, 0.98, dot(p2, vec3(0.2126, 0.7152, 0.0722)));
+                    pBloom += p3 * smoothstep(0.66, 0.98, dot(p3, vec3(0.2126, 0.7152, 0.0722)));
+                    pBloom += p4 * smoothstep(0.66, 0.98, dot(p4, vec3(0.2126, 0.7152, 0.0722))) * 0.75;
+                    pBloom += p5 * smoothstep(0.66, 0.98, dot(p5, vec3(0.2126, 0.7152, 0.0722))) * 0.75;
+                    pBloom += p6 * smoothstep(0.66, 0.98, dot(p6, vec3(0.2126, 0.7152, 0.0722))) * 0.75;
+                    pBloom += p7 * smoothstep(0.66, 0.98, dot(p7, vec3(0.2126, 0.7152, 0.0722))) * 0.75;
+                    pBloom /= 7.0;
+                    vec3 pMistTint = pBloom * vec3(1.04, 1.01, 0.96);
+                    rgb = 1.0 - (1.0 - clamp(rgb, 0.0, 1.0)) * (1.0 - clamp(pMistTint * uCineMist * 0.82, 0.0, 0.85));
+                    rgb = mix(rgb, rgb * 0.96 + vec3(0.028), uCineMist * 0.45);
+                }
+
+                if (uProLog > 0.5) {
+                    rgb = linearToProLog(srgbToLinear(clamp(rgb, 0.0, 1.0)));
+                }
+
+                // Triangular sub-LSB dithering for banding-free still photos
+                float pd1 = fastPhotoHash(uv * vec2(2048.0, 2730.0) + vec2(11.3, 29.7));
+                float pd2 = fastPhotoHash(uv * vec2(2048.0, 2730.0) + vec2(47.1, 7.9));
+                rgb += vec3((pd1 + pd2 - 1.0) * (0.65 / 255.0));
+                if (uAnamorphicFactor > 1.01) {
+                    rgb *= photoInBounds;
                 }
 
                 gl_FragColor = vec4(clamp(rgb, 0.0, 1.0), 1.0);
@@ -1897,6 +2314,12 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
     @Volatile
     private var hlg10PipelineSupported: Boolean = false
 
+    @Volatile
+    private var gles3ContextActive: Boolean = false
+
+    @Volatile
+    private var halfFloatRenderTargetsSupported: Boolean = false
+
     // Lock-free Edits-style live Green Screen cutout framing override (zero Compose/CameraX overhead)
     @Volatile
     private var hasLiveSubjectTransformOverride: Boolean = false
@@ -1954,6 +2377,20 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
     // Accessed exclusively on glThread — smooth lock/unlock transition blend (0 = raw, 1 = fully locked)
     private var horizonLockBlend: Float = 0f
 
+    // Verified per-session VideoCapture GPU bake counters so finalizeRecordingTake knows with 100% certainty
+    // whether VideoCapture frames actually flowed through the GL Horizon Lock pass.
+    @Volatile
+    private var videoCaptureFramesBakedCount: Int = 0
+
+    @Volatile
+    private var videoCaptureHorizonBakedCount: Int = 0
+
+    val didBakeVideoCaptureFrames: Boolean
+        get() = videoCaptureFramesBakedCount > 0
+
+    val didBakeVideoCaptureHorizonLock: Boolean
+        get() = videoCaptureHorizonBakedCount > 0
+
     @Volatile
     private var tileSamplingEnabled: Boolean = false
 
@@ -1965,6 +2402,32 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
 
     @Volatile
     private var lastTileCaptureMs: Long = 0L
+
+    // Live 32-bin Exposure Histogram (~8Hz zero-alloc readback when Pro Histogram HUD is active)
+    @Volatile
+    private var histogramEnabled: Boolean = false
+
+    @Volatile
+    private var histogramCallback: ((List<Float>) -> Unit)? = null
+
+    @Volatile
+    private var lastHistogramMs: Long = 0L
+
+    private var histReadBuffer: ByteBuffer? = null
+    private val histBinsScratch = FloatArray(32)
+
+    // Lock-free 60fps manual Kelvin WB live override during Pro WB slider drags
+    @Volatile
+    private var hasLiveManualWbOverride: Boolean = false
+
+    @Volatile
+    private var liveManualWbR: Float = 1.0f
+
+    @Volatile
+    private var liveManualWbG: Float = 1.0f
+
+    @Volatile
+    private var liveManualWbB: Float = 1.0f
 
     private var dummy2dTexId: Int = 0
 
@@ -2048,10 +2511,17 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
     private var fastSnapReadBuffer: ByteBuffer? = null
     private var fastSnapIntPixels: IntArray? = null
 
-    // Multi-pass Dual-Kawase optical bokeh pyramid FBOs (half-res 360x640 <-> quarter-res 180x320)
+    // Multi-pass Dual-Kawase optical bokeh pyramid FBOs (half-res 360x640 <-> quarter-res 180x320, RGBA16F when supported)
     private val bokehFboIds = IntArray(2)
     private val bokehTexIds = IntArray(2)
     private var bokehPyramidReady: Boolean = false
+
+    // Live GPU motion-adaptive temporal denoise ping-pong FBOs (540x960, allocated lazily when Night Boost is active)
+    private val temporalFboIds = IntArray(2)
+    private val temporalTexIds = IntArray(2)
+    private var temporalPingPong: Int = 0
+    private var temporalInitialized: Boolean = false
+    private var temporalDenoiseReady: Boolean = false
 
     // Reusable render-loop target scratch lists (zero heap allocations per frame at 60-120 FPS)
     private val targetsScratch = ArrayList<OutputTarget>(3)
@@ -2062,6 +2532,7 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
     private var matteProgram: Int = 0
     private var kawaseDownProgram: Int = 0
     private var kawaseBlurProgram: Int = 0
+    private var temporalDenoiseProgram: Int = 0
     private var stripProgram: Int = 0
     private var photoProgram: Int = 0
 
@@ -2145,7 +2616,10 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
     private var uniMatteSamplerLoc = -1
     private var uniLut3dSamplerLoc = -1
     private var uniBokehSamplerLoc = -1
+    private var uniTemporalSamplerLoc = -1
     private var uniHasBokehPyramidLoc = -1
+    private var uniHasTemporalDenoiseLoc = -1
+    private var uniProLogLoc = -1
     private var uniInputIsHlgLoc = -1
     private var uniHwFocusDioptersLoc = -1
     private var uniHwApertureLoc = -1
@@ -2205,6 +2679,15 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
     private var uniBgAspectLoc = -1
     private var uniLightWrapLoc = -1
     private var uniNightBoostLoc = -1
+    private var uniAnamorphicFactorLoc = -1
+    private var uniManualWbGainsLoc = -1
+    private var uniIsPreviewTargetLoc = -1
+    private var uniFocusPeakingLoc = -1
+    private var uniZebraThresholdLoc = -1
+    private var uniFalseColorLoc = -1
+    private var uniCineMistLoc = -1
+    private var uniSplitPositionLoc = -1
+    private var uniLightTrailsLoc = -1
 
     private var kdPosLoc = -1
     private var kdUvLoc = -1
@@ -2222,6 +2705,15 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
     private var kbSrcSamplerLoc = -1
     private var kbTexelSizeLoc = -1
     private var kbOffsetLoc = -1
+
+    private var tdPosLoc = -1
+    private var tdUvLoc = -1
+    private var tdTexMatLoc = -1
+    private var tdSamplerLoc = -1
+    private var tdPrevSamplerLoc = -1
+    private var tdInitLoc = -1
+    private var tdInputIsHlgLoc = -1
+    private var tdTexelSizeLoc = -1
 
     @Synchronized
     private fun ensureThreadStarted() {
@@ -2242,6 +2734,37 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
         hasLiveMatrixOverride = false
         hasLiveSubjectTransformOverride = false
         hasLiveStudioBlurOverride = false
+        hasLiveManualWbOverride = false
+    }
+
+    /**
+     * Enables or disables ~8Hz real-time 32-bin luminance histogram sampling on the GL thread.
+     */
+    fun setHistogramCallback(enabled: Boolean, callback: ((List<Float>) -> Unit)?) {
+        histogramEnabled = enabled
+        histogramCallback = if (enabled) callback else null
+        if (!enabled) {
+            lastHistogramMs = 0L
+        }
+    }
+
+    /**
+     * Lock-free 60fps GPU White Balance multiplier push for Pro Kelvin drags and fallback when
+     * Camera2 hardware manual AWB gains are unavailable.
+     */
+    fun updateManualWbKelvin(kelvin: Int?) {
+        if (kelvin == null) {
+            hasLiveManualWbOverride = false
+            liveManualWbR = 1f
+            liveManualWbG = 1f
+            liveManualWbB = 1f
+        } else {
+            val (r, g, b) = kelvinToRgbMultipliers(kelvin)
+            liveManualWbR = r
+            liveManualWbG = g
+            liveManualWbB = b
+            hasLiveManualWbOverride = true
+        }
     }
 
     /**
@@ -2353,6 +2876,9 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
      * Kept conservative (`false`) unless explicit 10-bit EGL config is active so 8-bit MediaCodec/Preview never fail with EGL_BAD_MATCH.
      */
     fun supports10BitHlgPipeline(): Boolean = hlg10PipelineSupported
+
+    /** Returns true when EGL/GLES 3.0 negotiated 16-bit half-float (`GL_RGBA16F`) intermediate FBO render targets. */
+    fun supportsHalfFloatGpu(): Boolean = halfFloatRenderTargetsSupported
 
     fun setHlg10InputActive(active: Boolean) {
         hlg10InputActive = active
@@ -2576,6 +3102,10 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
     }
 
     fun setRecordingActive(active: Boolean) {
+        if (active && !recordingActive) {
+            videoCaptureFramesBakedCount = 0
+            videoCaptureHorizonBakedCount = 0
+        }
         recordingActive = active
     }
 
@@ -2681,6 +3211,7 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
         releaseInputSurfaceResources()
         tileSnapshotCaptured = false
         maskInitialized = false
+        temporalInitialized = false
         hasBgPlate = false
         pendingCaptureBgPlate = false
 
@@ -2877,10 +3408,18 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
             false
         }
 
+        // Live GPU motion-adaptive temporal buffer runs when Night Boost OR Light Trails is active
+        temporalDenoiseReady = if (params.nightBoostLevel > 0.01f || params.lightTrailsIntensity > 0.01f) {
+            renderTemporalDenoisePass(uprightTexMatrix)
+        } else {
+            temporalInitialized = false
+            false
+        }
+
         val effStyleTone = if (hasLiveStyleOverride) liveStyleTone else params.styleTone
         val effStyleColor = if (hasLiveStyleOverride) liveStyleColor else params.styleColor
         val effStyleSkinProtect = if (hasLiveStyleOverride) liveStyleSkinProtect else params.styleSkinProtect
-        val effStylePalette = if (hasLivePaletteOverride) liveStylePalette else 1f
+        val effStylePalette = if (hasLivePaletteOverride) liveStylePalette else params.stylePalette
         val effApplyMatrix = if (hasLiveMatrixOverride) liveApplyMatrix else params.applyColorMatrix
         val hasActiveAtlasLut = activeLutAtlasSlot > 0 && activeLutAtlasIntensity > 0.001f
         if (hasActiveAtlasLut && cubeLutAtlas.textureId == 0) {
@@ -2890,11 +3429,17 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
             !effApplyMatrix &&
             abs(effStyleTone) <= 0.01f &&
             abs(effStyleColor) <= 0.01f &&
+            (effStylePalette >= 0.99f || abs(effStylePalette - 0.85f) <= 0.015f) &&
             effBlurRadius <= 0.01f &&
             !hasLut3d &&
             !hasActiveAtlasLut &&
-            !hasLiveSubjectTransformOverride
-        val usePassthrough = effIsIdentity && !resolvedMotion.hasTransform && !constantCropFor360
+            !hasLiveSubjectTransformOverride &&
+            !hasLiveManualWbOverride
+        val usePassthrough = effIsIdentity &&
+            !horizonLockDirectEnabled &&
+            !resolvedMotion.horizonLockEnabled &&
+            !resolvedMotion.hasTransform &&
+            !constantCropFor360
 
         // Fan out zero-copy GPU pass to EVERY bound SurfaceOutput (Preview + MediaCodec VideoCapture!)
         for (i in 0 until targetsScratch.size) {
@@ -2907,6 +3452,7 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
                 inputRotationDegrees = inputRotationDegrees,
                 isFrontCamera = isFrontLensFacing
             )
+            val isPreviewTarget = (target.surfaceOutput.targets and CameraEffect.PREVIEW) != 0
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
             GLES20.glViewport(0, 0, target.width, target.height)
 
@@ -2926,14 +3472,22 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
                     effStylePalette = effStylePalette,
                     effBlurRadius = effBlurRadius,
                     effRadialDepthBlur = effRadialDepthBlur,
-                    effNeedsMatte = effNeedsMatte
+                    effNeedsMatte = effNeedsMatte,
+                    isPreviewTarget = isPreviewTarget
                 )
             }
 
             runCatching {
                 EGLExt.eglPresentationTimeANDROID(display, target.eglSurface, frameTimestampNs)
             }
-            EGL14.eglSwapBuffers(display, target.eglSurface)
+            val swapped = EGL14.eglSwapBuffers(display, target.eglSurface)
+            val isVideoTarget = (target.surfaceOutput.targets and CameraEffect.VIDEO_CAPTURE) != 0
+            if (swapped && recordingActive && isVideoTarget) {
+                videoCaptureFramesBakedCount++
+                if (!usePassthrough && resolvedMotion.horizonLockEnabled && horizonLockBlend > 0.05f) {
+                    videoCaptureHorizonBakedCount++
+                }
+            }
         }
 
         val pRotDeg = resolveBufferToUprightRotationDegrees(
@@ -2995,14 +3549,33 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
 
         // Throttled live thumbnail readback (~11fps, 144x180 4:5 aspect-filled offscreen FBO)
         // keeps filter & effect preview cards crisp while main viewfinder stays 60fps.
+        val nowMs = SystemClock.uptimeMillis()
         if (hasPreviewSurface && tileSamplingEnabled && !recordingActive && tileCallback != null) {
-            val nowMs = SystemClock.uptimeMillis()
             if (!tileSnapshotCaptured || (nowMs - lastTileCaptureMs) >= 90L) {
                 tileSnapshotCaptured = true
                 lastTileCaptureMs = nowMs
                 if (makeCurrent(pbufferSurface)) {
                     captureTinyTileOnGlThread(uprightTexMatrix, previewUprightAspect)
                 }
+            }
+        }
+
+        // Throttled 8Hz 32-bin real-time exposure histogram readback (64x64 zero-alloc GL readback)
+        if (hasPreviewSurface && histogramEnabled && histogramCallback != null && (nowMs - lastHistogramMs) >= 120L) {
+            lastHistogramMs = nowMs
+            if (makeCurrent(pbufferSurface)) {
+                captureHistogramOnGlThread(
+                    params = params,
+                    motion = resolvedMotion,
+                    uprightMatrix = uprightTexMatrix,
+                    effStyleTone = effStyleTone,
+                    effStyleColor = effStyleColor,
+                    effStyleSkinProtect = effStyleSkinProtect,
+                    effStylePalette = effStylePalette,
+                    effBlurRadius = effBlurRadius,
+                    effRadialDepthBlur = effRadialDepthBlur,
+                    effNeedsMatte = effNeedsMatte
+                )
             }
         }
     }
@@ -3129,10 +3702,11 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
         effStyleTone: Float = params.styleTone,
         effStyleColor: Float = params.styleColor,
         effStyleSkinProtect: Float = params.styleSkinProtect,
-        effStylePalette: Float = 1f,
+        effStylePalette: Float = params.stylePalette,
         effBlurRadius: Float = params.blurRadius,
         effRadialDepthBlur: Boolean = params.radialDepthBlur,
-        effNeedsMatte: Boolean = params.needsSubjectMatte
+        effNeedsMatte: Boolean = params.needsSubjectMatte,
+        isPreviewTarget: Boolean = true
     ) {
         frameCounter = (frameCounter + 1) and 0x7FFF
 
@@ -3177,8 +3751,16 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
         if (bokehTexToBind != 0) GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, bokehTexToBind)
         GLES20.glUniform1i(uniBokehSamplerLoc, 5)
 
+        val tempReady = params.nightBoostLevel > 0.01f && temporalDenoiseReady && temporalTexIds[temporalPingPong] != 0
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE6)
+        val tempTexToBind = if (tempReady) temporalTexIds[temporalPingPong] else dummy2dTexId
+        if (tempTexToBind != 0) GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tempTexToBind)
+        GLES20.glUniform1i(uniTemporalSamplerLoc, 6)
+
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glUniform1f(uniHasBokehPyramidLoc, if (bokehReady) 1f else 0f)
+        GLES20.glUniform1f(uniHasTemporalDenoiseLoc, if (tempReady) 1f else 0f)
+        GLES20.glUniform1f(uniProLogLoc, if (params.proLogEnabled) 1f else 0f)
         GLES20.glUniform1f(uniInputIsHlgLoc, if (hlg10InputActive) 1f else 0f)
         GLES20.glUniform1f(uniHwFocusDioptersLoc, hwFocusDiopters)
         GLES20.glUniform1f(uniHwApertureLoc, hwAperture)
@@ -3259,6 +3841,18 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
         GLES20.glUniform1f(uniStyleColorLoc, effStyleColor)
         GLES20.glUniform1f(uniStyleSkinProtectLoc, effStyleSkinProtect)
         GLES20.glUniform1f(uniStylePaletteLoc, effStylePalette)
+        GLES20.glUniform1f(uniAnamorphicFactorLoc, params.anamorphicFactor)
+        val effWbR = if (hasLiveManualWbOverride) liveManualWbR else params.manualWbR
+        val effWbG = if (hasLiveManualWbOverride) liveManualWbG else params.manualWbG
+        val effWbB = if (hasLiveManualWbOverride) liveManualWbB else params.manualWbB
+        GLES20.glUniform3f(uniManualWbGainsLoc, effWbR, effWbG, effWbB)
+        GLES20.glUniform1f(uniIsPreviewTargetLoc, if (isPreviewTarget) 1f else 0f)
+        GLES20.glUniform1f(uniFocusPeakingLoc, if (params.focusPeakingEnabled && isPreviewTarget) 1f else 0f)
+        GLES20.glUniform1f(uniZebraThresholdLoc, if (isPreviewTarget) params.zebraThreshold else 0f)
+        GLES20.glUniform1f(uniFalseColorLoc, if (params.falseColorEnabled && isPreviewTarget) 1f else 0f)
+        GLES20.glUniform1f(uniCineMistLoc, params.cineMistIntensity)
+        GLES20.glUniform1f(uniSplitPositionLoc, if (isPreviewTarget) params.splitScreenPosition else 0f)
+        GLES20.glUniform1f(uniLightTrailsLoc, params.lightTrailsIntensity)
 
         GLES20.glUniform1f(uniSkinSmoothLoc, params.skinSmooth)
         GLES20.glUniform1f(uniBlurRadiusLoc, effBlurRadius)
@@ -3508,6 +4102,10 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
                 GLES20.glUniform1f(GLES20.glGetUniformLocation(photoProgram, "uStyleTone"), effTone)
                 GLES20.glUniform1f(GLES20.glGetUniformLocation(photoProgram, "uStyleColor"), effColor)
                 GLES20.glUniform1f(GLES20.glGetUniformLocation(photoProgram, "uStyleSkinProtect"), effSkin)
+                GLES20.glUniform1f(GLES20.glGetUniformLocation(photoProgram, "uStylePalette"), params.stylePalette)
+                GLES20.glUniform1f(GLES20.glGetUniformLocation(photoProgram, "uAnamorphicFactor"), params.anamorphicFactor)
+                GLES20.glUniform3f(GLES20.glGetUniformLocation(photoProgram, "uManualWbGains"), params.manualWbR, params.manualWbG, params.manualWbB)
+                GLES20.glUniform1f(GLES20.glGetUniformLocation(photoProgram, "uCineMist"), params.cineMistIntensity)
 
                 GLES20.glUniform1f(GLES20.glGetUniformLocation(photoProgram, "uBlurRadius"), params.blurRadius)
                 GLES20.glUniform1f(GLES20.glGetUniformLocation(photoProgram, "uRadialDepthBlur"), if (params.radialDepthBlur) 1f else 0f)
@@ -3530,6 +4128,7 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
                 GLES20.glUniform2f(GLES20.glGetUniformLocation(photoProgram, "uPortraitAnchor"), pAnchorX, pAnchorY)
                 GLES20.glUniform2f(GLES20.glGetUniformLocation(photoProgram, "uFaceRadii"), hwFaceRadiusX, hwFaceRadiusY)
                 GLES20.glUniform1f(GLES20.glGetUniformLocation(photoProgram, "uAspect"), targetW.toFloat() / targetH.coerceAtLeast(1).toFloat())
+                GLES20.glUniform1f(GLES20.glGetUniformLocation(photoProgram, "uProLog"), if (params.proLogEnabled) 1f else 0f)
 
                 val posLoc = GLES20.glGetAttribLocation(photoProgram, "aPosition")
                 val uvLoc = GLES20.glGetAttribLocation(photoProgram, "aTexCoord")
@@ -3643,7 +4242,7 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
                 val effStyleTone = if (hasLiveStyleOverride) liveStyleTone else params.styleTone
                 val effStyleColor = if (hasLiveStyleOverride) liveStyleColor else params.styleColor
                 val effStyleSkinProtect = if (hasLiveStyleOverride) liveStyleSkinProtect else params.styleSkinProtect
-                val effStylePalette = if (hasLivePaletteOverride) liveStylePalette else 1f
+                val effStylePalette = if (hasLivePaletteOverride) liveStylePalette else params.stylePalette
                 val effApplyMatrix = if (hasLiveMatrixOverride) liveApplyMatrix else params.applyColorMatrix
                 val hasActiveAtlasLut = activeLutAtlasSlot > 0 && activeLutAtlasIntensity > 0.001f
 
@@ -3651,10 +4250,12 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
                     !effApplyMatrix &&
                     abs(effStyleTone) <= 0.01f &&
                     abs(effStyleColor) <= 0.01f &&
+                    (effStylePalette >= 0.99f || abs(effStylePalette - 0.85f) <= 0.015f) &&
                     effBlurRadius <= 0.01f &&
                     !hasLut3d &&
                     !hasActiveAtlasLut &&
                     !hasLiveSubjectTransformOverride &&
+                    !hasLiveManualWbOverride &&
                     !horizonLockDirectEnabled &&
                     !constantCropFor360
 
@@ -3676,7 +4277,8 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
                         effStylePalette = effStylePalette,
                         effBlurRadius = effBlurRadius,
                         effRadialDepthBlur = effRadialDepthBlur,
-                        effNeedsMatte = effNeedsMatte
+                        effNeedsMatte = effNeedsMatte,
+                        isPreviewTarget = false
                     )
                 }
 
@@ -3826,6 +4428,63 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
         mainHandler.post {
             if (tileSamplingEnabled && !released.get()) {
                 tileCallback?.invoke(imageBitmap)
+            }
+        }
+    }
+
+    /**
+     * Zero-allocation 64x64 offscreen graded readback computing a 32-bin Rec.709 luminance histogram
+     * for the live Pro Mode Exposure Histogram overlay (~8Hz, never includes preview-only peaking/zebras).
+     */
+    private fun captureHistogramOnGlThread(
+        params: LiveCameraRenderParams,
+        motion: LiveCameraMotionTransform,
+        uprightMatrix: FloatArray,
+        effStyleTone: Float,
+        effStyleColor: Float,
+        effStyleSkinProtect: Float,
+        effStylePalette: Float,
+        effBlurRadius: Float,
+        effRadialDepthBlur: Boolean,
+        effNeedsMatte: Boolean
+    ) {
+        val cb = histogramCallback ?: return
+        ensureTileFboInitialized()
+        if (tileFboId == 0) return
+
+        val histW = 64
+        val histH = 64
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, tileFboId)
+        GLES20.glViewport(0, 0, histW, histH)
+        drawUnified(
+            params = params,
+            motion = motion,
+            matrix = uprightMatrix,
+            targetWidth = histW,
+            targetHeight = histH,
+            targetRotDeg = 0,
+            effStyleTone = effStyleTone,
+            effStyleColor = effStyleColor,
+            effStyleSkinProtect = effStyleSkinProtect,
+            effStylePalette = effStylePalette,
+            effBlurRadius = effBlurRadius,
+            effRadialDepthBlur = effRadialDepthBlur,
+            effNeedsMatte = effNeedsMatte,
+            isPreviewTarget = false
+        )
+
+        val buf = histReadBuffer ?: ByteBuffer.allocateDirect(histW * histH * 4)
+            .order(ByteOrder.nativeOrder())
+            .also { histReadBuffer = it }
+        buf.rewind()
+        GLES20.glReadPixels(0, 0, histW, histH, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buf)
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+
+        computeLuminanceHistogramBins(buf, histW, histH, histBinsScratch)
+        val snapshot = histBinsScratch.toList()
+        mainHandler.post {
+            if (histogramEnabled && !released.get()) {
+                cb(snapshot)
             }
         }
     }
@@ -4012,6 +4671,52 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
         maskInitialized = true
     }
 
+    /**
+     * Allocates a 2D FBO color attachment preferring 16-bit half-float (`GL_RGBA16F`) on OpenGL ES 3.0+
+     * GPUs with color-buffer half-float support, with guaranteed zero-glitch fallback to 8-bit `GL_RGBA`.
+     */
+    private fun allocateColorFboAttachment(
+        fboId: Int,
+        texId: Int,
+        width: Int,
+        height: Int,
+        preferHalfFloat: Boolean
+    ): Boolean {
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texId)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+
+        if (preferHalfFloat && gles3ContextActive && halfFloatRenderTargetsSupported) {
+            GLES20.glTexImage2D(
+                GLES20.GL_TEXTURE_2D, 0, GLES30.GL_RGBA16F,
+                width, height, 0, GLES20.GL_RGBA, GLES30.GL_HALF_FLOAT, null
+            )
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fboId)
+            GLES20.glFramebufferTexture2D(
+                GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0,
+                GLES20.GL_TEXTURE_2D, texId, 0
+            )
+            if (GLES20.glCheckFramebufferStatus(GLES20.GL_FRAMEBUFFER) == GLES20.GL_FRAMEBUFFER_COMPLETE) {
+                return true
+            }
+            // Clear any GL error and gracefully fall back to 8-bit RGBA
+            GLES20.glGetError()
+        }
+
+        GLES20.glTexImage2D(
+            GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA,
+            width, height, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null
+        )
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fboId)
+        GLES20.glFramebufferTexture2D(
+            GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0,
+            GLES20.GL_TEXTURE_2D, texId, 0
+        )
+        return GLES20.glCheckFramebufferStatus(GLES20.GL_FRAMEBUFFER) == GLES20.GL_FRAMEBUFFER_COMPLETE
+    }
+
     private fun ensureBokehFbosInitialized(): Boolean {
         if (bokehFboIds[0] != 0 && bokehFboIds[1] != 0 && bokehTexIds[0] != 0 && bokehTexIds[1] != 0) {
             return true
@@ -4025,21 +4730,7 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
         for (i in 0..1) {
             val w = dims[i * 2]
             val h = dims[i * 2 + 1]
-            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texs[i])
-            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
-            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
-            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
-            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
-            GLES20.glTexImage2D(
-                GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA,
-                w, h, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null
-            )
-            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fbos[i])
-            GLES20.glFramebufferTexture2D(
-                GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0,
-                GLES20.GL_TEXTURE_2D, texs[i], 0
-            )
-            if (GLES20.glCheckFramebufferStatus(GLES20.GL_FRAMEBUFFER) != GLES20.GL_FRAMEBUFFER_COMPLETE) {
+            if (!allocateColorFboAttachment(fbos[i], texs[i], w, h, preferHalfFloat = true)) {
                 allOk = false
             }
         }
@@ -4052,6 +4743,69 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
         GLES20.glDeleteFramebuffers(2, fbos, 0)
         GLES20.glDeleteTextures(2, texs, 0)
         return false
+    }
+
+    private fun ensureTemporalFbosInitialized(): Boolean {
+        if (temporalFboIds[0] != 0 && temporalFboIds[1] != 0 && temporalTexIds[0] != 0 && temporalTexIds[1] != 0) {
+            return true
+        }
+        val fbos = IntArray(2)
+        val texs = IntArray(2)
+        GLES20.glGenFramebuffers(2, fbos, 0)
+        GLES20.glGenTextures(2, texs, 0)
+        var allOk = true
+        for (i in 0..1) {
+            if (!allocateColorFboAttachment(fbos[i], texs[i], TEMPORAL_DENOISE_W, TEMPORAL_DENOISE_H, preferHalfFloat = true)) {
+                allOk = false
+            }
+        }
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+        if (allOk) {
+            temporalFboIds[0] = fbos[0]; temporalFboIds[1] = fbos[1]
+            temporalTexIds[0] = texs[0]; temporalTexIds[1] = texs[1]
+            return true
+        }
+        GLES20.glDeleteFramebuffers(2, fbos, 0)
+        GLES20.glDeleteTextures(2, texs, 0)
+        return false
+    }
+
+    private fun renderTemporalDenoisePass(uprightMatrix: FloatArray): Boolean {
+        if (temporalDenoiseProgram == 0 || !ensureTemporalFbosInitialized()) return false
+        val prevIdx = temporalPingPong
+        val dstIdx = 1 - prevIdx
+
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, temporalFboIds[dstIdx])
+        GLES20.glViewport(0, 0, TEMPORAL_DENOISE_W, TEMPORAL_DENOISE_H)
+        GLES20.glUseProgram(temporalDenoiseProgram)
+
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, cameraTexId)
+        GLES20.glUniform1i(tdSamplerLoc, 0)
+
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
+        val prevTex = if (temporalInitialized && temporalTexIds[prevIdx] != 0) temporalTexIds[prevIdx] else dummy2dTexId
+        if (prevTex != 0) GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, prevTex)
+        GLES20.glUniform1i(tdPrevSamplerLoc, 1)
+
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        GLES20.glUniformMatrix4fv(tdTexMatLoc, 1, false, uprightMatrix, 0)
+        GLES20.glUniform1f(tdInitLoc, if (temporalInitialized) 1f else 0f)
+        GLES20.glUniform1f(tdInputIsHlgLoc, if (hlg10InputActive) 1f else 0f)
+        GLES20.glUniform2f(tdTexelSizeLoc, 1f / TEMPORAL_DENOISE_W.toFloat(), 1f / TEMPORAL_DENOISE_H.toFloat())
+
+        GLES20.glEnableVertexAttribArray(tdPosLoc)
+        GLES20.glVertexAttribPointer(tdPosLoc, 2, GLES20.GL_FLOAT, false, 0, quadPosBuf)
+        GLES20.glEnableVertexAttribArray(tdUvLoc)
+        GLES20.glVertexAttribPointer(tdUvLoc, 2, GLES20.GL_FLOAT, false, 0, quadUvBuf)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, STRIP_VERTEX_COUNT)
+        GLES20.glDisableVertexAttribArray(tdPosLoc)
+        GLES20.glDisableVertexAttribArray(tdUvLoc)
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+
+        temporalPingPong = dstIdx
+        temporalInitialized = true
+        return true
     }
 
     private fun renderDualKawaseBokehPyramid(
@@ -4150,6 +4904,16 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
         val version = IntArray(2)
         if (!EGL14.eglInitialize(display, version, 0, version, 1)) return false
 
+        val recordableEs3Attribs = intArrayOf(
+            EGL14.EGL_RED_SIZE, 8,
+            EGL14.EGL_GREEN_SIZE, 8,
+            EGL14.EGL_BLUE_SIZE, 8,
+            EGL14.EGL_ALPHA_SIZE, 8,
+            EGL14.EGL_SURFACE_TYPE, EGL14.EGL_WINDOW_BIT or EGL14.EGL_PBUFFER_BIT,
+            EGL14.EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT_KHR,
+            EGL_RECORDABLE_ANDROID, 1,
+            EGL14.EGL_NONE
+        )
         val recordableAttribs = intArrayOf(
             EGL14.EGL_RED_SIZE, 8,
             EGL14.EGL_GREEN_SIZE, 8,
@@ -4179,13 +4943,30 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
         )
         val configs = arrayOfNulls<EGLConfig>(1)
         val numConfigs = IntArray(1)
-        val chosen = (EGL14.eglChooseConfig(display, recordableAttribs, 0, configs, 0, 1, numConfigs, 0) && numConfigs[0] > 0) ||
+        val choseEs3Config = EGL14.eglChooseConfig(display, recordableEs3Attribs, 0, configs, 0, 1, numConfigs, 0) && numConfigs[0] > 0
+        val chosen = choseEs3Config ||
+            (EGL14.eglChooseConfig(display, recordableAttribs, 0, configs, 0, 1, numConfigs, 0) && numConfigs[0] > 0) ||
             (EGL14.eglChooseConfig(display, attribs, 0, configs, 0, 1, numConfigs, 0) && numConfigs[0] > 0) ||
             (EGL14.eglChooseConfig(display, fallbackAttribs, 0, configs, 0, 1, numConfigs, 0) && numConfigs[0] > 0)
         if (!chosen) return false
         val cfg = configs[0] ?: return false
-        val ctxAttribs = intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE)
-        val context = EGL14.eglCreateContext(display, cfg, EGL14.EGL_NO_CONTEXT, ctxAttribs, 0)
+
+        var createdEs3 = false
+        var context: EGLContext? = if (choseEs3Config) {
+            val es3CtxAttribs = intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 3, EGL14.EGL_NONE)
+            val c3 = EGL14.eglCreateContext(display, cfg, EGL14.EGL_NO_CONTEXT, es3CtxAttribs, 0)
+            if (c3 != null && c3 != EGL14.EGL_NO_CONTEXT) {
+                createdEs3 = true
+                c3
+            } else {
+                EGL14.eglGetError()
+                null
+            }
+        } else null
+        if (context == null || context == EGL14.EGL_NO_CONTEXT) {
+            val ctxAttribs = intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE)
+            context = EGL14.eglCreateContext(display, cfg, EGL14.EGL_NO_CONTEXT, ctxAttribs, 0)
+        }
         if (context == null || context == EGL14.EGL_NO_CONTEXT) {
             Log.w(TAG, "eglCreateContext failed: 0x${Integer.toHexString(EGL14.eglGetError())}")
             return false
@@ -4205,11 +4986,19 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
 
         if (!makeCurrent(pbuf)) return false
 
+        gles3ContextActive = createdEs3
+        val glExtensions = runCatching { GLES20.glGetString(GLES20.GL_EXTENSIONS).orEmpty() }.getOrDefault("")
+        halfFloatRenderTargetsSupported = createdEs3 && (
+            glExtensions.contains("GL_EXT_color_buffer_half_float") ||
+                glExtensions.contains("GL_EXT_color_buffer_float")
+            )
+
         passthroughProgram = linkProgram(VERTEX_SHADER, PASSTHROUGH_FRAGMENT_SHADER)
         unifiedProgram = linkProgram(VERTEX_SHADER, UNIFIED_FRAGMENT_SHADER)
         matteProgram = linkProgram(VERTEX_SHADER, MATTE_FRAGMENT_SHADER)
         kawaseDownProgram = linkProgram(VERTEX_SHADER, KAWASE_DOWNSAMPLE_FRAGMENT_SHADER)
         kawaseBlurProgram = linkProgram(VERTEX_SHADER, KAWASE_BLUR_FRAGMENT_SHADER)
+        temporalDenoiseProgram = linkProgram(VERTEX_SHADER, TEMPORAL_DENOISE_FRAGMENT_SHADER)
         stripProgram = linkProgram(VERTEX_SHADER, LUT_STRIP_FRAGMENT_SHADER)
         if (passthroughProgram == 0 || unifiedProgram == 0) {
             Log.e(TAG, "Failed to compile live preview GL programs")
@@ -4293,7 +5082,10 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
         uniMatteSamplerLoc = GLES20.glGetUniformLocation(unifiedProgram, "uMatteSampler")
         uniLut3dSamplerLoc = GLES20.glGetUniformLocation(unifiedProgram, "uLut3dSampler")
         uniBokehSamplerLoc = GLES20.glGetUniformLocation(unifiedProgram, "uBokehSampler")
+        uniTemporalSamplerLoc = GLES20.glGetUniformLocation(unifiedProgram, "uTemporalSampler")
         uniHasBokehPyramidLoc = GLES20.glGetUniformLocation(unifiedProgram, "uHasBokehPyramid")
+        uniHasTemporalDenoiseLoc = GLES20.glGetUniformLocation(unifiedProgram, "uHasTemporalDenoise")
+        uniProLogLoc = GLES20.glGetUniformLocation(unifiedProgram, "uProLog")
         uniInputIsHlgLoc = GLES20.glGetUniformLocation(unifiedProgram, "uInputIsHlg")
         uniHwFocusDioptersLoc = GLES20.glGetUniformLocation(unifiedProgram, "uHwFocusDiopters")
         uniHwApertureLoc = GLES20.glGetUniformLocation(unifiedProgram, "uHwAperture")
@@ -4353,6 +5145,15 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
         uniBgAspectLoc = GLES20.glGetUniformLocation(unifiedProgram, "uBgAspect")
         uniLightWrapLoc = GLES20.glGetUniformLocation(unifiedProgram, "uLightWrap")
         uniNightBoostLoc = GLES20.glGetUniformLocation(unifiedProgram, "uNightBoost")
+        uniAnamorphicFactorLoc = GLES20.glGetUniformLocation(unifiedProgram, "uAnamorphicFactor")
+        uniManualWbGainsLoc = GLES20.glGetUniformLocation(unifiedProgram, "uManualWbGains")
+        uniIsPreviewTargetLoc = GLES20.glGetUniformLocation(unifiedProgram, "uIsPreviewTarget")
+        uniFocusPeakingLoc = GLES20.glGetUniformLocation(unifiedProgram, "uFocusPeaking")
+        uniZebraThresholdLoc = GLES20.glGetUniformLocation(unifiedProgram, "uZebraThreshold")
+        uniFalseColorLoc = GLES20.glGetUniformLocation(unifiedProgram, "uFalseColor")
+        uniCineMistLoc = GLES20.glGetUniformLocation(unifiedProgram, "uCineMist")
+        uniSplitPositionLoc = GLES20.glGetUniformLocation(unifiedProgram, "uSplitPosition")
+        uniLightTrailsLoc = GLES20.glGetUniformLocation(unifiedProgram, "uLightTrails")
 
         if (kawaseDownProgram != 0) {
             kdPosLoc = GLES20.glGetAttribLocation(kawaseDownProgram, "aPosition")
@@ -4372,6 +5173,16 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
             kbSrcSamplerLoc = GLES20.glGetUniformLocation(kawaseBlurProgram, "uSrcSampler")
             kbTexelSizeLoc = GLES20.glGetUniformLocation(kawaseBlurProgram, "uTexelSize")
             kbOffsetLoc = GLES20.glGetUniformLocation(kawaseBlurProgram, "uOffset")
+        }
+        if (temporalDenoiseProgram != 0) {
+            tdPosLoc = GLES20.glGetAttribLocation(temporalDenoiseProgram, "aPosition")
+            tdUvLoc = GLES20.glGetAttribLocation(temporalDenoiseProgram, "aTexCoord")
+            tdTexMatLoc = GLES20.glGetUniformLocation(temporalDenoiseProgram, "uTexMatrix")
+            tdSamplerLoc = GLES20.glGetUniformLocation(temporalDenoiseProgram, "uTexSampler")
+            tdPrevSamplerLoc = GLES20.glGetUniformLocation(temporalDenoiseProgram, "uPrevFrameSampler")
+            tdInitLoc = GLES20.glGetUniformLocation(temporalDenoiseProgram, "uTemporalInit")
+            tdInputIsHlgLoc = GLES20.glGetUniformLocation(temporalDenoiseProgram, "uInputIsHlg")
+            tdTexelSizeLoc = GLES20.glGetUniformLocation(temporalDenoiseProgram, "uTexelSize")
         }
     }
 
@@ -4542,7 +5353,17 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
                     GLES20.glDeleteTextures(2, bokehTexIds, 0)
                     bokehTexIds[0] = 0; bokehTexIds[1] = 0
                 }
+                if (temporalFboIds[0] != 0 || temporalFboIds[1] != 0) {
+                    GLES20.glDeleteFramebuffers(2, temporalFboIds, 0)
+                    temporalFboIds[0] = 0; temporalFboIds[1] = 0
+                }
+                if (temporalTexIds[0] != 0 || temporalTexIds[1] != 0) {
+                    GLES20.glDeleteTextures(2, temporalTexIds, 0)
+                    temporalTexIds[0] = 0; temporalTexIds[1] = 0
+                }
                 bokehPyramidReady = false
+                temporalDenoiseReady = false
+                temporalInitialized = false
                 maskInitialized = false
                 if (bgPlateFboId != 0) {
                     GLES20.glDeleteFramebuffers(1, intArrayOf(bgPlateFboId), 0)
@@ -4591,6 +5412,10 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
                 if (kawaseBlurProgram != 0) {
                     GLES20.glDeleteProgram(kawaseBlurProgram)
                     kawaseBlurProgram = 0
+                }
+                if (temporalDenoiseProgram != 0) {
+                    GLES20.glDeleteProgram(temporalDenoiseProgram)
+                    temporalDenoiseProgram = 0
                 }
                 if (stripProgram != 0) {
                     GLES20.glDeleteProgram(stripProgram)

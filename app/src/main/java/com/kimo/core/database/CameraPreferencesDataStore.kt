@@ -12,15 +12,21 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.kimo.core.model.AspectRatioPreset
+import com.kimo.feature.camera.domain.model.AnamorphicDeSqueeze
 import com.kimo.feature.camera.domain.model.CameraColorMode
 import com.kimo.feature.camera.domain.model.CameraMicSource
 import com.kimo.feature.camera.domain.model.CameraQualityConfig
 import com.kimo.feature.camera.domain.model.CameraResolution
+import com.kimo.feature.camera.domain.model.CinemaFrameGuide
+import com.kimo.feature.camera.domain.model.ProPresetSlot
+import com.kimo.feature.camera.domain.model.SavedProPreset
 import com.kimo.feature.camera.domain.model.TeleprompterConfig
 import com.kimo.feature.camera.domain.model.TeleprompterScrollDirection
 import com.kimo.feature.camera.domain.model.TeleprompterTextAlign
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
 private val Context.cameraPrefsDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "kimo_camera_studio_prefs"
@@ -31,7 +37,8 @@ data class PersistedCameraStudioPrefs(
     val teleprompter: TeleprompterConfig = TeleprompterConfig(),
     val favoriteFilterIds: Set<String> = emptySet(),
     val favoriteTemplateIds: Set<String> = emptySet(),
-    val lastActiveScriptId: String? = null
+    val lastActiveScriptId: String? = null,
+    val savedProPresets: Map<ProPresetSlot, SavedProPreset> = emptyMap()
 )
 
 class CameraPreferencesDataStore(context: Context) {
@@ -50,6 +57,13 @@ class CameraPreferencesDataStore(context: Context) {
         val ASPECT_RATIO = stringPreferencesKey("cam_aspect_ratio")
         val MAX_DURATION_SEC = intPreferencesKey("cam_max_duration_sec")
         val SAVE_GALLERY_COPY = booleanPreferencesKey("cam_save_gallery_copy")
+        val ULTRA_HDR_ENABLED = booleanPreferencesKey("cam_ultra_hdr_enabled")
+        val RAW_CAPTURE_ENABLED = booleanPreferencesKey("cam_raw_capture_enabled")
+        val BURST_LOW_LIGHT_STACK = booleanPreferencesKey("cam_burst_low_light_stack")
+        val ANAMORPHIC_DESQUEEZE = stringPreferencesKey("cam_anamorphic_desqueeze")
+        val CINEMA_FRAME_GUIDE = stringPreferencesKey("cam_cinema_frame_guide")
+        val AUDIO_METER_ENABLED = booleanPreferencesKey("cam_audio_meter_enabled")
+        val VOICE_ISOLATION_ENABLED = booleanPreferencesKey("cam_voice_isolation_enabled")
 
         val TP_SPEED = floatPreferencesKey("tp_speed")
         val TP_FONT_SP = floatPreferencesKey("tp_font_sp")
@@ -71,7 +85,10 @@ class CameraPreferencesDataStore(context: Context) {
         val FAV_FILTERS = stringSetPreferencesKey("fav_filter_ids")
         val FAV_TEMPLATES = stringSetPreferencesKey("fav_template_ids")
         val LAST_SCRIPT_ID = stringPreferencesKey("last_script_id")
+        val PRO_PRESETS_JSON = stringPreferencesKey("pro_presets_json")
     }
+
+    private val proPresetJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
     val prefsFlow: Flow<PersistedCameraStudioPrefs> = dataStore.data.map { p ->
         val resolution = p[Keys.RESOLUTION]?.let { raw ->
@@ -93,6 +110,13 @@ class CameraPreferencesDataStore(context: Context) {
             TeleprompterScrollDirection.entries.firstOrNull { it.name == raw }
         } ?: TeleprompterScrollDirection.UP
 
+        val anamorphic = p[Keys.ANAMORPHIC_DESQUEEZE]?.let { raw ->
+            AnamorphicDeSqueeze.entries.firstOrNull { it.name == raw }
+        } ?: AnamorphicDeSqueeze.OFF
+        val frameGuide = p[Keys.CINEMA_FRAME_GUIDE]?.let { raw ->
+            CinemaFrameGuide.entries.firstOrNull { it.name == raw }
+        } ?: CinemaFrameGuide.OFF
+
         PersistedCameraStudioPrefs(
             quality = CameraQualityConfig(
                 resolution = resolution,
@@ -106,7 +130,14 @@ class CameraPreferencesDataStore(context: Context) {
                 micSource = micSource,
                 aspectRatio = aspect,
                 maxDurationSeconds = p[Keys.MAX_DURATION_SEC] ?: 0,
-                saveToGalleryCopy = p[Keys.SAVE_GALLERY_COPY] ?: true
+                saveToGalleryCopy = p[Keys.SAVE_GALLERY_COPY] ?: true,
+                ultraHdrEnabled = p[Keys.ULTRA_HDR_ENABLED] ?: false,
+                rawCaptureEnabled = p[Keys.RAW_CAPTURE_ENABLED] ?: false,
+                burstLowLightStackEnabled = p[Keys.BURST_LOW_LIGHT_STACK] ?: true,
+                anamorphicDeSqueeze = anamorphic,
+                cinemaFrameGuide = frameGuide,
+                audioMeterEnabled = p[Keys.AUDIO_METER_ENABLED] ?: true,
+                voiceIsolationEnabled = p[Keys.VOICE_ISOLATION_ENABLED] ?: false
             ),
             teleprompter = TeleprompterConfig(
                 scrollSpeedPxPerSec = p[Keys.TP_SPEED] ?: 42f,
@@ -128,7 +159,12 @@ class CameraPreferencesDataStore(context: Context) {
             ),
             favoriteFilterIds = p[Keys.FAV_FILTERS] ?: emptySet(),
             favoriteTemplateIds = p[Keys.FAV_TEMPLATES] ?: emptySet(),
-            lastActiveScriptId = p[Keys.LAST_SCRIPT_ID]
+            lastActiveScriptId = p[Keys.LAST_SCRIPT_ID],
+            savedProPresets = p[Keys.PRO_PRESETS_JSON]?.let { raw ->
+                runCatching {
+                    proPresetJson.decodeFromString<List<SavedProPreset>>(raw).associateBy { it.slot }
+                }.getOrDefault(emptyMap())
+            } ?: emptyMap()
         )
     }
 
@@ -146,6 +182,13 @@ class CameraPreferencesDataStore(context: Context) {
             p[Keys.ASPECT_RATIO] = config.aspectRatio.name
             p[Keys.MAX_DURATION_SEC] = config.maxDurationSeconds
             p[Keys.SAVE_GALLERY_COPY] = config.saveToGalleryCopy
+            p[Keys.ULTRA_HDR_ENABLED] = config.ultraHdrEnabled
+            p[Keys.RAW_CAPTURE_ENABLED] = config.rawCaptureEnabled
+            p[Keys.BURST_LOW_LIGHT_STACK] = config.burstLowLightStackEnabled
+            p[Keys.ANAMORPHIC_DESQUEEZE] = config.anamorphicDeSqueeze.name
+            p[Keys.CINEMA_FRAME_GUIDE] = config.cinemaFrameGuide.name
+            p[Keys.AUDIO_METER_ENABLED] = config.audioMeterEnabled
+            p[Keys.VOICE_ISOLATION_ENABLED] = config.voiceIsolationEnabled
         }
     }
 
@@ -181,6 +224,15 @@ class CameraPreferencesDataStore(context: Context) {
     suspend fun saveLastActiveScriptId(scriptId: String?) {
         dataStore.edit { p ->
             if (scriptId == null) p.remove(Keys.LAST_SCRIPT_ID) else p[Keys.LAST_SCRIPT_ID] = scriptId
+        }
+    }
+
+    suspend fun saveProPresets(presets: Map<ProPresetSlot, SavedProPreset>) {
+        val encoded = runCatching {
+            proPresetJson.encodeToString(presets.values.sortedBy { it.slot.ordinal })
+        }.getOrNull() ?: return
+        dataStore.edit { p ->
+            p[Keys.PRO_PRESETS_JSON] = encoded
         }
     }
 }

@@ -102,6 +102,7 @@ import com.kimo.design.components.StudioPrimaryPillButton
 import com.kimo.design.tokens.KimoHaptics
 import com.kimo.design.tokens.KimoPalette
 import com.kimo.feature.camera.data.camera.CameraXController
+import com.kimo.feature.camera.domain.model.AnamorphicDeSqueeze
 import com.kimo.feature.camera.domain.model.BuiltInGreenScreenBackdrops
 import com.kimo.feature.camera.domain.model.CameraCaptureMode
 import com.kimo.feature.camera.domain.model.CameraEffectKind
@@ -110,6 +111,7 @@ import com.kimo.feature.camera.domain.model.CameraLensFacing
 import com.kimo.feature.camera.domain.model.CameraLookRecipe
 import com.kimo.feature.camera.domain.model.CameraTool
 import com.kimo.feature.camera.domain.model.CameraUiState
+import com.kimo.feature.camera.domain.model.DualCameraMode
 import com.kimo.feature.camera.domain.model.FocusTapIndicator
 import com.kimo.feature.camera.domain.model.GreenScreenConfig
 import com.kimo.feature.camera.domain.model.StudioPortraitMode
@@ -242,11 +244,25 @@ fun CameraPreview(
     onUnlockAeAf: () -> Unit = {},
     onFlipCamera: () -> Unit = {},
     onSensorOrientationChanged: (Float) -> Unit = {},
-    onHorizonRollChanged: (Float) -> Unit = {},
+    onHorizonRollChanged: (Float, Float, Float) -> Unit = { _, _, _ -> },
+    onSplitScreenDrag: (Float) -> Unit = {},
     onTapOpener: (focusSubtitle: Boolean) -> Unit = {},
     recordingStartedNonce: Int = 0,
     onUpdateGreenScreenTransform: (scale: Float, offsetX: Float, offsetY: Float) -> Unit = { _, _, _ -> },
     onResetGreenScreenTransform: () -> Unit = {},
+    onHistogramUpdated: (List<Float>) -> Unit = {},
+    onToggleVoiceIsolation: () -> Unit = {},
+    onSwapDualCamera: () -> Unit = {},
+    onCloseDualCamera: () -> Unit = {},
+    liveTileBitmapProvider: () -> ImageBitmap? = { null },
+    onDualHardwareStateChanged: (Boolean, String?) -> Unit = { _, _ -> },
+    onSelectMultiPanelSlot: (Int) -> Unit = {},
+    onUpdateMultiPanelSplitRatios: (Float?, Float?, Float?) -> Unit = { _, _, _ -> },
+    onUpdateMultiPanelPipTransform: (Float, Float, Float, Float) -> Unit = { _, _, _, _ -> },
+    onUpdateMultiPanelSlotTransform: (Int, Float, Float, Float, Float) -> Unit = { _, _, _, _, _ -> },
+    onResetMultiPanelSlotTransform: (Int) -> Unit = {},
+    onToggleMultiPanelSlotMirror: (Int) -> Unit = {},
+    onRequestLocationPermission: () -> Unit = {},
     onReady: () -> Unit,
     onError: (String) -> Unit,
     modifier: Modifier = Modifier
@@ -255,6 +271,9 @@ fun CameraPreview(
     val view = LocalView.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var previewViewRef by remember { mutableStateOf<PreviewView?>(null) }
+    var secondaryPreviewViewRef by remember { mutableStateOf<PreviewView?>(null) }
+    var dualHardwareBindFailed by remember { mutableStateOf(false) }
+    var frozenSlotBitmaps by remember { mutableStateOf<Map<Int, ImageBitmap>>(emptyMap()) }
     var containerSize by remember { mutableStateOf(IntSize(1, 1)) }
     var isStreaming by remember { mutableStateOf(false) }
     var glProcessorActive by remember { mutableStateOf(true) }
@@ -293,6 +312,8 @@ fun CameraPreview(
     val latestHorizonLock by rememberUpdatedState(state.quality.horizontalLockEnabled)
     val latestShowLevel by rememberUpdatedState(state.quality.showLevelIndicator)
     val latestHaptics by rememberUpdatedState(hapticsEnabled)
+    val latestOnHistogramUpdated by rememberUpdatedState(onHistogramUpdated)
+    val latestOnCloseDualCamera by rememberUpdatedState(onCloseDualCamera)
 
     // Ensure preview ref clears cleanly when permission drops so re-grant remounts cleanly immediately
     LaunchedEffect(state.cameraPermissionGranted) {
@@ -340,7 +361,11 @@ fun CameraPreview(
                     shakeOffsetY = orientation.shakeOffsetY,
                     rollingShutterSkew = orientation.rollingShutterSkew
                 )
-                latestOnHorizonRollChanged(orientation.rollDegrees)
+                latestOnHorizonRollChanged(
+                    orientation.unwrappedRollDegrees,
+                    orientation.shakeOffsetX,
+                    orientation.shakeOffsetY
+                )
             } else {
                 if (abs(continuousRollDeg.floatValue) > 0.05f) continuousRollDeg.floatValue = 0f
                 if (abs(shakeOffsetXNorm.floatValue) > 0.001f) shakeOffsetXNorm.floatValue = 0f
@@ -430,11 +455,15 @@ fun CameraPreview(
     val selfieSegmenterFile = remember(neuralVisionRuntime, hasSelfieSegmenterModel) {
         neuralVisionRuntime?.resolveSelfieSegmenterFile()
     }
-    val stageLightMaskAnalyzer = remember(context, doubleBufferedMaskStore, selfieSegmenterFile) {
+    val depthModelFile = remember(neuralVisionRuntime) {
+        neuralVisionRuntime?.resolveMonocularDepthFile()
+    }
+    val stageLightMaskAnalyzer = remember(context, doubleBufferedMaskStore, selfieSegmenterFile, depthModelFile) {
         StageLightMaskAnalyzer(
             context = context,
             maskStore = doubleBufferedMaskStore,
             modelFile = selfieSegmenterFile,
+            depthModelFile = depthModelFile,
             isFrontCamera = state.lensFacing == CameraLensFacing.FRONT
         )
     }
@@ -462,9 +491,20 @@ fun CameraPreview(
         }
     }
 
-    LaunchedEffect(useAiGpuMaskFeed, state.lensFacing, stageLightMaskAnalyzer, controller) {
+    LaunchedEffect(
+        useAiGpuMaskFeed,
+        state.lensFacing,
+        state.captureMode,
+        state.activeEffect.enabled,
+        state.activeEffect.kind,
+        state.greenScreen.enabled,
+        stageLightMaskAnalyzer,
+        controller
+    ) {
         val isFront = state.lensFacing == CameraLensFacing.FRONT
         stageLightMaskAnalyzer.isFrontCamera = isFront
+        stageLightMaskAnalyzer.allowNonHumanDepth = !state.greenScreen.enabled &&
+            (state.captureMode.isPortraitOrStudio || (state.activeEffect.enabled && state.activeEffect.kind == CameraEffectKind.BG_BLUR))
         stageLightMaskAnalyzer.enableSegmentation = useAiGpuMaskFeed
         stageLightMaskAnalyzer.isEnabled = useAiGpuMaskFeed
         controller.setDirectImageAnalyzer(if (useAiGpuMaskFeed) stageLightMaskAnalyzer else null)
@@ -483,32 +523,42 @@ fun CameraPreview(
 
     val hasCustomGpuLook = (state.activeFilter.id != CameraFilterCatalog.NONE.id && state.filterIntensity > 0.02f) ||
         state.photographicStyle.isActive ||
+        state.quality.colorMode == com.kimo.feature.camera.domain.model.CameraColorMode.LOG ||
         (state.retouch.enabled && !state.retouch.isDefault) ||
         (state.activeEffect.enabled && state.activeEffect.kind != CameraEffectKind.NONE && state.activeEffect.intensity > 0.01f) ||
         state.greenScreen.enabled ||
         state.quality.horizontalLockEnabled ||
+        state.quality.anamorphicDeSqueeze != AnamorphicDeSqueeze.OFF ||
         controller.liveGlProcessor.hasActive3dLutForPhotoCapture() ||
         (state.captureMode.isPortraitOrStudio && (state.studioPortraitMode != StudioPortraitMode.NATURAL || kotlin.math.abs(state.studioBlurIntensity - 0.55f) > 0.08f))
 
     // Rebind CameraX ONLY when hardware session inputs genuinely change (never on Horizon Lock or Video/Photo/Studio switches!)
     val lastAnalysisTs = remember { java.util.concurrent.atomic.AtomicLong(0L) }
     val hardwareSessionGroup = controller.hardwareSessionGroup(state.captureMode)
+    val wantsDualHardwareConcurrent = state.isDualOrMultiPanelActive &&
+        state.capabilities.supportsConcurrentDualCamera &&
+        !dualHardwareBindFailed
     LaunchedEffect(
         state.cameraPermissionGranted,
         state.cameraAvailable,
         state.lensFacing,
+        wantsDualHardwareConcurrent,
         hardwareSessionGroup,
         state.quality.resolution,
         state.quality.fps,
         state.quality.colorMode,
+        state.quality.ultraHdrEnabled,
+        state.quality.rawCaptureEnabled,
         state.quality.videoStabilizationEnabled,
         state.nightBoostEnabled,
         hasCustomGpuLook,
         needsFrameAnalysis,
         useAiGpuMaskFeed,
+        depthModelFile,
         previewViewRef
     ) {
         val pv = previewViewRef ?: return@LaunchedEffect
+        if (wantsDualHardwareConcurrent) return@LaunchedEffect
         if (state.cameraPermissionGranted && state.cameraAvailable) {
             controller.bindCamera(
                 lifecycleOwner = lifecycleOwner,
@@ -553,7 +603,9 @@ fun CameraPreview(
                         }
                     }
                 } else null,
-                onCapabilitiesReady = onCapabilitiesReady,
+                onCapabilitiesReady = { caps ->
+                    onCapabilitiesReady(caps.copy(supportsNeuralDepthModel = depthModelFile != null))
+                },
                 onZoomChanged = onZoomObserved,
                 onGlProcessorActiveChanged = { active -> glProcessorActive = active },
                 onReady = onReady,
@@ -589,17 +641,103 @@ fun CameraPreview(
         }
     }
 
-    // Zero-stall live filter/effect tile thumbnail feed:
-    // Primary path reads tiny 128x160 FBO directly on the GL thread (~4.5fps, ZERO Main-thread getBitmap() blocking!).
-    // Fallback path (only if CameraEffect unavailable) throttles gently to ~4fps.
-    DisposableEffect(sampleLiveTiles, glProcessorActive, state.cameraPermissionGranted, state.cameraAvailable, controller) {
-        if (sampleLiveTiles && glProcessorActive && state.cameraPermissionGranted && state.cameraAvailable) {
+    // Dedicated PRO Mode: apply Camera2 manual ISO / Shutter / Focus / White Balance live without rebinding
+    LaunchedEffect(
+        state.manualPro,
+        state.captureMode,
+        state.cameraPermissionGranted,
+        state.cameraAvailable,
+        controller
+    ) {
+        if (state.cameraPermissionGranted && state.cameraAvailable) {
+            controller.applyManualProControls(
+                config = state.manualPro,
+                isProMode = state.captureMode == CameraCaptureMode.PRO
+            )
+        }
+    }
+
+    // Live GPU Exposure Histogram (~8Hz readback strictly when Pro Mode Histogram is toggled ON)
+    DisposableEffect(
+        state.captureMode,
+        state.manualPro.histogramEnabled,
+        glProcessorActive,
+        state.cameraPermissionGranted,
+        state.cameraAvailable,
+        controller
+    ) {
+        val shouldStreamHistogram = state.captureMode == CameraCaptureMode.PRO &&
+            state.manualPro.histogramEnabled &&
+            glProcessorActive &&
+            state.cameraPermissionGranted &&
+            state.cameraAvailable
+        if (shouldStreamHistogram) {
+            controller.liveGlProcessor.setHistogramCallback(true) { bins ->
+                latestOnHistogramUpdated(bins)
+            }
+        } else {
+            controller.liveGlProcessor.setHistogramCallback(false, null)
+        }
+        onDispose {
+            controller.liveGlProcessor.setHistogramCallback(false, null)
+        }
+    }
+
+    // Resilient Dual-Camera Concurrent Hardware binding (zero-error fallback to Single-ISP Live Split)
+    LaunchedEffect(
+        state.isDualOrMultiPanelActive,
+        state.dualCameraSwapped,
+        state.capabilities.supportsConcurrentDualCamera,
+        dualHardwareBindFailed,
+        state.cameraPermissionGranted,
+        state.cameraAvailable,
+        previewViewRef,
+        secondaryPreviewViewRef
+    ) {
+        if (!state.isDualOrMultiPanelActive) {
+            // Never unbind provider here (bindCamera handles rebind cleanly without racing)
+            controller.unbindDualConcurrentCamera(unbindProvider = false)
+            secondaryPreviewViewRef = null
+            dualHardwareBindFailed = false
+            frozenSlotBitmaps = emptyMap()
+            onDualHardwareStateChanged(false, null)
+            return@LaunchedEffect
+        }
+        if (!state.capabilities.supportsConcurrentDualCamera || dualHardwareBindFailed) {
+            onDualHardwareStateChanged(false, null)
+            return@LaunchedEffect
+        }
+        val primaryPv = previewViewRef ?: return@LaunchedEffect
+        val secondaryPv = secondaryPreviewViewRef ?: return@LaunchedEffect
+        if (state.cameraPermissionGranted && state.cameraAvailable) {
+            controller.bindDualConcurrentCamera(
+                lifecycleOwner = lifecycleOwner,
+                primaryPreviewView = primaryPv,
+                secondaryPreviewView = secondaryPv,
+                swapped = state.dualCameraSwapped,
+                onBound = { active ->
+                    onDualHardwareStateChanged(active, null)
+                    onReady()
+                },
+                onFallbackSingleLens = { infoMsg ->
+                    dualHardwareBindFailed = true
+                    onDualHardwareStateChanged(false, infoMsg)
+                }
+            )
+        }
+    }
+
+    // Zero-stall live tile feed for Filters, Effects, 33 Frames Deck, AND Multi-Panel Split panels!
+    val needsLiveTileFeed = sampleLiveTiles ||
+        (state.isDualOrMultiPanelActive && (!state.isDualHardwareConcurrentActive || state.multiPanel.layout.panelCount > 2))
+    DisposableEffect(needsLiveTileFeed, glProcessorActive, state.cameraPermissionGranted, state.cameraAvailable, controller) {
+        if (needsLiveTileFeed && glProcessorActive && state.cameraPermissionGranted && state.cameraAvailable) {
             controller.liveGlProcessor.setLiveTileSampling(true) { tileImg ->
                 latestOnLiveTileFrame(tileImg)
             }
         } else {
             controller.liveGlProcessor.setLiveTileSampling(false, null)
-            if (!sampleLiveTiles) {
+            if (!needsLiveTileFeed) {
                 latestOnLiveTileFrame(null)
             }
         }
@@ -608,24 +746,28 @@ fun CameraPreview(
         }
     }
 
-    LaunchedEffect(sampleLiveTiles, glProcessorActive, state.cameraPermissionGranted, state.cameraAvailable, previewViewRef, state.recordingPhase) {
-        if (glProcessorActive || !sampleLiveTiles || !state.cameraPermissionGranted || !state.cameraAvailable ||
+    LaunchedEffect(needsLiveTileFeed, glProcessorActive, state.cameraPermissionGranted, state.cameraAvailable, previewViewRef, state.recordingPhase) {
+        if (glProcessorActive || !needsLiveTileFeed || !state.cameraPermissionGranted || !state.cameraAvailable ||
             state.recordingPhase == com.kimo.feature.camera.domain.model.RecordingPhase.RECORDING
         ) {
             return@LaunchedEffect
         }
-        val pv = previewViewRef
-        if (pv != null && pv.width > 0 && pv.height > 0) {
-            val raw = controller.snapshotPreviewBitmap(pv)
-            if (raw != null && !raw.isRecycled) {
-                val scaledImg = withContext(Dispatchers.Default) {
-                    HardwarePreviewBuffer.downsampleCameraBitmap(raw, targetWidthPx = 84)
-                }
-                raw.recycle()
-                if (scaledImg != null) {
-                    latestOnLiveTileFrame(scaledImg)
+        while (isActive) {
+            val pv = previewViewRef
+            if (pv != null && pv.width > 0 && pv.height > 0) {
+                val raw = controller.snapshotPreviewBitmap(pv)
+                if (raw != null && !raw.isRecycled) {
+                    val targetW = if (state.isDualOrMultiPanelActive) 220 else 96
+                    val scaledImg = withContext(Dispatchers.Default) {
+                        HardwarePreviewBuffer.downsampleCameraBitmap(raw, targetWidthPx = targetW)
+                    }
+                    raw.recycle()
+                    if (scaledImg != null) {
+                        latestOnLiveTileFrame(scaledImg)
+                    }
                 }
             }
+            delay(if (state.isDualOrMultiPanelActive) 110L else 240L)
         }
     }
 
@@ -766,7 +908,10 @@ fun CameraPreview(
         state.studioCutoutBackdropHex,
         state.studioStageWhiteBackdrop,
         state.greenScreen,
-        state.nightBoostEnabled
+        state.nightBoostEnabled,
+        state.quality.colorMode,
+        state.quality.anamorphicDeSqueeze,
+        state.manualPro
     ) {
         CameraLookRecipe.fromUiState(state)
     }
@@ -1047,6 +1192,8 @@ fun CameraPreview(
                                 val fx = (offset.x / containerSize.width.coerceAtLeast(1)).coerceIn(0.05f, 0.95f)
                                 val fy = (offset.y / containerSize.height.coerceAtLeast(1)).coerceIn(0.05f, 0.95f)
                                 controller.liveGlProcessor.updateFocusPoint(fx, 1f - fy)
+                                stageLightMaskAnalyzer.focusPointNormX = fx
+                                stageLightMaskAnalyzer.focusPointNormY = fy
                                 latestOnFocusTap(fx, fy, true)
                             },
                             onTap = { offset ->
@@ -1056,6 +1203,8 @@ fun CameraPreview(
                                 val fx = (offset.x / containerSize.width.coerceAtLeast(1)).coerceIn(0.05f, 0.95f)
                                 val fy = (offset.y / containerSize.height.coerceAtLeast(1)).coerceIn(0.05f, 0.95f)
                                 controller.liveGlProcessor.updateFocusPoint(fx, 1f - fy)
+                                stageLightMaskAnalyzer.focusPointNormX = fx
+                                stageLightMaskAnalyzer.focusPointNormY = fy
                                 latestOnFocusTap(fx, fy, false)
                             }
                         )
@@ -1187,6 +1336,109 @@ fun CameraPreview(
                     drawLine(gridColor, Offset(0f, size.height / 3f), Offset(size.width, size.height / 3f), stroke)
                     drawLine(gridColor, Offset(0f, size.height * 2f / 3f), Offset(size.width, size.height * 2f / 3f), stroke)
                 }
+            }
+
+            // Cinema Frame Guides (2.39:1 CinemaScope, 1.85:1 Flat, 9:16 Safe Zone)
+            CinemaFrameGuidesOverlay(
+                guide = state.quality.cinemaFrameGuide,
+                modifier = Modifier.fillMaxSize()
+            )
+
+            // Interactive Multi-Panel Split & Dual-Camera Mode (2 / 3 / 4 Frames, Draggable Handles, Pinch/Zoom/Rotate)
+            if (state.isDualOrMultiPanelActive) {
+                CameraMultiPanelOverlay(
+                    panelState = state.multiPanel,
+                    dualCameraSwapped = state.dualCameraSwapped,
+                    hasConcurrentDualHardware = state.isDualHardwareConcurrentActive,
+                    liveTileBitmapProvider = liveTileBitmapProvider,
+                    frozenSlotBitmaps = frozenSlotBitmaps,
+                    hapticsEnabled = hapticsEnabled,
+                    onSecondaryPreviewReady = { secondaryPreviewViewRef = it },
+                    onSelectSlot = onSelectMultiPanelSlot,
+                    onUpdateSplitRatios = onUpdateMultiPanelSplitRatios,
+                    onUpdatePipTransform = onUpdateMultiPanelPipTransform,
+                    onUpdateSlotTransform = onUpdateMultiPanelSlotTransform,
+                    onResetSlotTransform = onResetMultiPanelSlotTransform,
+                    onToggleFreezeSlot = { slotIdx ->
+                        if (frozenSlotBitmaps.containsKey(slotIdx)) {
+                            frozenSlotBitmaps = frozenSlotBitmaps - slotIdx
+                        } else {
+                            val snap = previewViewRef?.let { pv ->
+                                controller.snapshotPreviewBitmap(pv)?.asImageBitmap()
+                            } ?: liveTileBitmapProvider()
+                            if (snap != null) {
+                                frozenSlotBitmaps = frozenSlotBitmaps + (slotIdx to snap)
+                            }
+                        }
+                    },
+                    onToggleMirrorSlot = onToggleMultiPanelSlotMirror,
+                    onSwapDualLenses = onSwapDualCamera,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            // Live 33-Frame Customizable Frame & Clock/GPS Stamp Overlay
+            if (state.activeFrame.isActive) {
+                val tel by controller.dslrTelemetry.collectAsStateWithLifecycle()
+                val exifText = "24mm · f/1.8 · ISO ${tel.iso} · ${tel.formattedShutterSpeed()}"
+                CameraLiveFrameOverlay(
+                    customization = state.activeFrame,
+                    stampData = state.liveStampData,
+                    exifSummary = exifText,
+                    horizonTiltDeg = horizonLevelDeg.floatValue,
+                    isCompactPreviewCard = false,
+                    onRequestLocationPermission = onRequestLocationPermission,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            // Live GPU Exposure Histogram (Pro Mode ghost-style luminance waveform)
+            if (state.captureMode == CameraCaptureMode.PRO &&
+                state.manualPro.histogramEnabled &&
+                state.liveHistogramBins.isNotEmpty()
+            ) {
+                LiveExposureHistogramOverlay(
+                    bins = state.liveHistogramBins,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(top = 60.dp, start = 14.dp)
+                )
+            }
+
+            // Cinema False Color IRE Legend (preview-only luminance band guide)
+            if (state.captureMode == CameraCaptureMode.PRO && state.manualPro.falseColorEnabled) {
+                FalseColorIreLegendOverlay(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(start = 12.dp)
+                )
+            }
+
+            // Before/After Look Split-Screen draggable divider (preview-only RAW vs graded look)
+            if (state.captureMode == CameraCaptureMode.PRO && state.manualPro.splitScreenEnabled) {
+                SplitScreenDividerOverlay(
+                    position = state.manualPro.splitScreenPosition,
+                    onPositionChange = onSplitScreenDrag,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            // Live Audio Level Meter & Voice Isolation badge (Video / Pro Video modes)
+            if (state.quality.audioMeterEnabled &&
+                state.quality.recordAudio &&
+                !state.isEffectiveStillCaptureMode &&
+                state.audioPermissionGranted
+            ) {
+                LiveAudioLevelMeterOverlay(
+                    levelDb = state.liveAudioLevelDb,
+                    peakHoldDb = state.liveAudioPeakHoldDb,
+                    isClipping = state.liveAudioClipping,
+                    voiceIsolationEnabled = state.quality.voiceIsolationEnabled,
+                    onToggleVoiceIsolation = onToggleVoiceIsolation,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 60.dp, end = 14.dp)
+                )
             }
 
             // Live Opener Title Card Preview inside Viewfinder (non-overlapping with Teleprompter)

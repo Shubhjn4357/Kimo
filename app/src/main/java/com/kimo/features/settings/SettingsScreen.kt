@@ -1,6 +1,12 @@
 package com.kimo.features.settings
 
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CameraMetadata
+import android.net.Uri
 import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
@@ -67,7 +73,14 @@ import com.kimo.design.components.StudioSelectableChip
 import com.kimo.design.components.StudioSettingSwitchRow
 import com.kimo.design.components.StudioSlider
 import com.kimo.design.components.StudioSurfaceCard
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import com.kimo.design.components.StudioPrimaryPillButton
+import com.kimo.design.components.StudioSecondaryButton
 import com.kimo.design.tokens.KimoSpacing
+import java.io.File
+import java.util.Locale
 import kotlin.math.roundToInt
 
 private data class AccentSwatchOption(
@@ -205,15 +218,74 @@ fun SettingsScreen(
     cacheUsageMb: Long = 0L,
     onCacheLimitChange: (Int) -> Unit = {},
     onClearTemporaryCache: () -> Unit = {},
+    onExportSettingsBackup: (Uri) -> Unit = {},
+    onImportSettingsBackup: (Uri) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     var expandAppearance by rememberSaveable { mutableStateOf(true) }
     var expandModels by rememberSaveable { mutableStateOf(true) }
     var expandEditor by rememberSaveable { mutableStateOf(true) }
     var expandCameraSounds by rememberSaveable { mutableStateOf(false) }
     var expandAudio by rememberSaveable { mutableStateOf(false) }
     var expandPrivacy by rememberSaveable { mutableStateOf(false) }
+    var expandDiagnostics by rememberSaveable { mutableStateOf(false) }
     var showAdvancedPerformance by remember { mutableStateOf(false) }
+    var storageRefreshNonce by remember { mutableStateOf(0) }
+
+    val settingsExportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri -> if (uri != null) onExportSettingsBackup(uri) }
+
+    val settingsImportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri -> if (uri != null) onImportSettingsBackup(uri) }
+
+    val storageStats = remember(cacheUsageMb, storageRefreshNonce) {
+        fun dirBytes(dir: File): Long =
+            if (!dir.exists()) 0L else dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+        val projectsBytes = dirBytes(File(context.filesDir, "projects")) + dirBytes(File(context.filesDir, "media"))
+        val takesBytes = dirBytes(File(context.filesDir, "camera_takes")) + dirBytes(File(context.filesDir, "recordings"))
+        Triple(
+            projectsBytes / (1024.0 * 1024.0),
+            takesBytes / (1024.0 * 1024.0),
+            cacheUsageMb.toDouble()
+        )
+    }
+
+    val cameraDiagnostics = remember(context) {
+        runCatching {
+            val mgr = context.getSystemService(CameraManager::class.java) ?: return@runCatching null
+            val backId = mgr.cameraIdList.firstOrNull { id ->
+                mgr.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
+            } ?: mgr.cameraIdList.firstOrNull() ?: return@runCatching null
+            val chars = mgr.getCameraCharacteristics(backId)
+            val hwLevel = when (chars.get(CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL)) {
+                CameraMetadata.INFO_SUPPORTED_HARDWARE_LEVEL_3 -> "LEVEL 3 (Pro)"
+                CameraMetadata.INFO_SUPPORTED_HARDWARE_LEVEL_FULL -> "FULL (Manual)"
+                CameraMetadata.INFO_SUPPORTED_HARDWARE_LEVEL_LIMITED -> "LIMITED"
+                CameraMetadata.INFO_SUPPORTED_HARDWARE_LEVEL_EXTERNAL -> "EXTERNAL"
+                else -> "LEGACY"
+            }
+            val caps = chars.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)?.toSet().orEmpty()
+            val rawDng = CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_RAW in caps
+            val tenBit = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_DYNAMIC_RANGE_TEN_BIT in caps
+            } else false
+            val concurrentDual = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                mgr.concurrentCameraIds.any { it.size >= 2 }
+            } else false
+            val isoRange = chars.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)
+            val isoLabel = if (isoRange != null) "${isoRange.lower}–${isoRange.upper}" else "Auto"
+            listOf(
+                "Hardware Level" to hwLevel,
+                "RAW DNG Capture" to if (rawDng) "Supported" else "Not reported",
+                "10-bit HDR Pipeline" to if (tenBit) "Supported" else "8-bit SDR",
+                "Concurrent Dual-Cam" to if (concurrentDual) "Supported" else "Single sensor",
+                "Manual ISO Range" to isoLabel
+            )
+        }.getOrNull() ?: listOf("Hardware Probe" to "Unavailable on this device")
+    }
 
     val activeAccentSummary = when {
         settings.dynamicColorEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> "Wallpaper Dynamic"
@@ -242,6 +314,77 @@ fun SettingsScreen(
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onBackground
             )
+
+            // Creator Workflow Profiles (One-tap global preset switch)
+            StudioSurfaceCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_workflow_profiles_card")
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Creator Workflow Profiles",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Configure default aspect ratio, resolution, FPS & audio cleanup in one tap.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val isReels = settings.defaultAspectRatio == AspectRatioPreset.PORTRAIT_9_16 &&
+                            settings.defaultFps == 60
+                        val isCinema = settings.defaultAspectRatio == AspectRatioPreset.LANDSCAPE_16_9 &&
+                            settings.defaultFps == 24 &&
+                            settings.defaultResolution == ExportResolution.UHD_4K
+                        val isVlog = settings.defaultAspectRatio == AspectRatioPreset.LANDSCAPE_16_9 &&
+                            settings.defaultFps == 30
+                        StudioSelectableChip(
+                            label = "Reels 9:16 60fps",
+                            selected = isReels,
+                            onClick = {
+                                onDefaultAspectChange(AspectRatioPreset.PORTRAIT_9_16)
+                                onDefaultResolutionChange(ExportResolution.FHD_1080P)
+                                onDefaultFpsChange(60)
+                                onDefaultNoiseCleanChange(true)
+                            },
+                            hapticsEnabled = settings.hapticsEnabled,
+                            testTag = "settings_profile_reels"
+                        )
+                        StudioSelectableChip(
+                            label = "Cinema 16:9 24fps",
+                            selected = isCinema,
+                            onClick = {
+                                onDefaultAspectChange(AspectRatioPreset.LANDSCAPE_16_9)
+                                onDefaultResolutionChange(ExportResolution.UHD_4K)
+                                onDefaultFpsChange(24)
+                                onDefaultNoiseCleanChange(false)
+                            },
+                            hapticsEnabled = settings.hapticsEnabled,
+                            testTag = "settings_profile_cinema"
+                        )
+                        StudioSelectableChip(
+                            label = "Vlog 16:9 30fps",
+                            selected = isVlog,
+                            onClick = {
+                                onDefaultAspectChange(AspectRatioPreset.LANDSCAPE_16_9)
+                                onDefaultResolutionChange(ExportResolution.FHD_1080P)
+                                onDefaultFpsChange(30)
+                                onDefaultNoiseCleanChange(true)
+                            },
+                            hapticsEnabled = settings.hapticsEnabled,
+                            testTag = "settings_profile_vlog"
+                        )
+                    }
+                }
+            }
 
             // Appearance & Theme (Single ThemeMode group + Wallpaper toggle + Compact Accent Swatch Strip)
             CollapsibleSettingsCard(
@@ -609,6 +752,151 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+
+            // Interactive Storage & Cache Manager Card
+            StudioSurfaceCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_storage_manager_card")
+            ) {
+                val (projectsMb, takesMb, cacheMb) = storageStats
+                val totalMb = (projectsMb + takesMb + cacheMb).coerceAtLeast(0.1)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Storage & Cache Manager",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = String.format(Locale.US, "%.1f MB", projectsMb + takesMb + cacheMb),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    // Visual segmented usage bar
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(8.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                    ) {
+                        val pFrac = (projectsMb / totalMb).toFloat().coerceIn(0.04f, 1f)
+                        val tFrac = (takesMb / totalMb).toFloat().coerceIn(0.04f, 1f)
+                        val cFrac = (cacheMb / totalMb).toFloat().coerceIn(0.04f, 1f)
+                        Box(modifier = Modifier.weight(pFrac).fillMaxSize().background(MaterialTheme.colorScheme.primary))
+                        Box(modifier = Modifier.weight(tFrac).fillMaxSize().background(MaterialTheme.colorScheme.secondary))
+                        Box(modifier = Modifier.weight(cFrac).fillMaxSize().background(MaterialTheme.colorScheme.tertiary))
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = String.format(Locale.US, "Projects %.1f MB", projectsMb),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = String.format(Locale.US, "Takes %.1f MB", takesMb),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                        Text(
+                            text = String.format(Locale.US, "Cache %.1f MB", cacheMb),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.tertiary
+                        )
+                    }
+                    StudioSecondaryButton(
+                        text = "Clear Render & Proxy Cache",
+                        onClick = {
+                            onClearTemporaryCache()
+                            storageRefreshNonce++
+                        },
+                        hapticsEnabled = settings.hapticsEnabled,
+                        testTag = "settings_storage_clear_cache_btn",
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+
+            // Device Camera Capabilities Diagnostics Card
+            CollapsibleSettingsCard(
+                title = "Camera Hardware Diagnostics",
+                summary = cameraDiagnostics.firstOrNull()?.let { "${it.first}: ${it.second}" } ?: "Sensor Capabilities",
+                expanded = expandDiagnostics,
+                onToggle = { expandDiagnostics = !expandDiagnostics },
+                testTag = "settings_camera_diagnostics_card"
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    cameraDiagnostics.forEach { (label, value) ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = value,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Full Settings & Pro C1-C3 Presets Backup / Restore Card
+            StudioSurfaceCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_backup_restore_card")
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Settings & Pro Presets Backup",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Export or restore app preferences and your custom C1–C3 Pro Camera presets as JSON.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        StudioSecondaryButton(
+                            text = "Export JSON",
+                            onClick = { settingsExportLauncher.launch("kimo_studio_backup.json") },
+                            hapticsEnabled = settings.hapticsEnabled,
+                            testTag = "settings_export_backup_btn",
+                            modifier = Modifier.weight(1f)
+                        )
+                        StudioPrimaryPillButton(
+                            text = "Restore JSON",
+                            onClick = { settingsImportLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                            hapticsEnabled = settings.hapticsEnabled,
+                            testTag = "settings_import_backup_btn",
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
             }
 
             // Support, Help & Legal Information

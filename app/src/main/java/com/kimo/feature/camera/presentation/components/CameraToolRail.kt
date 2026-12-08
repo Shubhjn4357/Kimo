@@ -65,20 +65,24 @@ fun visibleRailToolsForMode(mode: CameraCaptureMode): List<CameraTool> = when (m
         CameraTool.MUSIC,
         CameraTool.TELEPROMPTER,
         CameraTool.FILTERS,
+        CameraTool.FRAMES,
         CameraTool.RETOUCH
     )
     CameraCaptureMode.PHOTO -> listOf(
-        CameraTool.GREEN_SCREEN,
+        CameraTool.FRAMES,
         CameraTool.FILTERS,
+        CameraTool.GREEN_SCREEN,
         CameraTool.RETOUCH
     )
     CameraCaptureMode.PORTRAIT -> listOf(
+        CameraTool.FRAMES,
         CameraTool.FILTERS,
         CameraTool.RETOUCH,
         CameraTool.GREEN_SCREEN
     )
     CameraCaptureMode.VIDEO -> listOf(
         CameraTool.MUSIC,
+        CameraTool.FRAMES,
         CameraTool.GREEN_SCREEN,
         CameraTool.SPEED,
         CameraTool.TELEPROMPTER,
@@ -87,7 +91,19 @@ fun visibleRailToolsForMode(mode: CameraCaptureMode): List<CameraTool> = when (m
     )
     CameraCaptureMode.SLOW_MO -> listOf(
         CameraTool.FILTERS,
+        CameraTool.FRAMES,
         CameraTool.RETOUCH
+    )
+    CameraCaptureMode.DUAL -> listOf(
+        CameraTool.FRAMES,
+        CameraTool.FILTERS,
+        CameraTool.RETOUCH
+    )
+    CameraCaptureMode.PRO -> listOf(
+        CameraTool.FRAMES,
+        CameraTool.FILTERS,
+        CameraTool.RETOUCH,
+        CameraTool.TELEPROMPTER
     )
 }
 
@@ -291,6 +307,7 @@ private fun iconForTool(tool: CameraTool, active: Boolean): ImageVector = when (
     CameraTool.SPEED -> CameraIcons.Speed
     CameraTool.TELEPROMPTER -> CameraIcons.Teleprompter
     CameraTool.FILTERS -> CameraIcons.Filters
+    CameraTool.FRAMES -> CameraIcons.Frames
     CameraTool.RETOUCH -> CameraIcons.Retouch
     CameraTool.EFFECTS -> if (active) CameraIcons.EffectsActive else CameraIcons.Effects
 }
@@ -302,6 +319,7 @@ private fun isToolConfigured(tool: CameraTool, state: CameraUiState): Boolean = 
     CameraTool.SPEED -> state.speedMode != CameraSpeedMode.NORMAL_1X
     CameraTool.TELEPROMPTER -> state.teleprompter.visible
     CameraTool.FILTERS -> state.activeFilterId != CameraFilterCatalog.NONE.id
+    CameraTool.FRAMES -> state.activeFrame.isActive
     CameraTool.RETOUCH -> !state.retouch.isDefault
     CameraTool.EFFECTS -> state.activeEffect.enabled && state.activeEffect.kind != CameraEffectKind.NONE
 }

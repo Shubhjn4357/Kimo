@@ -306,7 +306,7 @@ class HorizonLockGlEffect(
         return HorizonLockShaderProgram(rollTrack, useHdr)
     }
 
-    override fun isNoOp(inputWidth: Int, inputHeight: Int): Boolean = !rollTrack.hasMeaningfulTilt()
+    override fun isNoOp(inputWidth: Int, inputHeight: Int): Boolean = !rollTrack.hasMeaningfulMotion()
 }
 
 @UnstableApi
@@ -340,9 +340,11 @@ private class HorizonLockShaderProgram(
     override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
         val program = glProgram ?: return
         try {
-            val rollDeg = rollTrack.rollAtTimeUs(presentationTimeUs)
+            val sample = rollTrack.sampleAtTimeUs(presentationTimeUs)
+            val rollDeg = sample.rollDegrees
             val rad = (-rollDeg * PI / 180.0)
-            val cropScale = HorizonRollTrack.computeAdaptiveCropScale(rollDeg, frameAspect)
+            val cropScale = (HorizonRollTrack.computeAdaptiveCropScale(rollDeg, frameAspect) * 1.04f)
+                .coerceIn(1.04f, 2.60f)
 
             program.use()
             program.setSamplerTexIdUniform("uTexSampler", inputTexId, 0)
@@ -350,6 +352,7 @@ private class HorizonLockShaderProgram(
             program.setFloatUniform("uSin", sin(rad).toFloat())
             program.setFloatUniform("uScale", cropScale)
             program.setFloatUniform("uAspect", frameAspect)
+            program.setFloatsUniform("uOffset", floatArrayOf(sample.shakeOffsetX, -sample.shakeOffsetY))
             program.bindAttributesAndUniforms()
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
         } catch (e: Exception) {
@@ -379,10 +382,11 @@ private class HorizonLockShaderProgram(
             uniform float uSin;
             uniform float uScale;
             uniform float uAspect;
+            uniform vec2 uOffset;
             varying vec2 vTexSamplingCoord;
 
             void main() {
-                vec2 centered = (vTexSamplingCoord - vec2(0.5)) / max(uScale, 1.0);
+                vec2 centered = (vTexSamplingCoord - vec2(0.5) - uOffset) / max(uScale, 1.0);
                 // Aspect-corrected rotation preserves square pixels without shearing
                 vec2 metric = vec2(centered.x * uAspect, centered.y);
                 vec2 rotated = vec2(

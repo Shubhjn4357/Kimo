@@ -1,5 +1,8 @@
 package com.kimo.feature.camera.effects
 
+import ai.onnxruntime.OnnxTensor
+import ai.onnxruntime.OrtEnvironment
+import ai.onnxruntime.OrtSession
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -55,6 +58,7 @@ class StageLightMaskAnalyzer(
     context: Context,
     private val maskStore: DoubleBufferedMaskStore,
     private val modelFile: File? = null,
+    private val depthModelFile: File? = null,
     isFrontCamera: Boolean = false,
     private val maxMaskDim: Int = 256
 ) : ImageAnalysis.Analyzer {
@@ -69,20 +73,43 @@ class StageLightMaskAnalyzer(
     var isFrontCamera: Boolean = isFrontCamera
 
     @Volatile
+    var allowNonHumanDepth: Boolean = false
+
+    @Volatile
+    var focusPointNormX: Float = 0.5f
+
+    @Volatile
+    var focusPointNormY: Float = 0.46f
+
+    @Volatile
     var onNoPersonDetected: (() -> Unit)? = null
 
     private val mpSegmenter: ImageSegmenter? = createMediaPipeSegmenter(context)
     private val mlKitSegmenter: Segmenter? = if (mpSegmenter == null) createMlKitStreamSegmenter() else null
     private val isMlKitProcessing = AtomicBoolean(false)
 
+    // Optional ONNX Runtime monocular depth session (Depth Anything V2 Small / MiDaS .onnx in filesDir/models/)
+    private val onnxDepthLock = Any()
+    private var onnxEnv: OrtEnvironment? = null
+    private var onnxSession: OrtSession? = null
+    private var onnxInputName: String? = null
+    private var onnxInputW: Int = 256
+    private var onnxInputH: Int = 256
+    private var onnxInitAttempted: Boolean = false
+
     val isModelReady: Boolean
-        get() = mpSegmenter != null || mlKitSegmenter != null
+        get() = mpSegmenter != null || mlKitSegmenter != null || hasOnnxDepthModel
+
+    val hasOnnxDepthModel: Boolean
+        get() = depthModelFile != null && depthModelFile.exists() && depthModelFile.length() > 16_384L
 
     // Pre-allocated alternating upright bitmaps & depth scratch arrays prevent GC churn
     private var rawBitmap: Bitmap? = null
     private val inputRing = arrayOfNulls<Bitmap>(2)
     private val inputCanvas = arrayOfNulls<Canvas>(2)
     private var ringIndex = 0
+    @Volatile
+    private var lastUprightSlot: Int = 0
     private val drawMatrix = Matrix()
     private val bilinearPaint = Paint(Paint.FILTER_BITMAP_FLAG)
 
@@ -92,6 +119,7 @@ class StageLightMaskAnalyzer(
     private var depthScratch: FloatArray? = null
     private var distScratch: FloatArray? = null
     private var blurScratch: FloatArray? = null
+    private var pixelScratch: IntArray? = null
     private var lastFrontState: Boolean = isFrontCamera
     private var consecutiveEmptyFrames: Int = 0
 
@@ -214,6 +242,7 @@ class StageLightMaskAnalyzer(
                     drawMatrix.postTranslate(dstW * 0.5f, dstH * 0.5f)
 
                     inputCanvas[slot]?.drawBitmap(srcBitmap, drawMatrix, bilinearPaint)
+                    lastUprightSlot = slot
 
                     if (mpSeg != null) {
                         val nowMs = max(SystemClock.uptimeMillis(), lastSubmittedMs + 1L)
@@ -357,6 +386,10 @@ class StageLightMaskAnalyzer(
 
         val minFgPixels = (total / 80).coerceAtLeast(16)
         if (fgCount < minFgPixels) {
+            if (allowNonHumanDepth && commitNonHumanDepthFromLastFrame()) {
+                consecutiveEmptyFrames = 0
+                return
+            }
             consecutiveEmptyFrames++
             if (consecutiveEmptyFrames >= 2) {
                 prevMask = null
@@ -393,6 +426,187 @@ class StageLightMaskAnalyzer(
         maskStore.commitWrite(w, h, spotX, spotY, hasCentroid = hasCentroid)
     }
 
+    private fun ensureOnnxDepthSessionLocked(): OrtSession? {
+        val file = depthModelFile
+        if (file == null || !file.exists() || file.length() <= 16_384L) return null
+        if (onnxSession != null) return onnxSession
+        if (onnxInitAttempted) return null
+        onnxInitAttempted = true
+        return runCatching {
+            val env = OrtEnvironment.getEnvironment()
+            val opts = OrtSession.SessionOptions().apply {
+                setIntraOpNumThreads(2)
+            }
+            val session = env.createSession(file.absolutePath, opts)
+            val inputName = session.inputNames.firstOrNull()
+            onnxEnv = env
+            onnxSession = session
+            onnxInputName = inputName
+            session
+        }.onFailure { err ->
+            Log.d(TAG, "Optional ONNX depth session unavailable: ${err.message}")
+        }.getOrNull()
+    }
+
+    private fun runOnnxDepthInto(
+        source: Bitmap,
+        outConf: FloatArray,
+        outDepth: FloatArray,
+        w: Int,
+        h: Int
+    ): Boolean {
+        val session: OrtSession
+        val env: OrtEnvironment
+        val inName: String
+        synchronized(onnxDepthLock) {
+            session = ensureOnnxDepthSessionLocked() ?: return false
+            env = onnxEnv ?: return false
+            inName = onnxInputName ?: return false
+        }
+        val tw = onnxInputW
+        val th = onnxInputH
+        val scaled = if (source.width == tw && source.height == th) {
+            source
+        } else {
+            runCatching { Bitmap.createScaledBitmap(source, tw, th, true) }.getOrNull() ?: return false
+        }
+        return try {
+            val pixels = IntArray(tw * th)
+            scaled.getPixels(pixels, 0, tw, 0, 0, tw, th)
+            val planeSize = tw * th
+            val inputData = FloatArray(3 * planeSize)
+            for (i in 0 until planeSize) {
+                val p = pixels[i]
+                inputData[i] = (((p shr 16) and 0xFF) / 255f - 0.485f) / 0.229f
+                inputData[planeSize + i] = (((p shr 8) and 0xFF) / 255f - 0.456f) / 0.224f
+                inputData[2 * planeSize + i] = ((p and 0xFF) / 255f - 0.406f) / 0.225f
+            }
+            val tensor = OnnxTensor.createTensor(
+                env,
+                FloatBuffer.wrap(inputData),
+                longArrayOf(1L, 3L, th.toLong(), tw.toLong())
+            )
+            tensor.use { t ->
+                session.run(mapOf(inName to t)).use { res ->
+                    val rawVal = res[0].value
+                    val flatDepth = flattenOnnxDepthOutput(rawVal) ?: return false
+                    if (flatDepth.size < 16) return false
+                    var minD = Float.POSITIVE_INFINITY
+                    var maxD = Float.NEGATIVE_INFINITY
+                    for (v in flatDepth) {
+                        if (v.isFinite()) {
+                            if (v < minD) minD = v
+                            if (v > maxD) maxD = v
+                        }
+                    }
+                    val span = (maxD - minD).coerceAtLeast(1e-4f)
+                    val side = kotlin.math.sqrt(flatDepth.size.toDouble()).roundToInt().coerceAtLeast(1)
+                    val outW = if (side * side == flatDepth.size) side else tw
+                    val outH = (flatDepth.size / outW).coerceAtLeast(1)
+
+                    // Sample depth at focus anchor so objects at the focus plane get Z ≈ 0
+                    val fx = (focusPointNormX.coerceIn(0.05f, 0.95f) * (outW - 1)).roundToInt().coerceIn(0, outW - 1)
+                    val fy = (focusPointNormY.coerceIn(0.05f, 0.95f) * (outH - 1)).roundToInt().coerceIn(0, outH - 1)
+                    val focusRaw = ((flatDepth[fy * outW + fx] - minD) / span).coerceIn(0f, 1f)
+
+                    for (y in 0 until h) {
+                        val sy = ((y.toFloat() / max(h - 1, 1)) * (outH - 1)).roundToInt().coerceIn(0, outH - 1)
+                        val row = y * w
+                        val sRow = sy * outW
+                        for (x in 0 until w) {
+                            val sx = ((x.toFloat() / max(w - 1, 1)) * (outW - 1)).roundToInt().coerceIn(0, outW - 1)
+                            val dNorm = ((flatDepth[sRow + sx] - minD) / span).coerceIn(0f, 1f)
+                            val relZ = (abs(dNorm - focusRaw) * 1.65f).coerceIn(0f, 1f)
+                            outDepth[row + x] = relZ
+                            outConf[row + x] = (1f - relZ * 1.15f).coerceIn(0f, 1f)
+                        }
+                    }
+                    true
+                }
+            }
+        } catch (t: Throwable) {
+            Log.d(TAG, "ONNX monocular depth frame skipped: ${t.message}")
+            false
+        } finally {
+            if (scaled !== source && !scaled.isRecycled) {
+                scaled.recycle()
+            }
+        }
+    }
+
+    private fun flattenOnnxDepthOutput(value: Any?): FloatArray? {
+        return when (value) {
+            is FloatArray -> value
+            is Array<*> -> {
+                val collected = ArrayList<Float>(1024)
+                fun visit(node: Any?) {
+                    when (node) {
+                        is FloatArray -> for (f in node) collected.add(f)
+                        is Array<*> -> for (child in node) visit(child)
+                    }
+                }
+                visit(value)
+                if (collected.isEmpty()) null else FloatArray(collected.size) { collected[it] }
+            }
+            else -> null
+        }
+    }
+
+    /**
+     * Non-human Portrait depth path (pets, products, flowers, objects on back camera):
+     * prefers an installed ONNX monocular depth model and falls back seamlessly to our
+     * real-time Laplacian focus-acuity + color-barrier + perspective depth estimator.
+     */
+    private fun commitNonHumanDepthFromLastFrame(): Boolean {
+        val bmp = inputRing[lastUprightSlot] ?: return false
+        if (bmp.isRecycled || bmp.width < 16 || bmp.height < 16) return false
+        val w = bmp.width
+        val h = bmp.height
+        val total = w * h
+        val confArr = confScratch?.takeIf { it.size == total } ?: FloatArray(total).also { confScratch = it }
+        val depthArr = depthScratch?.takeIf { it.size == total } ?: FloatArray(total).also { depthScratch = it }
+        val distArr = distScratch?.takeIf { it.size == total } ?: FloatArray(total).also { distScratch = it }
+        val blurArr = blurScratch?.takeIf { it.size == total } ?: FloatArray(total).also { blurScratch = it }
+
+        val usedOnnx = hasOnnxDepthModel && runOnnxDepthInto(bmp, confArr, depthArr, w, h)
+        if (!usedOnnx) {
+            val px = pixelScratch?.takeIf { it.size == total } ?: IntArray(total).also { pixelScratch = it }
+            bmp.getPixels(px, 0, w, 0, 0, w, h)
+            computeAcuityFocusDepthMap(
+                argbPixels = px,
+                width = w,
+                height = h,
+                focusNormX = focusPointNormX,
+                focusNormY = focusPointNormY,
+                outConfidence = confArr,
+                outDepth = depthArr,
+                distScratch = distArr,
+                blurScratch = blurArr
+            )
+        }
+
+        val prev = prevMask?.takeIf { it.size == total } ?: FloatArray(total) { -1f }.also { prevMask = it }
+        for (i in 0 until total) {
+            val p = prev[i]
+            val c = confArr[i]
+            val sm = if (p < 0f) c else (c * 0.65f + p * 0.35f)
+            prev[i] = sm
+            confArr[i] = sm
+        }
+
+        val dst = maskStore.obtainWriteBuffer(w, h)
+        for (i in 0 until total) {
+            val cByte = (confArr[i] * 255f + 0.5f).toInt().coerceIn(0, 255).toByte()
+            val dByte = (depthArr[i] * 255f + 0.5f).toInt().coerceIn(0, 255).toByte()
+            dst.put(cByte)
+            dst.put(dByte)
+        }
+        val spotX = focusPointNormX.coerceIn(0.08f, 0.92f)
+        val spotY = (1f - focusPointNormY).coerceIn(0.08f, 0.92f)
+        maskStore.commitWrite(w, h, spotX, spotY, hasCentroid = true)
+        return true
+    }
+
     fun close() {
         isEnabled = false
         enableSegmentation = false
@@ -401,9 +615,15 @@ class StageLightMaskAnalyzer(
         depthScratch = null
         distScratch = null
         blurScratch = null
+        pixelScratch = null
         consecutiveEmptyFrames = 0
         runCatching { mpSegmenter?.close() }
         runCatching { mlKitSegmenter?.close() }
+        synchronized(onnxDepthLock) {
+            runCatching { onnxSession?.close() }
+            onnxSession = null
+            onnxInputName = null
+        }
         rawBitmap?.let { if (!it.isRecycled) it.recycle() }
         rawBitmap = null
         for (i in inputRing.indices) {
@@ -587,11 +807,137 @@ class StageLightMaskAnalyzer(
         }
 
         /**
+         * O(N) continuous optical depth estimator for non-human subjects (objects, pets, food,
+         * products) when no person is detected in Portrait mode:
+         * 1. Measures local Laplacian sharpness (in-focus objects exhibit higher edge acuity).
+         * 2. Computes edge-aware color affinity + spatial cohesion anchored at `(focusNormX, focusNormY)`.
+         * 3. Combines focal confidence with Chamfer geodesic distance + vertical perspective slope
+         *    so the focused object stays crisp (`Z ≈ 0`) while the background blurs smoothly (`Z -> 1`).
+         */
+        internal fun computeAcuityFocusDepthMap(
+            argbPixels: IntArray,
+            width: Int,
+            height: Int,
+            focusNormX: Float = 0.5f,
+            focusNormY: Float = 0.46f,
+            outConfidence: FloatArray,
+            outDepth: FloatArray,
+            distScratch: FloatArray? = null,
+            blurScratch: FloatArray? = null
+        ) {
+            val total = width * height
+            if (total <= 0 || argbPixels.size < total || outConfidence.size < total || outDepth.size < total) return
+            val luma = if (distScratch != null && distScratch.size >= total) distScratch else FloatArray(total)
+            val acuity = if (blurScratch != null && blurScratch.size >= total) blurScratch else FloatArray(total)
+
+            for (i in 0 until total) {
+                val p = argbPixels[i]
+                val r = ((p shr 16) and 0xFF) / 255f
+                val g = ((p shr 8) and 0xFF) / 255f
+                val b = (p and 0xFF) / 255f
+                luma[i] = r * 0.299f + g * 0.587f + b * 0.114f
+            }
+
+            // Sample average focus-anchor RGB & edge reference around (focusNormX, focusNormY)
+            val fx = (focusNormX.coerceIn(0.08f, 0.92f) * (width - 1)).roundToInt()
+            val fy = (focusNormY.coerceIn(0.08f, 0.92f) * (height - 1)).roundToInt()
+            val patchR = (min(width, height) / 14).coerceIn(2, 12)
+            var sumR = 0f
+            var sumG = 0f
+            var sumB = 0f
+            var patchCount = 0
+            for (dy in -patchR..patchR) {
+                val py = (fy + dy).coerceIn(0, height - 1)
+                val row = py * width
+                for (dx in -patchR..patchR) {
+                    val px = (fx + dx).coerceIn(0, width - 1)
+                    val p = argbPixels[row + px]
+                    sumR += ((p shr 16) and 0xFF) / 255f
+                    sumG += ((p shr 8) and 0xFF) / 255f
+                    sumB += (p and 0xFF) / 255f
+                    patchCount++
+                }
+            }
+            val invPatch = 1f / max(patchCount, 1).toFloat()
+            val fR = sumR * invPatch
+            val fG = sumG * invPatch
+            val fB = sumB * invPatch
+
+            // Local Laplacian high-frequency sharpness response
+            var maxLap = 0.001f
+            for (y in 0 until height) {
+                val yu = if (y > 0) y - 1 else 0
+                val yd = if (y + 1 < height) y + 1 else height - 1
+                val row = y * width
+                val rowU = yu * width
+                val rowD = yd * width
+                for (x in 0 until width) {
+                    val xl = if (x > 0) x - 1 else 0
+                    val xr = if (x + 1 < width) x + 1 else width - 1
+                    val c = luma[row + x]
+                    val lap = abs(4f * c - luma[row + xl] - luma[row + xr] - luma[rowU + x] - luma[rowD + x])
+                    acuity[row + x] = lap
+                    if (lap > maxLap) maxLap = lap
+                }
+            }
+            val invMaxLap = 1f / max(maxLap, 0.06f)
+
+            val invW = 1f / max(width - 1, 1).toFloat()
+            val invH = 1f / max(height - 1, 1).toFloat()
+            val normFx = focusNormX.coerceIn(0.08f, 0.92f)
+            val normFy = focusNormY.coerceIn(0.08f, 0.92f)
+
+            // Fuse focus acuity + focus-patch color affinity + radial focus envelope into subject weight C
+            for (y in 0 until height) {
+                val ny = y * invH
+                val row = y * width
+                for (x in 0 until width) {
+                    val nx = x * invW
+                    val idx = row + x
+                    val dx = (nx - normFx) / 0.34f
+                    val dy = (ny - normFy) / 0.38f
+                    val radial = kotlin.math.sqrt(dx * dx + dy * dy)
+                    val spatialCore = (1f - ((radial - 0.30f) / 0.95f).coerceIn(0f, 1f))
+
+                    val p = argbPixels[idx]
+                    val dr = (((p shr 16) and 0xFF) / 255f) - fR
+                    val dg = (((p shr 8) and 0xFF) / 255f) - fG
+                    val db = ((p and 0xFF) / 255f) - fB
+                    val colorDist = kotlin.math.sqrt(dr * dr + dg * dg + db * db)
+                    val colorMatch = (1f - ((colorDist - 0.08f) / 0.42f).coerceIn(0f, 1f))
+
+                    val sharpness = (acuity[idx] * invMaxLap * 2.2f).coerceIn(0f, 1f)
+                    val conf = (spatialCore * (0.48f + 0.34f * colorMatch + 0.18f * sharpness) +
+                        sharpness * spatialCore * 0.22f).coerceIn(0f, 1f)
+                    outConfidence[idx] = conf
+                }
+            }
+
+            // Compute continuous Chamfer + perspective depth map from the non-human focal subject mask
+            computeContinuousDepthMap(
+                confidence = outConfidence,
+                width = width,
+                height = height,
+                outDepth = outDepth,
+                distScratch = luma,
+                blurScratch = acuity
+            )
+        }
+
+        /**
          * Runs single-image ML Kit Selfie Segmentation on an upright still photo [source] and
          * outputs 2-channel `(confidence, continuousDepth)` `GL_LUMINANCE_ALPHA` bytes so captured
          * Portrait stills match the live continuous optical depth bokeh pipeline.
+         * When [allowNonHumanDepth] is true and no person is found, computes focus-acuity continuous
+         * depth so back-camera portraits of objects/pets/products also receive optical bokeh.
          */
-        fun segmentBitmapMask(source: Bitmap, maxAnalysisEdge: Int = 512): StillMaskResult? {
+        fun segmentBitmapMask(
+            source: Bitmap,
+            maxAnalysisEdge: Int = 512,
+            allowNonHumanDepth: Boolean = false,
+            focusNormX: Float = 0.5f,
+            focusNormY: Float = 0.46f
+        ): StillMaskResult? {
             if (source.isRecycled || source.width <= 0 || source.height <= 0) return null
             val scale = if (source.width > maxAnalysisEdge || source.height > maxAnalysisEdge) {
                 maxAnalysisEdge.toFloat() / maxOf(source.width, source.height).toFloat()
@@ -653,6 +999,29 @@ class StageLightMaskAnalyzer(
                     }
                     .addOnCompleteListener { latch.countDown() }
                 latch.await(1600L, TimeUnit.MILLISECONDS)
+                if (outResult == null && allowNonHumanDepth) {
+                    val total = scaledW * scaledH
+                    val px = IntArray(total)
+                    scaledBmp.getPixels(px, 0, scaledW, 0, 0, scaledW, scaledH)
+                    val confArr = FloatArray(total)
+                    val depthArr = FloatArray(total)
+                    computeAcuityFocusDepthMap(
+                        argbPixels = px,
+                        width = scaledW,
+                        height = scaledH,
+                        focusNormX = focusNormX,
+                        focusNormY = focusNormY,
+                        outConfidence = confArr,
+                        outDepth = depthArr
+                    )
+                    val bytes = ByteArray(total * DoubleBufferedMaskStore.BYTES_PER_PIXEL)
+                    var bi = 0
+                    for (i in 0 until total) {
+                        bytes[bi++] = (confArr[i] * 255f + 0.5f).toInt().coerceIn(0, 255).toByte()
+                        bytes[bi++] = (depthArr[i] * 255f + 0.5f).toInt().coerceIn(0, 255).toByte()
+                    }
+                    outResult = StillMaskResult(bytes, scaledW, scaledH, DoubleBufferedMaskStore.BYTES_PER_PIXEL)
+                }
                 outResult
             } catch (t: Throwable) {
                 Log.d(TAG, "Single photo ML Kit segmentation skipped: ${t.message}")

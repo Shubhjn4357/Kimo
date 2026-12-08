@@ -39,6 +39,34 @@ object CameraPermissionManager {
         ) == PackageManager.PERMISSION_GRANTED
     }
 
+    fun hasLocationPermission(context: Context): Boolean {
+        val coarse = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        val fine = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        return coarse || fine
+    }
+
+    fun hasPreciseLocationPermission(context: Context): Boolean {
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    /**
+     * Google Play compliant foreground-only location request: includes COARSE (preferred) and FINE
+     * so Android 12+ lets the user grant Approximate or Precise location seamlessly.
+     */
+    fun locationPermissionsToRequest(): Array<String> = arrayOf(
+        Manifest.permission.ACCESS_COARSE_LOCATION,
+        Manifest.permission.ACCESS_FINE_LOCATION
+    )
+
     fun needsLegacyGalleryWritePermission(): Boolean {
         return Build.VERSION.SDK_INT <= Build.VERSION_CODES.P
     }

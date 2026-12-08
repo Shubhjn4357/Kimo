@@ -102,6 +102,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -2290,6 +2291,40 @@ class MainViewModel(
         }
     }
 
+    fun updateSelectedClipSpeedRamp(
+        presetName: String?,
+        points: List<com.kimo.core.model.SpeedRampPoint>,
+        opticalBlend: Boolean
+    ) {
+        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
+        val trackId = _selectedTrackId.value ?: return
+        val clipId = _selectedClipId.value ?: return
+        val avgSpeed = if (points.isEmpty()) {
+            1.0f
+        } else {
+            points.map { it.speedMultiplier }.average().toFloat().coerceIn(0.25f, 4.0f)
+        }
+        val speedUpdated = TimelineEngine.updateClipSpeed(current, trackId, clipId, avgSpeed)
+        val updated = speedUpdated.copy(
+            tracks = speedUpdated.tracks.map { track ->
+                if (track.id != trackId) track else track.copy(
+                    clips = track.clips.map { clip ->
+                        if (clip.id != clipId) clip else clip.copy(
+                            speedRampPresetName = presetName,
+                            speedRampPoints = points,
+                            speedRampOpticalBlend = opticalBlend
+                        )
+                    }
+                )
+            }
+        )
+        pushContinuousHistorySnapshot(current, "Speed Curve")
+        _activeProjectState.value = ProjectLoadState.Ready(updated)
+        scheduleDebouncedProjectSave(updated, actionLabel = "Speed Curve")
+        val label = presetName ?: "Normal"
+        showStudioNotification("Speed curve: $label", StudioNotificationType.INFO)
+    }
+
     fun addTextOverlay(text: String, startUs: Long) {
         val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
         val existingTextTrack = current.tracks.firstOrNull { it.type == TrackType.TEXT }
@@ -3831,6 +3866,18 @@ class MainViewModel(
         }
     }
 
+    fun branchProjectCutB(projectId: String) {
+        viewModelScope.launch {
+            val orig = container.projectRepository.loadProject(projectId)
+            val copy = container.projectRepository.duplicateProject(projectId)
+            if (copy != null && orig != null) {
+                val baseName = orig.name.removeSuffix(" — Cut B").removeSuffix(" (Copy)").trim()
+                container.projectRepository.renameProject(copy.id, "$baseName — Cut B")
+                showStudioNotification("Created branch \"$baseName — Cut B\".", StudioNotificationType.SUCCESS)
+            }
+        }
+    }
+
     fun deleteProject(projectId: String) {
         viewModelScope.launch {
             val existing = container.projectRepository.loadProject(projectId)
@@ -5360,6 +5407,133 @@ class MainViewModel(
         val freedBytes = container.storageLayout.evictCachesDownTo(0L)
         onCleared(freedBytes / (1024L * 1024L))
         showStudioNotification("Temporary cache cleared. Your videos and projects are untouched.", StudioNotificationType.SUCCESS)
+    }
+
+    fun exportSettingsAndPresetsToUri(uri: android.net.Uri) = viewModelScope.launch(Dispatchers.IO) {
+        runCatching {
+            val curSettings = settings.value
+            val camPrefs = container.cameraStudioRepository.preferencesFlow.first()
+            val root = org.json.JSONObject().apply {
+                put("schemaVersion", 1)
+                put("exportedAtMs", System.currentTimeMillis())
+                put("settings", org.json.JSONObject().apply {
+                    put("themeMode", curSettings.themeMode.name)
+                    put("dynamicColorEnabled", curSettings.dynamicColorEnabled)
+                    put("accentPalette", curSettings.accentPalette.name)
+                    put("defaultAspectRatio", curSettings.defaultAspectRatio.name)
+                    put("defaultResolution", curSettings.defaultResolution.name)
+                    put("defaultFps", curSettings.defaultFps)
+                    put("defaultNoiseCleanEnabled", curSettings.defaultNoiseCleanEnabled)
+                    put("timelineSnapEnabled", curSettings.timelineSnapEnabled)
+                    put("hapticsEnabled", curSettings.hapticsEnabled)
+                    put("reducedMotion", curSettings.reducedMotion)
+                    put("optimizeForFasterEditing", curSettings.optimizeForFasterEditing)
+                    put("autoSaveExportsToGallery", curSettings.autoSaveExportsToGallery)
+                    put("showTimelineWaveforms", curSettings.showTimelineWaveforms)
+                    put("previewFrameRateCap", curSettings.previewFrameRateCap)
+                    put("cacheLimitMb", curSettings.cacheLimitMb)
+                })
+                val presetsJson = org.json.JSONObject()
+                camPrefs.savedProPresets.forEach { (slot, preset) ->
+                    presetsJson.put(slot.name, org.json.JSONObject().apply {
+                        put("label", preset.label)
+                        put("proSubModeVideo", preset.proSubModeVideo)
+                        if (preset.iso != null) put("iso", preset.iso)
+                        if (preset.shutterSpeedNs != null) put("shutterSpeedNs", preset.shutterSpeedNs)
+                        if (preset.focusDistanceDiopters != null) put("focusDistanceDiopters", preset.focusDistanceDiopters.toDouble())
+                        if (preset.whiteBalanceKelvin != null) put("whiteBalanceKelvin", preset.whiteBalanceKelvin)
+                        put("cineMist", preset.cineMistStrength.name)
+                        put("shutter180", preset.shutterAngle180Locked)
+                        put("anamorphic", preset.anamorphicDeSqueeze.name)
+                        put("frameGuide", preset.cinemaFrameGuide.name)
+                        put("activeFilterId", preset.activeFilterId)
+                        put("filterIntensity", preset.filterIntensity.toDouble())
+                        put("styleTone", preset.styleTone.toDouble())
+                        put("styleColor", preset.styleColor.toDouble())
+                        put("styleSkinProtect", preset.styleSkinProtect.toDouble())
+                    })
+                }
+                put("proPresets", presetsJson)
+            }
+            container.appContext.contentResolver.openOutputStream(uri)?.use { os ->
+                os.write(root.toString(2).toByteArray(Charsets.UTF_8))
+            }
+            showStudioNotification("Settings & Pro C1–C3 presets exported.", StudioNotificationType.SUCCESS)
+        }.onFailure {
+            showStudioNotification("Could not export backup: ${it.message ?: "I/O error"}", StudioNotificationType.WARNING)
+        }
+    }
+
+    fun importSettingsAndPresetsFromUri(uri: android.net.Uri) = viewModelScope.launch(Dispatchers.IO) {
+        runCatching {
+            val raw = container.appContext.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                ?.takeIf { it.isNotBlank() } ?: error("Empty backup file")
+            val root = org.json.JSONObject(raw)
+            root.optJSONObject("settings")?.let { s ->
+                s.optString("themeMode").takeIf { it.isNotBlank() }?.let { n ->
+                    runCatching { com.kimo.core.database.ThemeMode.valueOf(n) }.getOrNull()?.let { setThemeMode(it) }
+                }
+                if (s.has("dynamicColorEnabled")) setDynamicColor(s.optBoolean("dynamicColorEnabled"))
+                s.optString("accentPalette").takeIf { it.isNotBlank() }?.let { n ->
+                    runCatching { com.kimo.core.database.AccentPalette.valueOf(n) }.getOrNull()?.let { setAccentPalette(it) }
+                }
+                s.optString("defaultAspectRatio").takeIf { it.isNotBlank() }?.let { n ->
+                    runCatching { com.kimo.core.model.AspectRatioPreset.valueOf(n) }.getOrNull()?.let { setDefaultAspectRatio(it) }
+                }
+                s.optString("defaultResolution").takeIf { it.isNotBlank() }?.let { n ->
+                    runCatching { com.kimo.core.model.ExportResolution.valueOf(n) }.getOrNull()?.let { setDefaultResolution(it) }
+                }
+                if (s.has("defaultFps")) setDefaultFps(s.optInt("defaultFps", 30))
+                if (s.has("defaultNoiseCleanEnabled")) setDefaultNoiseCleanEnabled(s.optBoolean("defaultNoiseCleanEnabled"))
+                if (s.has("timelineSnapEnabled")) setTimelineSnapEnabled(s.optBoolean("timelineSnapEnabled"))
+                if (s.has("hapticsEnabled")) setHapticsEnabled(s.optBoolean("hapticsEnabled"))
+                if (s.has("reducedMotion")) setReducedMotion(s.optBoolean("reducedMotion"))
+                if (s.has("optimizeForFasterEditing")) setOptimizeForFasterEditing(s.optBoolean("optimizeForFasterEditing"))
+                if (s.has("autoSaveExportsToGallery")) setAutoSaveExportsToGallery(s.optBoolean("autoSaveExportsToGallery"))
+                if (s.has("showTimelineWaveforms")) setShowTimelineWaveforms(s.optBoolean("showTimelineWaveforms"))
+                if (s.has("previewFrameRateCap")) setPreviewFrameRateCap(s.optInt("previewFrameRateCap", 60))
+                if (s.has("cacheLimitMb")) setCacheLimitMb(s.optInt("cacheLimitMb", 512))
+            }
+            root.optJSONObject("proPresets")?.let { pObj ->
+                val restored = mutableMapOf<com.kimo.feature.camera.domain.model.ProPresetSlot, com.kimo.feature.camera.domain.model.SavedProPreset>()
+                com.kimo.feature.camera.domain.model.ProPresetSlot.entries.forEach { slot ->
+                    val entry = pObj.optJSONObject(slot.name) ?: return@forEach
+                    val mist = runCatching {
+                        com.kimo.feature.camera.domain.model.CineMistStrength.valueOf(entry.optString("cineMist", "OFF"))
+                    }.getOrDefault(com.kimo.feature.camera.domain.model.CineMistStrength.OFF)
+                    val anam = runCatching {
+                        com.kimo.feature.camera.domain.model.AnamorphicDeSqueeze.valueOf(entry.optString("anamorphic", "OFF"))
+                    }.getOrDefault(com.kimo.feature.camera.domain.model.AnamorphicDeSqueeze.OFF)
+                    val guide = runCatching {
+                        com.kimo.feature.camera.domain.model.CinemaFrameGuide.valueOf(entry.optString("frameGuide", "OFF"))
+                    }.getOrDefault(com.kimo.feature.camera.domain.model.CinemaFrameGuide.OFF)
+                    restored[slot] = com.kimo.feature.camera.domain.model.SavedProPreset(
+                        slot = slot,
+                        label = entry.optString("label", slot.label),
+                        proSubModeVideo = entry.optBoolean("proSubModeVideo", false),
+                        iso = if (entry.has("iso")) entry.optInt("iso") else null,
+                        shutterSpeedNs = if (entry.has("shutterSpeedNs")) entry.optLong("shutterSpeedNs") else null,
+                        shutterAngle180Locked = entry.optBoolean("shutter180", false),
+                        focusDistanceDiopters = if (entry.has("focusDistanceDiopters")) entry.optDouble("focusDistanceDiopters").toFloat() else null,
+                        whiteBalanceKelvin = if (entry.has("whiteBalanceKelvin")) entry.optInt("whiteBalanceKelvin") else null,
+                        cineMistStrength = mist,
+                        anamorphicDeSqueeze = anam,
+                        cinemaFrameGuide = guide,
+                        activeFilterId = entry.optString("activeFilterId", "none"),
+                        filterIntensity = entry.optDouble("filterIntensity", 0.85).toFloat(),
+                        styleTone = entry.optDouble("styleTone", 0.0).toFloat(),
+                        styleColor = entry.optDouble("styleColor", 0.0).toFloat(),
+                        styleSkinProtect = entry.optDouble("styleSkinProtect", 0.8).toFloat()
+                    )
+                }
+                if (restored.isNotEmpty()) {
+                    container.cameraStudioRepository.saveProPresets(restored)
+                }
+            }
+            showStudioNotification("Settings & Pro C1–C3 presets restored.", StudioNotificationType.SUCCESS)
+        }.onFailure {
+            showStudioNotification("Backup import failed: ${it.message ?: "Invalid JSON"}", StudioNotificationType.WARNING)
+        }
     }
 
     companion object {

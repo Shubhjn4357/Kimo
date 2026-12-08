@@ -15,6 +15,7 @@ sealed interface CameraHudMode {
     data object Recording : CameraHudMode
     data object StylesFilter : CameraHudMode
     data object LutStrip : CameraHudMode
+    data object FramesDeck : CameraHudMode
     data object EffectsSwipe : CameraHudMode
     data object Retouch : CameraHudMode
     data object ToolsWindow : CameraHudMode
@@ -22,7 +23,7 @@ sealed interface CameraHudMode {
     data class ToolSheet(val tool: CameraTool) : CameraHudMode
 
     val isFullScreenLookHud: Boolean
-        get() = this is StylesFilter || this is LutStrip || this is EffectsSwipe || this is Retouch
+        get() = this is StylesFilter || this is LutStrip || this is FramesDeck || this is EffectsSwipe || this is Retouch
 
     val hidesLeftToolRail: Boolean
         get() = this is Recording || isFullScreenLookHud
@@ -37,7 +38,7 @@ sealed interface CameraHudMode {
         get() = isFullScreenLookHud || this is ToolsWindow || this is ToolSheet || this is MusicDrawer
 
     val shouldSampleLiveTiles: Boolean
-        get() = this is StylesFilter || this is LutStrip || this is EffectsSwipe
+        get() = this is StylesFilter || this is LutStrip || this is FramesDeck || this is EffectsSwipe
 
     val allowsGreenScreenGestures: Boolean
         get() = !isFullScreenLookHud
@@ -56,6 +57,7 @@ sealed interface CameraHudMode {
 
             return when (state.activeTool) {
                 CameraTool.FILTERS -> if (showNothingLutStrip) LutStrip else StylesFilter
+                CameraTool.FRAMES -> FramesDeck
                 CameraTool.EFFECTS -> EffectsSwipe
                 CameraTool.RETOUCH -> Retouch
                 CameraTool.MUSIC -> MusicDrawer

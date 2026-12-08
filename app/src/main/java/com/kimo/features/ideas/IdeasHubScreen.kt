@@ -81,8 +81,12 @@ import coil.request.ImageRequest
 import com.kimo.R
 import com.kimo.core.database.ProjectEntity
 import com.kimo.core.model.MotionTemplatePreset
+import android.app.Activity
+import android.content.Intent
+import android.speech.RecognizerIntent
 import com.kimo.core.ui.icons.AppIconSize
 import com.kimo.core.ui.icons.AppIcons
+import com.kimo.core.ui.icons.AudioIcons
 import com.kimo.core.ui.icons.CameraIcons
 import com.kimo.core.ui.icons.EditorIcons
 import com.kimo.core.ui.icons.MediaIcons
@@ -132,6 +136,7 @@ fun IdeasHubScreen(
     onOpenSavedVault: () -> Unit,
     onOpenClipStudio: () -> Unit,
     onOpenSettings: () -> Unit,
+    onSyncShotListToStoryboard: (title: String, lines: List<String>) -> Unit = { _, _ -> },
     onRefresh: suspend () -> Unit = { kotlinx.coroutines.delay(280L) },
     modifier: Modifier = Modifier
 ) {
@@ -209,6 +214,29 @@ fun IdeasHubScreen(
     ) { uri ->
         if (uri != null) {
             openNewIdeaDrawer(attachUri = uri.toString())
+        }
+    }
+
+    val context = LocalContext.current
+    val quickVoiceLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val spoken = result.data
+                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+                ?.trim()
+            if (!spoken.isNullOrBlank()) {
+                val nextColor = KimoStickySwatches.presets[ideas.size % KimoStickySwatches.presets.size].paperHex
+                editingIdea = CreatorIdea(
+                    id = "",
+                    title = spoken.take(42),
+                    body = spoken,
+                    stickyColorHex = nextColor,
+                    collectionName = "Voice Memos"
+                )
+                isEditorDrawerOpen = true
+            }
         }
     }
 
@@ -441,6 +469,25 @@ fun IdeasHubScreen(
                             },
                             hapticsEnabled = hapticsEnabled,
                             testTag = "ideas_search_btn"
+                        )
+                        StudioIconButton(
+                            icon = AudioIcons.Microphone,
+                            contentDescription = "Quick voice memo note",
+                            onClick = {
+                                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                                    putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak a hook, script line, or shot idea")
+                                }
+                                if (intent.resolveActivity(context.packageManager) != null) {
+                                    runCatching { quickVoiceLauncher.launch(intent) }.onFailure { openNewIdeaDrawer() }
+                                } else {
+                                    openNewIdeaDrawer()
+                                }
+                            },
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            tint = MaterialTheme.colorScheme.primary,
+                            hapticsEnabled = hapticsEnabled,
+                            testTag = "ideas_quick_voice_btn"
                         )
                         StudioIconButton(
                             icon = AppIcons.Add,
@@ -709,6 +756,7 @@ fun IdeasHubScreen(
         IdeaEditorBottomDrawer(
             initialIdea = activeEditIdea,
             existingCollections = collections.filter { it != "All" },
+            projects = projects,
             hapticsEnabled = hapticsEnabled,
             onDismiss = {
                 isEditorDrawerOpen = false
@@ -747,6 +795,21 @@ fun IdeasHubScreen(
                     editingIdea = null
                     onLaunchCameraWithScript(saved.id)
                 }
+            },
+            onSyncToStoryboard = { title, body ->
+                val lines = body.lines()
+                    .map { it.removePrefix("[ ]").removePrefix("[x]").removePrefix("[X]").removePrefix("-").trim() }
+                    .filter { it.isNotBlank() }
+                if (lines.isNotEmpty()) {
+                    isEditorDrawerOpen = false
+                    editingIdea = null
+                    onSyncShotListToStoryboard(title.ifBlank { "Shot List" }, lines)
+                }
+            },
+            onOpenLinkedProject = { projectId ->
+                isEditorDrawerOpen = false
+                editingIdea = null
+                onOpenProject(projectId)
             }
         )
     }
@@ -935,6 +998,68 @@ private fun StickyNoteMasonryCard(
                     maxLines = 6,
                     overflow = TextOverflow.Ellipsis
                 )
+            }
+
+            // Shot-list progress / Script reading time / Project link footer chips
+            val wordCount = remember(idea.body) {
+                idea.body.trim().split(Regex("\\s+")).count { it.isNotBlank() }
+            }
+            val shotLines = remember(idea.body, idea.isShotList) {
+                val nonEmpty = idea.body.lines().map { it.trim() }.filter { it.isNotEmpty() }
+                if (idea.isShotList || nonEmpty.any { it.startsWith("[ ]") || it.startsWith("[x]") || it.startsWith("[X]") }) {
+                    val done = nonEmpty.count { it.startsWith("[x]", ignoreCase = true) }
+                    done to nonEmpty.size
+                } else null
+            }
+            if (shotLines != null || wordCount >= 8 || !idea.linkedProjectId.isNullOrBlank()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (shotLines != null) {
+                        Surface(
+                            shape = CircleShape,
+                            color = inkColor.copy(alpha = 0.12f)
+                        ) {
+                            Text(
+                                text = "☑ ${shotLines.first}/${shotLines.second}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = inkColor,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    } else if (wordCount >= 8) {
+                        val sec = ((wordCount / 140.0) * 60.0).toInt().coerceAtLeast(3)
+                        Surface(
+                            shape = CircleShape,
+                            color = inkColor.copy(alpha = 0.10f)
+                        ) {
+                            Text(
+                                text = "~${sec}s read",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = inkColor.copy(alpha = 0.85f),
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                    if (!idea.linkedProjectId.isNullOrBlank()) {
+                        Surface(
+                            shape = CircleShape,
+                            color = inkColor.copy(alpha = 0.14f)
+                        ) {
+                            Text(
+                                text = "Linked",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = inkColor,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -1533,12 +1658,16 @@ private fun SavedVaultHubSection(
 private fun IdeaEditorBottomDrawer(
     initialIdea: CreatorIdea,
     existingCollections: List<String>,
+    projects: List<ProjectEntity> = emptyList(),
     hapticsEnabled: Boolean,
     onDismiss: () -> Unit,
     onSave: (CreatorIdea) -> Unit,
     onDelete: (() -> Unit)?,
-    onSendToTeleprompter: (String, String) -> Unit
+    onSendToTeleprompter: (String, String) -> Unit,
+    onSyncToStoryboard: (String, String) -> Unit = { _, _ -> },
+    onOpenLinkedProject: (String) -> Unit = {}
 ) {
+    val context = LocalContext.current
     var title by remember(initialIdea) { mutableStateOf(initialIdea.title) }
     var body by remember(initialIdea) { mutableStateOf(initialIdea.body) }
     var overlayNote by remember(initialIdea) { mutableStateOf(initialIdea.stickyOverlayNote) }
@@ -1547,6 +1676,8 @@ private fun IdeaEditorBottomDrawer(
     var isPinned by remember(initialIdea) { mutableStateOf(initialIdea.isPinned) }
     var isFavorite by remember(initialIdea) { mutableStateOf(initialIdea.isFavorite) }
     var linkedAssetPath by remember(initialIdea) { mutableStateOf(initialIdea.linkedAssetPath) }
+    var isShotList by remember(initialIdea) { mutableStateOf(initialIdea.isShotList) }
+    var linkedProjectId by remember(initialIdea) { mutableStateOf(initialIdea.linkedProjectId) }
 
     val mediaPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -1556,8 +1687,31 @@ private fun IdeaEditorBottomDrawer(
         }
     }
 
+    val voiceMemoLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val spoken = result.data
+                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+                ?.trim()
+            if (!spoken.isNullOrBlank()) {
+                val formatted = if (isShotList) "[ ] $spoken" else spoken
+                body = if (body.isBlank()) formatted else "$body\n$formatted"
+                if (title.isBlank()) title = spoken.take(36)
+            }
+        }
+    }
+
+    val wordCount = remember(body) {
+        body.trim().split(Regex("\\s+")).count { it.isNotBlank() }
+    }
+    val estReadSeconds = remember(wordCount) {
+        if (wordCount == 0) 0 else ((wordCount / 140.0) * 60.0).toInt().coerceAtLeast(2)
+    }
+
     val suggestedCollections = remember(existingCollections) {
-        (listOf("General", "Hooks", "B-Roll", "Scripts") + existingCollections).distinct()
+        (listOf("General", "Hooks", "B-Roll", "Scripts", "Shot Lists") + existingCollections).distinct()
     }
 
     StudioBottomDrawer(onDismiss = onDismiss) {
@@ -1584,6 +1738,22 @@ private fun IdeaEditorBottomDrawer(
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     StudioIconButton(
+                        icon = AudioIcons.Microphone,
+                        contentDescription = "Dictate voice memo",
+                        onClick = {
+                            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                                putExtra(RecognizerIntent.EXTRA_PROMPT, "Dictate note or shot item")
+                            }
+                            if (intent.resolveActivity(context.packageManager) != null) {
+                                runCatching { voiceMemoLauncher.launch(intent) }
+                            }
+                        },
+                        tint = MaterialTheme.colorScheme.primary,
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "idea_editor_voice_memo_btn"
+                    )
+                    StudioIconButton(
                         icon = if (isPinned) AppIcons.PinFilled else AppIcons.Pin,
                         contentDescription = "Pin idea",
                         onClick = { isPinned = !isPinned },
@@ -1609,6 +1779,37 @@ private fun IdeaEditorBottomDrawer(
                 }
             }
 
+            // Live Script Timing + Shot-List Checklist toggle row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                StudioSelectableChip(
+                    label = if (isShotList) "☑ Shot List Mode" else "Shot List",
+                    selected = isShotList,
+                    onClick = {
+                        isShotList = !isShotList
+                        if (isShotList && body.isNotBlank()) {
+                            body = body.lines().joinToString("\n") { line ->
+                                val t = line.trim()
+                                if (t.isEmpty() || t.startsWith("[ ]") || t.startsWith("[x]", ignoreCase = true)) line
+                                else "[ ] $t"
+                            }
+                        }
+                    },
+                    hapticsEnabled = hapticsEnabled,
+                    testTag = "idea_editor_shot_list_toggle"
+                )
+                Text(
+                    text = if (wordCount > 0) "~${estReadSeconds}s • $wordCount w @ 140 WPM" else "0 words",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.testTag("idea_editor_script_timing")
+                )
+            }
+
             OutlinedTextField(
                 value = title,
                 onValueChange = { title = it },
@@ -1622,13 +1823,53 @@ private fun IdeaEditorBottomDrawer(
             OutlinedTextField(
                 value = body,
                 onValueChange = { body = it },
-                label = { Text("Notes, Dialogue, or Shot List") },
+                label = { Text(if (isShotList) "Shot List (one shot per line)" else "Notes, Dialogue, or Script") },
                 minLines = 3,
                 maxLines = 6,
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("idea_editor_body_input")
             )
+
+            // Interactive checklist toggles when Shot-List mode is enabled
+            if (isShotList && body.isNotBlank()) {
+                val lines = body.lines()
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    lines.forEachIndexed { idx, line ->
+                        val trimmed = line.trim()
+                        if (trimmed.isNotEmpty()) {
+                            val checked = trimmed.startsWith("[x]", ignoreCase = true)
+                            val cleanText = trimmed.removePrefix("[ ]").removePrefix("[x]").removePrefix("[X]").trim()
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceContainer)
+                                    .clickable {
+                                        val updated = lines.toMutableList()
+                                        updated[idx] = if (checked) "[ ] $cleanText" else "[x] $cleanText"
+                                        body = updated.joinToString("\n")
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (checked) AppIcons.CheckCircleFilled else AppIcons.Check,
+                                    contentDescription = if (checked) "Completed shot" else "Pending shot",
+                                    tint = if (checked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = cleanText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (checked) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                }
+            }
 
             if (!linkedAssetPath.isNullOrBlank()) {
                 OutlinedTextField(
@@ -1638,6 +1879,56 @@ private fun IdeaEditorBottomDrawer(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+            }
+
+            // Link Note to an Editor Project
+            if (projects.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Link to Project",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        val activeLinkId = linkedProjectId
+                        if (!activeLinkId.isNullOrBlank()) {
+                            StudioBorderlessButton(
+                                text = "Open Project",
+                                selected = true,
+                                onClick = { onOpenLinkedProject(activeLinkId) },
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "idea_editor_open_linked_project"
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        StudioSelectableChip(
+                            label = "None",
+                            selected = linkedProjectId.isNullOrBlank(),
+                            onClick = { linkedProjectId = null },
+                            hapticsEnabled = hapticsEnabled,
+                            testTag = "idea_editor_project_link_none"
+                        )
+                        projects.take(10).forEach { proj ->
+                            StudioSelectableChip(
+                                label = proj.name.take(18),
+                                selected = linkedProjectId == proj.id,
+                                onClick = { linkedProjectId = proj.id },
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "idea_editor_project_link_${proj.id}"
+                            )
+                        }
+                    }
+                }
             }
 
             // Sticky note paper swatch strip
@@ -1699,7 +1990,16 @@ private fun IdeaEditorBottomDrawer(
                     hapticsEnabled = hapticsEnabled,
                     modifier = Modifier.weight(1f)
                 )
-                if (!linkedAssetPath.isNullOrBlank()) {
+                if (isShotList && body.isNotBlank()) {
+                    StudioSecondaryButton(
+                        text = "Sync Storyboard",
+                        leadingIcon = CameraIcons.VideoCamera,
+                        onClick = { onSyncToStoryboard(title, body) },
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "idea_editor_sync_storyboard_btn",
+                        modifier = Modifier.weight(1f)
+                    )
+                } else if (!linkedAssetPath.isNullOrBlank()) {
                     StudioBorderlessButton(
                         text = "Detach",
                         onClick = { linkedAssetPath = null },
@@ -1718,6 +2018,7 @@ private fun IdeaEditorBottomDrawer(
                     leadingIcon = CameraIcons.Teleprompter,
                     onClick = { onSendToTeleprompter(title, body) },
                     hapticsEnabled = hapticsEnabled,
+                    testTag = "idea_editor_teleprompter_btn",
                     modifier = Modifier.weight(1f)
                 )
                 StudioPrimaryPillButton(
@@ -1732,7 +2033,9 @@ private fun IdeaEditorBottomDrawer(
                                 stickyColorHex = stickyHex,
                                 isPinned = isPinned,
                                 isFavorite = isFavorite,
-                                linkedAssetPath = linkedAssetPath
+                                linkedAssetPath = linkedAssetPath,
+                                isShotList = isShotList,
+                                linkedProjectId = linkedProjectId
                             )
                         )
                     },

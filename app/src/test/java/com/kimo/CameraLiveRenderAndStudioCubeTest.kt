@@ -2,11 +2,16 @@ package com.kimo
 
 import android.content.Context
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
 import android.graphics.Bitmap
 import android.util.Range
@@ -19,10 +24,13 @@ import com.kimo.core.model.ColorGradeSpec
 import com.kimo.design.components.KimoProFilterStrip
 import com.kimo.design.components.ProFilterItem
 import com.kimo.design.tokens.KimoTheme
+import com.kimo.feature.camera.data.camera.BurstFrameStacker
 import com.kimo.feature.camera.data.camera.CameraXController
 import com.kimo.feature.camera.data.camera.DevicePerformanceTierResolver
 import com.kimo.feature.camera.data.camera.HardwareDslrTelemetry
 import com.kimo.feature.camera.data.camera.PerformanceTier
+import com.kimo.feature.camera.data.audio.LiveAudioLevelMonitor
+import com.kimo.feature.camera.domain.model.AnamorphicDeSqueeze
 import com.kimo.feature.camera.domain.model.CameraCapabilities
 import com.kimo.feature.camera.domain.model.CameraCaptureMode
 import com.kimo.feature.camera.domain.model.CameraColorMode
@@ -30,19 +38,34 @@ import com.kimo.feature.camera.domain.model.CameraEffectKind
 import com.kimo.feature.camera.domain.model.CameraEffectSpec
 import com.kimo.feature.camera.domain.model.CameraFilterCatalog
 import com.kimo.feature.camera.domain.model.CameraFlashMode
+import com.kimo.feature.camera.domain.model.CameraFrameCatalog
+import com.kimo.feature.camera.domain.model.CameraFrameCustomization
+import com.kimo.feature.camera.domain.model.CameraFrameStyleId
 import com.kimo.feature.camera.domain.model.CameraLensFacing
 import com.kimo.feature.camera.domain.model.CameraLookRecipe
 import com.kimo.feature.camera.domain.model.CameraQualityConfig
 import com.kimo.feature.camera.domain.model.CameraResolution
 import com.kimo.feature.camera.domain.model.CameraTool
 import com.kimo.feature.camera.domain.model.CameraUiState
+import com.kimo.feature.camera.domain.model.CinemaFrameGuide
+import com.kimo.feature.camera.domain.model.CineMistStrength
+import com.kimo.feature.camera.domain.model.DualCameraMode
 import com.kimo.feature.camera.domain.model.GreenScreenConfig
+import com.kimo.feature.camera.domain.model.ManualProConfig
+import com.kimo.feature.camera.domain.model.MultiPanelLayoutStyle
+import com.kimo.feature.camera.domain.model.MultiPanelState
+import com.kimo.feature.camera.domain.model.PanelSlotTransform
 import com.kimo.feature.camera.domain.model.PhotographicStylePadConfig
+import com.kimo.feature.camera.domain.model.ProControlParameter
+import com.kimo.feature.camera.domain.model.ProPresetSlot
+import com.kimo.feature.camera.domain.model.RackFocusSpeed
 import com.kimo.feature.camera.domain.model.RecordingPhase
 import com.kimo.feature.camera.domain.model.RetouchConfig
+import com.kimo.feature.camera.domain.model.SavedProPreset
 import com.kimo.feature.camera.domain.model.StudioPortraitMode
 import com.kimo.feature.camera.domain.model.TimerCountdownMode
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import com.kimo.feature.camera.effects.CameraLiveGlSurfaceProcessor
 import com.kimo.feature.camera.effects.CubeLutAtlas
 import com.kimo.feature.camera.effects.DoubleBufferedMaskStore
@@ -53,16 +76,22 @@ import com.kimo.feature.camera.effects.StageLightMaskAnalyzer
 import com.kimo.feature.camera.presentation.components.ArtificialHorizonHud
 import com.kimo.feature.camera.presentation.components.CameraEffectsBottomDock
 import com.kimo.feature.camera.presentation.components.CameraEffectsSwipeCarousel
+import com.kimo.feature.camera.presentation.components.CameraProModeHud
 import com.kimo.feature.camera.presentation.components.CameraRetouchBottomDock
 import com.kimo.feature.camera.presentation.components.CameraRetouchParam
 import com.kimo.feature.camera.presentation.components.CameraRetouchParamSelector
 import com.kimo.feature.camera.presentation.components.CameraRetouchTelemetryHeader
+import com.kimo.feature.camera.presentation.components.CameraSettingsSheet
 import com.kimo.feature.camera.presentation.components.CameraStudioDialSelector
 import com.kimo.feature.camera.presentation.components.CameraToolsOptionWindow
 import com.kimo.feature.camera.presentation.components.CameraTopBar
+import com.kimo.feature.camera.presentation.components.CinemaFrameGuidesOverlay
+import com.kimo.feature.camera.presentation.components.FalseColorIreLegendOverlay
 import com.kimo.feature.camera.presentation.components.IphoneFilterBottomDock
 import com.kimo.feature.camera.presentation.components.IphoneFilterViewfinderIndicator
 import com.kimo.feature.camera.presentation.components.IphoneStyleTelemetryHeader
+import com.kimo.feature.camera.presentation.components.LiveAudioLevelMeterOverlay
+import com.kimo.feature.camera.presentation.components.LiveExposureHistogramOverlay
 import com.kimo.feature.camera.presentation.components.NothingLiveFilterStrip
 import com.kimo.feature.camera.presentation.components.NothingLutBottomDock
 import com.kimo.feature.camera.presentation.components.StudioCube3dMath
@@ -80,6 +109,18 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import com.kimo.core.database.AppSettings
+import com.kimo.core.database.ProjectEntity
+import com.kimo.core.database.ThemeMode
+import com.kimo.core.model.AspectRatioPreset
+import com.kimo.core.model.ExportResolution
+import com.kimo.feature.camera.domain.model.IntervalometerMode
+import com.kimo.feature.camera.domain.model.MicGainPreset
+import com.kimo.feature.camera.domain.model.RecordedTake
+import com.kimo.feature.camera.presentation.components.SplitScreenDividerOverlay
+import com.kimo.features.home.HomeCreationScreen
+import com.kimo.features.settings.SettingsScreen
+import com.kimo.features.studio.StudioColorGradingPanel
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -1617,5 +1658,1043 @@ class CameraLiveRenderAndStudioCubeTest {
         assertFalse(caps.supportsZsl)
         assertFalse(caps.supportsBokehExtension)
         assertEquals(0f, caps.minFocusDistanceDiopters, 0.001f)
+    }
+
+    @androidx.annotation.OptIn(ExperimentalZeroShutterLag::class)
+    @Test
+    fun `ultra hdr raw dng pro log temporal denoise non-human depth and burst stacker contracts hold`() {
+        // 1. Output format & Extension / ZSL arbitration for RAW+JPEG, RAW, Ultra HDR, and fallback JPEG
+        assertEquals(
+            ImageCapture.OUTPUT_FORMAT_RAW_JPEG,
+            CameraXController.selectImageCaptureOutputFormat(
+                captureMode = CameraCaptureMode.PHOTO,
+                ultraHdrRequested = true,
+                rawRequested = true,
+                supportsUltraHdr = true,
+                supportsRaw = true,
+                supportsRawJpeg = true,
+                extensionMode = ExtensionMode.NONE,
+                apiLevel = 35
+            )
+        )
+        assertEquals(
+            ImageCapture.OUTPUT_FORMAT_RAW,
+            CameraXController.selectImageCaptureOutputFormat(
+                captureMode = CameraCaptureMode.PHOTO,
+                ultraHdrRequested = false,
+                rawRequested = true,
+                supportsUltraHdr = false,
+                supportsRaw = true,
+                supportsRawJpeg = false,
+                extensionMode = ExtensionMode.NONE,
+                apiLevel = 34
+            )
+        )
+        assertEquals(
+            ImageCapture.OUTPUT_FORMAT_JPEG_ULTRA_HDR,
+            CameraXController.selectImageCaptureOutputFormat(
+                captureMode = CameraCaptureMode.PHOTO,
+                ultraHdrRequested = true,
+                rawRequested = false,
+                supportsUltraHdr = true,
+                supportsRaw = false,
+                supportsRawJpeg = false,
+                extensionMode = ExtensionMode.NONE,
+                apiLevel = 34
+            )
+        )
+        assertEquals(
+            ImageCapture.OUTPUT_FORMAT_JPEG,
+            CameraXController.selectImageCaptureOutputFormat(
+                captureMode = CameraCaptureMode.PHOTO,
+                ultraHdrRequested = true,
+                rawRequested = false,
+                supportsUltraHdr = true,
+                supportsRaw = false,
+                supportsRawJpeg = false,
+                extensionMode = ExtensionMode.NONE,
+                apiLevel = 33
+            )
+        )
+        assertEquals(
+            ImageCapture.OUTPUT_FORMAT_JPEG,
+            CameraXController.selectImageCaptureOutputFormat(
+                captureMode = CameraCaptureMode.PHOTO,
+                ultraHdrRequested = true,
+                rawRequested = true,
+                supportsUltraHdr = true,
+                supportsRaw = true,
+                supportsRawJpeg = true,
+                extensionMode = ExtensionMode.NIGHT,
+                apiLevel = 35
+            )
+        )
+        assertEquals(
+            ExtensionMode.NONE,
+            CameraXController.selectVendorExtensionMode(
+                captureMode = CameraCaptureMode.PHOTO,
+                colorMode = CameraColorMode.SDR,
+                nightBoostEnabled = true,
+                hasCustomGpuLook = false,
+                supportsBokehExtension = true,
+                supportsNightExtension = true,
+                supportsHdrExtension = true,
+                ultraHdrEnabled = true
+            )
+        )
+        assertEquals(
+            ExtensionMode.NONE,
+            CameraXController.selectVendorExtensionMode(
+                captureMode = CameraCaptureMode.PHOTO,
+                colorMode = CameraColorMode.SDR,
+                nightBoostEnabled = true,
+                hasCustomGpuLook = false,
+                supportsBokehExtension = true,
+                supportsNightExtension = true,
+                supportsHdrExtension = true,
+                rawCaptureEnabled = true
+            )
+        )
+        assertEquals(
+            ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY,
+            CameraXController.selectImageCaptureMode(
+                isZslSupported = true,
+                captureMode = CameraCaptureMode.PHOTO,
+                flashMode = CameraFlashMode.OFF,
+                hdrActive = false,
+                nightBoostActive = false,
+                zoomRatio = 1.0f,
+                extensionMode = ExtensionMode.NONE,
+                videoCaptureCoBound = false,
+                outputFormat = ImageCapture.OUTPUT_FORMAT_JPEG_ULTRA_HDR
+            )
+        )
+
+        // 2. Pro Log, Temporal Denoise & Triangular Dithering shader contracts + render params
+        val unified = CameraLiveGlSurfaceProcessor.unifiedShaderSourceForTest()
+        assertTrue(unified.contains("linearToProLog"))
+        assertTrue(unified.contains("uProLog"))
+        assertTrue(unified.contains("uTemporalSampler"))
+        assertTrue(unified.contains("uHasTemporalDenoise"))
+        assertTrue(unified.contains("(d1 + d2 - 1.0)"))
+
+        val photo = CameraLiveGlSurfaceProcessor.photoShaderSourceForTest()
+        assertTrue(photo.contains("linearToProLog"))
+        assertTrue(photo.contains("uProLog"))
+        assertTrue(photo.contains("(pd1 + pd2 - 1.0)"))
+
+        val temporal = CameraLiveGlSurfaceProcessor.temporalDenoiseShaderSourceForTest()
+        assertTrue(temporal.contains("uPrevFrameSampler"))
+        assertTrue(temporal.contains("cMin - vec3(0.025), cMax + vec3(0.025)"))
+
+        val logParams = LiveCameraRenderParams.fromCameraState(
+            activeGrade = null,
+            activeFilter = CameraFilterCatalog.NONE,
+            filterIntensity = 1f,
+            retouch = RetouchConfig(),
+            activeEffect = CameraEffectSpec(),
+            captureMode = CameraCaptureMode.VIDEO,
+            studioPortraitMode = StudioPortraitMode.NATURAL,
+            studioBlurIntensity = 0f,
+            greenScreen = GreenScreenConfig(enabled = false),
+            useNeuralPersonCutout = false,
+            proLogEnabled = true
+        )
+        assertTrue(logParams.proLogEnabled)
+        assertFalse("Pro Log must disable 1-instruction passthrough", logParams.isIdentity)
+
+        val defaultQuality = CameraQualityConfig()
+        assertFalse(defaultQuality.ultraHdrEnabled)
+        assertFalse(defaultQuality.rawCaptureEnabled)
+        assertTrue(defaultQuality.burstLowLightStackEnabled)
+
+        // 3. BurstFrameStacker alignment recovery, noise reduction, and moving-outlier rejection
+        val w = 64
+        val h = 64
+        val base = IntArray(w * h)
+        for (y in 0 until h) {
+            for (x in 0 until w) {
+                // High-contrast geometric pattern with unique 2D features
+                val inBox = (x in 22..40 && y in 20..42)
+                val stripe = ((x / 4 + y / 5) % 2 == 0)
+                val v = when {
+                    inBox && stripe -> 185
+                    inBox -> 115
+                    (x in 14..50 && y in 14..50) -> 75
+                    else -> 40
+                }
+                base[y * w + x] = (0xFF shl 24) or (v shl 16) or (v shl 8) or v
+            }
+        }
+        fun makeShiftedNoisy(shiftX: Int, shiftY: Int, seed: Long, injectOutlier: Boolean): IntArray {
+            val rng = java.util.Random(seed)
+            val out = IntArray(w * h)
+            for (y in 0 until h) {
+                for (x in 0 until w) {
+                    val sx = (x - shiftX).coerceIn(0, w - 1)
+                    val sy = (y - shiftY).coerceIn(0, h - 1)
+                    val bp = base[sy * w + sx] and 0xFF
+                    val noise = rng.nextInt(33) - 16
+                    var v = (bp + noise).coerceIn(0, 255)
+                    if (injectOutlier && x in 28..33 && y in 28..33) {
+                        v = 255
+                    }
+                    out[y * w + x] = (0xFF shl 24) or (v shl 16) or (v shl 8) or v
+                }
+            }
+            return out
+        }
+        val f0 = makeShiftedNoisy(0, 0, seed = 42L, injectOutlier = false)
+        val f1 = makeShiftedNoisy(3, -2, seed = 101L, injectOutlier = false)
+        val f2 = makeShiftedNoisy(-2, 2, seed = 202L, injectOutlier = true)
+
+        val est1 = BurstFrameStacker.estimateTranslationOffset(f0, f1, w, h, maxShift = 6)
+        assertEquals(3, est1.first)
+        assertEquals(-2, est1.second)
+
+        val stacked = BurstFrameStacker.stackPixelsAligned(listOf(f0, f1, f2), w, h, maxShiftPx = 6)
+        assertNotNull(stacked)
+        // Static interior pixel error drops sharply relative to noisy reference f0
+        var refErr = 0.0
+        var stackErr = 0.0
+        var count = 0
+        for (y in 16..26) {
+            for (x in 16..26) {
+                val idx = y * w + x
+                val truth = base[idx] and 0xFF
+                refErr += abs((f0[idx] and 0xFF) - truth)
+                stackErr += abs((stacked!![idx] and 0xFF) - truth)
+                count++
+            }
+        }
+        assertTrue("Burst stack must reduce noise error (stack=${stackErr / count}, ref=${refErr / count})", stackErr < refErr * 0.75)
+
+        // Bright moving outlier pixel in f2 must be rejected rather than ghosting onto ref
+        val outlierIdx = 30 * w + 30
+        val refVal = f0[outlierIdx] and 0xFF
+        val stackedOutlierVal = stacked!![outlierIdx] and 0xFF
+        assertTrue("Moving outlier must not pull stacked pixel bright", abs(stackedOutlierVal - refVal) < 28)
+
+        // 4. Non-human focus-acuity continuous depth keeps centered sharp textured object in focus (low Z)
+        val dw = 64
+        val dh = 64
+        val scene = IntArray(dw * dh)
+        for (y in 0 until dh) {
+            for (x in 0 until dw) {
+                val isSubject = (x in 24..40 && y in 22..40)
+                val rgb = if (isSubject) {
+                    val checker = if (((x + y) and 1) == 0) 210 else 95
+                    (0xFF shl 24) or (checker shl 16) or ((checker - 30).coerceAtLeast(0) shl 8) or 45
+                } else {
+                    (0xFF shl 24) or (30 shl 16) or (50 shl 8) or 80
+                }
+                scene[y * dw + x] = rgb
+            }
+        }
+        val conf = FloatArray(dw * dh)
+        val depth = FloatArray(dw * dh)
+        StageLightMaskAnalyzer.computeAcuityFocusDepthMap(
+            argbPixels = scene,
+            width = dw,
+            height = dh,
+            focusNormX = 0.5f,
+            focusNormY = 0.48f,
+            outConfidence = conf,
+            outDepth = depth
+        )
+        val centerIdx = 31 * dw + 32
+        val cornerIdx = 3 * dw + 3
+        assertTrue("Focused sharp object must have higher subject confidence than flat corner", conf[centerIdx] > conf[cornerIdx] + 0.35f)
+        assertTrue("Focused sharp object must have lower depth Z than far background corner", depth[centerIdx] < depth[cornerIdx] - 0.35f)
+
+        // 5. Pro Capture Settings Sheet exposes Pro Log, Ultra HDR, RAW (DNG), and Night Burst Stack switches
+        val qualityState = mutableStateOf(CameraQualityConfig())
+        composeRule.setContent {
+            KimoTheme {
+                CameraSettingsSheet(
+                    state = CameraUiState(
+                        quality = qualityState.value,
+                        capabilities = CameraCapabilities(
+                            supportsHdr = false,
+                            supportsUltraHdr = true,
+                            supportsRawCapture = true,
+                            supportsRawJpegCapture = true
+                        )
+                    ),
+                    onUpdateQuality = { transform -> qualityState.value = transform(qualityState.value) },
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Aspect Ratio").performScrollTo()
+        composeRule.onNodeWithTag("camera_color_log").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("switch_ultra_hdr").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals(CameraColorMode.LOG, qualityState.value.colorMode)
+        assertTrue(qualityState.value.ultraHdrEnabled)
+        assertFalse(qualityState.value.rawCaptureEnabled)
+
+        composeRule.onNodeWithTag("switch_raw_dng").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("switch_night_burst_stack").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertTrue(qualityState.value.rawCaptureEnabled)
+        assertFalse("Enabling RAW clears Ultra HDR cleanly", qualityState.value.ultraHdrEnabled)
+        assertFalse(qualityState.value.burstLowLightStackEnabled)
+    }
+
+    @Test
+    fun `live frame palette bar scales style and filter cleanly without double scaling and shaders expose Pro uniforms`() {
+        val vividPreset = CameraFilterCatalog.presets.first { it.id != CameraFilterCatalog.NONE.id }
+        val stateAtHalf = CameraUiState(
+            activeFilterId = vividPreset.id,
+            filterIntensity = 0.45f,
+            photographicStyle = PhotographicStylePadConfig(tone = 0.30f, color = 0.55f)
+        )
+        val paramsHalf = CameraLookRecipe.fromUiState(stateAtHalf).toLiveRenderParams(useNeuralPersonCutout = false)
+        assertEquals(0.45f, paramsHalf.stylePalette, 0.001f)
+        assertFalse("Active filter + style must not be identity", paramsHalf.isIdentity)
+
+        val stateAtFull = stateAtHalf.copy(filterIntensity = 1.0f)
+        val paramsFull = CameraLookRecipe.fromUiState(stateAtFull).toLiveRenderParams(useNeuralPersonCutout = false)
+        assertEquals(1.0f, paramsFull.stylePalette, 0.001f)
+        // Matrix coefficients stay unscaled by filterIntensity so uStylePalette is the single live intensity scaler
+        assertEquals(paramsFull.rowR[0], paramsHalf.rowR[0], 0.0001f)
+        assertEquals(paramsFull.rowG[1], paramsHalf.rowG[1], 0.0001f)
+
+        // Neutral filter + scrubbed palette != default 0.85 must still trigger live tonal richness render pass
+        val neutralScrubbed = CameraUiState(
+            activeFilterId = CameraFilterCatalog.NONE.id,
+            filterIntensity = 0.20f
+        )
+        val neutralParams = CameraLookRecipe.fromUiState(neutralScrubbed).toLiveRenderParams(useNeuralPersonCutout = false)
+        assertFalse("Neutral scrubbed palette should not short-circuit as identity", neutralParams.isIdentity)
+        assertEquals(0.20f, neutralParams.stylePalette, 0.001f)
+
+        // Shader contract checks for Palette + Pro Mode uniforms
+        val shader = CameraLiveGlSurfaceProcessor.unifiedShaderSourceForTest()
+        assertTrue("Shader must use uStylePalette for filter/LUT/style scaling", shader.contains("uStylePalette"))
+        assertTrue("Shader must include Anamorphic de-squeeze uniform", shader.contains("uAnamorphicFactor"))
+        assertTrue("Shader must include Manual Kelvin WB gains uniform", shader.contains("uManualWbGains"))
+        assertTrue("Shader must include preview-only Focus Peaking uniform", shader.contains("uFocusPeaking"))
+        assertTrue("Shader must include preview-only Zebra Stripes uniform", shader.contains("uZebraThreshold"))
+        assertTrue("Shader must guard peaking/zebras with uIsPreviewTarget", shader.contains("uIsPreviewTarget"))
+    }
+
+    @Test
+    fun `pro mode kelvin wb histogram luminance and live audio db math compute accurate telemetry`() {
+        // 1. Kelvin -> RGB WB multipliers
+        val (nr, ng, nb) = CameraLiveGlSurfaceProcessor.kelvinToRgbMultipliers(5500)
+        assertEquals(1f, nr, 0.08f)
+        assertEquals(1f, ng, 0.05f)
+        assertEquals(1f, nb, 0.08f)
+
+        val (wr, _, wb) = CameraLiveGlSurfaceProcessor.kelvinToRgbMultipliers(7500)
+        assertTrue("High Kelvin (7500K) must warm red channel over blue", wr > wb)
+
+        val (cr, _, cb) = CameraLiveGlSurfaceProcessor.kelvinToRgbMultipliers(2800)
+        assertTrue("Low Kelvin (2800K) must cool blue channel over red", cb > cr)
+
+        // 2. Luminance histogram bins (32 bins normalized to [0..1])
+        val rgba = ByteArray(16 * 16 * 4)
+        for (i in 0 until 16 * 16) {
+            val luma = if (i < 128) 20 else 250 // Half dark shadows, half bright highlights
+            rgba[i * 4] = luma.toByte()
+            rgba[i * 4 + 1] = luma.toByte()
+            rgba[i * 4 + 2] = luma.toByte()
+            rgba[i * 4 + 3] = 0xFF.toByte()
+        }
+        val bins = FloatArray(32)
+        CameraLiveGlSurfaceProcessor.computeLuminanceHistogramBins(
+            rgba = java.nio.ByteBuffer.wrap(rgba),
+            width = 16,
+            height = 16,
+            outBins = bins
+        )
+        assertEquals(32, bins.size)
+        assertTrue("Shadow bin must register dark pixels", bins[2] > 0.5f)
+        assertTrue("Highlight bin must register bright pixels", bins[30] > 0.5f)
+        assertEquals(0f, bins[15], 0.001f)
+
+        // 3. Live audio dBFS conversions
+        val silentPcm = ShortArray(256) { 0 }
+        assertEquals(-60f, LiveAudioLevelMonitor.pcmToDb(silentPcm, silentPcm.size), 0.1f)
+        val fullScalePcm = ShortArray(256) { Short.MAX_VALUE }
+        assertTrue("Full-scale PCM should read near 0 dBFS", LiveAudioLevelMonitor.pcmToDb(fullScalePcm, fullScalePcm.size) > -1.0f)
+        assertEquals(-60f, LiveAudioLevelMonitor.amplitudeToDb(0.0), 0.1f)
+        assertTrue("Max amplitude should read near 0 dBFS", LiveAudioLevelMonitor.amplitudeToDb(1.0) > -1.0f)
+    }
+
+    @Test
+    fun `dedicated pro mode transitions photo video submodes and renders pro hud plus viewfinder overlays`() {
+        // 1. Capture mode transition & effective still mode toggle
+        val proStillState = CameraUiState(
+            captureMode = CameraCaptureMode.PRO,
+            manualPro = ManualProConfig(proSubModeVideo = false)
+        )
+        assertTrue(proStillState.captureMode.isProMode)
+        assertTrue(proStillState.isEffectiveStillCaptureMode)
+
+        val proVideoState = proStillState.copy(
+            manualPro = ManualProConfig(proSubModeVideo = true)
+        )
+        assertFalse(proVideoState.isEffectiveStillCaptureMode)
+
+        // PRO mode RAW & Ultra HDR output format selection
+        assertEquals(
+            ImageCapture.OUTPUT_FORMAT_RAW_JPEG,
+            CameraXController.selectImageCaptureOutputFormat(
+                captureMode = CameraCaptureMode.PRO,
+                ultraHdrRequested = false,
+                rawRequested = true,
+                supportsUltraHdr = true,
+                supportsRaw = true,
+                supportsRawJpeg = true
+            )
+        )
+        assertEquals(
+            ImageCapture.OUTPUT_FORMAT_JPEG_ULTRA_HDR,
+            CameraXController.selectImageCaptureOutputFormat(
+                captureMode = CameraCaptureMode.PRO,
+                ultraHdrRequested = true,
+                rawRequested = false,
+                supportsUltraHdr = true,
+                supportsRaw = true,
+                supportsRawJpeg = true
+            )
+        )
+
+        val settingsController = CameraCaptureSettingsController()
+        val transitioned = settingsController.transitionCaptureMode(
+            current = CameraUiState(
+                captureMode = CameraCaptureMode.VIDEO,
+                capabilities = CameraCapabilities(supportedFps = listOf(24, 30, 60))
+            ),
+            mode = CameraCaptureMode.PRO
+        ).nextState
+        assertEquals(CameraCaptureMode.PRO, transitioned.captureMode)
+
+        // 2. Compose UI verification of Pro Mode HUD + Live Histogram + Cinema Guides + Audio Meter
+        val cfgState = mutableStateOf(
+            ManualProConfig(
+                selectedParameter = ProControlParameter.ISO,
+                histogramEnabled = true
+            )
+        )
+        val anamState = mutableStateOf(AnamorphicDeSqueeze.OFF)
+        val guideState = mutableStateOf(CinemaFrameGuide.SCOPE_239)
+        val dualState = mutableStateOf(DualCameraMode.OFF)
+        val voiceIsoState = mutableStateOf(false)
+
+        composeRule.setContent {
+            KimoTheme {
+                Column {
+                    CameraTopBar(
+                        state = CameraUiState(
+                            captureMode = CameraCaptureMode.PRO,
+                            manualPro = cfgState.value
+                        ),
+                        onOpenToolsWindow = {},
+                        onOpenStoryboard = {},
+                        onImportToEditor = {},
+                        onOpenClipReview = {},
+                        onSetProSubModeVideo = { cfgState.value = cfgState.value.copy(proSubModeVideo = it) }
+                    )
+                    LiveExposureHistogramOverlay(bins = List(32) { it / 31f })
+                    CinemaFrameGuidesOverlay(
+                        guide = guideState.value,
+                        modifier = androidx.compose.ui.Modifier.size(80.dp)
+                    )
+                    LiveAudioLevelMeterOverlay(
+                        levelDb = -12f,
+                        peakHoldDb = -4f,
+                        isClipping = false,
+                        voiceIsolationEnabled = voiceIsoState.value,
+                        onToggleVoiceIsolation = { voiceIsoState.value = !voiceIsoState.value }
+                    )
+                    CameraProModeHud(
+                        config = cfgState.value,
+                        capabilities = CameraCapabilities(
+                            supportsManualSensor = true,
+                            supportsManualFocus = true,
+                            supportsConcurrentDualCamera = true,
+                            isoRangeMin = 50,
+                            isoRangeMax = 3200
+                        ),
+                        telemetry = HardwareDslrTelemetry(iso = 400, exposureTimeNs = 16_666_666L),
+                        anamorphic = anamState.value,
+                        frameGuide = guideState.value,
+                        dualCameraMode = dualState.value,
+                        hapticsEnabled = false,
+                        onSelectParameter = { cfgState.value = cfgState.value.copy(selectedParameter = it) },
+                        onSetIso = { cfgState.value = cfgState.value.copy(iso = it) },
+                        onSetShutterNs = { cfgState.value = cfgState.value.copy(shutterSpeedNs = it) },
+                        onSetFocusDiopters = { cfgState.value = cfgState.value.copy(focusDistanceDiopters = it) },
+                        onSetWhiteBalanceKelvin = { cfgState.value = cfgState.value.copy(whiteBalanceKelvin = it) },
+                        onToggleFocusPeaking = { cfgState.value = cfgState.value.copy(focusPeakingEnabled = !cfgState.value.focusPeakingEnabled) },
+                        onToggleZebraStripes = { cfgState.value = cfgState.value.copy(zebraStripesEnabled = !cfgState.value.zebraStripesEnabled) },
+                        onToggleHistogram = { cfgState.value = cfgState.value.copy(histogramEnabled = !cfgState.value.histogramEnabled) },
+                        onCycleAnamorphic = { anamState.value = AnamorphicDeSqueeze.X1_33 },
+                        onCycleFrameGuide = { guideState.value = CinemaFrameGuide.FLAT_185 },
+                        onCycleDualCamera = { dualState.value = DualCameraMode.PIP },
+                        onResetSelectedToAuto = { cfgState.value = cfgState.value.copy(iso = null) }
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("live_exposure_histogram").assertIsDisplayed()
+        composeRule.onNodeWithTag("live_audio_level_meter").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("camera_pro_mode_hud").assertIsDisplayed()
+        composeRule.onNodeWithTag("pro_preview_card_carousel").assertIsDisplayed()
+        composeRule.onNodeWithTag("pro_submode_video").performClick()
+        composeRule.onNodeWithTag("pro_preview_card_carousel").performScrollToNode(hasTestTag("pro_toggle_peaking"))
+        composeRule.onNodeWithTag("pro_toggle_peaking").performClick()
+        composeRule.onNodeWithTag("pro_preview_card_carousel").performScrollToNode(hasTestTag("pro_toggle_zebra"))
+        composeRule.onNodeWithTag("pro_toggle_zebra").performClick()
+        composeRule.onNodeWithTag("pro_preview_card_carousel").performScrollToNode(hasTestTag("pro_toggle_anamorphic"))
+        composeRule.onNodeWithTag("pro_toggle_anamorphic").performClick()
+        composeRule.onNodeWithTag("pro_preview_card_carousel").performScrollToNode(hasTestTag("pro_toggle_dual_cam"))
+        composeRule.onNodeWithTag("pro_toggle_dual_cam").performClick()
+        composeRule.onNodeWithTag("pro_param_wb").performClick()
+        composeRule.waitForIdle()
+
+        assertTrue(voiceIsoState.value)
+        assertTrue(cfgState.value.proSubModeVideo)
+        assertTrue(cfgState.value.focusPeakingEnabled)
+        assertTrue(cfgState.value.zebraStripesEnabled)
+        assertEquals(AnamorphicDeSqueeze.X1_33, anamState.value)
+        assertEquals(DualCameraMode.PIP, dualState.value)
+        assertEquals(ProControlParameter.WHITE_BALANCE, cfgState.value.selectedParameter)
+    }
+
+    @Test
+    fun `pro cinema false color ire cine mist 180 shutter lock presets and rack focus work end to end`() {
+        // 1. False Color IRE luminance bands
+        assertEquals("CRUSHED_PURPLE", CameraLiveGlSurfaceProcessor.evaluateFalseColorIreBand(0.01f))
+        assertEquals("SHADOW_BLUE", CameraLiveGlSurfaceProcessor.evaluateFalseColorIreBand(0.06f))
+        assertEquals("LOW_CYAN", CameraLiveGlSurfaceProcessor.evaluateFalseColorIreBand(0.15f))
+        assertEquals("MID_GREY_GREEN", CameraLiveGlSurfaceProcessor.evaluateFalseColorIreBand(0.45f))
+        assertEquals("SKIN_PINK", CameraLiveGlSurfaceProcessor.evaluateFalseColorIreBand(0.60f))
+        assertEquals("HOT_AMBER", CameraLiveGlSurfaceProcessor.evaluateFalseColorIreBand(0.86f))
+        assertEquals("CLIPPED_RED", CameraLiveGlSurfaceProcessor.evaluateFalseColorIreBand(0.96f))
+
+        // 2. 180-degree Cinema Shutter Rule math
+        assertEquals(20_833_333L, ManualProConfig.computeShutterAngle180Ns(24))
+        assertEquals(16_666_666L, ManualProConfig.computeShutterAngle180Ns(30))
+        assertEquals(8_333_333L, ManualProConfig.computeShutterAngle180Ns(60))
+
+        // 3. Rack Focus cubic ease-in-out interpolation
+        assertEquals(0.5f, ManualProConfig.interpolateRackFocus(0.5f, 4.5f, 0f), 0.001f)
+        assertEquals(2.5f, ManualProConfig.interpolateRackFocus(0.5f, 4.5f, 0.5f), 0.001f)
+        assertEquals(4.5f, ManualProConfig.interpolateRackFocus(0.5f, 4.5f, 1f), 0.001f)
+
+        // 4. Shader + RenderParams contract for False Color & Cine Mist
+        val shader = CameraLiveGlSurfaceProcessor.unifiedShaderSourceForTest()
+        assertTrue("Shader must include preview-only uFalseColor uniform", shader.contains("uFalseColor"))
+        assertTrue("Shader must include baked optical uCineMist uniform", shader.contains("uCineMist"))
+
+        val proMistState = CameraUiState(
+            captureMode = CameraCaptureMode.PRO,
+            manualPro = ManualProConfig(
+                falseColorEnabled = true,
+                cineMistStrength = CineMistStrength.QUARTER
+            )
+        )
+        val mistParams = CameraLookRecipe.fromUiState(proMistState).toLiveRenderParams(useNeuralPersonCutout = false)
+        assertTrue(mistParams.falseColorEnabled)
+        assertEquals(CineMistStrength.QUARTER.intensity, mistParams.cineMistIntensity, 0.001f)
+        assertFalse("Cine Mist + False Color must not short-circuit as identity", mistParams.isIdentity)
+
+        // 5. SavedProPreset JSON serialization roundtrip (C1 / C2 / C3 persistence)
+        val preset = SavedProPreset(
+            slot = ProPresetSlot.C1,
+            proSubModeVideo = true,
+            iso = 800,
+            shutterSpeedNs = 20_833_333L,
+            shutterAngle180Locked = true,
+            focusDistanceDiopters = 2.4f,
+            whiteBalanceKelvin = 4300,
+            cineMistStrength = CineMistStrength.QUARTER,
+            anamorphicDeSqueeze = AnamorphicDeSqueeze.X1_33,
+            cinemaFrameGuide = CinemaFrameGuide.SCOPE_239
+        )
+        val json = kotlinx.serialization.json.Json { encodeDefaults = true; ignoreUnknownKeys = true }
+        val encoded = json.encodeToString(SavedProPreset.serializer(), preset)
+        val decoded = json.decodeFromString(SavedProPreset.serializer(), encoded)
+        assertEquals(preset, decoded)
+
+        // 6. Compose UI test for IRE Legend, IRE/Mist/180° toggles, C1 Preset, and Rack Focus A/B/Pull
+        val cfgState = mutableStateOf(
+            ManualProConfig(
+                selectedParameter = ProControlParameter.FOCUS,
+                focusDistanceDiopters = 1.0f,
+                rackFocusPointA = 0.5f,
+                rackFocusPointB = 4.0f
+            )
+        )
+        var presetTapped: ProPresetSlot? = null
+        var rackPulled = false
+
+        composeRule.setContent {
+            KimoTheme {
+                Column {
+                    FalseColorIreLegendOverlay()
+                    CameraProModeHud(
+                        config = cfgState.value,
+                        capabilities = CameraCapabilities(supportsManualSensor = true, supportsManualFocus = true),
+                        telemetry = HardwareDslrTelemetry(),
+                        anamorphic = AnamorphicDeSqueeze.OFF,
+                        frameGuide = CinemaFrameGuide.OFF,
+                        dualCameraMode = DualCameraMode.OFF,
+                        hapticsEnabled = false,
+                        savedPresets = mapOf(ProPresetSlot.C1 to preset),
+                        onSelectParameter = {},
+                        onSetIso = {},
+                        onSetShutterNs = {},
+                        onSetFocusDiopters = {},
+                        onSetWhiteBalanceKelvin = {},
+                        onToggleFocusPeaking = {},
+                        onToggleZebraStripes = {},
+                        onToggleFalseColor = { cfgState.value = cfgState.value.copy(falseColorEnabled = !cfgState.value.falseColorEnabled) },
+                        onCycleCineMist = { cfgState.value = cfgState.value.copy(cineMistStrength = CineMistStrength.QUARTER) },
+                        onToggleShutter180Lock = { cfgState.value = cfgState.value.copy(shutterAngle180Locked = !cfgState.value.shutterAngle180Locked) },
+                        onToggleHistogram = {},
+                        onCycleAnamorphic = {},
+                        onCycleFrameGuide = {},
+                        onCycleDualCamera = {},
+                        onTapPreset = { presetTapped = it },
+                        onSetRackPointA = {},
+                        onSetRackPointB = {},
+                        onCycleRackSpeed = { cfgState.value = cfgState.value.copy(rackFocusSpeed = RackFocusSpeed.SLOW) },
+                        onTriggerRackPull = { rackPulled = true },
+                        onResetSelectedToAuto = {}
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("false_color_ire_legend").assertIsDisplayed()
+        composeRule.onNodeWithTag("pro_preview_card_carousel").performScrollToNode(hasTestTag("pro_toggle_false_color"))
+        composeRule.onNodeWithTag("pro_toggle_false_color").performClick()
+        composeRule.onNodeWithTag("pro_preview_card_carousel").performScrollToNode(hasTestTag("pro_cycle_cine_mist"))
+        composeRule.onNodeWithTag("pro_cycle_cine_mist").performClick()
+        composeRule.onNodeWithTag("pro_preview_card_carousel").performScrollToNode(hasTestTag("pro_toggle_shutter_180"))
+        composeRule.onNodeWithTag("pro_toggle_shutter_180").performClick()
+        composeRule.onNodeWithTag("pro_preview_card_carousel").performScrollToNode(hasTestTag("pro_preset_c1"))
+        composeRule.onNodeWithTag("pro_preset_c1").performClick()
+        composeRule.onNodeWithTag("pro_rack_speed").performClick()
+        composeRule.onNodeWithTag("pro_rack_pull").performClick()
+        composeRule.waitForIdle()
+
+        assertTrue(cfgState.value.falseColorEnabled)
+        assertEquals(CineMistStrength.QUARTER, cfgState.value.cineMistStrength)
+        assertTrue(cfgState.value.shutterAngle180Locked)
+        assertEquals(ProPresetSlot.C1, presetTapped)
+        assertEquals(RackFocusSpeed.SLOW, cfgState.value.rackFocusSpeed)
+        assertTrue(rackPulled)
+    }
+
+    @Test
+    fun `horizon lock track captures roll and micro shake for saved video stabilization`() {
+        val track = HorizonRollTrack()
+        track.clear()
+        // Record two samples with pure micro-shake (0 deg roll) and a tilted sample to verify full motion interpolation
+        track.recordSample(timestampMs = 0L, rollDegrees = 0f, shakeOffsetX = 0.012f, shakeOffsetY = -0.008f)
+        track.recordSample(timestampMs = 1000L, rollDegrees = 14.0f, shakeOffsetX = -0.010f, shakeOffsetY = 0.015f)
+        val snapshot = track.snapshot()
+
+        assertTrue("Track must capture samples while recording", snapshot.sampleCount() == 2)
+        assertTrue("Track must report meaningful motion for saved video pass", snapshot.hasMeaningfulMotion())
+
+        val firstSample = snapshot.sampleAtTimeUs(0L)
+        assertEquals(0f, firstSample.rollDegrees, 0.25f)
+        assertEquals(0.012f, firstSample.shakeOffsetX, 0.003f)
+        assertEquals(-0.008f, firstSample.shakeOffsetY, 0.003f)
+
+        val midSample = snapshot.sampleAtTimeUs(500_000L)
+        assertEquals(7.0f, midSample.rollDegrees, 0.25f)
+        assertEquals(0.001f, midSample.shakeOffsetX, 0.003f)
+        assertEquals(0.0035f, midSample.shakeOffsetY, 0.003f)
+
+        val endSample = snapshot.sampleAtTimeUs(5_000_000L)
+        assertEquals(14.0f, endSample.rollDegrees, 0.25f)
+        assertEquals(-0.010f, endSample.shakeOffsetX, 0.003f)
+        assertEquals(0.015f, endSample.shakeOffsetY, 0.003f)
+
+        // Verify live GL processor tracks whether video capture surface actually received horizon-baked frames
+        val processor = CameraLiveGlSurfaceProcessor()
+        assertFalse(
+            "Before recording frames are processed on capture surface, didBakeVideoCaptureHorizonLock must be false so offline stabilization runs",
+            processor.didBakeVideoCaptureHorizonLock
+        )
+        processor.release()
+
+        // Verify shader includes split-screen and light trails uniforms
+        val shader = CameraLiveGlSurfaceProcessor.unifiedShaderSourceForTest()
+        assertTrue("Shader must include uSplitPosition uniform", shader.contains("uSplitPosition"))
+        assertTrue("Shader must include uLightTrails uniform", shader.contains("uLightTrails"))
+    }
+
+    @Test
+    fun `pro mode split screen light trails intervalometer and mic preview cards render and toggle`() {
+        val cfgState = mutableStateOf(ManualProConfig())
+        composeRule.setContent {
+            KimoTheme {
+                Column {
+                    SplitScreenDividerOverlay(
+                        position = cfgState.value.splitScreenPosition,
+                        onPositionChange = { cfgState.value = cfgState.value.copy(splitScreenPosition = it) },
+                        modifier = androidx.compose.ui.Modifier.size(120.dp)
+                    )
+                    CameraProModeHud(
+                        config = cfgState.value,
+                        capabilities = CameraCapabilities(supportsManualSensor = true, supportsManualFocus = true),
+                        telemetry = HardwareDslrTelemetry(),
+                        anamorphic = AnamorphicDeSqueeze.OFF,
+                        frameGuide = CinemaFrameGuide.OFF,
+                        dualCameraMode = DualCameraMode.OFF,
+                        hapticsEnabled = false,
+                        onSelectParameter = {},
+                        onSetIso = {},
+                        onSetShutterNs = {},
+                        onSetFocusDiopters = {},
+                        onSetWhiteBalanceKelvin = {},
+                        onToggleFocusPeaking = {},
+                        onToggleZebraStripes = {},
+                        onToggleHistogram = {},
+                        onCycleAnamorphic = {},
+                        onCycleFrameGuide = {},
+                        onCycleDualCamera = {},
+                        onToggleSplitScreen = { cfgState.value = cfgState.value.copy(splitScreenEnabled = !cfgState.value.splitScreenEnabled) },
+                        onToggleLightTrails = { cfgState.value = cfgState.value.copy(lightTrailsEnabled = !cfgState.value.lightTrailsEnabled) },
+                        onCycleIntervalometer = { cfgState.value = cfgState.value.copy(intervalometerMode = IntervalometerMode.SEC_2) },
+                        onCycleMicGain = { cfgState.value = cfgState.value.copy(micGainPreset = MicGainPreset.DB_6) },
+                        onResetSelectedToAuto = {}
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("camera_split_screen_overlay").assertIsDisplayed()
+        composeRule.onNodeWithTag("pro_preview_card_carousel").performScrollToNode(hasTestTag("pro_toggle_split_screen"))
+        composeRule.onNodeWithTag("pro_toggle_split_screen").performClick()
+        composeRule.onNodeWithTag("pro_preview_card_carousel").performScrollToNode(hasTestTag("pro_toggle_light_trails"))
+        composeRule.onNodeWithTag("pro_toggle_light_trails").performClick()
+        composeRule.onNodeWithTag("pro_preview_card_carousel").performScrollToNode(hasTestTag("pro_cycle_intervalometer"))
+        composeRule.onNodeWithTag("pro_cycle_intervalometer").performClick()
+        composeRule.onNodeWithTag("pro_preview_card_carousel").performScrollToNode(hasTestTag("pro_cycle_mic_gain"))
+        composeRule.onNodeWithTag("pro_cycle_mic_gain").performClick()
+        composeRule.waitForIdle()
+
+        assertTrue(cfgState.value.splitScreenEnabled)
+        assertTrue(cfgState.value.lightTrailsEnabled)
+        assertEquals(IntervalometerMode.SEC_2, cfgState.value.intervalometerMode)
+        assertEquals(MicGainPreset.DB_6, cfgState.value.micGainPreset)
+    }
+
+    @Test
+    fun `dashboard continue editing shortcuts and takes strip render and trigger actions`() {
+        val sampleProject = ProjectEntity(
+            id = "proj_1",
+            name = "Tokyo Night Cut",
+            creationMode = "VIDEO_EDIT",
+            aspectRatioLabel = AspectRatioPreset.PORTRAIT_9_16.label,
+            resolutionLabel = ExportResolution.UHD_4K.label,
+            durationUs = 14_500_000L,
+            assetCount = 3,
+            noiseCleanEnabled = false,
+            projectFilePath = "/tmp/proj_1.json",
+            thumbnailUri = null,
+            frameRate = 60,
+            folderName = "Reels",
+            schemaVersion = 1,
+            createdAt = 1000L,
+            updatedAt = 2000L
+        )
+        val sampleTake = RecordedTake(
+            id = "take_1",
+            filePath = "/tmp/take_1.mp4",
+            durationMs = 4200L,
+            width = 1920,
+            height = 1080,
+            fps = 30
+        )
+        var resumedProjectId: String? = null
+        var shortcutProClicked = false
+
+        composeRule.setContent {
+            KimoTheme {
+                HomeCreationScreen(
+                    settings = AppSettings(),
+                    recentProjects = listOf(sampleProject),
+                    modelCatalog = emptyList(),
+                    modelStates = emptyList(),
+                    stagedMediaCount = 0,
+                    onOpenBulkUpload = {},
+                    onCreateProject = { _, _, _, _, _, _, _ -> },
+                    onOpenProject = { resumedProjectId = it },
+                    onViewAllProjects = {},
+                    recentTakes = listOf(sampleTake),
+                    onLaunchProCamera = { shortcutProClicked = true },
+                    onLaunchTeleprompter = {},
+                    onOpenTemplates = {},
+                    onOpenTakeInEditor = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("home_continue_editing_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("home_continue_editing_resume").performClick()
+        composeRule.onNodeWithTag("home_shortcut_pro_camera").performScrollTo().performClick()
+        composeRule.onNodeWithTag("home_recent_takes_strip").performScrollTo().assertIsDisplayed()
+        composeRule.waitForIdle()
+
+        assertEquals("proj_1", resumedProjectId)
+        assertTrue(shortcutProClicked)
+    }
+
+    @Test
+    fun `editor log to rec709 and live video scopes render and trigger actions`() {
+        var logTo709Applied = false
+        val gradeState = mutableStateOf(ColorGradeSpec())
+
+        composeRule.setContent {
+            KimoTheme {
+                StudioColorGradingPanel(
+                    colorGrade = gradeState.value,
+                    customPresets = emptyList(),
+                    compareBefore = false,
+                    hapticsEnabled = false,
+                    onCompareBeforeChange = {},
+                    onBeginEdit = {},
+                    onUpdateColorGrade = {
+                        gradeState.value = it
+                        logTo709Applied = it.presetId == "log_rec709" && it.contrast >= 0.20f && it.saturation >= 0.20f
+                    },
+                    onResetColorGrade = {},
+                    onSaveCustomPreset = { _, _ -> },
+                    onImportCubeLut = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("color_live_scopes_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("scope_mode_rgb_parade").performClick()
+        composeRule.onNodeWithTag("scope_mode_vectorscope").performClick()
+        composeRule.onNodeWithTag("color_log_to_rec709_button").performClick()
+        composeRule.waitForIdle()
+
+        assertTrue("Log -> Rec.709 must apply rich contrast & saturation recovery curve", logTo709Applied)
+    }
+
+    @Test
+    fun `settings workflow profiles storage manager diagnostics and backup card render`() {
+        var appliedAspect: AspectRatioPreset? = null
+        var appliedFps: Int? = null
+        var cacheCleared = false
+
+        composeRule.setContent {
+            KimoTheme {
+                SettingsScreen(
+                    settings = AppSettings(themeMode = ThemeMode.DARK),
+                    onThemeModeChange = {},
+                    onDynamicColorChange = {},
+                    onAccentPaletteChange = {},
+                    onDefaultAspectChange = { appliedAspect = it },
+                    onDefaultResolutionChange = {},
+                    onDefaultFpsChange = { appliedFps = it },
+                    onDefaultNoiseCleanChange = {},
+                    onDefaultNoisePresetChange = {},
+                    onTimelineSnapChange = {},
+                    onHapticsChange = {},
+                    onReducedMotionChange = {},
+                    onWifiOnlyChange = {},
+                    onInferenceThreadsChange = {},
+                    onClearTemporaryCache = { cacheCleared = true }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("settings_profile_cinema").performScrollTo().performClick()
+        composeRule.onNodeWithTag("settings_storage_clear_cache_btn").performScrollTo().performClick()
+        composeRule.onNodeWithTag("settings_camera_diagnostics_card").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_backup_restore_card").performScrollTo().assertIsDisplayed()
+        composeRule.waitForIdle()
+
+        assertEquals(AspectRatioPreset.LANDSCAPE_16_9, appliedAspect)
+        assertEquals(24, appliedFps)
+        assertTrue(cacheCleared)
+    }
+
+    @Test
+    fun `dual multi panel 2 3 4 frame split geometry HUD and bitmap composition work end to end`() {
+        val state2H = MultiPanelState(layout = MultiPanelLayoutStyle.TWO_LEFT_RIGHT, primarySplitRatio = 0.35f)
+        val rects2H = com.kimo.feature.camera.presentation.components.computeMultiPanelNormalizedRects(state2H)
+        assertEquals(2, rects2H.size)
+        assertEquals(0.35f, rects2H[0].right, 0.001f)
+        assertEquals(0.35f, rects2H[1].left, 0.001f)
+
+        val state3V = MultiPanelState(
+            layout = MultiPanelLayoutStyle.THREE_TOP_DOWN,
+            primarySplitRatio = 0.25f,
+            secondarySplitRatio = 0.70f
+        )
+        val rects3V = com.kimo.feature.camera.presentation.components.computeMultiPanelNormalizedRects(state3V)
+        assertEquals(3, rects3V.size)
+        assertEquals(0.25f, rects3V[0].bottom, 0.001f)
+        assertEquals(0.70f, rects3V[1].bottom, 0.001f)
+
+        val state4Grid = MultiPanelState(
+            layout = MultiPanelLayoutStyle.FOUR_GRID_2X2,
+            primarySplitRatio = 0.42f,
+            secondarySplitRatio = 0.60f
+        )
+        val rects4Grid = com.kimo.feature.camera.presentation.components.computeMultiPanelNormalizedRects(state4Grid)
+        assertEquals(4, rects4Grid.size)
+        assertEquals(0.42f, rects4Grid[0].right, 0.001f)
+        assertEquals(0.60f, rects4Grid[0].bottom, 0.001f)
+        assertEquals(0.42f, rects4Grid[3].left, 0.001f)
+        assertEquals(0.60f, rects4Grid[3].top, 0.001f)
+
+        // Compose collage bitmap cleanly
+        val srcBmp = Bitmap.createBitmap(120, 160, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(android.graphics.Color.DKGRAY)
+        }
+        val transformedState = state4Grid.copy(
+            slotTransforms = mapOf(
+                1 to PanelSlotTransform(scale = 1.4f, rotationDeg = 18f, offsetXNorm = 0.05f, mirrored = true)
+            )
+        )
+        val composed = com.kimo.feature.camera.effects.CameraFrameBitmapRenderer.composeMultiPanelBitmap(
+            primaryBitmap = srcBmp,
+            secondaryBitmap = srcBmp,
+            frozenSlotBitmaps = emptyMap(),
+            panelState = transformedState
+        )
+        assertEquals(120, composed.width)
+        assertEquals(160, composed.height)
+        composed.recycle()
+        srcBmp.recycle()
+
+        // Multi-Panel HUD UI selection switches between 2, 3, and 4 frames
+        val panelStateUi = mutableStateOf(MultiPanelState())
+        var framesBtnClicked = false
+        composeRule.setContent {
+            KimoTheme {
+                com.kimo.feature.camera.presentation.components.CameraMultiPanelHudBar(
+                    panelState = panelStateUi.value,
+                    hapticsEnabled = false,
+                    onSelectLayout = { panelStateUi.value = panelStateUi.value.copy(layout = it) },
+                    onCycleGutter = {},
+                    onResetSplits = {},
+                    onOpenFramesDeck = { framesBtnClicked = true }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("camera_multi_panel_hud").assertIsDisplayed()
+        composeRule.onNodeWithTag("dual_panel_count_3").performClick()
+        composeRule.waitForIdle()
+        assertEquals(3, panelStateUi.value.layout.panelCount)
+        composeRule.onNodeWithTag("dual_panel_count_4").performClick()
+        composeRule.waitForIdle()
+        assertEquals(4, panelStateUi.value.layout.panelCount)
+        composeRule.onNodeWithTag("dual_panel_open_frames_btn").performClick()
+        assertTrue(framesBtnClicked)
+    }
+
+    @Test
+    fun `camera frames catalog nothing deck live stamps customization and permission work end to end`() {
+        assertTrue("Expected 30+ frame styles", CameraFrameCatalog.frames.size >= 30)
+        assertTrue(CameraFrameCatalog.frames.any { it.usesLocation })
+        assertTrue(CameraFrameCatalog.frames.any { it.usesClock })
+
+        val locPerms = com.kimo.feature.camera.permissions.CameraPermissionManager.locationPermissionsToRequest()
+        assertTrue(locPerms.contains(android.Manifest.permission.ACCESS_COARSE_LOCATION))
+        assertTrue(locPerms.contains(android.Manifest.permission.ACCESS_FINE_LOCATION))
+
+        val stamp = com.kimo.feature.camera.sensors.CameraLiveStampData(
+            epochMillis = 1_765_170_000_000L,
+            locationPermissionGranted = true,
+            cityName = "Tokyo",
+            countryName = "JP",
+            latitude = 35.6762,
+            longitude = 139.6503,
+            batteryPercent = 88
+        )
+        assertEquals("Tokyo, JP", stamp.formattedPlace())
+        assertTrue(stamp.formattedCoordinates().contains("N"))
+        assertTrue(stamp.formattedClock(use24Hour = true).isNotBlank())
+
+        // Bake Polaroid + Location frame onto bitmap
+        val photo = Bitmap.createBitmap(128, 128, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(android.graphics.Color.BLUE)
+        }
+        val frameCfg = CameraFrameCustomization(
+            frameId = CameraFrameStyleId.POSTCARD_CITY,
+            customCaption = "SHIBUYA CROSSING"
+        )
+        val baked = com.kimo.feature.camera.effects.CameraFrameBitmapRenderer.applyFrameOverlay(
+            source = photo,
+            customization = frameCfg,
+            stampData = stamp
+        )
+        assertEquals(128, baked.width)
+        assertEquals(128, baked.height)
+        baked.recycle()
+        photo.recycle()
+
+        // Nothing-style Full-Screen Frame Card Deck + Inline Customizer
+        val custState = mutableStateOf(CameraFrameCustomization(frameId = CameraFrameStyleId.NOTHING_DOT_MATRIX))
+        composeRule.setContent {
+            KimoTheme {
+                Column {
+                    com.kimo.feature.camera.presentation.components.CameraFramesLiveCardDeck(
+                        frames = CameraFrameCatalog.frames,
+                        customization = custState.value,
+                        stampData = stamp,
+                        exifSummary = "24mm · f/1.8",
+                        onSelectFrame = { custState.value = custState.value.copy(frameId = it) }
+                    )
+                    com.kimo.feature.camera.presentation.components.CameraFramesBottomDock(
+                        customization = custState.value,
+                        locationPermissionGranted = true,
+                        sensorUiRotationDeg = 0f,
+                        hapticsEnabled = false,
+                        onSetBorderColor = { custState.value = custState.value.copy(borderColorHex = it) },
+                        onSetThickness = {},
+                        onSetCornerRadius = {},
+                        onToggleClock = { custState.value = custState.value.copy(showClockStamp = !custState.value.showClockStamp) },
+                        onToggleDate = {},
+                        onToggleLocation = {},
+                        onToggle24Hour = {},
+                        onToggleExif = {},
+                        onSetCaption = {},
+                        onResetFrame = {},
+                        onDismiss = {}
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("frames_preview_deck").assertIsDisplayed()
+        composeRule.onNodeWithTag("frames_preview_deck").performScrollToNode(hasTestTag("frame_card_polaroid_classic"))
+        composeRule.onNodeWithTag("frame_card_polaroid_classic").performClick()
+        composeRule.waitForIdle()
+        assertEquals(CameraFrameStyleId.POLAROID_CLASSIC, custState.value.frameId)
+
+        composeRule.onNodeWithTag("camera_frames_customize_toggle").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("frames_customizer_tray").assertIsDisplayed()
+        composeRule.onNodeWithTag("frames_toggle_clock").performClick()
+        composeRule.waitForIdle()
+        assertFalse(custState.value.showClockStamp)
     }
 }

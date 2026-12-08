@@ -2,7 +2,8 @@
     <string name="app_name">Kimo Editor</string>
 
     <!-- Navigation -->
-    <string name="nav_ideas">Ideas</string>
+    <string name="nav_dashboard">Dashboard</string>
+    <string name="nav_ideas">Notes</string>
     <string name="nav_inspiration">Inspiration</string>
     <string name="nav_create">Camera</string>
     <string name="nav_projects">Projects</string>

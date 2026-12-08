@@ -88,6 +88,7 @@ import com.kimo.feature.camera.domain.model.CameraEffectKind
 import com.kimo.feature.camera.domain.model.CameraFilterCatalog
 import com.kimo.feature.camera.domain.model.CameraFlashMode
 import com.kimo.feature.camera.domain.model.CameraTool
+import com.kimo.feature.camera.domain.model.DualCameraMode
 import com.kimo.feature.camera.domain.model.RecordingPhase
 import com.kimo.feature.camera.domain.model.TimerCountdownMode
 import com.kimo.feature.camera.permissions.CameraPermissionManager
@@ -99,6 +100,7 @@ import com.kimo.feature.camera.presentation.components.CameraModeCarousel
 import com.kimo.feature.camera.presentation.components.CameraMusicBottomDrawer
 import com.kimo.feature.camera.presentation.components.CameraOpenerEditDrawer
 import com.kimo.feature.camera.presentation.components.CameraPreview
+import com.kimo.feature.camera.presentation.components.CameraProModeHud
 import com.kimo.feature.camera.presentation.components.CameraRetouchBottomDock
 import com.kimo.feature.camera.presentation.components.CameraRetouchParam
 import com.kimo.feature.camera.presentation.components.CameraRetouchParamSelector
@@ -210,6 +212,22 @@ fun CameraScreen(
         viewModel.onAudioPermissionResult(granted)
     }
 
+    // Google Play compliant foreground-only Location permission launcher (Approximate or Precise)
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val granted = results[Manifest.permission.ACCESS_COARSE_LOCATION] == true ||
+            results[Manifest.permission.ACCESS_FINE_LOCATION] == true
+        viewModel.onLocationPermissionResult(granted)
+    }
+    val requestLocationForFrameStamp: () -> Unit = {
+        if (!CameraPermissionManager.hasLocationPermission(context)) {
+            locationPermissionLauncher.launch(CameraPermissionManager.locationPermissionsToRequest())
+        } else {
+            viewModel.onLocationPermissionResult(true)
+        }
+    }
+
     // Legacy WRITE_EXTERNAL_STORAGE only on Android 8–9 (API <= 28); zero storage permissions needed on Android 10+
     val legacyGalleryWriteLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -258,13 +276,41 @@ fun CameraScreen(
         }
     }
 
+    // Drive real-time Audio Level Meter lifecycle (yields mic cleanly during VideoCapture recording & screen dispose)
+    LaunchedEffect(
+        state.captureMode,
+        state.manualPro.proSubModeVideo,
+        state.quality.audioMeterEnabled,
+        state.quality.recordAudio,
+        state.quality.voiceIsolationEnabled,
+        state.audioPermissionGranted,
+        state.recordingPhase
+    ) {
+        viewModel.syncLiveAudioMeterLifecycle(activeOnScreen = true)
+    }
+    // Drive live clock & GPS stamp telemetry strictly when Frames Deck or a live Frame is active
+    LaunchedEffect(state.activeFrame.frameId, state.activeTool, state.locationPermissionGranted) {
+        viewModel.syncLiveStampTelemetry(activeOnScreen = true)
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            viewModel.syncLiveAudioMeterLifecycle(activeOnScreen = false)
+            viewModel.syncLiveStampTelemetry(activeOnScreen = false)
+        }
+    }
+
     val hudMode = remember(state.recordingPhase, state.activeTool, state.showSettingsSheet, showNothingLutStrip) {
         CameraHudMode.resolve(state, showNothingLutStrip)
     }
     val isCapturing = hudMode is CameraHudMode.Recording
     val isIphoneFilterHud = hudMode is CameraHudMode.StylesFilter || hudMode is CameraHudMode.LutStrip
+    val isFramesDeckHud = hudMode is CameraHudMode.FramesDeck
     val isEffectsSwipeHud = hudMode is CameraHudMode.EffectsSwipe
     val isRetouchHud = hudMode is CameraHudMode.Retouch
+    var activeFrameCategory by remember { mutableStateOf(com.kimo.feature.camera.domain.model.CameraFrameCategory.ALL) }
+    val filteredFrames = remember(activeFrameCategory) {
+        com.kimo.feature.camera.domain.model.CameraFrameCatalog.filtered(activeFrameCategory)
+    }
     var activeRetouchParam by remember { mutableStateOf(CameraRetouchParam.GLOW) }
     val iphoneFilterDragState = rememberIphoneFilterLiveDragState(
         style = state.photographicStyle,
@@ -331,12 +377,26 @@ fun CameraScreen(
                 recordingStartedNonce = recordingStartedNonce,
                 onUpdateGreenScreenTransform = viewModel::updateGreenScreenSubjectTransform,
                 onResetGreenScreenTransform = viewModel::resetGreenScreenSubjectTransform,
+                onHistogramUpdated = viewModel::onHistogramUpdated,
+                onToggleVoiceIsolation = viewModel::toggleVoiceIsolation,
+                onSwapDualCamera = viewModel::swapDualCamera,
+                onCloseDualCamera = { viewModel.setDualCameraMode(DualCameraMode.OFF) },
+                liveTileBitmapProvider = { liveTileBitmapState.value },
+                onDualHardwareStateChanged = viewModel::setDualHardwareConcurrentActive,
+                onSelectMultiPanelSlot = viewModel::selectMultiPanelSlot,
+                onUpdateMultiPanelSplitRatios = viewModel::updateMultiPanelSplitRatios,
+                onUpdateMultiPanelPipTransform = viewModel::updateMultiPanelPipTransform,
+                onUpdateMultiPanelSlotTransform = viewModel::updateMultiPanelSlotTransform,
+                onResetMultiPanelSlotTransform = viewModel::resetMultiPanelSlotTransform,
+                onToggleMultiPanelSlotMirror = viewModel::toggleMultiPanelSlotMirror,
+                onRequestLocationPermission = requestLocationForFrameStamp,
+                onSplitScreenDrag = viewModel::setSplitScreenPosition,
                 onReady = viewModel::onCameraReady,
                 onError = viewModel::onCameraError,
                 modifier = Modifier.fillMaxSize()
             )
 
-            // Integrated viewfinder swipe layers for Filter & Effects modes (leaves taps & pinch untouched)
+            // Integrated viewfinder swipe layers for Filter, Frames, Effects, & Retouch modes
             if (isIphoneFilterHud && !showNothingLutStrip) {
                 IphoneFilterViewfinderSwipeLayer(
                     presets = CameraFilterCatalog.presets,
@@ -346,6 +406,22 @@ fun CameraScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(top = 84.dp, bottom = 260.dp)
+                )
+            } else if (isFramesDeckHud) {
+                com.kimo.feature.camera.presentation.components.CameraFramesViewfinderSwipeLayer(
+                    frames = filteredFrames,
+                    activeFrameId = state.activeFrame.frameId,
+                    hapticsEnabled = hapticsEnabled,
+                    onSelectFrame = { frameId ->
+                        viewModel.selectCameraFrame(frameId)
+                        val spec = com.kimo.feature.camera.domain.model.CameraFrameCatalog.byId(frameId)
+                        if (spec.usesLocation && !state.locationPermissionGranted) {
+                            requestLocationForFrameStamp()
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(top = 92.dp, bottom = 280.dp)
                 )
             } else if (isEffectsSwipeHud) {
                 CameraEffectsViewfinderSwipeLayer(
@@ -368,7 +444,7 @@ fun CameraScreen(
                 )
             }
 
-            // Top Header: Single integrated pill-free optical scrim header for Styles & Nothing 3D LUTs
+            // Top Header: Single integrated pill-free optical scrim header for Styles, Frames, Retouch, or Standard
             if (isIphoneFilterHud) {
                 val activeLutPreset = remember(nothingLutPresets, activeNothingLutSlot) {
                     nothingLutPresets.firstOrNull { it.atlasSlot == activeNothingLutSlot }
@@ -381,7 +457,7 @@ fun CameraScreen(
                         viewModel.resetFilter()
                         viewModel.resetPhotographicStyle()
                         viewModel.cameraController.liveGlProcessor.updateStyleUniforms(0f, 0f, 0.8f)
-                        viewModel.cameraController.liveGlProcessor.updateStylePalette(1f)
+                        viewModel.cameraController.liveGlProcessor.updateStylePalette(0.85f)
                     },
                     showModeTabs = true,
                     isLutMode = showNothingLutStrip,
@@ -390,6 +466,19 @@ fun CameraScreen(
                     lutIntensity = nothingLutIntensity,
                     onSelectModeLut = { showNothingLutStrip = it },
                     onImportCubeClick = { runCatching { cubeLutPicker.launch(arrayOf("*/*")) } },
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                )
+            } else if (isFramesDeckHud) {
+                com.kimo.feature.camera.presentation.components.CameraFramesTelemetryHeader(
+                    customization = state.activeFrame,
+                    selectedCategory = activeFrameCategory,
+                    filteredFrames = filteredFrames,
+                    locationPermissionGranted = state.locationPermissionGranted,
+                    hapticsEnabled = hapticsEnabled,
+                    onSelectCategory = { activeFrameCategory = it },
+                    onRequestLocationPermission = requestLocationForFrameStamp,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .fillMaxWidth()
@@ -414,6 +503,7 @@ fun CameraScreen(
                     onOpenStoryboard = { viewModel.setShowStoryboardSheet(true) },
                     onImportToEditor = onImportMediaToEditor,
                     onOpenClipReview = { viewModel.setShowClipReviewSheet(true) },
+                    onSetProSubModeVideo = viewModel::setProSubModeVideo,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .fillMaxWidth()
@@ -658,6 +748,25 @@ fun CameraScreen(
                             onSelectEffect = viewModel::selectEffect,
                             modifier = Modifier.padding(bottom = 8.dp)
                         )
+                    } else if (isFramesDeckHud) {
+                        val tel by viewModel.cameraController.dslrTelemetry.collectAsStateWithLifecycle()
+                        val exifText = "24mm · f/1.8 · ISO ${tel.iso} · ${tel.formattedShutterSpeed()}"
+                        com.kimo.feature.camera.presentation.components.CameraFramesLiveCardDeck(
+                            frames = filteredFrames,
+                            customization = state.activeFrame,
+                            stampData = state.liveStampData,
+                            exifSummary = exifText,
+                            hapticsEnabled = hapticsEnabled,
+                            liveTileBitmapProvider = { liveTileBitmapState.value },
+                            onSelectFrame = { frameId ->
+                                viewModel.selectCameraFrame(frameId)
+                                val spec = com.kimo.feature.camera.domain.model.CameraFrameCatalog.byId(frameId)
+                                if (spec.usesLocation && !state.locationPermissionGranted) {
+                                    requestLocationForFrameStamp()
+                                }
+                            },
+                            modifier = Modifier.padding(bottom = 4.dp)
+                        )
                     } else if (isRetouchHud) {
                         CameraRetouchParamSelector(
                             retouch = state.retouch,
@@ -736,6 +845,127 @@ fun CameraScreen(
                                         .padding(horizontal = 8.dp, vertical = 2.dp)
                                         .testTag("camera_action_movie_pill")
                                 )
+                            } else if (state.captureMode == CameraCaptureMode.PRO && !isCapturing) {
+                                val proTelemetry by viewModel.cameraController.dslrTelemetry.collectAsStateWithLifecycle()
+                                if (state.manualPro.intervalRunning) {
+                                    Surface(
+                                        onClick = {
+                                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                            viewModel.stopIntervalometer()
+                                        },
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = KimoPalette.RecordingCrimson.copy(alpha = 0.30f),
+                                        border = BorderStroke(1.dp, KimoPalette.RecordingCrimson),
+                                        modifier = Modifier.testTag("camera_intervalometer_stop_pill")
+                                    ) {
+                                        Text(
+                                            text = "INTERVAL ${state.manualPro.intervalometerMode.label} · ${state.manualPro.intervalShotsCaptured} SHOTS · TAP TO STOP",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontWeight = FontWeight.Bold,
+                                                letterSpacing = 0.5.sp
+                                            ),
+                                            color = Color.White,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                        )
+                                    }
+                                }
+                                CameraProModeHud(
+                                    config = state.manualPro,
+                                    capabilities = state.capabilities,
+                                    telemetry = proTelemetry,
+                                    anamorphic = state.quality.anamorphicDeSqueeze,
+                                    frameGuide = state.quality.cinemaFrameGuide,
+                                    dualCameraMode = state.dualCameraMode,
+                                    hapticsEnabled = hapticsEnabled,
+                                    liveHistogramBins = state.liveHistogramBins,
+                                    savedPresets = state.savedProPresets,
+                                    onSetSubModeVideo = viewModel::setProSubModeVideo,
+                                    onSelectParameter = viewModel::selectProParameter,
+                                    onSetIso = viewModel::setManualIso,
+                                    onSetShutterNs = viewModel::setManualShutterNs,
+                                    onSetFocusDiopters = viewModel::setManualFocusDiopters,
+                                    onSetWhiteBalanceKelvin = viewModel::setManualWhiteBalanceKelvin,
+                                    onToggleFocusPeaking = viewModel::toggleFocusPeaking,
+                                    onToggleZebraStripes = viewModel::toggleZebraStripes,
+                                    onToggleFalseColor = viewModel::toggleFalseColor,
+                                    onCycleCineMist = viewModel::cycleCineMist,
+                                    onToggleShutter180Lock = viewModel::toggleShutterAngle180Lock,
+                                    onToggleHistogram = viewModel::toggleExposureHistogram,
+                                    onCycleAnamorphic = viewModel::cycleAnamorphicDeSqueeze,
+                                    onCycleFrameGuide = viewModel::cycleCinemaFrameGuide,
+                                    onCycleDualCamera = viewModel::cycleDualCameraMode,
+                                    onTapPreset = viewModel::onProPresetTapped,
+                                    onLongPressSavePreset = viewModel::saveProPreset,
+                                    onSetRackPointA = viewModel::setRackFocusPointA,
+                                    onSetRackPointB = viewModel::setRackFocusPointB,
+                                    onCycleRackSpeed = viewModel::cycleRackFocusSpeed,
+                                    onTriggerRackPull = viewModel::triggerRackFocusPull,
+                                    onToggleSplitScreen = viewModel::toggleSplitScreen,
+                                    onToggleLightTrails = viewModel::toggleLightTrails,
+                                    onCycleIntervalometer = viewModel::cycleIntervalometerMode,
+                                    onToggleIntervalometerRun = viewModel::toggleIntervalometerCapture,
+                                    onCycleMicGain = viewModel::cycleMicGainPreset,
+                                    onToggleHeadphoneMonitor = viewModel::toggleHeadphoneMonitor,
+                                    onResetSelectedToAuto = viewModel::resetSelectedProParameterToAuto,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            } else if (isCapturing) {
+                                // Live Ghost Recording Action Strip: Good-Take Shot Marker (all video modes) + Rack Focus (Pro mode)
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Surface(
+                                        onClick = {
+                                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                            viewModel.markGoodTakeShot()
+                                        },
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = Color.Black.copy(alpha = 0.28f),
+                                        border = BorderStroke(1.dp, KimoPalette.FocusGold.copy(alpha = 0.85f)),
+                                        modifier = Modifier.testTag("camera_record_mark_good_take")
+                                    ) {
+                                        val count = state.activeRecordingMarkersMs.size
+                                        Text(
+                                            text = if (count > 0) "★ MARK ($count)" else "★ MARK TAKE",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontWeight = FontWeight.Bold,
+                                                letterSpacing = 0.5.sp
+                                            ),
+                                            color = KimoPalette.FocusGold,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                        )
+                                    }
+                                    if (state.captureMode == CameraCaptureMode.PRO && state.manualPro.canRackFocusPull) {
+                                        Surface(
+                                            onClick = {
+                                                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                                viewModel.triggerRackFocusPull()
+                                            },
+                                            shape = RoundedCornerShape(14.dp),
+                                            color = Color.Black.copy(alpha = 0.28f),
+                                            border = BorderStroke(
+                                                1.dp,
+                                                if (state.manualPro.rackFocusPulling) KimoPalette.FocusGold else Color(0xFF00E5FF)
+                                            ),
+                                            modifier = Modifier.testTag("camera_pro_live_rack_pull")
+                                        ) {
+                                            Text(
+                                                text = when {
+                                                    state.manualPro.rackFocusPulling -> "PULLING…"
+                                                    state.manualPro.rackFocusAtB -> "RACK B→A (${state.manualPro.rackFocusSpeed.label})"
+                                                    else -> "RACK A→B (${state.manualPro.rackFocusSpeed.label})"
+                                                },
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontWeight = FontWeight.Bold,
+                                                    letterSpacing = 0.5.sp
+                                                ),
+                                                color = if (state.manualPro.rackFocusPulling) KimoPalette.FocusGold else Color(0xFF00E5FF),
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                            )
+                                        }
+                                    }
+                                }
                             }
 
                             if (state.captureMode.isPortraitOrStudio) {
@@ -752,6 +982,15 @@ fun CameraScreen(
                                     },
                                     onSelectCutoutBackdropHex = viewModel::setStudioCutoutBackdropHex,
                                     onSelectStageWhiteBackdrop = viewModel::setStudioStageWhiteBackdrop
+                                )
+                            } else if (state.captureMode == CameraCaptureMode.DUAL && !isCapturing) {
+                                com.kimo.feature.camera.presentation.components.CameraMultiPanelHudBar(
+                                    panelState = state.multiPanel,
+                                    hapticsEnabled = hapticsEnabled,
+                                    onSelectLayout = viewModel::selectMultiPanelLayout,
+                                    onCycleGutter = viewModel::cycleMultiPanelGutter,
+                                    onResetSplits = viewModel::resetMultiPanelSplits,
+                                    onOpenFramesDeck = { viewModel.selectTool(CameraTool.FRAMES) }
                                 )
                             } else {
                                 CameraZoomSelector(
@@ -787,7 +1026,7 @@ fun CameraScreen(
                         ) {
                             legacyGalleryWriteLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
                         }
-                        if (!state.captureMode.isStillCaptureMode &&
+                        if (!state.isEffectiveStillCaptureMode &&
                             state.recordingPhase == RecordingPhase.IDLE &&
                             state.quality.recordAudio &&
                             !state.audioPermissionGranted
@@ -841,15 +1080,14 @@ fun CameraScreen(
                         hapticsEnabled = hapticsEnabled,
                         onLiveDragStyle = { tone, color, skinProtect ->
                             viewModel.cameraController.liveGlProcessor.updateStyleUniforms(tone, color, skinProtect)
-                            if (state.activeFilterId == CameraFilterCatalog.NONE.id) {
-                                viewModel.cameraController.liveGlProcessor.updateStylePalette(1f)
-                            }
                         },
                         onCommitStyle = viewModel::updatePhotographicStyle,
                         onLiveDragPalette = { intensity ->
+                            // Pass unscaled filter matrix (1.0) so uStylePalette is the single live intensity scaler (zero double-scaling)
+                            val hasFilter = state.activeFilter.id != CameraFilterCatalog.NONE.id
                             val liveGrade = combineCameraLookGradeSpec(
                                 filter = state.activeFilter,
-                                filterIntensity = intensity,
+                                filterIntensity = if (hasFilter) 1.0f else 0f,
                                 retouch = state.retouch,
                                 effect = state.activeEffect
                             )
@@ -861,7 +1099,7 @@ fun CameraScreen(
                             viewModel.resetFilter()
                             viewModel.resetPhotographicStyle()
                             viewModel.cameraController.liveGlProcessor.updateStyleUniforms(0f, 0f, 0.8f)
-                            viewModel.cameraController.liveGlProcessor.updateStylePalette(1f)
+                            viewModel.cameraController.liveGlProcessor.updateStylePalette(0.85f)
                         },
                         onDismiss = { viewModel.selectTool(null) }
                     )
@@ -872,6 +1110,30 @@ fun CameraScreen(
                         hapticsEnabled = hapticsEnabled,
                         onChangeIntensity = viewModel::setEffectIntensity,
                         onReset = viewModel::resetEffect,
+                        onDismiss = { viewModel.selectTool(null) }
+                    )
+                } else if (isFramesDeckHud) {
+                    com.kimo.feature.camera.presentation.components.CameraFramesBottomDock(
+                        customization = state.activeFrame,
+                        locationPermissionGranted = state.locationPermissionGranted,
+                        sensorUiRotationDeg = sensorUiRotationDeg,
+                        hapticsEnabled = hapticsEnabled,
+                        onSetBorderColor = viewModel::setFrameBorderColor,
+                        onSetThickness = viewModel::setFrameThickness,
+                        onSetCornerRadius = viewModel::setFrameCornerRadius,
+                        onToggleClock = viewModel::toggleFrameClock,
+                        onToggleDate = viewModel::toggleFrameDate,
+                        onToggleLocation = {
+                            if (!state.locationPermissionGranted) {
+                                requestLocationForFrameStamp()
+                            } else {
+                                viewModel.toggleFrameLocation()
+                            }
+                        },
+                        onToggle24Hour = viewModel::toggleFrame24Hour,
+                        onToggleExif = viewModel::toggleFrameExif,
+                        onSetCaption = viewModel::setFrameCaption,
+                        onResetFrame = viewModel::resetCameraFrame,
                         onDismiss = { viewModel.selectTool(null) }
                     )
                 } else if (isRetouchHud) {

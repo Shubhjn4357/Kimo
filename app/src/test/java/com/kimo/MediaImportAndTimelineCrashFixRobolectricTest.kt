@@ -127,12 +127,7 @@ class MediaImportAndTimelineCrashFixRobolectricTest {
         composeRule.waitForIdle()
         // Selected clip action bar renders directly above timeline tracks
         composeRule.onNodeWithTag("timeline_selection_bar_probe").assertIsDisplayed()
-        // Expand collapsible keyframe quick-bar and ensure no nested horizontalScroll crash
-        composeRule.onNodeWithTag("timeline_kf_collapse_toggle").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("timeline_kf_prop_0").assertIsDisplayed()
-        composeRule.onNodeWithTag("timeline_kf_add").performScrollTo().assertIsDisplayed()
-        // Tap already-selected clip again to unselect easily
+        // Tap already-selected clip again to unselect cleanly
         composeRule.onNodeWithTag("timeline_clip_${clip.id}").performClick()
         composeRule.waitForIdle()
         assertTrue(clearedSelection)

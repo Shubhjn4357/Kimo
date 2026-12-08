@@ -100,18 +100,11 @@ private data class TopLevelNavItem(
 
 private val TOP_LEVEL_ITEMS = listOf(
     TopLevelNavItem(
-        route = IdeasRoute,
-        labelRes = R.string.nav_ideas,
-        selectedIcon = NavigationIcons.IdeasSelected,
-        unselectedIcon = NavigationIcons.Ideas,
-        testTag = "nav_tab_ideas"
-    ),
-    TopLevelNavItem(
-        route = TemplatesRoute,
-        labelRes = R.string.nav_inspiration,
-        selectedIcon = NavigationIcons.InspirationSelected,
-        unselectedIcon = NavigationIcons.Inspiration,
-        testTag = "nav_tab_templates"
+        route = HomeRoute,
+        labelRes = R.string.nav_dashboard,
+        selectedIcon = NavigationIcons.DashboardSelected,
+        unselectedIcon = NavigationIcons.Dashboard,
+        testTag = "nav_tab_dashboard"
     ),
     TopLevelNavItem(
         route = ProjectsRoute,
@@ -126,6 +119,13 @@ private val TOP_LEVEL_ITEMS = listOf(
         selectedIcon = NavigationIcons.CameraRingSelected,
         unselectedIcon = NavigationIcons.CameraRing,
         testTag = "nav_tab_create"
+    ),
+    TopLevelNavItem(
+        route = IdeasRoute,
+        labelRes = R.string.nav_ideas,
+        selectedIcon = NavigationIcons.IdeasSelected,
+        unselectedIcon = NavigationIcons.Ideas,
+        testTag = "nav_tab_ideas"
     ),
     TopLevelNavItem(
         route = SettingsRoute,
@@ -209,6 +209,8 @@ fun KimoApp(viewModel: MainViewModel) {
     val cameraViewModel: CameraViewModel = androidx.lifecycle.viewmodel.compose.viewModel(
         factory = CameraViewModel.factory(viewModel.kimoContainer)
     )
+    val cameraTakes by viewModel.kimoContainer.cameraStudioRepository.recordingsFlow
+        .collectAsStateWithLifecycle(initialValue = emptyList())
     androidx.compose.runtime.LaunchedEffect(
         settings.cameraSoundsEnabled,
         settings.cameraZoomSoundEnabled,
@@ -228,7 +230,7 @@ fun KimoApp(viewModel: MainViewModel) {
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = navBackStackEntry?.destination
-    val startDestination: Any = if (settings.onboardingCompleted) IdeasRoute else OnboardingRoute
+    val startDestination: Any = if (settings.onboardingCompleted) HomeRoute else OnboardingRoute
 
     val showTopLevelChrome = currentDestination?.let { dest ->
         dest.hasRoute<IdeasRoute>() ||
@@ -263,18 +265,11 @@ fun KimoApp(viewModel: MainViewModel) {
                 if (showTopLevelChrome && !useNavigationRail) {
                     val capsuleNavItems = listOf(
                         FloatingGlassNavItem(
-                            id = "ideas",
-                            label = stringResource(R.string.nav_ideas),
-                            selectedIcon = NavigationIcons.IdeasSelected,
-                            unselectedIcon = NavigationIcons.Ideas,
-                            testTag = "nav_tab_ideas"
-                        ),
-                        FloatingGlassNavItem(
-                            id = "inspiration",
-                            label = stringResource(R.string.nav_inspiration),
-                            selectedIcon = NavigationIcons.InspirationSelected,
-                            unselectedIcon = NavigationIcons.Inspiration,
-                            testTag = "nav_tab_templates"
+                            id = "dashboard",
+                            label = stringResource(R.string.nav_dashboard),
+                            selectedIcon = NavigationIcons.DashboardSelected,
+                            unselectedIcon = NavigationIcons.Dashboard,
+                            testTag = "nav_tab_dashboard"
                         ),
                         FloatingGlassNavItem(
                             id = "projects",
@@ -291,6 +286,13 @@ fun KimoApp(viewModel: MainViewModel) {
                             testTag = "nav_tab_create"
                         ),
                         FloatingGlassNavItem(
+                            id = "ideas",
+                            label = stringResource(R.string.nav_ideas),
+                            selectedIcon = NavigationIcons.IdeasSelected,
+                            unselectedIcon = NavigationIcons.Ideas,
+                            testTag = "nav_tab_ideas"
+                        ),
+                        FloatingGlassNavItem(
                             id = "settings",
                             label = stringResource(R.string.nav_settings),
                             selectedIcon = NavigationIcons.SettingsSelected,
@@ -299,13 +301,13 @@ fun KimoApp(viewModel: MainViewModel) {
                         )
                     )
                     val selectedIndex = when {
+                        currentDestination.hasRoute<HomeRoute>() ||
+                            currentDestination.hasRoute<TemplatesRoute>() -> 0
+                        currentDestination.hasRoute<ProjectsRoute>() -> 1
+                        currentDestination.hasRoute<CameraCreateRoute>() -> 2
                         currentDestination.hasRoute<IdeasRoute>() ||
                             currentDestination.hasRoute<SavedRoute>() ||
-                            currentDestination.hasRoute<ClipStudioRoute>() -> 0
-                        currentDestination.hasRoute<TemplatesRoute>() -> 1
-                        currentDestination.hasRoute<ProjectsRoute>() ||
-                            currentDestination.hasRoute<HomeRoute>() -> 2
-                        currentDestination.hasRoute<CameraCreateRoute>() -> 3
+                            currentDestination.hasRoute<ClipStudioRoute>() -> 3
                         currentDestination.hasRoute<SettingsRoute>() ||
                             currentDestination.hasRoute<ModelsRoute>() -> 4
                         else -> -1
@@ -317,10 +319,10 @@ fun KimoApp(viewModel: MainViewModel) {
                         forceDarkChrome = isCameraActive,
                         onSelectIndex = { idx ->
                             val target: Any = when (idx) {
-                                0 -> IdeasRoute
-                                1 -> TemplatesRoute
-                                2 -> ProjectsRoute
-                                3 -> CameraCreateRoute
+                                0 -> HomeRoute
+                                1 -> ProjectsRoute
+                                2 -> CameraCreateRoute
+                                3 -> IdeasRoute
                                 else -> SettingsRoute
                             }
                             navigateTopLevel(target)
@@ -343,11 +345,11 @@ fun KimoApp(viewModel: MainViewModel) {
                     ) {
                         TOP_LEVEL_ITEMS.forEach { item ->
                             val selected = when (item.route) {
+                                HomeRoute -> currentDestination.hasRoute<HomeRoute>() ||
+                                    currentDestination.hasRoute<TemplatesRoute>()
                                 IdeasRoute -> currentDestination.hasRoute<IdeasRoute>() ||
                                     currentDestination.hasRoute<SavedRoute>() ||
                                     currentDestination.hasRoute<ClipStudioRoute>()
-                                ProjectsRoute -> currentDestination.hasRoute<ProjectsRoute>() ||
-                                    currentDestination.hasRoute<HomeRoute>()
                                 SettingsRoute -> currentDestination.hasRoute<SettingsRoute>() ||
                                     currentDestination.hasRoute<ModelsRoute>()
                                 else -> currentDestination.hasRoute(item.route::class)
@@ -384,7 +386,7 @@ fun KimoApp(viewModel: MainViewModel) {
                         OnboardingScreen(
                             onGetStarted = {
                                 viewModel.completeOnboarding()
-                                navController.navigate(IdeasRoute) {
+                                navController.navigate(HomeRoute) {
                                     popUpTo<OnboardingRoute> { inclusive = true }
                                 }
                             },
@@ -400,7 +402,7 @@ fun KimoApp(viewModel: MainViewModel) {
                             onBack = { navController.popBackStack() },
                             onContinue = {
                                 viewModel.completeOnboarding()
-                                navController.navigate(IdeasRoute) {
+                                navController.navigate(HomeRoute) {
                                     popUpTo<OnboardingRoute> { inclusive = true }
                                 }
                             }
@@ -449,6 +451,10 @@ fun KimoApp(viewModel: MainViewModel) {
                                 navController.navigate(ClipStudioRoute) { launchSingleTop = true }
                             },
                             onOpenSettings = { navigateTopLevel(SettingsRoute) },
+                            onSyncShotListToStoryboard = { title, lines ->
+                                cameraViewModel.importShotListNoteToStoryboard(title, lines)
+                                navigateTopLevel(CameraCreateRoute)
+                            },
                             modifier = Modifier.statusBarsPadding()
                         )
                     }
@@ -579,6 +585,23 @@ fun KimoApp(viewModel: MainViewModel) {
                             },
                             onSelectAsrModel = viewModel::setSelectedAsrModelId,
                             onSelectVisionModel = viewModel::setSelectedVisionModelId,
+                            recentTakes = cameraTakes,
+                            onLaunchProCamera = {
+                                cameraViewModel.setCaptureMode(com.kimo.feature.camera.domain.model.CameraCaptureMode.PRO)
+                                navigateTopLevel(CameraCreateRoute)
+                            },
+                            onLaunchTeleprompter = {
+                                cameraViewModel.updateTeleprompter { it.copy(visible = true) }
+                                navigateTopLevel(CameraCreateRoute)
+                            },
+                            onOpenTemplates = {
+                                navController.navigate(TemplatesRoute) { launchSingleTop = true }
+                            },
+                            onOpenTakeInEditor = { take ->
+                                cameraViewModel.openSavedTakeInEditor(take) { project ->
+                                    navController.navigate(StudioRoute(project.id))
+                                }
+                            },
                             modifier = Modifier.statusBarsPadding()
                         )
                     }
@@ -598,7 +621,7 @@ fun KimoApp(viewModel: MainViewModel) {
                             },
                             onOpenPromptDrawer = { showPromptCreationDrawer = true },
                             onOpenCamera = { navigateTopLevel(CameraCreateRoute) },
-                            onOpenTemplates = { navigateTopLevel(TemplatesRoute) },
+                            onOpenTemplates = { navController.navigate(TemplatesRoute) { launchSingleTop = true } },
                             onOpenProject = { projectId ->
                                 navController.navigate(StudioRoute(projectId))
                             },
@@ -617,6 +640,16 @@ fun KimoApp(viewModel: MainViewModel) {
                                     navController.navigate(StudioRoute(importedId))
                                 }
                             },
+                            cameraTakes = cameraTakes,
+                            onCreateProjectFromTakes = { chosen ->
+                                cameraViewModel.openMultipleTakesInEditor(
+                                    takes = chosen,
+                                    projectName = "Camera Takes (${chosen.size})"
+                                ) { project ->
+                                    navController.navigate(StudioRoute(project.id))
+                                }
+                            },
+                            onBranchProjectCutB = viewModel::branchProjectCutB,
                             modifier = Modifier.statusBarsPadding()
                         )
                     }
@@ -754,6 +787,8 @@ fun KimoApp(viewModel: MainViewModel) {
                             onClearTemporaryCache = {
                                 viewModel.clearTemporaryCache { cacheUsageMb = viewModel.currentCacheUsageMb() }
                             },
+                            onExportSettingsBackup = viewModel::exportSettingsAndPresetsToUri,
+                            onImportSettingsBackup = viewModel::importSettingsAndPresetsFromUri,
                             modifier = Modifier.statusBarsPadding()
                         )
                     }
@@ -812,6 +847,7 @@ fun KimoApp(viewModel: MainViewModel) {
                             initialTimelineHeightFraction = settings.timelineHeightFraction,
                             onTimelineHeightFractionChange = viewModel::setTimelineHeightFraction,
                             optimizeForFasterEditing = settings.optimizeForFasterEditing,
+                            onToggleOptimizeForFasterEditing = viewModel::setOptimizeForFasterEditing,
                             previewFrameRateCap = settings.previewFrameRateCap,
                             showTimelineWaveforms = settings.showTimelineWaveforms,
                             notification = studioNotification,
@@ -886,6 +922,7 @@ fun KimoApp(viewModel: MainViewModel) {
                             onDeleteClipById = viewModel::deleteClipById,
                             onUpdateSelectedClipLabel = viewModel::updateSelectedClipLabel,
                             onUpdateSelectedClipSpeed = viewModel::updateSelectedClipSpeed,
+                            onUpdateSelectedClipSpeedRamp = viewModel::updateSelectedClipSpeedRamp,
                             onAddTextOverlay = viewModel::addTextOverlay,
                             onUpdateSelectedClipTextStyle = viewModel::updateSelectedClipTextStyle,
                             onUpdateSelectedClipTransitions = viewModel::updateSelectedClipTransitions,

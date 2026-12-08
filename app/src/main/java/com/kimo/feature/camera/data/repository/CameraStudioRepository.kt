@@ -15,7 +15,9 @@ import com.kimo.core.database.TeleprompterScriptEntity
 import com.kimo.feature.camera.domain.model.CameraLensFacing
 import com.kimo.feature.camera.domain.model.CameraQualityConfig
 import com.kimo.feature.camera.domain.model.CreatorIdea
+import com.kimo.feature.camera.domain.model.ProPresetSlot
 import com.kimo.feature.camera.domain.model.RecordedTake
+import com.kimo.feature.camera.domain.model.SavedProPreset
 import com.kimo.feature.camera.domain.model.StoryboardScene
 import com.kimo.feature.camera.domain.model.TeleprompterConfig
 import com.kimo.feature.camera.domain.model.TeleprompterScript
@@ -58,6 +60,7 @@ class CameraStudioRepository(
     suspend fun saveFavoriteFilters(ids: Set<String>) = prefsDataStore.saveFavoriteFilters(ids)
     suspend fun saveFavoriteTemplates(ids: Set<String>) = prefsDataStore.saveFavoriteTemplates(ids)
     suspend fun saveLastActiveScriptId(id: String?) = prefsDataStore.saveLastActiveScriptId(id)
+    suspend fun saveProPresets(presets: Map<ProPresetSlot, SavedProPreset>) = prefsDataStore.saveProPresets(presets)
 
     suspend fun upsertScript(script: TeleprompterScript): TeleprompterScript {
         val now = System.currentTimeMillis()
@@ -175,11 +178,19 @@ class CameraStudioRepository(
     suspend fun upsertIdea(idea: CreatorIdea): CreatorIdea {
         val now = System.currentTimeMillis()
         val id = idea.id.ifBlank { "idea_${UUID.randomUUID().toString().take(8)}" }
+        val baseKind = if (idea.isShotList) "SHOT_LIST" else idea.kind.substringBefore("|").ifBlank { "NOTE" }
+        val encodedKind = buildString {
+            append(baseKind)
+            if (!idea.linkedProjectId.isNullOrBlank()) {
+                append("|proj:")
+                append(idea.linkedProjectId.trim())
+            }
+        }
         val entity = CreatorIdeaEntity(
             id = id,
             title = idea.title.ifBlank { "Untitled Idea" },
             body = idea.body,
-            kind = idea.kind,
+            kind = encodedKind,
             isFavorite = idea.isFavorite,
             linkedAssetPath = idea.linkedAssetPath,
             stickyColorHex = idea.stickyColorHex,
@@ -255,17 +266,24 @@ class CameraStudioRepository(
         updatedAtMs = updatedAtMs
     )
 
-    private fun CreatorIdeaEntity.toDomain() = CreatorIdea(
-        id = id,
-        title = title,
-        body = body,
-        kind = kind,
-        isFavorite = isFavorite,
-        linkedAssetPath = linkedAssetPath,
-        stickyColorHex = stickyColorHex,
-        collectionName = collectionName,
-        stickyOverlayNote = stickyOverlayNote,
-        isPinned = isPinned,
-        updatedAtMs = updatedAtMs
-    )
+    private fun CreatorIdeaEntity.toDomain(): CreatorIdea {
+        val parts = kind.split("|")
+        val baseKind = parts.firstOrNull().orEmpty().ifBlank { "NOTE" }
+        val linkedProj = parts.firstOrNull { it.startsWith("proj:") }?.removePrefix("proj:")?.takeIf { it.isNotBlank() }
+        return CreatorIdea(
+            id = id,
+            title = title,
+            body = body,
+            kind = baseKind,
+            isFavorite = isFavorite,
+            linkedAssetPath = linkedAssetPath,
+            stickyColorHex = stickyColorHex,
+            collectionName = collectionName,
+            stickyOverlayNote = stickyOverlayNote,
+            isPinned = isPinned,
+            updatedAtMs = updatedAtMs,
+            isShotList = baseKind == "SHOT_LIST",
+            linkedProjectId = linkedProj
+        )
+    }
 }

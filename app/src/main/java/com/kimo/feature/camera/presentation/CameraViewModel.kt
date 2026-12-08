@@ -21,9 +21,11 @@ import com.kimo.core.model.AspectRatioPreset
 import com.kimo.core.model.EditorProject
 import com.kimo.feature.camera.data.audio.CameraSoundConfig
 import com.kimo.feature.camera.data.audio.CameraSoundEngine
+import com.kimo.feature.camera.data.audio.LiveAudioLevelMonitor
 import com.kimo.feature.camera.data.camera.CameraXController
 import com.kimo.feature.camera.data.recording.CameraRecordingProcessor
 import com.kimo.feature.camera.data.repository.CameraStudioRepository
+import com.kimo.feature.camera.domain.model.AnamorphicDeSqueeze
 import com.kimo.feature.camera.domain.model.CameraAudioMixMode
 import com.kimo.feature.camera.domain.model.CameraCapabilities
 import com.kimo.feature.camera.domain.model.CameraCaptureMode
@@ -32,6 +34,9 @@ import com.kimo.feature.camera.domain.model.CameraEffectKind
 import com.kimo.feature.camera.domain.model.CameraEffectSpec
 import com.kimo.feature.camera.domain.model.CameraFilterCatalog
 import com.kimo.feature.camera.domain.model.CameraFlashMode
+import com.kimo.feature.camera.domain.model.CameraFrameCatalog
+import com.kimo.feature.camera.domain.model.CameraFrameCustomization
+import com.kimo.feature.camera.domain.model.CameraFrameStyleId
 import com.kimo.feature.camera.domain.model.CameraLensFacing
 import com.kimo.feature.camera.domain.model.CameraMicSource
 import com.kimo.feature.camera.domain.model.CameraMusicConfig
@@ -40,12 +45,25 @@ import com.kimo.feature.camera.domain.model.CameraResolution
 import com.kimo.feature.camera.domain.model.CameraSpeedMode
 import com.kimo.feature.camera.domain.model.CameraTool
 import com.kimo.feature.camera.domain.model.CameraUiState
+import com.kimo.feature.camera.domain.model.CinemaFrameGuide
+import com.kimo.feature.camera.domain.model.CineMistStrength
+import com.kimo.feature.camera.domain.model.DualCameraMode
 import com.kimo.feature.camera.domain.model.FocusTapIndicator
 import com.kimo.feature.camera.domain.model.GreenScreenConfig
 import com.kimo.feature.camera.domain.model.GreenScreenKeyColor
+import com.kimo.feature.camera.domain.model.IntervalometerMode
+import com.kimo.feature.camera.domain.model.ManualProConfig
+import com.kimo.feature.camera.domain.model.MicGainPreset
+import com.kimo.feature.camera.domain.model.MultiPanelLayoutStyle
+import com.kimo.feature.camera.domain.model.PanelSlotTransform
+import com.kimo.feature.camera.domain.model.PhotographicStylePadConfig
+import com.kimo.feature.camera.domain.model.ProControlParameter
+import com.kimo.feature.camera.domain.model.ProPresetSlot
+import com.kimo.feature.camera.domain.model.RackFocusSpeed
 import com.kimo.feature.camera.domain.model.RecordedTake
 import com.kimo.feature.camera.domain.model.RecordingPhase
 import com.kimo.feature.camera.domain.model.RetouchConfig
+import com.kimo.feature.camera.domain.model.SavedProPreset
 import com.kimo.feature.camera.domain.model.StoryboardScene
 import com.kimo.feature.camera.domain.model.StudioPortraitMode
 import com.kimo.feature.camera.domain.model.TeleprompterConfig
@@ -60,6 +78,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -77,6 +96,9 @@ class CameraViewModel(
 
     val cameraController = CameraXController(appContext)
     private val soundEngine = CameraSoundEngine()
+    private val audioLevelMonitor = LiveAudioLevelMonitor(appContext)
+    private val locationProvider = com.kimo.feature.camera.sensors.CameraLocationProvider(appContext)
+    private var stampClockJob: Job? = null
 
     private val _uiState = MutableStateFlow(CameraUiState())
     val uiState: StateFlow<CameraUiState> = _uiState.asStateFlow()
@@ -117,6 +139,8 @@ class CameraViewModel(
     private var countdownJob: Job? = null
     private var musicSearchJob: Job? = null
     private var zoomAnimJob: Job? = null
+    private var rackFocusJob: Job? = null
+    private var intervalometerJob: Job? = null
     private var musicPlayer: MediaPlayer? = null
     private var isPreviewingMusicOnly = false
     private var lastZoomTickStep = -1
@@ -125,11 +149,722 @@ class CameraViewModel(
     private val activeHorizonRollTrack = HorizonRollTrack(maxAbsRollDegreesLimit = 180f)
     @Volatile
     private var latestRollDegrees: Float = 0f
+    @Volatile
+    private var latestShakeOffsetX: Float = 0f
+    @Volatile
+    private var latestShakeOffsetY: Float = 0f
+    @Volatile
+    private var recordingStartElapsedMs: Long = 0L
 
     init {
         refreshPermissionsAndHardware()
         observePersistedData()
+        observeAudioLevelMonitor()
+        observeLocationStampData()
         refreshOpenSourceMusic(query = "", mood = MusicMoodFilter.FEATURED, source = MusicSourceFilter.ALL)
+    }
+
+    private fun observeLocationStampData() {
+        viewModelScope.launch {
+            locationProvider.stampData.collect { data ->
+                _uiState.update { cur ->
+                    cur.copy(
+                        locationPermissionGranted = data.locationPermissionGranted,
+                        liveStampData = data
+                    )
+                }
+            }
+        }
+    }
+
+    fun syncLiveStampTelemetry(activeOnScreen: Boolean) {
+        val state = _uiState.value
+        val needsLiveTick = activeOnScreen &&
+            (state.activeFrame.isActive || state.activeTool == CameraTool.FRAMES)
+        if (needsLiveTick) {
+            if (stampClockJob?.isActive != true) {
+                stampClockJob = viewModelScope.launch {
+                    while (isActive) {
+                        locationProvider.tickClockAndBattery()
+                        delay(1000L)
+                    }
+                }
+            }
+            if (CameraPermissionManager.hasLocationPermission(appContext)) {
+                locationProvider.startLocationUpdatesIfPermitted()
+            }
+        } else {
+            stampClockJob?.cancel()
+            stampClockJob = null
+            locationProvider.stopLocationUpdates()
+        }
+    }
+
+    private fun observeAudioLevelMonitor() {
+        viewModelScope.launch {
+            audioLevelMonitor.reading.collect { reading ->
+                _uiState.update { cur ->
+                    if (cur.liveAudioLevelDb == reading.levelDb &&
+                        cur.liveAudioPeakHoldDb == reading.peakHoldDb &&
+                        cur.liveAudioClipping == reading.isClipping
+                    ) {
+                        cur
+                    } else {
+                        cur.copy(
+                            liveAudioLevelDb = reading.levelDb,
+                            liveAudioPeakHoldDb = reading.peakHoldDb,
+                            liveAudioClipping = reading.isClipping
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun syncLiveAudioMeterLifecycle(activeOnScreen: Boolean) {
+        val state = _uiState.value
+        val shouldSampleIdleMic = activeOnScreen &&
+            state.quality.audioMeterEnabled &&
+            state.quality.recordAudio &&
+            state.audioPermissionGranted &&
+            state.micAvailable &&
+            !state.isEffectiveStillCaptureMode &&
+            state.recordingPhase == RecordingPhase.IDLE
+        if (shouldSampleIdleMic) {
+            val useIsolation = state.quality.voiceIsolationEnabled || state.quality.micSource == CameraMicSource.VOICE_ISOLATION
+            audioLevelMonitor.start(voiceIsolationEnabled = useIsolation)
+        } else if (state.recordingPhase == RecordingPhase.IDLE) {
+            audioLevelMonitor.stop()
+        }
+    }
+
+    // ---- Dedicated PRO Mode Manual Controls, Histogram, Cinema Guides & Dual-Camera ----
+
+    fun setProSubModeVideo(video: Boolean) {
+        if (_uiState.value.recordingPhase != RecordingPhase.IDLE) return
+        _uiState.update {
+            it.copy(
+                manualPro = it.manualPro.copy(proSubModeVideo = video),
+                statusBanner = if (video) "Pro Video • Manual" else "Pro Photo • Manual"
+            )
+        }
+    }
+
+    fun selectProParameter(param: ProControlParameter) {
+        _uiState.update { it.copy(manualPro = it.manualPro.copy(selectedParameter = param)) }
+    }
+
+    fun setManualIso(iso: Int?) {
+        _uiState.update { it.copy(manualPro = it.manualPro.copy(iso = iso, activePresetSlot = null)) }
+    }
+
+    fun setManualShutterNs(shutterNs: Long?) {
+        _uiState.update {
+            it.copy(
+                manualPro = it.manualPro.copy(
+                    shutterSpeedNs = shutterNs,
+                    shutterAngle180Locked = false,
+                    activePresetSlot = null
+                )
+            )
+        }
+    }
+
+    fun setManualFocusDiopters(diopters: Float?) {
+        rackFocusJob?.cancel()
+        _uiState.update {
+            it.copy(
+                manualPro = it.manualPro.copy(
+                    focusDistanceDiopters = diopters,
+                    rackFocusPulling = false,
+                    activePresetSlot = null
+                )
+            )
+        }
+    }
+
+    fun setManualWhiteBalanceKelvin(kelvin: Int?) {
+        _uiState.update {
+            it.copy(manualPro = it.manualPro.copy(whiteBalanceKelvin = kelvin, activePresetSlot = null))
+        }
+        cameraController.liveGlProcessor.updateManualWbKelvin(kelvin)
+    }
+
+    fun resetSelectedProParameterToAuto() {
+        _uiState.update { cur ->
+            val m = cur.manualPro
+            val next = when (m.selectedParameter) {
+                ProControlParameter.ISO -> m.copy(iso = null, activePresetSlot = null)
+                ProControlParameter.SHUTTER -> m.copy(
+                    shutterSpeedNs = null,
+                    shutterAngle180Locked = false,
+                    activePresetSlot = null
+                )
+                ProControlParameter.FOCUS -> {
+                    rackFocusJob?.cancel()
+                    m.copy(focusDistanceDiopters = null, rackFocusPulling = false, activePresetSlot = null)
+                }
+                ProControlParameter.WHITE_BALANCE -> {
+                    cameraController.liveGlProcessor.updateManualWbKelvin(null)
+                    m.copy(whiteBalanceKelvin = null, activePresetSlot = null)
+                }
+            }
+            cur.copy(manualPro = next, statusBanner = "${m.selectedParameter.shortLabel} • Auto")
+        }
+    }
+
+    fun toggleFocusPeaking() {
+        _uiState.update { cur ->
+            val next = !cur.manualPro.focusPeakingEnabled
+            cur.copy(
+                manualPro = cur.manualPro.copy(focusPeakingEnabled = next),
+                statusBanner = if (next) "Focus Peaking • On" else "Focus Peaking • Off"
+            )
+        }
+    }
+
+    fun toggleZebraStripes() {
+        _uiState.update { cur ->
+            val next = !cur.manualPro.zebraStripesEnabled
+            cur.copy(
+                manualPro = cur.manualPro.copy(zebraStripesEnabled = next),
+                statusBanner = if (next) "Highlight Zebras (>94%) • On" else "Highlight Zebras • Off"
+            )
+        }
+    }
+
+    fun toggleFalseColor() {
+        _uiState.update { cur ->
+            val next = !cur.manualPro.falseColorEnabled
+            cur.copy(
+                manualPro = cur.manualPro.copy(falseColorEnabled = next),
+                statusBanner = if (next) "False Color IRE Map • On" else "False Color • Off"
+            )
+        }
+    }
+
+    fun cycleCineMist() {
+        _uiState.update { cur ->
+            val entries = CineMistStrength.entries
+            val next = entries[(entries.indexOf(cur.manualPro.cineMistStrength) + 1) % entries.size]
+            cur.copy(
+                manualPro = cur.manualPro.copy(cineMistStrength = next, activePresetSlot = null),
+                statusBanner = if (next == CineMistStrength.OFF) "Cine Mist • Off" else "Cine Mist ${next.label} Bloom"
+            )
+        }
+    }
+
+    fun toggleShutterAngle180Lock() {
+        _uiState.update { cur ->
+            val nextLocked = !cur.manualPro.shutterAngle180Locked
+            val fps = cur.quality.fps.coerceAtLeast(24)
+            val targetNs = ManualProConfig.computeShutterAngle180Ns(fps)
+                .coerceIn(cur.capabilities.shutterRangeMinNs, cur.capabilities.shutterRangeMaxNs)
+            val denom = (1_000_000_000.0 / targetNs.coerceAtLeast(1L)).toInt().coerceAtLeast(1)
+            cur.copy(
+                manualPro = cur.manualPro.copy(
+                    shutterAngle180Locked = nextLocked,
+                    shutterSpeedNs = if (nextLocked) targetNs else null,
+                    activePresetSlot = null
+                ),
+                statusBanner = if (nextLocked) "180° Shutter Lock • 1/${denom}s (${fps}fps)" else "180° Shutter Lock • Off"
+            )
+        }
+    }
+
+    // ---- Custom Pro Preset Slots (C1 / C2 / C3) ----
+
+    fun onProPresetTapped(slot: ProPresetSlot) {
+        val existing = _uiState.value.savedProPresets[slot]
+        if (existing != null) {
+            recallProPreset(slot)
+        } else {
+            saveProPreset(slot)
+        }
+    }
+
+    fun saveProPreset(slot: ProPresetSlot) {
+        val s = _uiState.value
+        val preset = SavedProPreset(
+            slot = slot,
+            label = slot.label,
+            proSubModeVideo = s.manualPro.proSubModeVideo,
+            iso = s.manualPro.iso,
+            shutterSpeedNs = s.manualPro.shutterSpeedNs,
+            shutterAngle180Locked = s.manualPro.shutterAngle180Locked,
+            focusDistanceDiopters = s.manualPro.focusDistanceDiopters,
+            whiteBalanceKelvin = s.manualPro.whiteBalanceKelvin,
+            cineMistStrength = s.manualPro.cineMistStrength,
+            anamorphicDeSqueeze = s.quality.anamorphicDeSqueeze,
+            cinemaFrameGuide = s.quality.cinemaFrameGuide,
+            activeFilterId = s.activeFilterId,
+            filterIntensity = s.filterIntensity,
+            styleTone = s.photographicStyle.tone,
+            styleColor = s.photographicStyle.color,
+            styleSkinProtect = s.photographicStyle.skinProtection
+        )
+        val updatedMap = s.savedProPresets + (slot to preset)
+        _uiState.update {
+            it.copy(
+                savedProPresets = updatedMap,
+                manualPro = it.manualPro.copy(activePresetSlot = slot),
+                statusBanner = "Saved Pro Setup → ${slot.label}"
+            )
+        }
+        viewModelScope.launch { repository.saveProPresets(updatedMap) }
+    }
+
+    fun recallProPreset(slot: ProPresetSlot) {
+        val preset = _uiState.value.savedProPresets[slot] ?: return
+        rackFocusJob?.cancel()
+        val targetShutter = if (preset.shutterAngle180Locked) {
+            val fps = _uiState.value.quality.fps.coerceAtLeast(24)
+            ManualProConfig.computeShutterAngle180Ns(fps)
+                .coerceIn(_uiState.value.capabilities.shutterRangeMinNs, _uiState.value.capabilities.shutterRangeMaxNs)
+        } else {
+            preset.shutterSpeedNs
+        }
+        val nextStyle = PhotographicStylePadConfig(
+            tone = preset.styleTone,
+            color = preset.styleColor,
+            skinProtection = preset.styleSkinProtect
+        )
+        updateQuality {
+            it.copy(
+                anamorphicDeSqueeze = preset.anamorphicDeSqueeze,
+                cinemaFrameGuide = preset.cinemaFrameGuide
+            )
+        }
+        _uiState.update { cur ->
+            cur.copy(
+                activeFilterId = preset.activeFilterId,
+                filterIntensity = preset.filterIntensity,
+                photographicStyle = nextStyle,
+                manualPro = cur.manualPro.copy(
+                    proSubModeVideo = if (cur.recordingPhase == RecordingPhase.IDLE) preset.proSubModeVideo else cur.manualPro.proSubModeVideo,
+                    iso = preset.iso,
+                    shutterSpeedNs = targetShutter,
+                    shutterAngle180Locked = preset.shutterAngle180Locked,
+                    focusDistanceDiopters = preset.focusDistanceDiopters,
+                    whiteBalanceKelvin = preset.whiteBalanceKelvin,
+                    cineMistStrength = preset.cineMistStrength,
+                    rackFocusPulling = false,
+                    activePresetSlot = slot
+                ),
+                statusBanner = "Loaded Pro Preset ${slot.label}"
+            )
+        }
+        cameraController.liveGlProcessor.updateStyleUniforms(nextStyle.tone, nextStyle.color, nextStyle.skinProtection)
+        cameraController.liveGlProcessor.updateStylePalette(preset.filterIntensity)
+        cameraController.liveGlProcessor.updateManualWbKelvin(preset.whiteBalanceKelvin)
+    }
+
+    // ---- Rack Focus Pull (A -> B Smooth Focus Transition) ----
+
+    fun setRackFocusPointA() {
+        val s = _uiState.value
+        val maxD = s.capabilities.minFocusDistanceDiopters.coerceAtLeast(1f)
+        val curD = (s.manualPro.focusDistanceDiopters ?: 0f).coerceIn(0f, maxD)
+        _uiState.update {
+            it.copy(
+                manualPro = it.manualPro.copy(
+                    focusDistanceDiopters = curD,
+                    rackFocusPointA = curD,
+                    rackFocusAtB = false
+                ),
+                statusBanner = "Rack Focus Point A • ${if (curD <= 0.1f) "∞" else String.format(java.util.Locale.US, "%.1fD", curD)}"
+            )
+        }
+    }
+
+    fun setRackFocusPointB() {
+        val s = _uiState.value
+        val maxD = s.capabilities.minFocusDistanceDiopters.coerceAtLeast(1f)
+        val curD = (s.manualPro.focusDistanceDiopters ?: (maxD * 0.45f)).coerceIn(0f, maxD)
+        _uiState.update {
+            it.copy(
+                manualPro = it.manualPro.copy(
+                    focusDistanceDiopters = curD,
+                    rackFocusPointB = curD,
+                    rackFocusAtB = true
+                ),
+                statusBanner = "Rack Focus Point B • ${if (curD <= 0.1f) "∞" else String.format(java.util.Locale.US, "%.1fD", curD)}"
+            )
+        }
+    }
+
+    fun cycleRackFocusSpeed() {
+        _uiState.update { cur ->
+            val entries = RackFocusSpeed.entries
+            val next = entries[(entries.indexOf(cur.manualPro.rackFocusSpeed) + 1) % entries.size]
+            cur.copy(
+                manualPro = cur.manualPro.copy(rackFocusSpeed = next),
+                statusBanner = "Rack Focus Speed • ${next.label}"
+            )
+        }
+    }
+
+    fun triggerRackFocusPull() {
+        val m = _uiState.value.manualPro
+        val pointA = m.rackFocusPointA
+        val pointB = m.rackFocusPointB
+        if (pointA == null || pointB == null) {
+            _uiState.update { it.copy(statusBanner = "Set Focus Point A and B first") }
+            return
+        }
+        val pullToB = !m.rackFocusAtB
+        val startD = m.focusDistanceDiopters ?: if (pullToB) pointA else pointB
+        val endD = if (pullToB) pointB else pointA
+        val durationMs = m.rackFocusSpeed.durationMs.coerceAtLeast(300L)
+
+        rackFocusJob?.cancel()
+        rackFocusJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    manualPro = it.manualPro.copy(rackFocusPulling = true),
+                    statusBanner = if (pullToB) "Rack Focus A → B (${m.rackFocusSpeed.label})" else "Rack Focus B → A (${m.rackFocusSpeed.label})"
+                )
+            }
+            val startTime = android.os.SystemClock.uptimeMillis()
+            while (true) {
+                val elapsed = android.os.SystemClock.uptimeMillis() - startTime
+                val progress = (elapsed.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                val interpD = ManualProConfig.interpolateRackFocus(startD, endD, progress)
+                _uiState.update {
+                    it.copy(manualPro = it.manualPro.copy(focusDistanceDiopters = interpD))
+                }
+                if (progress >= 1f) break
+                delay(16L)
+            }
+            _uiState.update {
+                it.copy(
+                    manualPro = it.manualPro.copy(
+                        focusDistanceDiopters = endD,
+                        rackFocusAtB = pullToB,
+                        rackFocusPulling = false
+                    )
+                )
+            }
+        }
+    }
+
+    fun toggleExposureHistogram() {
+        _uiState.update { cur ->
+            val next = !cur.manualPro.histogramEnabled
+            cur.copy(
+                manualPro = cur.manualPro.copy(histogramEnabled = next),
+                liveHistogramBins = if (next) cur.liveHistogramBins else emptyList()
+            )
+        }
+    }
+
+    fun onHistogramUpdated(bins: List<Float>) {
+        _uiState.update { it.copy(liveHistogramBins = bins) }
+    }
+
+    fun cycleAnamorphicDeSqueeze() {
+        val entries = AnamorphicDeSqueeze.entries
+        val cur = _uiState.value.quality.anamorphicDeSqueeze
+        val next = entries[(entries.indexOf(cur) + 1) % entries.size]
+        updateQuality { it.copy(anamorphicDeSqueeze = next) }
+        _uiState.update { it.copy(statusBanner = if (next == AnamorphicDeSqueeze.OFF) "Anamorphic • Off" else "Anamorphic ${next.label} De-Squeeze") }
+    }
+
+    fun cycleCinemaFrameGuide() {
+        val entries = CinemaFrameGuide.entries
+        val cur = _uiState.value.quality.cinemaFrameGuide
+        val next = entries[(entries.indexOf(cur) + 1) % entries.size]
+        updateQuality { it.copy(cinemaFrameGuide = next) }
+        _uiState.update { it.copy(statusBanner = if (next == CinemaFrameGuide.OFF) "Frame Guide • Off" else "Guide • ${next.label}") }
+    }
+
+    fun cycleDualCameraMode() {
+        val state = _uiState.value
+        if (state.recordingPhase != RecordingPhase.IDLE) return
+        val entries = DualCameraMode.entries
+        val next = entries[(entries.indexOf(state.dualCameraMode) + 1) % entries.size]
+        setDualCameraMode(next)
+    }
+
+    fun setDualCameraMode(mode: DualCameraMode) {
+        if (_uiState.value.recordingPhase != RecordingPhase.IDLE) return
+        _uiState.update { cur ->
+            val mappedLayout = when (mode) {
+                DualCameraMode.PIP -> MultiPanelLayoutStyle.TWO_PIP_FLOAT
+                DualCameraMode.SPLIT -> MultiPanelLayoutStyle.TWO_TOP_BOTTOM
+                DualCameraMode.OFF -> cur.multiPanel.layout
+            }
+            cur.copy(
+                dualCameraMode = mode,
+                multiPanel = cur.multiPanel.copy(layout = mappedLayout),
+                statusBanner = if (mode == DualCameraMode.OFF) "Single Camera" else "Dual Panel • ${mappedLayout.label}"
+            )
+        }
+    }
+
+    fun setDualHardwareConcurrentActive(active: Boolean, fallbackBanner: String? = null) {
+        _uiState.update { cur ->
+            cur.copy(
+                isDualHardwareConcurrentActive = active,
+                statusBanner = fallbackBanner ?: cur.statusBanner
+            )
+        }
+    }
+
+    fun swapDualCamera() {
+        _uiState.update { it.copy(dualCameraSwapped = !it.dualCameraSwapped) }
+    }
+
+    // ---- Multi-Panel Split (2 / 3 / 4 Frames) & Per-Panel Gestures ----
+
+    fun selectMultiPanelLayout(layout: MultiPanelLayoutStyle) {
+        _uiState.update { cur ->
+            val (r1, r2, r3) = when (layout) {
+                MultiPanelLayoutStyle.THREE_TOP_DOWN,
+                MultiPanelLayoutStyle.THREE_LEFT_RIGHT -> Triple(0.333f, 0.667f, 0.75f)
+                MultiPanelLayoutStyle.FOUR_TOP_DOWN,
+                MultiPanelLayoutStyle.FOUR_LEFT_RIGHT -> Triple(0.25f, 0.50f, 0.75f)
+                else -> Triple(0.50f, 0.50f, 0.75f)
+            }
+            cur.copy(
+                multiPanel = cur.multiPanel.copy(
+                    layout = layout,
+                    activeSlotIndex = cur.multiPanel.activeSlotIndex.coerceIn(0, layout.panelCount - 1),
+                    primarySplitRatio = r1,
+                    secondarySplitRatio = r2,
+                    tertiarySplitRatio = r3
+                ),
+                statusBanner = "Split • ${layout.label}"
+            )
+        }
+    }
+
+    fun selectMultiPanelSlot(slotIndex: Int) {
+        _uiState.update { cur ->
+            val clamped = slotIndex.coerceIn(0, cur.multiPanel.layout.panelCount - 1)
+            cur.copy(multiPanel = cur.multiPanel.copy(activeSlotIndex = clamped))
+        }
+    }
+
+    fun updateMultiPanelSplitRatios(primary: Float?, secondary: Float?, tertiary: Float?) {
+        _uiState.update { cur ->
+            cur.copy(
+                multiPanel = cur.multiPanel.copy(
+                    primarySplitRatio = primary ?: cur.multiPanel.primarySplitRatio,
+                    secondarySplitRatio = secondary ?: cur.multiPanel.secondarySplitRatio,
+                    tertiarySplitRatio = tertiary ?: cur.multiPanel.tertiarySplitRatio
+                )
+            )
+        }
+    }
+
+    fun updateMultiPanelPipTransform(
+        offsetXNorm: Float,
+        offsetYNorm: Float,
+        widthFraction: Float,
+        rotationDeg: Float
+    ) {
+        _uiState.update { cur ->
+            cur.copy(
+                multiPanel = cur.multiPanel.copy(
+                    pipOffsetXNorm = offsetXNorm.coerceIn(0.02f, 0.78f),
+                    pipOffsetYNorm = offsetYNorm.coerceIn(0.05f, 0.76f),
+                    pipWidthFraction = widthFraction.coerceIn(0.20f, 0.60f),
+                    pipRotationDeg = snapAngleNearCardinals(rotationDeg)
+                )
+            )
+        }
+    }
+
+    fun updateMultiPanelSlotTransform(
+        slotIndex: Int,
+        scaleDelta: Float,
+        rotationDelta: Float,
+        panXNorm: Float,
+        panYNorm: Float
+    ) {
+        _uiState.update { cur ->
+            val prev = cur.multiPanel.transformFor(slotIndex)
+            val nextScale = (prev.scale * scaleDelta).coerceIn(0.60f, 3.50f)
+            val rawRot = ((prev.rotationDeg + rotationDelta + 180f) % 360f + 360f) % 360f - 180f
+            val nextRot = snapAngleNearCardinals(rawRot)
+            val nextX = (prev.offsetXNorm + panXNorm).coerceIn(-0.75f, 0.75f)
+            val nextY = (prev.offsetYNorm + panYNorm).coerceIn(-0.75f, 0.75f)
+            val updated = cur.multiPanel.slotTransforms + (
+                slotIndex to prev.copy(
+                    scale = nextScale,
+                    rotationDeg = nextRot,
+                    offsetXNorm = nextX,
+                    offsetYNorm = nextY
+                )
+            )
+            cur.copy(
+                multiPanel = cur.multiPanel.copy(
+                    activeSlotIndex = slotIndex,
+                    slotTransforms = updated
+                )
+            )
+        }
+    }
+
+    fun resetMultiPanelSlotTransform(slotIndex: Int) {
+        _uiState.update { cur ->
+            val prev = cur.multiPanel.transformFor(slotIndex)
+            val updated = cur.multiPanel.slotTransforms + (
+                slotIndex to PanelSlotTransform(useSecondaryLens = prev.useSecondaryLens)
+            )
+            cur.copy(
+                multiPanel = cur.multiPanel.copy(
+                    pipRotationDeg = if (slotIndex == 1 && cur.multiPanel.layout == MultiPanelLayoutStyle.TWO_PIP_FLOAT) 0f else cur.multiPanel.pipRotationDeg,
+                    slotTransforms = updated
+                )
+            )
+        }
+    }
+
+    fun toggleMultiPanelSlotMirror(slotIndex: Int) {
+        _uiState.update { cur ->
+            val prev = cur.multiPanel.transformFor(slotIndex)
+            val updated = cur.multiPanel.slotTransforms + (
+                slotIndex to prev.copy(mirrored = !prev.mirrored)
+            )
+            cur.copy(multiPanel = cur.multiPanel.copy(slotTransforms = updated))
+        }
+    }
+
+    fun cycleMultiPanelGutter() {
+        _uiState.update { cur ->
+            val next = when {
+                cur.multiPanel.gutterWidthDp < 1f -> 3f
+                cur.multiPanel.gutterWidthDp < 6f -> 8f
+                cur.multiPanel.gutterWidthDp < 12f -> 14f
+                else -> 0f
+            }
+            cur.copy(multiPanel = cur.multiPanel.copy(gutterWidthDp = next))
+        }
+    }
+
+    fun resetMultiPanelSplits() {
+        val layout = _uiState.value.multiPanel.layout
+        selectMultiPanelLayout(layout)
+    }
+
+    // ---- 33-Frame Live Studio & Stamp Customizer ----
+
+    fun selectCameraFrame(frameId: CameraFrameStyleId) {
+        _uiState.update { cur ->
+            val spec = CameraFrameCatalog.byId(frameId)
+            cur.copy(
+                activeFrame = cur.activeFrame.copy(
+                    frameId = frameId,
+                    borderColorHex = null,
+                    accentColorHex = null
+                ),
+                statusBanner = if (frameId == CameraFrameStyleId.NONE) "Frame • Off" else "Frame • ${spec.name}"
+            )
+        }
+        syncLiveStampTelemetry(activeOnScreen = true)
+    }
+
+    fun setFrameBorderColor(hex: Long?) {
+        _uiState.update { cur ->
+            cur.copy(activeFrame = cur.activeFrame.copy(borderColorHex = hex))
+        }
+    }
+
+    fun setFrameThickness(scale: Float) {
+        _uiState.update { cur ->
+            cur.copy(activeFrame = cur.activeFrame.copy(borderThicknessScale = scale.coerceIn(0.55f, 1.65f)))
+        }
+    }
+
+    fun setFrameCornerRadius(dp: Float) {
+        _uiState.update { cur ->
+            cur.copy(activeFrame = cur.activeFrame.copy(cornerRadiusDp = dp.coerceIn(0f, 36f)))
+        }
+    }
+
+    fun toggleFrameClock() {
+        _uiState.update { cur ->
+            cur.copy(activeFrame = cur.activeFrame.copy(showClockStamp = !cur.activeFrame.showClockStamp))
+        }
+    }
+
+    fun toggleFrameDate() {
+        _uiState.update { cur ->
+            cur.copy(activeFrame = cur.activeFrame.copy(showDateStamp = !cur.activeFrame.showDateStamp))
+        }
+    }
+
+    fun toggleFrameLocation() {
+        _uiState.update { cur ->
+            cur.copy(activeFrame = cur.activeFrame.copy(showLocationStamp = !cur.activeFrame.showLocationStamp))
+        }
+        if (_uiState.value.activeFrame.showLocationStamp && CameraPermissionManager.hasLocationPermission(appContext)) {
+            locationProvider.startLocationUpdatesIfPermitted()
+        }
+    }
+
+    fun toggleFrame24Hour() {
+        _uiState.update { cur ->
+            cur.copy(activeFrame = cur.activeFrame.copy(use24HourClock = !cur.activeFrame.use24HourClock))
+        }
+    }
+
+    fun toggleFrameExif() {
+        _uiState.update { cur ->
+            cur.copy(activeFrame = cur.activeFrame.copy(showExifStamp = !cur.activeFrame.showExifStamp))
+        }
+    }
+
+    fun setFrameCaption(caption: String) {
+        _uiState.update { cur ->
+            cur.copy(activeFrame = cur.activeFrame.copy(customCaption = caption.take(40)))
+        }
+    }
+
+    fun updateFrameFeedTransform(scaleDelta: Float, rotationDelta: Float, panXNorm: Float, panYNorm: Float) {
+        _uiState.update { cur ->
+            val f = cur.activeFrame
+            cur.copy(
+                activeFrame = f.copy(
+                    feedScale = (f.feedScale * scaleDelta).coerceIn(0.75f, 3.0f),
+                    feedRotationDeg = snapAngleNearCardinals(f.feedRotationDeg + rotationDelta),
+                    feedOffsetXNorm = (f.feedOffsetXNorm + panXNorm).coerceIn(-0.45f, 0.45f),
+                    feedOffsetYNorm = (f.feedOffsetYNorm + panYNorm).coerceIn(-0.45f, 0.45f)
+                )
+            )
+        }
+    }
+
+    fun resetCameraFrame() {
+        _uiState.update { cur ->
+            cur.copy(
+                activeFrame = CameraFrameCustomization(),
+                statusBanner = "Frame • Reset"
+            )
+        }
+    }
+
+    private fun snapAngleNearCardinals(deg: Float): Float {
+        val norm = ((deg + 180f) % 360f + 360f) % 360f - 180f
+        return when {
+            kotlin.math.abs(norm) < 2.2f -> 0f
+            kotlin.math.abs(norm - 90f) < 2.2f -> 90f
+            kotlin.math.abs(norm + 90f) < 2.2f -> -90f
+            else -> norm
+        }
+    }
+
+    fun toggleVoiceIsolation() {
+        val next = !_uiState.value.quality.voiceIsolationEnabled
+        updateQuality {
+            it.copy(
+                voiceIsolationEnabled = next,
+                micSource = if (next) CameraMicSource.VOICE_ISOLATION else CameraMicSource.UNPROCESSED
+            )
+        }
+        _uiState.update { it.copy(statusBanner = if (next) "Voice Isolation • Noise Suppressor On" else "Voice Isolation • Off") }
     }
 
     fun syncSoundSettings(settings: AppSettings) {
@@ -188,7 +923,8 @@ class CameraViewModel(
                             highlightReadingLine = prefs.teleprompter.highlightReadingLine
                         ),
                         favoriteFilterIds = prefs.favoriteFilterIds,
-                        activeScriptId = cur.activeScriptId ?: prefs.lastActiveScriptId
+                        activeScriptId = cur.activeScriptId ?: prefs.lastActiveScriptId,
+                        savedProPresets = prefs.savedProPresets
                     )
                 }
             }
@@ -215,12 +951,14 @@ class CameraViewModel(
         val storage = CameraPermissionManager.queryStorageStatus(recordingProcessor.recordingsDirectory())
         val speechOffline = runCatching { SpeechRecognizer.isRecognitionAvailable(appContext) }.getOrDefault(false)
         val hasCamPerm = CameraPermissionManager.hasCameraPermission(appContext)
+        val hasLocPerm = CameraPermissionManager.hasLocationPermission(appContext)
         val thermalBanner = readThermalWarningBanner()
         _uiState.update {
             it.copy(
                 cameraPermissionGranted = hasCamPerm,
                 cameraPermissionPermanentlyDenied = if (hasCamPerm) false else it.cameraPermissionPermanentlyDenied,
                 audioPermissionGranted = CameraPermissionManager.hasAudioPermission(appContext),
+                locationPermissionGranted = hasLocPerm,
                 cameraAvailable = CameraPermissionManager.hasAnyCameraHardware(appContext),
                 micAvailable = CameraPermissionManager.hasMicrophoneHardware(appContext),
                 availableStorageMb = storage.availableMb,
@@ -229,6 +967,9 @@ class CameraViewModel(
                 segmentationModelInstalled = it.selectedVisionModelId != null && runCatching { isSegmentationModelInstalled() }.getOrDefault(false),
                 voiceFollowingAvailableOffline = speechOffline
             )
+        }
+        if (hasLocPerm && (_uiState.value.activeFrame.isActive || _uiState.value.activeTool == CameraTool.FRAMES)) {
+            locationProvider.startLocationUpdatesIfPermitted()
         }
     }
 
@@ -258,6 +999,20 @@ class CameraViewModel(
     fun onAudioPermissionResult(granted: Boolean) {
         _uiState.update { it.copy(audioPermissionGranted = granted) }
         refreshPermissionsAndHardware()
+    }
+
+    fun onLocationPermissionResult(granted: Boolean) {
+        _uiState.update {
+            it.copy(
+                locationPermissionGranted = granted,
+                statusBanner = if (granted) "Location Stamp • GPS Live" else "Location Stamp • Permission Needed"
+            )
+        }
+        if (granted) {
+            locationProvider.startLocationUpdatesIfPermitted()
+        } else {
+            locationProvider.stopLocationUpdates()
+        }
     }
 
     fun onCapabilitiesReady(capabilities: CameraCapabilities) {
@@ -409,11 +1164,192 @@ class CameraViewModel(
         }
     }
 
-    fun onHorizonRollUpdated(rollDegrees: Float) {
-        latestRollDegrees = rollDegrees
+    fun onHorizonRollUpdated(
+        rollDegrees: Float,
+        shakeOffsetX: Float = 0f,
+        shakeOffsetY: Float = 0f
+    ) {
         val cur = _uiState.value
+        val signedRoll = if (cur.lensFacing == CameraLensFacing.FRONT) -rollDegrees else rollDegrees
+        latestRollDegrees = signedRoll
+        latestShakeOffsetX = shakeOffsetX
+        latestShakeOffsetY = shakeOffsetY
         if (cur.recordingPhase == RecordingPhase.RECORDING && cur.quality.horizontalLockEnabled) {
-            activeHorizonRollTrack.recordSample(cur.recordingDurationMs, rollDegrees)
+            val elapsedMs = if (recordingStartElapsedMs > 0L) {
+                (android.os.SystemClock.elapsedRealtime() - recordingStartElapsedMs).coerceAtLeast(0L)
+            } else {
+                cur.recordingDurationMs
+            }
+            activeHorizonRollTrack.recordSample(
+                timestampMs = elapsedMs,
+                rollDegrees = signedRoll,
+                shakeOffsetX = shakeOffsetX,
+                shakeOffsetY = shakeOffsetY
+            )
+        }
+    }
+
+    fun toggleSplitScreen() {
+        _uiState.update { cur ->
+            val next = !cur.manualPro.splitScreenEnabled
+            cur.copy(
+                manualPro = cur.manualPro.copy(
+                    splitScreenEnabled = next,
+                    splitScreenPosition = if (next) 0.5f else cur.manualPro.splitScreenPosition
+                ),
+                statusBanner = if (next) "Before / After Split-Screen ON" else "Split-Screen OFF"
+            )
+        }
+    }
+
+    fun setSplitScreenPosition(position: Float) {
+        val clamped = position.coerceIn(0.08f, 0.92f)
+        _uiState.update { cur ->
+            cur.copy(manualPro = cur.manualPro.copy(splitScreenPosition = clamped))
+        }
+    }
+
+    fun toggleLightTrails() {
+        _uiState.update { cur ->
+            val next = !cur.manualPro.lightTrailsEnabled
+            cur.copy(
+                manualPro = cur.manualPro.copy(lightTrailsEnabled = next),
+                statusBanner = if (next) "Light Trails persistence ON" else "Light Trails OFF"
+            )
+        }
+    }
+
+    fun cycleIntervalometerMode() {
+        val entries = IntervalometerMode.entries
+        val curMode = _uiState.value.manualPro.intervalometerMode
+        val next = entries[(entries.indexOf(curMode) + 1) % entries.size]
+        if (next == IntervalometerMode.OFF) {
+            stopIntervalometer()
+        }
+        _uiState.update { cur ->
+            cur.copy(
+                manualPro = cur.manualPro.copy(intervalometerMode = next),
+                statusBanner = if (next == IntervalometerMode.OFF) "Intervalometer OFF" else "Intervalometer • every ${next.label}"
+            )
+        }
+    }
+
+    fun toggleIntervalometerCapture() {
+        val cur = _uiState.value.manualPro
+        if (cur.intervalRunning) {
+            stopIntervalometer()
+            return
+        }
+        val mode = if (cur.intervalometerMode == IntervalometerMode.OFF) IntervalometerMode.SEC_2 else cur.intervalometerMode
+        intervalometerJob?.cancel()
+        _uiState.update {
+            it.copy(
+                manualPro = it.manualPro.copy(
+                    intervalometerMode = mode,
+                    intervalRunning = true,
+                    intervalShotsCaptured = 0
+                ),
+                statusBanner = "Intervalometer running (${mode.label})"
+            )
+        }
+        intervalometerJob = viewModelScope.launch {
+            while (true) {
+                capturePhoto()
+                _uiState.update { s ->
+                    s.copy(
+                        manualPro = s.manualPro.copy(
+                            intervalShotsCaptured = s.manualPro.intervalShotsCaptured + 1
+                        )
+                    )
+                }
+                delay(mode.intervalSec * 1000L)
+            }
+        }
+    }
+
+    fun stopIntervalometer() {
+        intervalometerJob?.cancel()
+        intervalometerJob = null
+        val shots = _uiState.value.manualPro.intervalShotsCaptured
+        _uiState.update { cur ->
+            cur.copy(
+                manualPro = cur.manualPro.copy(intervalRunning = false),
+                statusBanner = if (shots > 0) "Intervalometer stopped ($shots shots)" else cur.statusBanner
+            )
+        }
+    }
+
+    fun cycleMicGainPreset() {
+        val entries = MicGainPreset.entries
+        val cur = _uiState.value.manualPro.micGainPreset
+        val next = entries[(entries.indexOf(cur) + 1) % entries.size]
+        _uiState.update {
+            it.copy(
+                manualPro = it.manualPro.copy(micGainPreset = next),
+                statusBanner = "Mic Gain ${next.label}"
+            )
+        }
+    }
+
+    fun toggleHeadphoneMonitor() {
+        _uiState.update { cur ->
+            val next = !cur.manualPro.headphoneMonitorEnabled
+            cur.copy(
+                manualPro = cur.manualPro.copy(headphoneMonitorEnabled = next),
+                statusBanner = if (next) "Headphone Audio Monitor ON" else "Headphone Monitor OFF"
+            )
+        }
+    }
+
+    fun markGoodTakeShot() {
+        val cur = _uiState.value
+        if (cur.recordingPhase != RecordingPhase.RECORDING && cur.recordingPhase != RecordingPhase.PAUSED) return
+        val markMs = if (recordingStartElapsedMs > 0L) {
+            (android.os.SystemClock.elapsedRealtime() - recordingStartElapsedMs).coerceAtLeast(0L)
+        } else {
+            cur.recordingDurationMs
+        }
+        val nextMarkers = cur.activeRecordingMarkersMs + markMs
+        _uiState.update {
+            it.copy(
+                activeRecordingMarkersMs = nextMarkers,
+                statusBanner = "Good Take marked @ ${markMs / 1000}s (#${nextMarkers.size})"
+            )
+        }
+    }
+
+    fun importShotListNoteToStoryboard(title: String, lines: List<String>) {
+        val cleaned = lines.map {
+            it.replace(Regex("^\\s*[-*]?\\s*\\[[ xX]?]\\s*"), "").trim()
+        }.filter { it.isNotBlank() }
+        if (cleaned.isEmpty()) return
+        val specs = cleaned.mapIndexed { idx, line ->
+            Triple("Shot ${idx + 1}: ${line.take(28)}", line, 8)
+        }
+        loadStoryboardTemplate(title.ifBlank { "Shot List" }, specs)
+    }
+
+    fun openMultipleTakesInEditor(
+        takes: List<RecordedTake>,
+        projectName: String,
+        onProjectReady: (EditorProject) -> Unit
+    ) {
+        if (takes.isEmpty()) return
+        viewModelScope.launch {
+            val first = takes.first()
+            val project = recordingProcessor.buildEditorProjectFromTakes(
+                projectName = projectName.ifBlank { "Camera Takes (${takes.size})" },
+                takes = takes,
+                aspectRatio = AspectRatioPreset.PORTRAIT_9_16,
+                resolution = if (first.height >= 2160) CameraResolution.UHD_4K else CameraResolution.FHD_1080P,
+                fps = first.fps,
+                notes = takes.flatMapIndexed { i, t ->
+                    t.markersMs.map { m -> "Take ${i + 1} ★ @ ${m / 1000}s" }
+                }.joinToString(" • ")
+            )
+            withContext(Dispatchers.Main) {
+                onProjectReady(project)
+            }
         }
     }
 
@@ -491,7 +1427,16 @@ class CameraViewModel(
     // Quality & Settings
     fun updateQuality(transform: (CameraQualityConfig) -> CameraQualityConfig) {
         val updated = transform(_uiState.value.quality)
-        _uiState.update { it.copy(quality = updated) }
+        _uiState.update { cur ->
+            val syncedPro = if (cur.manualPro.shutterAngle180Locked) {
+                val targetNs = ManualProConfig.computeShutterAngle180Ns(updated.fps)
+                    .coerceIn(cur.capabilities.shutterRangeMinNs, cur.capabilities.shutterRangeMaxNs)
+                cur.manualPro.copy(shutterSpeedNs = targetNs)
+            } else {
+                cur.manualPro
+            }
+            cur.copy(quality = updated, manualPro = syncedPro)
+        }
         viewModelScope.launch { repository.saveQuality(updated) }
     }
 
@@ -1068,7 +2013,7 @@ class CameraViewModel(
                     return
                 }
                 val timerSec = state.effectiveTimerSeconds
-                val isStillMode = state.captureMode.isStillCaptureMode
+                val isStillMode = state.isEffectiveStillCaptureMode
                 if (timerSec > 0) {
                     startCountdownThenCapture(timerSec, onTickHaptic)
                 } else if (isStillMode) {
@@ -1091,8 +2036,7 @@ class CameraViewModel(
                 delay(1_000L)
             }
             _uiState.update { it.copy(countdownRemainingSec = 0, recordingPhase = RecordingPhase.IDLE) }
-            val mode = _uiState.value.captureMode
-            if (mode.isStillCaptureMode) {
+            if (_uiState.value.isEffectiveStillCaptureMode) {
                 capturePhoto()
             } else {
                 beginHardwareRecording()
@@ -1166,59 +2110,131 @@ class CameraViewModel(
                 shutterFlashNonce = it.shutterFlashNonce + 1
             )
         }
-        val photoFile = File(
-            recordingProcessor.recordingsDirectory(),
-            "photo_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}.jpg"
-        )
-        val handleSavedPhoto: (File?, Boolean, String?) -> Unit = { savedFile, usedFastSnap, err ->
-            if (useFrontScreenFlash) {
-                _uiState.update { it.copy(screenFlashActive = false) }
-            }
-            if (savedFile != null) {
-                viewModelScope.launch(Dispatchers.IO) {
-                    if (!usedFastSnap) {
-                        recordingProcessor.applyCameraLookToPhotoFile(
-                            photoFile = savedFile,
-                            captureMode = state.captureMode,
-                            studioMode = state.studioPortraitMode,
-                            studioBlurIntensity = state.studioBlurIntensity,
-                            studioCutoutBackdropHex = state.studioCutoutBackdropHex,
-                            studioStageWhiteBackdrop = state.studioStageWhiteBackdrop,
-                            filter = state.activeFilter,
-                            filterIntensity = state.filterIntensity,
-                            retouch = state.retouch,
-                            photographicStyle = state.photographicStyle,
-                            liveGlProcessor = cameraController.liveGlProcessor
-                        )
-                    }
-                    _uiState.update {
-                        it.copy(
-                            lastSavedThumbnailPath = savedFile.absolutePath,
-                            lastSavedGalleryIsVideo = false,
-                            statusBanner = if (state.quality.saveToGalleryCopy) "Saving photo to Gallery…" else "Photo saved"
-                        )
-                    }
-                    if (state.quality.saveToGalleryCopy) {
-                        val savedUri = recordingProcessor.savePhotoToNativeGallery(savedFile)
-                        _uiState.update {
-                            it.copy(
-                                lastSavedGalleryUri = savedUri ?: it.lastSavedGalleryUri,
-                                lastSavedGalleryIsVideo = false,
-                                statusBanner = if (savedUri != null) "Photo saved to Gallery" else "Photo saved to Studio"
+        val stamp = "${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}"
+        val photoFile = File(recordingProcessor.recordingsDirectory(), "photo_$stamp.jpg")
+        val rawDngFile = if (state.quality.rawCaptureEnabled && (state.captureMode == CameraCaptureMode.PHOTO || state.captureMode == CameraCaptureMode.PRO)) {
+            File(recordingProcessor.recordingsDirectory(), "raw_$stamp.dng")
+        } else null
+
+        val handleSavedStill: (File?, File?, Boolean, Boolean, Boolean, String?) -> Unit =
+            { savedJpeg, savedDng, usedFastSnap, usedBurst, isUltraHdr, err ->
+                if (useFrontScreenFlash) {
+                    _uiState.update { it.copy(screenFlashActive = false) }
+                }
+                if (savedJpeg != null || savedDng != null) {
+                    viewModelScope.launch(Dispatchers.IO) {
+                        if (savedJpeg != null && !usedFastSnap) {
+                            val focusPt = state.focusIndicator
+                            recordingProcessor.applyCameraLookToPhotoFile(
+                                photoFile = savedJpeg,
+                                captureMode = state.captureMode,
+                                studioMode = state.studioPortraitMode,
+                                studioBlurIntensity = state.studioBlurIntensity,
+                                studioCutoutBackdropHex = state.studioCutoutBackdropHex,
+                                studioStageWhiteBackdrop = state.studioStageWhiteBackdrop,
+                                filter = state.activeFilter,
+                                filterIntensity = state.filterIntensity,
+                                retouch = state.retouch,
+                                photographicStyle = state.photographicStyle,
+                                proLogEnabled = state.quality.colorMode == CameraColorMode.LOG,
+                                anamorphicFactor = state.quality.anamorphicDeSqueeze.factor,
+                                manualWbKelvin = if (state.captureMode == CameraCaptureMode.PRO) state.manualPro.whiteBalanceKelvin else null,
+                                cineMistIntensity = if (state.captureMode == CameraCaptureMode.PRO) state.manualPro.cineMistStrength.intensity else 0f,
+                                focusNormX = focusPt?.xFraction ?: 0.5f,
+                                focusNormY = focusPt?.yFraction ?: 0.46f,
+                                liveGlProcessor = cameraController.liveGlProcessor
                             )
                         }
+                        // Bake Multi-Panel layout + Active Custom Camera Frame & Live Clock/GPS Stamps into saved JPEG
+                        if (savedJpeg != null && (state.isDualOrMultiPanelActive || state.activeFrame.isActive)) {
+                            runCatching {
+                                val decoded = android.graphics.BitmapFactory.decodeFile(savedJpeg.absolutePath)
+                                if (decoded != null) {
+                                    var composed = decoded
+                                    if (state.isDualOrMultiPanelActive) {
+                                        val multi = com.kimo.feature.camera.effects.CameraFrameBitmapRenderer.composeMultiPanelBitmap(
+                                            primaryBitmap = composed,
+                                            secondaryBitmap = null,
+                                            frozenSlotBitmaps = emptyMap(),
+                                            panelState = state.multiPanel
+                                        )
+                                        if (multi !== composed) {
+                                            composed.recycle()
+                                            composed = multi
+                                        }
+                                    }
+                                    if (state.activeFrame.isActive) {
+                                        val tel = cameraController.dslrTelemetry.value
+                                        val exif = "24mm · f/1.8 · ISO ${tel.iso} · ${tel.formattedShutterSpeed()}"
+                                        val framed = com.kimo.feature.camera.effects.CameraFrameBitmapRenderer.applyFrameOverlay(
+                                            source = composed,
+                                            customization = state.activeFrame,
+                                            stampData = state.liveStampData,
+                                            exifSummary = exif
+                                        )
+                                        if (framed !== composed) {
+                                            composed.recycle()
+                                            composed = framed
+                                        }
+                                    }
+                                    java.io.FileOutputStream(savedJpeg).use { fos ->
+                                        composed.compress(android.graphics.Bitmap.CompressFormat.JPEG, 96, fos)
+                                    }
+                                    composed.recycle()
+                                }
+                            }
+                        }
+                        val formatPrefix = when {
+                            savedDng != null && savedJpeg != null -> "RAW + JPEG"
+                            savedDng != null -> "RAW (DNG)"
+                            isUltraHdr -> "Ultra HDR photo"
+                            usedBurst -> "Night Burst photo"
+                            state.quality.colorMode == CameraColorMode.LOG -> "Pro Log photo"
+                            else -> "Photo"
+                        }
+                        _uiState.update {
+                            it.copy(
+                                lastSavedThumbnailPath = savedJpeg?.absolutePath ?: it.lastSavedThumbnailPath,
+                                lastSavedGalleryIsVideo = false,
+                                statusBanner = if (state.quality.saveToGalleryCopy) "Saving $formatPrefix to Gallery…" else "$formatPrefix saved"
+                            )
+                        }
+                        if (state.quality.saveToGalleryCopy) {
+                            val jpegUri = savedJpeg?.let { recordingProcessor.savePhotoToNativeGallery(it) }
+                            val dngUri = savedDng?.let { recordingProcessor.saveRawDngToNativeGallery(it) }
+                            val primaryUri = jpegUri ?: dngUri
+                            _uiState.update {
+                                it.copy(
+                                    lastSavedGalleryUri = primaryUri ?: it.lastSavedGalleryUri,
+                                    lastSavedGalleryIsVideo = false,
+                                    statusBanner = if (primaryUri != null) "$formatPrefix saved to Gallery" else "$formatPrefix saved to Studio"
+                                )
+                            }
+                        }
                     }
+                } else {
+                    _uiState.update { it.copy(errorBanner = err ?: "Photo capture failed.") }
                 }
-            } else {
-                _uiState.update { it.copy(errorBanner = err ?: "Photo capture failed.") }
             }
-        }
-        val preferFullSensorStill = state.captureMode.isStillCaptureMode &&
-            !state.greenScreen.enabled &&
-            cameraController.isImageCaptureReady
+
+        val preferFullSensorStill = (state.isEffectiveStillCaptureMode && !state.greenScreen.enabled && cameraController.isImageCaptureReady) ||
+            state.quality.rawCaptureEnabled ||
+            state.quality.ultraHdrEnabled
+        val wantNightBurstStack = state.nightBoostEnabled &&
+            state.quality.burstLowLightStackEnabled &&
+            (state.captureMode == CameraCaptureMode.PHOTO || state.captureMode == CameraCaptureMode.PRO) &&
+            !state.quality.rawCaptureEnabled &&
+            !state.quality.ultraHdrEnabled
         if (preferFullSensorStill) {
-            cameraController.capturePhoto(photoFile) { savedFile, err ->
-                handleSavedPhoto(savedFile, false, err)
+            if (wantNightBurstStack) {
+                _uiState.update { it.copy(statusBanner = "Holding steady • Night Burst stacking…") }
+            }
+            cameraController.capturePhotoWithFormat(
+                jpegFile = photoFile,
+                rawDngFile = rawDngFile,
+                useNightBurstStack = wantNightBurstStack
+            ) { savedJpeg, savedDng, usedBurst, isUltraHdr, err ->
+                handleSavedStill(savedJpeg, savedDng, false, usedBurst, isUltraHdr, err)
             }
         } else {
             cameraController.capturePhotoFastSnapAware(
@@ -1226,14 +2242,17 @@ class CameraViewModel(
                 lensFacing = state.lensFacing,
                 flashMode = state.flashMode,
                 zoomRatio = state.zoomRatio,
-                colorMode = state.quality.colorMode,
-                onCaptured = handleSavedPhoto
-            )
+                colorMode = state.quality.colorMode
+            ) { savedFile, usedFastSnap, err ->
+                handleSavedStill(savedFile, null, usedFastSnap, false, false, err)
+            }
         }
     }
 
     private fun beginHardwareRecording() {
         val state = _uiState.value
+        // Yield idle AudioRecord cleanly so CameraX VideoCapture has exclusive hardware mic access
+        audioLevelMonitor.stop()
         val outputFile = recordingProcessor.createNewRawRecordingFile()
         val enableAudio = state.quality.recordAudio &&
             state.audioPermissionGranted &&
@@ -1246,8 +2265,10 @@ class CameraViewModel(
         val maxMs = if (state.quality.maxDurationSeconds <= 0) 0L else state.quality.maxDurationSeconds * 1000L
 
         activeHorizonRollTrack.clear()
+        recordingStartElapsedMs = android.os.SystemClock.elapsedRealtime()
+        _uiState.update { it.copy(activeRecordingMarkersMs = emptyList()) }
         if (state.quality.horizontalLockEnabled) {
-            activeHorizonRollTrack.recordSample(0L, latestRollDegrees)
+            activeHorizonRollTrack.recordSample(0L, latestRollDegrees, latestShakeOffsetX, latestShakeOffsetY)
         }
 
         cameraController.startRecording(
@@ -1256,9 +2277,11 @@ class CameraViewModel(
             maxDurationMs = maxMs,
             onStarted = {
                 soundEngine.playRecordStart()
+                recordingStartElapsedMs = android.os.SystemClock.elapsedRealtime()
                 _recordingStartedNonce.update { it + 1 }
                 if (_uiState.value.quality.horizontalLockEnabled) {
-                    activeHorizonRollTrack.recordSample(0L, latestRollDegrees)
+                    activeHorizonRollTrack.clear()
+                    activeHorizonRollTrack.recordSample(0L, latestRollDegrees, latestShakeOffsetX, latestShakeOffsetY)
                 }
                 _uiState.update {
                     it.copy(
@@ -1279,7 +2302,7 @@ class CameraViewModel(
             },
             onDurationTick = { ms ->
                 if (_uiState.value.quality.horizontalLockEnabled) {
-                    activeHorizonRollTrack.recordSample(ms, latestRollDegrees)
+                    activeHorizonRollTrack.recordSample(ms, latestRollDegrees, latestShakeOffsetX, latestShakeOffsetY)
                 }
                 val now = android.os.SystemClock.uptimeMillis()
                 if (now - lastThermalStorageSampleMs >= 2000L) {
@@ -1337,6 +2360,9 @@ class CameraViewModel(
                     return@startRecording
                 }
                 finalizeRecordedFile(file)
+            },
+            onAudioAmplitude = { amp ->
+                audioLevelMonitor.updateFromRecordingAmplitude(amp)
             }
         )
     }
@@ -1359,11 +2385,16 @@ class CameraViewModel(
         val capturedHorizonTrack = if (snapshot.quality.horizontalLockEnabled) {
             activeHorizonRollTrack.snapshot()
         } else null
-        _uiState.update { it.copy(recordingPhase = RecordingPhase.PROCESSING) }
+        val capturedMarkers = snapshot.activeRecordingMarkersMs
+        val glBakedVideo = cameraController.isVideoCaptureGlEffectActive &&
+            cameraController.liveGlProcessor.didBakeVideoCaptureFrames
+        val glBakedHorizon = glBakedVideo &&
+            cameraController.liveGlProcessor.didBakeVideoCaptureHorizonLock
+        _uiState.update { it.copy(recordingPhase = RecordingPhase.PROCESSING, activeRecordingMarkersMs = emptyList()) }
         val effectiveBakeSpeed = when (snapshot.captureMode) {
             CameraCaptureMode.SLOW_MO -> if (snapshot.slowMoTargetFps >= 120) CameraSpeedMode.SLOW_0_25X else CameraSpeedMode.SLOW_0_5X
             CameraCaptureMode.VIDEO -> snapshot.speedMode
-            CameraCaptureMode.ACTION, CameraCaptureMode.PHOTO, CameraCaptureMode.PORTRAIT -> CameraSpeedMode.NORMAL_1X
+            CameraCaptureMode.ACTION, CameraCaptureMode.PHOTO, CameraCaptureMode.PORTRAIT, CameraCaptureMode.DUAL, CameraCaptureMode.PRO -> CameraSpeedMode.NORMAL_1X
         }
         viewModelScope.launch {
             val take = runCatching {
@@ -1379,7 +2410,9 @@ class CameraViewModel(
                     greenScreen = snapshot.greenScreen,
                     music = snapshot.music,
                     horizonRollTrack = capturedHorizonTrack,
-                    alreadyGpuBaked = cameraController.isVideoCaptureGlEffectActive
+                    alreadyGpuBaked = glBakedVideo,
+                    horizonAlreadyGpuBaked = glBakedHorizon,
+                    markersMs = capturedMarkers
                 )
             }.getOrNull()
 
@@ -1387,6 +2420,7 @@ class CameraViewModel(
                 repository.saveRecording(take)
                 _uiState.update { cur ->
                     val gallerySuffix = if (take.galleryUri != null) " • Saved to Gallery" else ""
+                    val markerSuffix = if (take.markersMs.isNotEmpty()) " • ${take.markersMs.size}★" else ""
                     cur.copy(
                         recordingPhase = RecordingPhase.IDLE,
                         recordingDurationMs = 0L,
@@ -1394,7 +2428,7 @@ class CameraViewModel(
                         lastSavedGalleryUri = take.galleryUri ?: cur.lastSavedGalleryUri,
                         lastSavedGalleryIsVideo = true,
                         lastSavedThumbnailPath = take.thumbnailPath ?: cur.lastSavedThumbnailPath,
-                        statusBanner = "Clip ${cur.sessionTakes.size + 1} saved (${take.durationMs / 1000}s)$gallerySuffix"
+                        statusBanner = "Clip ${cur.sessionTakes.size + 1} saved (${take.durationMs / 1000}s)$markerSuffix$gallerySuffix"
                     )
                 }
             } else {
@@ -1609,9 +2643,14 @@ class CameraViewModel(
     override fun onCleared() {
         super.onCleared()
         countdownJob?.cancel()
+        stampClockJob?.cancel()
         zoomAnimJob?.cancel()
+        rackFocusJob?.cancel()
+        intervalometerJob?.cancel()
         musicSearchJob?.cancel()
         stopMusicPlayback()
+        audioLevelMonitor.stop()
+        locationProvider.release()
         soundEngine.release()
         cameraController.shutdown()
     }

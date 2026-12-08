@@ -67,6 +67,35 @@ object NativeGallerySaver {
         return GallerySaveResult(uri = uri, displayName = displayName, isVideo = false)
     }
 
+    fun saveRawDngToGallery(
+        context: Context,
+        sourceFile: File,
+        displayName: String = buildTimestampedDisplayName("Kimo_RAW", "dng")
+    ): GallerySaveResult {
+        if (!sourceFile.exists() || sourceFile.length() <= 0L) {
+            return GallerySaveResult(uri = null, displayName = displayName, isVideo = false)
+        }
+        val uri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            saveViaScopedMediaStore(
+                context = context,
+                sourceFile = sourceFile,
+                collection = MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                displayName = displayName,
+                mimeType = "image/x-adobe-dng",
+                relativePath = "${Environment.DIRECTORY_DCIM}/KimoStudio"
+            )
+        } else {
+            saveLegacyPublicMedia(
+                context = context,
+                sourceFile = sourceFile,
+                publicDirType = Environment.DIRECTORY_DCIM,
+                displayName = displayName,
+                mimeType = "image/x-adobe-dng"
+            )
+        }
+        return GallerySaveResult(uri = uri, displayName = displayName, isVideo = false)
+    }
+
     fun saveVideoToGallery(
         context: Context,
         sourceFile: File,

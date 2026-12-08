@@ -42,7 +42,9 @@ class CameraLookController(
     }
 
     fun setFilterIntensity(intensity: Float) {
-        uiState.update { it.copy(filterIntensity = intensity.coerceIn(0f, 1f)) }
+        val clamped = intensity.coerceIn(0f, 1f)
+        glProcessorProvider().updateStylePalette(clamped)
+        uiState.update { it.copy(filterIntensity = clamped) }
     }
 
     fun updatePhotographicStyle(
@@ -71,8 +73,9 @@ class CameraLookController(
         _nothingLutIntensity.value = 1f
         val gl = glProcessorProvider()
         gl.setActiveLutAtlasSlot(0, 1f)
+        gl.updateColorMatrixUniforms(null)
         gl.updateStyleUniforms(0f, 0f, 0.8f)
-        gl.updateStylePalette(1f)
+        gl.updateStylePalette(0.85f)
         uiState.update {
             it.copy(
                 activeFilterId = CameraFilterCatalog.NONE.id,
