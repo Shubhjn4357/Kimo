@@ -56,6 +56,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -327,24 +328,48 @@ fun CameraPreview(
         }
     }
 
-    // 200Hz hardware-fused TYPE_GAME_ROTATION_VECTOR ring buffer for frame-timestamp Horizon Lock + Artificial Horizon HUD
+    // 200Hz hardware-fused TYPE_GAME_ROTATION_VECTOR ring buffer ONLY when Horizontal Lock is active
     val horizonGyroBuffer = remember(context) { HorizonGyroBuffer(context) }
     val gyroUiRollState = horizonGyroBuffer.uiRollDegrees.collectAsStateWithLifecycle()
-    DisposableEffect(horizonGyroBuffer, controller) {
-        horizonGyroBuffer.start()
-        controller.attachHorizonGyroBuffer(horizonGyroBuffer)
+    DisposableEffect(horizonGyroBuffer, controller, state.quality.horizontalLockEnabled) {
+        if (state.quality.horizontalLockEnabled) {
+            horizonGyroBuffer.start()
+            controller.attachHorizonGyroBuffer(horizonGyroBuffer)
+        } else {
+            controller.attachHorizonGyroBuffer(null)
+            horizonGyroBuffer.stop()
+            horizonGyroBuffer.clear()
+        }
         onDispose {
             controller.attachHorizonGyroBuffer(null)
             horizonGyroBuffer.stop()
         }
     }
 
-    // Single consolidated CameraOrientationSensor for cardinal UI rotation, HUD Level fallback, and shake damping
+    // Consolidated CameraOrientationSensor: low-rate UI cardinal detection by default,
+    // dynamically upgrading to high-precision gyro fusion ONLY when Horizon Lock or Level HUD is active.
+    val sensorPrecision = if (state.quality.horizontalLockEnabled || state.quality.showLevelIndicator) {
+        CameraOrientationSensor.PrecisionMode.HIGH_PRECISION_GYRO
+    } else {
+        CameraOrientationSensor.PrecisionMode.COARSE_UI_ONLY
+    }
     val orientationSensor = remember(context) { CameraOrientationSensor(context) }
-    DisposableEffect(orientationSensor, controller) {
+    DisposableEffect(orientationSensor, controller, sensorPrecision) {
         var lastCardinal = 0f
         var wasLevel = true
-        orientationSensor.start { orientation ->
+        if (sensorPrecision == CameraOrientationSensor.PrecisionMode.COARSE_UI_ONLY) {
+            continuousRollDeg.floatValue = 0f
+            shakeOffsetXNorm.floatValue = 0f
+            shakeOffsetYNorm.floatValue = 0f
+            controller.liveGlProcessor.updateMotionTransform(
+                horizonLockEnabled = false,
+                rollDegrees = 0f,
+                shakeOffsetX = 0f,
+                shakeOffsetY = 0f,
+                rollingShutterSkew = 0f
+            )
+        }
+        orientationSensor.start(precisionMode = sensorPrecision) { orientation ->
             horizonLevelDeg.floatValue = orientation.cardinalTiltDegrees
             horizonCardinalDeg.floatValue = orientation.cardinalRotationDegrees
             horizonIsLevel.value = orientation.isLevel
@@ -438,42 +463,79 @@ fun CameraPreview(
         }
     }
 
-    // Green Screen backdrop bitmap cache (used by GPU backdrop layer on API 33+ and fallback compositor on API < 33)
+    // Green Screen backdrop bitmap cache loaded asynchronously on IO with bounded size, cleared when Green Screen is off
     val useGpuAgslChromaKey = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
     val latestGsConfig by rememberUpdatedState(state.greenScreen)
-    val cachedCustomBgBitmap = remember(
-        state.greenScreen.backgroundLocalPath,
-        state.greenScreen.backgroundIsVideo
+    val cachedCustomBgBitmap by produceState<Bitmap?>(
+        initialValue = null,
+        key1 = state.greenScreen.enabled,
+        key2 = state.greenScreen.backgroundLocalPath,
+        key3 = state.greenScreen.backgroundIsVideo
     ) {
         val path = state.greenScreen.backgroundLocalPath
-        if (!state.greenScreen.backgroundIsVideo && !path.isNullOrBlank() && File(path).exists()) {
-            runCatching { BitmapFactory.decodeFile(path) }.getOrNull()
-        } else null
+        value = if (state.greenScreen.enabled &&
+            !state.greenScreen.backgroundIsVideo &&
+            !path.isNullOrBlank()
+        ) {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val file = File(path)
+                    if (!file.exists()) null else {
+                        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        BitmapFactory.decodeFile(path, bounds)
+                        var sampleSize = 1
+                        val maxEdge = 1440
+                        while ((bounds.outWidth / sampleSize) > maxEdge || (bounds.outHeight / sampleSize) > maxEdge) {
+                            sampleSize *= 2
+                        }
+                        BitmapFactory.Options().apply {
+                            inSampleSize = sampleSize
+                            inPreferredConfig = Bitmap.Config.ARGB_8888
+                        }.let { opts -> BitmapFactory.decodeFile(path, opts) }
+                    }
+                }.getOrNull()
+            }
+        } else {
+            null
+        }
     }
 
-    // Decoupled LIVE_STREAM Selfie Segmentation (ML Kit out-of-the-box, or optional MediaPipe override)
-    // + Lock-Free DoubleBufferedMaskStore (~20-30 FPS async mask -> 60 FPS GPU Bilateral Upsampling shader)
-    val doubleBufferedMaskStore = remember { DoubleBufferedMaskStore() }
-    val selfieSegmenterFile = remember(neuralVisionRuntime, hasSelfieSegmenterModel) {
-        neuralVisionRuntime?.resolveSelfieSegmenterFile()
-    }
-    val depthModelFile = remember(neuralVisionRuntime) {
-        neuralVisionRuntime?.resolveMonocularDepthFile()
-    }
-    val stageLightMaskAnalyzer = remember(context, doubleBufferedMaskStore, selfieSegmenterFile, depthModelFile) {
-        StageLightMaskAnalyzer(
-            context = context,
-            maskStore = doubleBufferedMaskStore,
-            modelFile = selfieSegmenterFile,
-            depthModelFile = depthModelFile,
-            isFrontCamera = state.lensFacing == CameraLensFacing.FRONT
-        )
-    }
-
+    // Dynamic ML Subject Segmentation: instantiated strictly when Portrait / Blur / Green Screen Smart Cutout is active,
+    // and immediately closed & deloaded on mode switches so standard Video/Photo modes carry zero ML overhead.
     val wantsSubjectCutout = (state.greenScreen.enabled && state.greenScreen.useOfflinePersonSegmentation) ||
         state.captureMode.isPortraitOrStudio ||
         (state.activeEffect.enabled && state.activeEffect.kind == CameraEffectKind.BG_BLUR)
-    val useAiGpuMaskFeed = glProcessorActive && wantsSubjectCutout && stageLightMaskAnalyzer.isModelReady
+    val selfieSegmenterFile = remember(wantsSubjectCutout, neuralVisionRuntime, hasSelfieSegmenterModel) {
+        if (wantsSubjectCutout) neuralVisionRuntime?.resolveSelfieSegmenterFile() else null
+    }
+    val depthModelFile = remember(wantsSubjectCutout, neuralVisionRuntime) {
+        if (wantsSubjectCutout) neuralVisionRuntime?.resolveMonocularDepthFile() else null
+    }
+    val doubleBufferedMaskStore = remember(wantsSubjectCutout) {
+        if (wantsSubjectCutout) DoubleBufferedMaskStore() else null
+    }
+    val stageLightMaskAnalyzer = remember(
+        wantsSubjectCutout,
+        context,
+        doubleBufferedMaskStore,
+        selfieSegmenterFile,
+        depthModelFile
+    ) {
+        val store = doubleBufferedMaskStore
+        if (wantsSubjectCutout && store != null) {
+            StageLightMaskAnalyzer(
+                context = context,
+                maskStore = store,
+                modelFile = selfieSegmenterFile,
+                depthModelFile = depthModelFile,
+                isFrontCamera = state.lensFacing == CameraLensFacing.FRONT
+            )
+        } else {
+            null
+        }
+    }
+
+    val useAiGpuMaskFeed = glProcessorActive && wantsSubjectCutout && (stageLightMaskAnalyzer?.isModelReady == true)
     val useNeuralPersonCutout = !glProcessorActive &&
         hasSelfieSegmenterModel &&
         state.greenScreen.enabled &&
@@ -481,15 +543,25 @@ fun CameraPreview(
     val needsFrameAnalysis = useAiGpuMaskFeed || useNeuralPersonCutout
 
     DisposableEffect(stageLightMaskAnalyzer, doubleBufferedMaskStore, controller) {
-        controller.attachMaskStore(doubleBufferedMaskStore)
-        stageLightMaskAnalyzer.onNoPersonDetected = {
+        val analyzer = stageLightMaskAnalyzer
+        val store = doubleBufferedMaskStore
+        if (analyzer != null && store != null) {
+            controller.attachMaskStore(store)
+            analyzer.onNoPersonDetected = {
+                controller.liveGlProcessor.clearAiPersonMask()
+            }
+        } else {
+            controller.setDirectImageAnalyzer(null)
+            controller.attachMaskStore(null)
             controller.liveGlProcessor.clearAiPersonMask()
         }
         onDispose {
-            stageLightMaskAnalyzer.onNoPersonDetected = null
+            analyzer?.onNoPersonDetected = null
             controller.setDirectImageAnalyzer(null)
             controller.attachMaskStore(null)
-            stageLightMaskAnalyzer.close()
+            store?.reset()
+            controller.liveGlProcessor.clearAiPersonMask()
+            analyzer?.close()
         }
     }
 
@@ -501,17 +573,23 @@ fun CameraPreview(
         state.activeEffect.kind,
         state.greenScreen.enabled,
         stageLightMaskAnalyzer,
+        doubleBufferedMaskStore,
         controller
     ) {
-        val isFront = state.lensFacing == CameraLensFacing.FRONT
-        stageLightMaskAnalyzer.isFrontCamera = isFront
-        stageLightMaskAnalyzer.allowNonHumanDepth = !state.greenScreen.enabled &&
-            (state.captureMode.isPortraitOrStudio || (state.activeEffect.enabled && state.activeEffect.kind == CameraEffectKind.BG_BLUR))
-        stageLightMaskAnalyzer.enableSegmentation = useAiGpuMaskFeed
-        stageLightMaskAnalyzer.isEnabled = useAiGpuMaskFeed
-        controller.setDirectImageAnalyzer(if (useAiGpuMaskFeed) stageLightMaskAnalyzer else null)
+        val analyzer = stageLightMaskAnalyzer
+        if (analyzer != null) {
+            val isFront = state.lensFacing == CameraLensFacing.FRONT
+            analyzer.isFrontCamera = isFront
+            analyzer.allowNonHumanDepth = !state.greenScreen.enabled &&
+                (state.captureMode.isPortraitOrStudio || (state.activeEffect.enabled && state.activeEffect.kind == CameraEffectKind.BG_BLUR))
+            analyzer.enableSegmentation = useAiGpuMaskFeed
+            analyzer.isEnabled = useAiGpuMaskFeed
+            controller.setDirectImageAnalyzer(if (useAiGpuMaskFeed) analyzer else null)
+        } else {
+            controller.setDirectImageAnalyzer(null)
+        }
         if (!useAiGpuMaskFeed) {
-            doubleBufferedMaskStore.reset()
+            doubleBufferedMaskStore?.reset()
             controller.liveGlProcessor.clearAiPersonMask()
         }
     }
@@ -782,8 +860,7 @@ fun CameraPreview(
         }
     }
 
-    // Zero-copy ExoPlayer looping Video backdrop routed directly into CameraLiveGlSurfaceProcessor's OES texture
-    // with automatic frame-0 restart via GreenScreenBgController.syncForRecordingStart() when recording begins.
+    // Lazily allocate GreenScreenBgController (ExoPlayer) strictly while a Green Screen video backdrop is active
     val glVideoBackdropPath = state.greenScreen.backgroundLocalPath?.takeIf {
         glProcessorActive &&
             state.greenScreen.enabled &&
@@ -791,24 +868,30 @@ fun CameraPreview(
             !useNeuralPersonCutout &&
             File(it).exists()
     }
-    val greenScreenBgController = remember(context, controller) {
-        GreenScreenBgController(context, controller.liveGlProcessor)
+    val hasGlVideoBackdrop = glVideoBackdropPath != null
+    val greenScreenBgController = remember(hasGlVideoBackdrop, context, controller) {
+        if (hasGlVideoBackdrop) GreenScreenBgController(context, controller.liveGlProcessor) else null
     }
     DisposableEffect(greenScreenBgController) {
         onDispose {
-            greenScreenBgController.release()
+            greenScreenBgController?.release()
         }
     }
     LaunchedEffect(glVideoBackdropPath, greenScreenBgController) {
+        val bgCtrl = greenScreenBgController
+        if (bgCtrl == null) {
+            controller.liveGlProcessor.clearGreenScreenVideoBackdrop()
+            return@LaunchedEffect
+        }
         if (glVideoBackdropPath == null) {
-            greenScreenBgController.stopVideoBackdrop()
+            bgCtrl.stopVideoBackdrop()
         } else {
-            greenScreenBgController.startVideoBackdrop(Uri.fromFile(File(glVideoBackdropPath)))
+            bgCtrl.startVideoBackdrop(Uri.fromFile(File(glVideoBackdropPath)))
         }
     }
     LaunchedEffect(recordingStartedNonce, glVideoBackdropPath, greenScreenBgController) {
         if (recordingStartedNonce > 0 && glVideoBackdropPath != null) {
-            greenScreenBgController.syncForRecordingStart()
+            greenScreenBgController?.syncForRecordingStart()
         }
     }
 
@@ -1194,8 +1277,8 @@ fun CameraPreview(
                                 val fx = (offset.x / containerSize.width.coerceAtLeast(1)).coerceIn(0.05f, 0.95f)
                                 val fy = (offset.y / containerSize.height.coerceAtLeast(1)).coerceIn(0.05f, 0.95f)
                                 controller.liveGlProcessor.updateFocusPoint(fx, 1f - fy)
-                                stageLightMaskAnalyzer.focusPointNormX = fx
-                                stageLightMaskAnalyzer.focusPointNormY = fy
+                                stageLightMaskAnalyzer?.focusPointNormX = fx
+                                stageLightMaskAnalyzer?.focusPointNormY = fy
                                 latestOnFocusTap(fx, fy, true)
                             },
                             onTap = { offset ->
@@ -1205,8 +1288,8 @@ fun CameraPreview(
                                 val fx = (offset.x / containerSize.width.coerceAtLeast(1)).coerceIn(0.05f, 0.95f)
                                 val fy = (offset.y / containerSize.height.coerceAtLeast(1)).coerceIn(0.05f, 0.95f)
                                 controller.liveGlProcessor.updateFocusPoint(fx, 1f - fy)
-                                stageLightMaskAnalyzer.focusPointNormX = fx
-                                stageLightMaskAnalyzer.focusPointNormY = fy
+                                stageLightMaskAnalyzer?.focusPointNormX = fx
+                                stageLightMaskAnalyzer?.focusPointNormY = fy
                                 latestOnFocusTap(fx, fy, false)
                             }
                         )
@@ -1667,7 +1750,7 @@ fun CameraPreview(
                         )
                         Text(
                             text = when {
-                                state.greenScreen.useOfflinePersonSegmentation && stageLightMaskAnalyzer.isModelReady ->
+                                state.greenScreen.useOfflinePersonSegmentation && (stageLightMaskAnalyzer?.isModelReady == true) ->
                                     "AI Cutout · ${state.greenScreen.backgroundLabel}"
                                 state.greenScreen.useOfflinePersonSegmentation ->
                                     "Smart Cutout · ${state.greenScreen.backgroundLabel}"

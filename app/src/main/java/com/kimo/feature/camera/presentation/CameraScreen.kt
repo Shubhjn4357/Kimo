@@ -295,8 +295,7 @@ fun CameraScreen(
     }
     DisposableEffect(Unit) {
         onDispose {
-            viewModel.syncLiveAudioMeterLifecycle(activeOnScreen = false)
-            viewModel.syncLiveStampTelemetry(activeOnScreen = false)
+            viewModel.onCameraScreenDisposed()
         }
     }
 
@@ -575,23 +574,37 @@ fun CameraScreen(
                 }
             }
 
-            // Floating Status / Error / Thermal / Low Storage Safeguard Banners (Ghost Style)
-            val banner = state.errorBanner ?: state.thermalWarningBanner ?: if (state.isLowStorage) {
-                "Low storage (${state.availableStorageMb} MB free)"
-            } else {
-                state.statusBanner
-            }
+            // Floating Status / Error / Thermal & Battery Guardrail / Low Storage Safeguard Banners (Ghost Style)
+            val activeGuardrail = if (state.errorBanner == null) state.guardrailSuggestion else null
+            val banner = state.errorBanner
+                ?: activeGuardrail?.title
+                ?: state.thermalWarningBanner
+                ?: if (state.isLowStorage) {
+                    "Low storage (${state.availableStorageMb} MB free)"
+                } else {
+                    state.statusBanner
+                }
             if (banner != null) {
-                val isAlert = state.errorBanner != null || state.thermalWarningBanner != null || state.isLowStorage
-                Box(
-                    contentAlignment = Alignment.Center,
+                val isAlert = state.errorBanner != null ||
+                    state.thermalWarningBanner != null ||
+                    activeGuardrail != null ||
+                    state.isLowStorage
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .padding(top = 56.dp, start = 20.dp, end = 20.dp)
                         .clip(CircleShape)
-                        .background(if (isAlert) KimoPalette.HardwareRed.copy(alpha = 0.82f) else Color.Black.copy(alpha = 0.24f))
+                        .background(if (isAlert) KimoPalette.HardwareRed.copy(alpha = 0.84f) else Color.Black.copy(alpha = 0.24f))
                         .border(1.dp, Color.White.copy(alpha = if (isAlert) 0.55f else 0.30f), CircleShape)
-                        .clickable { viewModel.clearBanners() }
+                        .clickable {
+                            if (activeGuardrail != null) {
+                                viewModel.dismissGuardrailSuggestion()
+                            } else {
+                                viewModel.clearBanners()
+                            }
+                        }
                         .padding(horizontal = 14.dp, vertical = 6.dp)
                         .testTag("camera_hud_banner")
                 ) {
@@ -605,8 +618,32 @@ fun CameraScreen(
                             )
                         ),
                         color = Color.White,
-                        maxLines = 2
+                        maxLines = 2,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
+                    if (activeGuardrail != null) {
+                        Surface(
+                            onClick = {
+                                KimoHaptics.performConfirm(view, hapticsEnabled)
+                                viewModel.applyGuardrailPowerSaver()
+                            },
+                            shape = CircleShape,
+                            color = KimoPalette.FocusGold,
+                            modifier = Modifier.testTag("camera_guardrail_apply_btn")
+                        ) {
+                            Text(
+                                text = activeGuardrail.actionLabel,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 10.sp
+                                ),
+                                color = Color.Black,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
                 }
             }
 
@@ -888,6 +925,7 @@ fun CameraScreen(
                                     hapticsEnabled = hapticsEnabled,
                                     liveHistogramBins = state.liveHistogramBins,
                                     savedPresets = state.savedProPresets,
+                                    pinnedQuickRecipes = state.savedFramePresets.filter { it.isPinnedQuickRecipe }.take(2),
                                     onSetSubModeVideo = viewModel::setProSubModeVideo,
                                     onSelectParameter = viewModel::selectProParameter,
                                     onSetIso = viewModel::setManualIso,
@@ -905,6 +943,7 @@ fun CameraScreen(
                                     onCycleDualCamera = viewModel::cycleDualCameraMode,
                                     onTapPreset = viewModel::onProPresetTapped,
                                     onLongPressSavePreset = viewModel::saveProPreset,
+                                    onTapPinnedRecipe = viewModel::applySavedFramePreset,
                                     onSetRackPointA = viewModel::setRackFocusPointA,
                                     onSetRackPointB = viewModel::setRackFocusPointB,
                                     onCycleRackSpeed = viewModel::cycleRackFocusSpeed,
@@ -998,6 +1037,7 @@ fun CameraScreen(
                                     panelState = state.multiPanel,
                                     hasFrozenSlots = frozenSlotsNow.isNotEmpty(),
                                     showAudioMixControl = state.quality.recordAudio,
+                                    pinnedRecipes = state.savedFramePresets.filter { it.isPinnedQuickRecipe }.take(2),
                                     hapticsEnabled = hapticsEnabled,
                                     onSelectLayout = viewModel::selectMultiPanelLayout,
                                     onCycleGutter = viewModel::cycleMultiPanelGutter,
@@ -1005,6 +1045,13 @@ fun CameraScreen(
                                     onToggleSequentialCapture = viewModel::toggleSequentialMultiPanelCapture,
                                     onClearFrozenSlots = viewModel::clearFrozenPanelBitmaps,
                                     onSetDualAudioMix = viewModel::setDualAudioMixBalance,
+                                    onPinCurrentRecipe = {
+                                        viewModel.saveCurrentFrameRecipe(
+                                            includeMultiPanel = true,
+                                            pinToQuickBar = true
+                                        )
+                                    },
+                                    onApplyPinnedRecipe = viewModel::applySavedFramePreset,
                                     onOpenFramesDeck = { viewModel.selectTool(CameraTool.FRAMES) }
                                 )
                             } else {
@@ -1152,8 +1199,9 @@ fun CameraScreen(
                         onToggleAltitude = viewModel::toggleFrameAltitude,
                         onToggleWeather = viewModel::toggleFrameWeather,
                         onSetCaption = viewModel::setFrameCaption,
-                        onSavePreset = viewModel::saveCurrentFrameAsPreset,
+                        onSavePreset = { name -> viewModel.saveCurrentFrameAsPreset(name) },
                         onApplyPreset = viewModel::applySavedFramePreset,
+                        onTogglePinPreset = viewModel::togglePinSavedFramePreset,
                         onDeletePreset = viewModel::deleteSavedFramePreset,
                         onResetFrame = viewModel::resetCameraFrame,
                         onDismiss = { viewModel.selectTool(null) }

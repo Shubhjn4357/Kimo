@@ -94,6 +94,8 @@ object CameraWarmupHolder {
     @Volatile
     private var cachedProfile: DevicePerformanceProfile? = null
 
+    fun isWarmedUp(): Boolean = cachedProviderFuture != null
+
     fun warmup(context: Context) {
         val appContext = context.applicationContext ?: context
         if (cachedProfile == null) {

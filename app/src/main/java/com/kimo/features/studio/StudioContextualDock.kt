@@ -115,10 +115,11 @@ object StudioContextualTools {
     ): List<StudioToolOption> {
         if (selectedTrackType == null || forceGlobalTools) {
             return listOf(
-                StudioToolOption.ADD_MEDIA,
                 StudioToolOption.AUDIO,
+                StudioToolOption.ADD_MEDIA,
                 StudioToolOption.EDIT_TEXT,
                 StudioToolOption.SUBTITLES,
+                StudioToolOption.LINKS,
                 StudioToolOption.COLOR,
                 StudioToolOption.LOOKS,
                 StudioToolOption.FRAMES,
@@ -128,10 +129,9 @@ object StudioContextualTools {
                 StudioToolOption.SFX,
                 StudioToolOption.STICKERS,
                 StudioToolOption.CUTOUTS,
+                StudioToolOption.RESTYLE,
                 StudioToolOption.TRANSITIONS,
                 StudioToolOption.DOODLES,
-                StudioToolOption.RESTYLE,
-                StudioToolOption.LINKS,
                 StudioToolOption.LAYERS,
                 StudioToolOption.FORMAT
             )
@@ -139,22 +139,28 @@ object StudioContextualTools {
         return when (selectedTrackType) {
             TrackType.VIDEO -> listOf(
                 StudioToolOption.CUT,
+                StudioToolOption.TRANSFORM,
                 StudioToolOption.COLOR,
                 StudioToolOption.LOOKS,
                 StudioToolOption.FRAMES,
                 StudioToolOption.AUDIO,
+                StudioToolOption.EXTRACT_AUDIO,
                 StudioToolOption.MOTION,
                 StudioToolOption.CUTOUTS,
+                StudioToolOption.RESTYLE,
                 StudioToolOption.TRANSITIONS,
+                StudioToolOption.DOODLES,
                 StudioToolOption.DELETE
             )
             TrackType.IMAGE, TrackType.OVERLAY, TrackType.STICKER, TrackType.GRAPHIC, TrackType.EFFECT, TrackType.ADJUSTMENT -> listOf(
                 StudioToolOption.TRANSFORM,
                 StudioToolOption.CUTOUTS,
+                StudioToolOption.RESTYLE,
                 StudioToolOption.MOTION,
                 StudioToolOption.COLOR,
                 StudioToolOption.LOOKS,
                 StudioToolOption.FRAMES,
+                StudioToolOption.LAYERS,
                 StudioToolOption.CUT,
                 StudioToolOption.DELETE
             )

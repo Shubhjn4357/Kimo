@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.media.MediaPlayer
 import android.net.Uri
+import android.os.BatteryManager
 import android.os.Build
 import android.os.PowerManager
 import android.speech.SpeechRecognizer
@@ -71,6 +72,8 @@ import com.kimo.feature.camera.domain.model.StudioPortraitMode
 import com.kimo.feature.camera.domain.model.TeleprompterConfig
 import com.kimo.feature.camera.domain.model.TeleprompterScript
 import com.kimo.feature.camera.domain.model.TimerCountdownMode
+import com.kimo.feature.camera.domain.model.CameraGuardrailSuggestion
+import com.kimo.feature.camera.domain.model.evaluateThermalBatteryGuardrail
 import com.kimo.feature.camera.permissions.CameraPermissionManager
 import com.kimo.feature.camera.sensors.HorizonRollTrack
 import kotlinx.coroutines.Dispatchers
@@ -161,12 +164,12 @@ class CameraViewModel(
     @Volatile
     private var recordingStartElapsedMs: Long = 0L
 
+    private var musicCatalogInitialized = false
+
     init {
-        refreshPermissionsAndHardware()
         observePersistedData()
         observeAudioLevelMonitor()
         observeLocationStampData()
-        refreshOpenSourceMusic(query = "", mood = MusicMoodFilter.FEATURED, source = MusicSourceFilter.ALL)
     }
 
     private fun observeLocationStampData() {
@@ -908,33 +911,111 @@ class CameraViewModel(
         }
     }
 
+    private fun enforceMaxTwoPinnedRecipes(
+        list: List<SavedFramePreset>,
+        keepNewestIds: List<String> = emptyList()
+    ): List<SavedFramePreset> {
+        val pinnedIds = list.filter { it.isPinnedQuickRecipe }.map { it.id }
+        if (pinnedIds.size <= 2) return list
+        val kept = (keepNewestIds + pinnedIds).distinct().take(2).toSet()
+        return list.map { if (it.id in kept) it else it.copy(isPinnedQuickRecipe = false) }
+    }
+
     fun saveCurrentFrameAsPreset(rawName: String = "") {
+        saveCurrentFrameRecipe(
+            rawName = rawName,
+            includeMultiPanel = _uiState.value.isDualOrMultiPanelActive,
+            pinToQuickBar = _uiState.value.isDualOrMultiPanelActive
+        )
+    }
+
+    fun saveCurrentFrameRecipe(
+        rawName: String = "",
+        includeMultiPanel: Boolean = _uiState.value.isDualOrMultiPanelActive,
+        pinToQuickBar: Boolean = includeMultiPanel
+    ) {
         val state = _uiState.value
-        if (!state.activeFrame.isActive) return
-        val cleanName = rawName.trim().ifBlank {
+        if (!state.activeFrame.isActive && !includeMultiPanel) return
+        val defaultTitle = if (includeMultiPanel) {
+            if (state.activeFrame.isActive) {
+                "${state.multiPanel.layout.shortLabel} · ${state.activeFrame.spec.name}"
+            } else {
+                "Dual ${state.multiPanel.layout.label}"
+            }
+        } else {
             state.activeFrame.effectiveCaption.ifBlank { state.activeFrame.spec.name }
-        }.take(24)
+        }
+        val cleanName = rawName.trim().ifBlank { defaultTitle }.take(24)
         val preset = SavedFramePreset(
             id = "fpre_${UUID.randomUUID().toString().take(8)}",
             name = cleanName,
-            customization = state.activeFrame
+            customization = state.activeFrame,
+            multiPanel = if (includeMultiPanel) state.multiPanel else null,
+            isPinnedQuickRecipe = pinToQuickBar
         )
-        val updated = (listOf(preset) + state.savedFramePresets).take(24)
+        val merged = (listOf(preset) + state.savedFramePresets).take(24)
+        val updated = if (pinToQuickBar) enforceMaxTwoPinnedRecipes(merged, listOf(preset.id)) else merged
         _uiState.update { cur ->
             cur.copy(
                 savedFramePresets = updated,
-                statusBanner = "Saved frame preset • $cleanName"
+                statusBanner = if (pinToQuickBar) "Pinned recipe • $cleanName" else "Saved frame preset • $cleanName"
+            )
+        }
+        viewModelScope.launch { repository.saveFramePresets(updated) }
+    }
+
+    fun togglePinSavedFramePreset(presetId: String) {
+        val currentList = _uiState.value.savedFramePresets
+        val target = currentList.firstOrNull { it.id == presetId } ?: return
+        val nextPinned = !target.isPinnedQuickRecipe
+        val mapped = currentList.map {
+            if (it.id == presetId) it.copy(isPinnedQuickRecipe = nextPinned) else it
+        }
+        val updated = if (nextPinned) enforceMaxTwoPinnedRecipes(mapped, listOf(presetId)) else mapped
+        _uiState.update { cur ->
+            cur.copy(
+                savedFramePresets = updated,
+                statusBanner = if (nextPinned) "Pinned beside C1–C3 • ${target.name}" else "Unpinned • ${target.name}"
             )
         }
         viewModelScope.launch { repository.saveFramePresets(updated) }
     }
 
     fun applySavedFramePreset(preset: SavedFramePreset) {
-        _uiState.update { cur ->
-            cur.copy(
+        val targetMulti = preset.multiPanel
+        if (targetMulti != null) {
+            val prev = _uiState.value
+            val transitioned = if (prev.captureMode != CameraCaptureMode.DUAL) {
+                captureSettingsController.transitionCaptureMode(prev, CameraCaptureMode.DUAL).let { res ->
+                    res.hardwareZoomToApply?.let { cameraController.setZoomRatio(it) }
+                    res.nextState
+                }
+            } else {
+                prev
+            }
+            val targetDualMode = if (targetMulti.layout == MultiPanelLayoutStyle.TWO_PIP_FLOAT) {
+                DualCameraMode.PIP
+            } else {
+                DualCameraMode.SPLIT
+            }
+            val nextState = transitioned.copy(
+                captureMode = CameraCaptureMode.DUAL,
+                dualCameraMode = targetDualMode,
+                multiPanel = targetMulti,
                 activeFrame = preset.customization,
-                statusBanner = "Preset • ${preset.name}"
+                liveHistogramBins = emptyList(),
+                statusBanner = "Recipe • ${preset.name}"
             )
+            _uiState.value = nextState
+            clearFrozenPanelBitmaps()
+            trimUnusedGlPipelinesForState(nextState)
+        } else {
+            _uiState.update { cur ->
+                cur.copy(
+                    activeFrame = preset.customization,
+                    statusBanner = "Preset • ${preset.name}"
+                )
+            }
         }
         syncLiveStampTelemetry(activeOnScreen = true)
     }
@@ -1071,41 +1152,135 @@ class CameraViewModel(
     }
 
     fun refreshPermissionsAndHardware() {
-        val storage = CameraPermissionManager.queryStorageStatus(recordingProcessor.recordingsDirectory())
-        val speechOffline = runCatching { SpeechRecognizer.isRecognitionAvailable(appContext) }.getOrDefault(false)
         val hasCamPerm = CameraPermissionManager.hasCameraPermission(appContext)
+        val hasAudPerm = CameraPermissionManager.hasAudioPermission(appContext)
         val hasLocPerm = CameraPermissionManager.hasLocationPermission(appContext)
-        val thermalBanner = readThermalWarningBanner()
+        val hasCamHw = CameraPermissionManager.hasAnyCameraHardware(appContext)
+        val hasMicHw = CameraPermissionManager.hasMicrophoneHardware(appContext)
         _uiState.update {
             it.copy(
                 cameraPermissionGranted = hasCamPerm,
                 cameraPermissionPermanentlyDenied = if (hasCamPerm) false else it.cameraPermissionPermanentlyDenied,
-                audioPermissionGranted = CameraPermissionManager.hasAudioPermission(appContext),
+                audioPermissionGranted = hasAudPerm,
                 locationPermissionGranted = hasLocPerm,
-                cameraAvailable = CameraPermissionManager.hasAnyCameraHardware(appContext),
-                micAvailable = CameraPermissionManager.hasMicrophoneHardware(appContext),
-                availableStorageMb = storage.availableMb,
-                isLowStorage = storage.isLowStorage,
-                thermalWarningBanner = thermalBanner,
-                segmentationModelInstalled = it.selectedVisionModelId != null && runCatching { isSegmentationModelInstalled() }.getOrDefault(false),
-                voiceFollowingAvailableOffline = speechOffline
+                cameraAvailable = hasCamHw,
+                micAvailable = hasMicHw
             )
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val storage = CameraPermissionManager.queryStorageStatus(recordingProcessor.recordingsDirectory())
+            val speechOffline = runCatching { SpeechRecognizer.isRecognitionAvailable(appContext) }.getOrDefault(false)
+            val (thermalBanner, guardrail) = sampleThermalAndGuardrail(_uiState.value)
+            _uiState.update {
+                it.copy(
+                    availableStorageMb = storage.availableMb,
+                    isLowStorage = storage.isLowStorage,
+                    thermalWarningBanner = thermalBanner,
+                    guardrailSuggestion = if (it.guardrailDismissed) null else guardrail,
+                    segmentationModelInstalled = it.selectedVisionModelId != null && runCatching { isSegmentationModelInstalled() }.getOrDefault(false),
+                    voiceFollowingAvailableOffline = speechOffline
+                )
+            }
         }
         if (hasLocPerm && (_uiState.value.activeFrame.isActive || _uiState.value.activeTool == CameraTool.FRAMES)) {
             locationProvider.startLocationUpdatesIfPermitted()
         }
     }
 
-    private fun readThermalWarningBanner(): String? {
+    private fun readThermalStatusSafe(): Int {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return 0
+        val pm = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return 0
+        return runCatching { pm.currentThermalStatus }.getOrDefault(PowerManager.THERMAL_STATUS_NONE)
+    }
+
+    private fun readBatterySnapshotSafe(): Pair<Int?, Boolean> {
+        val bm = appContext.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager ?: return null to false
+        val pct = runCatching { bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) }
+            .getOrNull()
+            ?.takeIf { it in 1..100 }
+        val charging = runCatching { bm.isCharging }.getOrDefault(false)
+        return pct to charging
+    }
+
+    private fun readThermalWarningBanner(thermalStatus: Int = readThermalStatusSafe()): String? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
-        val pm = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return null
-        val status = runCatching { pm.currentThermalStatus }.getOrDefault(PowerManager.THERMAL_STATUS_NONE)
         return when {
-            status >= PowerManager.THERMAL_STATUS_CRITICAL ->
+            thermalStatus >= PowerManager.THERMAL_STATUS_CRITICAL ->
                 "High device temperature — stop recording to cool down"
-            status >= PowerManager.THERMAL_STATUS_SEVERE ->
+            thermalStatus >= PowerManager.THERMAL_STATUS_SEVERE ->
                 "Device warming up — consider lowering FPS/resolution"
             else -> null
+        }
+    }
+
+    private fun sampleThermalAndGuardrail(state: CameraUiState): Pair<String?, CameraGuardrailSuggestion?> {
+        val thermalStatus = readThermalStatusSafe()
+        val (batteryPct, isCharging) = readBatterySnapshotSafe()
+        val thermalBanner = readThermalWarningBanner(thermalStatus)
+        val suggestion = evaluateThermalBatteryGuardrail(
+            thermalStatus = thermalStatus,
+            batteryPct = batteryPct,
+            isCharging = isCharging,
+            resolution = state.quality.resolution,
+            fps = state.quality.fps,
+            isDualOrMultiPanel = state.isDualOrMultiPanelActive,
+            horizontalLockEnabled = state.quality.horizontalLockEnabled,
+            nightBoostEnabled = state.nightBoostEnabled
+        )
+        return thermalBanner to suggestion
+    }
+
+    fun applyGuardrailPowerSaver() {
+        val prev = _uiState.value
+        val isIdle = prev.recordingPhase == RecordingPhase.IDLE
+        val nextRes = if (prev.quality.resolution.shortHeight >= CameraResolution.UHD_4K.shortHeight) {
+            CameraResolution.FHD_1080P
+        } else {
+            prev.quality.resolution
+        }
+        val nextFps = prev.quality.fps.coerceAtMost(30)
+        val updatedQuality = prev.quality.copy(
+            resolution = nextRes,
+            fps = nextFps
+        )
+        val exitDualNow = isIdle && prev.isDualOrMultiPanelActive
+        _uiState.update { cur ->
+            val syncedPro = if (cur.manualPro.shutterAngle180Locked) {
+                val targetNs = ManualProConfig.computeShutterAngle180Ns(nextFps)
+                    .coerceIn(cur.capabilities.shutterRangeMinNs, cur.capabilities.shutterRangeMaxNs)
+                cur.manualPro.copy(shutterSpeedNs = targetNs)
+            } else {
+                cur.manualPro
+            }
+            cur.copy(
+                quality = updatedQuality,
+                manualPro = syncedPro,
+                nightBoostEnabled = false,
+                captureMode = if (exitDualNow) CameraCaptureMode.VIDEO else cur.captureMode,
+                dualCameraMode = if (exitDualNow) DualCameraMode.OFF else cur.dualCameraMode,
+                guardrailSuggestion = null,
+                guardrailDismissed = true,
+                statusBanner = if (isIdle) {
+                    "Power Saver active • 1080p 30fps"
+                } else {
+                    "Power Saver queued for next take • 1080p 30fps"
+                }
+            )
+        }
+        if (exitDualNow) {
+            clearFrozenPanelBitmaps()
+        }
+        cameraController.setNightBoostExposure(false, _uiState.value.exposureIndex)
+        trimUnusedGlPipelinesForState(_uiState.value)
+        viewModelScope.launch { repository.saveQuality(updatedQuality) }
+    }
+
+    fun dismissGuardrailSuggestion() {
+        _uiState.update {
+            it.copy(
+                guardrailSuggestion = null,
+                guardrailDismissed = true
+            )
         }
     }
 
@@ -1477,9 +1652,24 @@ class CameraViewModel(
     }
 
     fun setCaptureMode(mode: CameraCaptureMode) {
-        val result = captureSettingsController.transitionCaptureMode(_uiState.value, mode)
+        val prev = _uiState.value
+        val result = captureSettingsController.transitionCaptureMode(prev, mode)
         result.hardwareZoomToApply?.let { cameraController.setZoomRatio(it) }
-        _uiState.value = result.nextState
+        val next = result.nextState
+        val clearedState = if (prev.captureMode == CameraCaptureMode.PRO && mode != CameraCaptureMode.PRO && next.liveHistogramBins.isNotEmpty()) {
+            next.copy(liveHistogramBins = emptyList())
+        } else {
+            next
+        }
+        _uiState.value = clearedState
+        if (prev.captureMode == CameraCaptureMode.DUAL && mode != CameraCaptureMode.DUAL) {
+            clearFrozenPanelBitmaps()
+        }
+        if (prev.activeTool == CameraTool.MUSIC && clearedState.activeTool != CameraTool.MUSIC) {
+            musicSearchJob?.cancel()
+            stopMusicPlayback()
+        }
+        trimUnusedGlPipelinesForState(clearedState)
     }
 
     /**
@@ -1520,6 +1710,8 @@ class CameraViewModel(
 
     // Tool Rail selection
     fun selectTool(tool: CameraTool?) {
+        val prevTool = _uiState.value.activeTool
+        var openingMusic = false
         _uiState.update { cur ->
             val next = if (cur.activeTool == tool) null else tool
             val showTeleprompter = if (tool == CameraTool.TELEPROMPTER) {
@@ -1527,12 +1719,67 @@ class CameraViewModel(
             } else {
                 cur.teleprompter.visible
             }
+            openingMusic = (tool == CameraTool.MUSIC && next == CameraTool.MUSIC)
             cur.copy(
                 activeTool = if (tool == CameraTool.TELEPROMPTER) null else next,
                 teleprompter = cur.teleprompter.copy(visible = showTeleprompter),
                 showSettingsSheet = false
             )
         }
+        val currentState = _uiState.value
+        if (prevTool == CameraTool.MUSIC && currentState.activeTool != CameraTool.MUSIC) {
+            musicSearchJob?.cancel()
+            stopMusicPlayback()
+        }
+        if (openingMusic) {
+            ensureMusicCatalogLoaded()
+        }
+        trimUnusedGlPipelinesForState(currentState)
+    }
+
+    fun ensureMusicCatalogLoaded() {
+        if (musicCatalogInitialized && _musicCatalogTracks.value.isNotEmpty()) return
+        musicCatalogInitialized = true
+        refreshOpenSourceMusic(
+            query = _uiState.value.musicSearchQuery,
+            mood = _uiState.value.musicMood,
+            source = _uiState.value.musicSource
+        )
+    }
+
+    fun onCameraScreenDisposed() {
+        musicSearchJob?.cancel()
+        zoomAnimJob?.cancel()
+        rackFocusJob?.cancel()
+        stopMusicPlayback()
+        syncLiveAudioMeterLifecycle(activeOnScreen = false)
+        syncLiveStampTelemetry(activeOnScreen = false)
+        clearFrozenPanelBitmaps()
+        cameraController.liveGlProcessor.trimInactivePipelines(
+            keepBokeh = false,
+            keepTemporalDenoise = false,
+            keepMatte = false,
+            keepTileFbo = false
+        )
+    }
+
+    private fun trimUnusedGlPipelinesForState(state: CameraUiState) {
+        val keepMatte = state.captureMode.isPortraitOrStudio ||
+            (state.greenScreen.enabled && state.greenScreen.useOfflinePersonSegmentation) ||
+            (state.activeEffect.enabled && state.activeEffect.kind == CameraEffectKind.BG_BLUR)
+        val keepBokeh = state.captureMode.isPortraitOrStudio ||
+            (state.activeEffect.enabled && state.activeEffect.kind == CameraEffectKind.BG_BLUR)
+        val keepTemporal = state.nightBoostEnabled
+        val keepTileFbo = state.activeTool == CameraTool.FILTERS ||
+            state.activeTool == CameraTool.EFFECTS ||
+            state.activeTool == CameraTool.FRAMES ||
+            state.isDualOrMultiPanelActive
+        cameraController.liveGlProcessor.trimInactivePipelines(
+            keepBokeh = keepBokeh,
+            keepTemporalDenoise = keepTemporal,
+            keepMatte = keepMatte,
+            keepTileFbo = keepTileFbo
+        )
     }
 
     fun setShowSettingsSheet(show: Boolean) {
@@ -1642,7 +1889,10 @@ class CameraViewModel(
 
     fun resetRetouch() = lookController.resetRetouch()
 
-    fun selectEffect(kind: CameraEffectKind) = lookController.selectEffect(kind)
+    fun selectEffect(kind: CameraEffectKind) {
+        lookController.selectEffect(kind)
+        trimUnusedGlPipelinesForState(_uiState.value)
+    }
 
     fun toggleNightBoost() {
         val next = !_uiState.value.nightBoostEnabled
@@ -1653,6 +1903,7 @@ class CameraViewModel(
             )
         }
         cameraController.setNightBoostExposure(next, _uiState.value.exposureIndex)
+        trimUnusedGlPipelinesForState(_uiState.value)
     }
 
     fun selectOpener(openerId: String?) {
@@ -1724,11 +1975,15 @@ class CameraViewModel(
 
     fun setEffectIntensity(intensity: Float) = lookController.setEffectIntensity(intensity)
 
-    fun resetEffect() = lookController.resetEffect()
+    fun resetEffect() {
+        lookController.resetEffect()
+        trimUnusedGlPipelinesForState(_uiState.value)
+    }
 
     // Green Screen
     fun updateGreenScreen(transform: (GreenScreenConfig) -> GreenScreenConfig) {
         _uiState.update { it.copy(greenScreen = transform(it.greenScreen)) }
+        trimUnusedGlPipelinesForState(_uiState.value)
     }
 
     fun updateGreenScreenSubjectTransform(scale: Float, offsetX: Float, offsetY: Float) =
@@ -2459,13 +2714,14 @@ class CameraViewModel(
                 if (now - lastThermalStorageSampleMs >= 2000L) {
                     lastThermalStorageSampleMs = now
                     val storage = CameraPermissionManager.queryStorageStatus(recordingProcessor.recordingsDirectory())
-                    val thermalBanner = readThermalWarningBanner()
+                    val (thermalBanner, guardrail) = sampleThermalAndGuardrail(_uiState.value)
                     _uiState.update {
                         it.copy(
                             recordingDurationMs = ms,
                             availableStorageMb = storage.availableMb,
                             isLowStorage = storage.isLowStorage,
-                            thermalWarningBanner = thermalBanner
+                            thermalWarningBanner = thermalBanner,
+                            guardrailSuggestion = if (it.guardrailDismissed) null else guardrail
                         )
                     }
                 } else {

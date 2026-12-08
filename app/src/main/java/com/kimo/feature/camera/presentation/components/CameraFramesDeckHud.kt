@@ -595,6 +595,7 @@ fun CameraFramesBottomDock(
     onSetCaption: (String) -> Unit,
     onSavePreset: (String) -> Unit = {},
     onApplyPreset: (SavedFramePreset) -> Unit = {},
+    onTogglePinPreset: (String) -> Unit = {},
     onDeletePreset: (String) -> Unit = {},
     onResetFrame: () -> Unit,
     onDismiss: () -> Unit,
@@ -731,6 +732,18 @@ fun CameraFramesBottomDock(
                             color = Color.White,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
+                        )
+                        Icon(
+                            imageVector = if (preset.isPinnedQuickRecipe) AppIcons.PinFilled else AppIcons.Pin,
+                            contentDescription = "Pin ${preset.name} to quick bar",
+                            tint = if (preset.isPinnedQuickRecipe) Color(0xFFFFD54F) else Color.White.copy(alpha = 0.72f),
+                            modifier = Modifier
+                                .size(14.dp)
+                                .clickable {
+                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                    onTogglePinPreset(preset.id)
+                                }
+                                .testTag("frames_preset_pin_${preset.id}")
                         )
                         Icon(
                             imageVector = AppIcons.Close,

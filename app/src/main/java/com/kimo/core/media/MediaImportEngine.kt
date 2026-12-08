@@ -52,7 +52,7 @@ class MediaImportEngine(private val context: Context) {
         File(context.filesDir, "imported_media").apply { mkdirs() }
     }
 
-    private val thumbnailStripMemoryCache = LruCache<String, List<String>>(48)
+    private val thumbnailStripMemoryCache = LruCache<String, List<String>>(SCRUB_WINDOW_LRU_LIMIT)
     // Shared global MediaMetadataRetriever lock so imports, thumbnails, and preview never starve hardware codecs
     private val retrieverLock: Any get() = HardwarePreviewBuffer.sharedRetrieverLock
 
@@ -662,6 +662,56 @@ class MediaImportEngine(private val context: Context) {
         paths
     }
 
+    /**
+     * Ranks visual project assets by timeline distance to [playheadUs] so clips visible near
+     * the playhead decode proxy filmstrips immediately while distant off-screen clips stay deferred.
+     */
+    fun rankAssetsAroundPlayhead(
+        project: EditorProject,
+        playheadUs: Long,
+        windowUs: Long = DEFAULT_SCRUB_WINDOW_US
+    ): List<MediaAsset> {
+        val visualAssets = project.assets.filter { it.mediaType != MediaType.AUDIO }
+        if (visualAssets.isEmpty()) return emptyList()
+        val distanceByAssetId = HashMap<String, Long>(visualAssets.size)
+        for (track in project.tracks) {
+            for (clip in track.clips) {
+                val clipStart = clip.timelineStartUs
+                val clipDur = ((clip.sourceEndUs - clip.sourceStartUs).coerceAtLeast(0L) / clip.speed.coerceAtLeast(0.05f)).toLong()
+                val clipEnd = clipStart + clipDur
+                val dist = when {
+                    playheadUs in clipStart..clipEnd -> 0L
+                    playheadUs < clipStart -> clipStart - playheadUs
+                    else -> playheadUs - clipEnd
+                }
+                val prev = distanceByAssetId[clip.assetId]
+                if (prev == null || dist < prev) {
+                    distanceByAssetId[clip.assetId] = dist
+                }
+            }
+        }
+        return visualAssets.sortedWith(
+            compareBy<MediaAsset>(
+                { (distanceByAssetId[it.id] ?: Long.MAX_VALUE) > windowUs },
+                { distanceByAssetId[it.id] ?: Long.MAX_VALUE },
+                { it.id }
+            )
+        )
+    }
+
+    /**
+     * Evicts thumbnail cache entries whose asset IDs are outside the active scrub window.
+     */
+    fun evictThumbnailStripsExcept(keepAssetIds: Set<String>) {
+        val keys = thumbnailStripMemoryCache.snapshot().keys
+        for (key in keys) {
+            val assetId = key.substringBeforeLast('_')
+            if (assetId !in keepAssetIds) {
+                thumbnailStripMemoryCache.remove(key)
+            }
+        }
+    }
+
     suspend fun checkMissingAssets(assets: List<MediaAsset>): Set<String> = withContext(Dispatchers.IO) {
         val missing = mutableSetOf<String>()
         for (asset in assets) {
@@ -862,6 +912,8 @@ class MediaImportEngine(private val context: Context) {
     companion object {
         private const val TAG = "KimoMediaImport"
         private const val MAX_LOCAL_MEDIA_COPY_BYTES = 1536L * 1024L * 1024L
+        const val SCRUB_WINDOW_LRU_LIMIT = 16
+        const val DEFAULT_SCRUB_WINDOW_US = 15_000_000L
         const val DEFAULT_IMAGE_AUTO_DURATION_US = 3_500_000L
         const val DEFAULT_IMAGE_MANUAL_DURATION_US = 4_000_000L
         const val DEFAULT_FALLBACK_VIDEO_DURATION_US = 5_000_000L

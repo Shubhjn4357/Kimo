@@ -121,7 +121,9 @@ class Phase18CreatorStudioUpgradeTest {
         assertTrue(CameraCaptureMode.VIDEO in modes)
         assertTrue(CameraCaptureMode.PHOTO in modes)
         assertTrue(CameraCaptureMode.PORTRAIT in modes)
-        assertEquals(5, modes.size)
+        assertTrue(CameraCaptureMode.DUAL in modes)
+        assertTrue(CameraCaptureMode.PRO in modes)
+        assertEquals(7, modes.size)
 
         assertEquals(10, StudioPortraitMode.entries.size)
         assertTrue(StudioPortraitMode.STAGE_MONO.monochrome)

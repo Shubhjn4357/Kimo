@@ -289,6 +289,29 @@ class ProjectRepository(
         copy
     }
 
+    /**
+     * Creates a new branched [EditorProject] instantaneously from a snapshot (e.g. a checkpoint)
+     * reusing the underlying media file references with zero video file duplication.
+     */
+    suspend fun forkProjectFromSnapshot(
+        snapshot: EditorProject,
+        forkLabel: String
+    ): EditorProject = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        val cleanSuffix = forkLabel.trim().take(24).ifBlank { "Fork" }
+        val baseName = snapshot.name.substringBefore(" — ").trim().ifBlank { "Untitled" }
+        val forked = migrateIfNeeded(
+            snapshot.copy(
+                id = "proj_${UUID.randomUUID().toString().take(8)}",
+                name = "$baseName — $cleanSuffix",
+                createdAt = now,
+                updatedAt = now
+            )
+        )
+        saveProject(forked)
+        forked
+    }
+
     suspend fun deleteProject(projectId: String) = withContext(Dispatchers.IO) {
         lockFor(projectId).withLock {
             val entity = projectDao.getProjectById(projectId)

@@ -59,6 +59,7 @@ fun StudioEditHistoryDialog(
     checkpoints: List<ProjectCheckpoint> = emptyList(),
     onSaveCheckpoint: (String) -> Unit = {},
     onRestoreCheckpoint: (String) -> Unit = {},
+    onForkCheckpoint: (String) -> Unit = {},
     onDeleteCheckpoint: (String) -> Unit = {}
 ) {
     val view = LocalView.current
@@ -242,7 +243,7 @@ fun StudioEditHistoryDialog(
                                         ) {
                                             Column(modifier = Modifier.weight(1f)) {
                                                 Text(
-                                                    text = cp.label,
+                                                    text = if (cp.isAutoCheckpoint) "${cp.label} (Auto)" else cp.label,
                                                     style = MaterialTheme.typography.labelMedium,
                                                     fontWeight = FontWeight.SemiBold,
                                                     color = MaterialTheme.colorScheme.onSurface,
@@ -250,14 +251,14 @@ fun StudioEditHistoryDialog(
                                                     overflow = TextOverflow.Ellipsis
                                                 )
                                                 Text(
-                                                    text = checkpointDateFormatter.format(Date(cp.createdAtMs)),
+                                                    text = "${checkpointDateFormatter.format(Date(cp.createdAtMs))} • ${cp.clipCount} clips",
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
                                             }
                                             Row(
                                                 verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                horizontalArrangement = Arrangement.spacedBy(2.dp)
                                             ) {
                                                 Text(
                                                     text = "Restore",
@@ -265,6 +266,19 @@ fun StudioEditHistoryDialog(
                                                     color = MaterialTheme.colorScheme.primary,
                                                     modifier = Modifier.padding(horizontal = 4.dp)
                                                 )
+                                                TextButton(
+                                                    onClick = {
+                                                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                                        onForkCheckpoint(cp.id)
+                                                    },
+                                                    modifier = Modifier.testTag("checkpoint_fork_${cp.id}")
+                                                ) {
+                                                    Text(
+                                                        text = "Fork",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.tertiary
+                                                    )
+                                                }
                                                 StudioIconButton(
                                                     icon = AppIcons.Delete,
                                                     contentDescription = "Delete save state",

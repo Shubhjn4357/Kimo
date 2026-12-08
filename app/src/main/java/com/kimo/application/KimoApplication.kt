@@ -21,9 +21,6 @@ class KimoApplication : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         installCrashLogger()
-        runCatching {
-            com.kimo.feature.camera.data.camera.CameraWarmupHolder.warmup(this)
-        }
     }
 
     override fun onTrimMemory(level: Int) {

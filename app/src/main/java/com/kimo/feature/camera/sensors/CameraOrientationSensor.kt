@@ -56,7 +56,7 @@ data class HorizonMotionSample(
  */
 class HorizonRollTrack(
     initialSamples: List<HorizonRollSample> = emptyList(),
-    private val maxAbsRollDegreesLimit: Float = 180f
+    private val maxAbsRollDegreesLimit: Float = 45f
 ) {
     private val samples = CopyOnWriteArrayList<HorizonRollSample>(initialSamples)
 
@@ -190,7 +190,15 @@ class CameraOrientationSensor(
     private val gyroscopeSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
     private val accelerometerSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
 
+    enum class PrecisionMode {
+        /** Low-power UI cardinal orientation (~15Hz accelerometer, gyroscope OFF). */
+        COARSE_UI_ONLY,
+        /** Full 200Hz/FASTEST hardware fusion + gyroscope micro-shake damping for Horizon Lock / Level HUD. */
+        HIGH_PRECISION_GYRO
+    }
+
     private var activeListener: SensorEventListener? = null
+    private var activePrecisionMode: PrecisionMode? = null
     private var filteredRoll = 0f
     private var unwrappedRoll = 0f
     private var filteredPitch = 0f
@@ -204,14 +212,24 @@ class CameraOrientationSensor(
     var latestState: CameraOrientationState = CameraOrientationState()
         private set
 
-    fun start(onChanged: (CameraOrientationState) -> Unit) {
+    fun currentPrecisionMode(): PrecisionMode? = activePrecisionMode
+
+    fun start(
+        precisionMode: PrecisionMode = PrecisionMode.HIGH_PRECISION_GYRO,
+        onChanged: (CameraOrientationState) -> Unit
+    ) {
         stop()
         val manager = sensorManager ?: return
-        val primaryFusion = gameRotationVectorSensor ?: rotationVectorSensor
-        val useSoftwareComplementary = primaryFusion == null && gyroscopeSensor != null && accelerometerSensor != null
+        val allowGyroAndFastest = precisionMode == PrecisionMode.HIGH_PRECISION_GYRO
+        val primaryFusion = if (allowGyroAndFastest) (gameRotationVectorSensor ?: rotationVectorSensor) else null
+        val useSoftwareComplementary = allowGyroAndFastest &&
+            primaryFusion == null &&
+            gyroscopeSensor != null &&
+            accelerometerSensor != null
         val fallbackAccelOnly = primaryFusion == null && !useSoftwareComplementary
 
         if (primaryFusion == null && accelerometerSensor == null) return
+        activePrecisionMode = precisionMode
 
         val rotMatrix = FloatArray(9)
         var lastGyroTimestampNs = 0L
@@ -363,7 +381,12 @@ class CameraOrientationSensor(
                 manager.registerListener(listener, accelerometerSensor, SensorManager.SENSOR_DELAY_GAME)
             }
             else -> {
-                accelerometerSensor?.let { manager.registerListener(listener, it, SensorManager.SENSOR_DELAY_GAME) }
+                val delay = if (precisionMode == PrecisionMode.HIGH_PRECISION_GYRO) {
+                    SensorManager.SENSOR_DELAY_GAME
+                } else {
+                    SensorManager.SENSOR_DELAY_UI
+                }
+                accelerometerSensor?.let { manager.registerListener(listener, it, delay) }
             }
         }
     }
@@ -372,6 +395,7 @@ class CameraOrientationSensor(
         val listener = activeListener ?: return
         sensorManager?.unregisterListener(listener)
         activeListener = null
+        activePrecisionMode = null
         initializedRoll = false
         shakeOffsetX = 0f
         shakeOffsetY = 0f

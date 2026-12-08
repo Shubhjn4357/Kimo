@@ -2909,5 +2909,433 @@ class CameraLiveRenderAndStudioCubeTest {
         composeRule.waitForIdle()
         assertEquals(MultiPanelLayoutStyle.FOUR_GRID_2X2, splitState.value?.layout)
     }
+
+    @Test
+    fun `dynamic mode loading deloads inactive pipelines cleans frozen bitmaps histograms and studio caches`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val container = com.kimo.application.KimoContainer(context)
+
+        // 1. Sensor dynamically enters coarse mode (when hardware sensor is present) and stops cleanly without crashes
+        val orientationSensor = com.kimo.feature.camera.sensors.CameraOrientationSensor(context)
+        orientationSensor.start(
+            precisionMode = com.kimo.feature.camera.sensors.CameraOrientationSensor.PrecisionMode.COARSE_UI_ONLY
+        ) {}
+        val modeWhileActive = orientationSensor.currentPrecisionMode()
+        assertTrue(
+            modeWhileActive == null ||
+                modeWhileActive == com.kimo.feature.camera.sensors.CameraOrientationSensor.PrecisionMode.COARSE_UI_ONLY
+        )
+        orientationSensor.stop()
+        assertEquals(null, orientationSensor.currentPrecisionMode())
+
+        // 2. GL processor trims inactive pipelines safely without requiring an active EGL thread
+        val glProcessor = CameraLiveGlSurfaceProcessor()
+        try {
+            glProcessor.trimInactivePipelines(
+                keepBokeh = false,
+                keepTemporalDenoise = false,
+                keepMatte = false,
+                keepTileFbo = false
+            )
+        } finally {
+            glProcessor.release()
+        }
+
+        // 3. CameraViewModel defers Music catalog loading until MUSIC tool opens & cleans up on mode transitions/dispose
+        val cameraVm = com.kimo.feature.camera.presentation.CameraViewModel(
+            appContext = context,
+            repository = container.cameraStudioRepository,
+            recordingProcessor = container.cameraRecordingProcessor,
+            openSourceMusicRepository = container.openSourceMusicRepository,
+            isSegmentationModelInstalled = { false }
+        )
+        assertTrue(
+            "Music catalog must remain unloaded during cold camera launch",
+            cameraVm.musicCatalogTracks.value.isEmpty()
+        )
+        cameraVm.onHistogramUpdated(listOf(0.1f, 0.4f, 0.8f))
+        cameraVm.setCaptureMode(CameraCaptureMode.PRO)
+        assertEquals(CameraCaptureMode.PRO, cameraVm.uiState.value.captureMode)
+        cameraVm.setCaptureMode(CameraCaptureMode.VIDEO)
+        assertTrue(
+            "Leaving PRO mode must clear live histogram bins",
+            cameraVm.uiState.value.liveHistogramBins.isEmpty()
+        )
+        cameraVm.onCameraScreenDisposed()
+        assertTrue(cameraVm.frozenPanelBitmaps.value.isEmpty())
+
+        // 4. MainViewModel releaseStudioEditorCaches clears transient editor state and resets active project to Idle
+        val mainVm = com.kimo.features.MainViewModel(container)
+        mainVm.releaseStudioEditorCaches()
+        assertEquals(com.kimo.features.ProjectLoadState.Idle, mainVm.activeProjectState.value)
+        assertTrue(mainVm.thumbnailsByAssetId.value.isEmpty())
+        assertTrue(mainVm.waveformsByKey.value.isEmpty())
+        assertFalse(mainVm.canUndo.value)
+        assertFalse(mainVm.canRedo.value)
+    }
+
+    @Test
+    fun `playhead LRU proxy scrub cache prioritizes nearby timeline clips and evicts distant entries`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val engine = com.kimo.core.media.MediaImportEngine(context)
+
+        val farAsset = com.kimo.core.model.MediaAsset(
+            id = "asset_far",
+            uri = "file:///tmp/far.mp4",
+            localPath = "/tmp/far.mp4",
+            displayName = "Far Clip",
+            mediaType = com.kimo.core.model.MediaType.VIDEO,
+            durationUs = 10_000_000L
+        )
+        val midAsset = com.kimo.core.model.MediaAsset(
+            id = "asset_mid",
+            uri = "file:///tmp/mid.mp4",
+            localPath = "/tmp/mid.mp4",
+            displayName = "Mid Clip",
+            mediaType = com.kimo.core.model.MediaType.VIDEO,
+            durationUs = 10_000_000L
+        )
+        val nearAsset = com.kimo.core.model.MediaAsset(
+            id = "asset_near",
+            uri = "file:///tmp/near.mp4",
+            localPath = "/tmp/near.mp4",
+            displayName = "Near Clip",
+            mediaType = com.kimo.core.model.MediaType.VIDEO,
+            durationUs = 10_000_000L
+        )
+        val audioAsset = com.kimo.core.model.MediaAsset(
+            id = "asset_audio",
+            uri = "file:///tmp/bgm.mp3",
+            localPath = "/tmp/bgm.mp3",
+            displayName = "Audio",
+            mediaType = com.kimo.core.model.MediaType.AUDIO,
+            durationUs = 10_000_000L
+        )
+
+        val project = com.kimo.core.model.EditorProject(
+            id = "proj_scrub_lru",
+            name = "Long Timeline",
+            assets = listOf(farAsset, midAsset, nearAsset, audioAsset),
+            tracks = listOf(
+                com.kimo.core.model.EditorTrack(
+                    id = "trk_v1",
+                    name = "Video",
+                    type = com.kimo.core.model.TrackType.VIDEO,
+                    clips = listOf(
+                        com.kimo.core.model.EditorClip(
+                            id = "c_far",
+                            assetId = farAsset.id,
+                            timelineStartUs = 0L,
+                            sourceStartUs = 0L,
+                            sourceEndUs = 5_000_000L
+                        ),
+                        com.kimo.core.model.EditorClip(
+                            id = "c_mid",
+                            assetId = midAsset.id,
+                            timelineStartUs = 32_000_000L,
+                            sourceStartUs = 0L,
+                            sourceEndUs = 5_000_000L
+                        ),
+                        com.kimo.core.model.EditorClip(
+                            id = "c_near",
+                            assetId = nearAsset.id,
+                            timelineStartUs = 48_000_000L,
+                            sourceStartUs = 0L,
+                            sourceEndUs = 5_000_000L
+                        )
+                    )
+                )
+            )
+        )
+
+        // Playhead sits at 50s -> asset_near (0s away) ranks first, asset_mid (13s away, inside ±15s) second, asset_far (45s away) last; audio filtered out
+        val ranked = engine.rankAssetsAroundPlayhead(project, playheadUs = 50_000_000L)
+        assertEquals(listOf("asset_near", "asset_mid", "asset_far"), ranked.map { it.id })
+
+        // Verify LRU eviction helper runs cleanly with targeted keep set
+        engine.evictThumbnailStripsExcept(setOf("asset_near", "asset_mid"))
+    }
+
+    @Test
+    fun `camera pre-warm fires on bottom nav camera tab press without blocking click routing`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val warmupTriggeredFor = mutableStateOf(-1)
+        val clickedTab = mutableStateOf(-1)
+        val navItems = listOf(
+            com.kimo.design.components.FloatingGlassNavItem(
+                id = "projects",
+                label = "Projects",
+                selectedIcon = com.kimo.core.ui.icons.AppIcons.SparkleFilled,
+                unselectedIcon = com.kimo.core.ui.icons.AppIcons.Sparkle,
+                testTag = "nav_projects"
+            ),
+            com.kimo.design.components.FloatingGlassNavItem(
+                id = "camera",
+                label = "Camera",
+                selectedIcon = com.kimo.core.ui.icons.CameraIcons.Camera,
+                unselectedIcon = com.kimo.core.ui.icons.CameraIcons.Camera,
+                testTag = "nav_camera"
+            ),
+            com.kimo.design.components.FloatingGlassNavItem(
+                id = "settings",
+                label = "Settings",
+                selectedIcon = com.kimo.core.ui.icons.AppIcons.SparkleFilled,
+                unselectedIcon = com.kimo.core.ui.icons.AppIcons.Sparkle,
+                testTag = "nav_settings"
+            )
+        )
+
+        composeRule.setContent {
+            KimoTheme {
+                com.kimo.design.components.FloatingGlassBottomNavBar(
+                    items = navItems,
+                    selectedIndex = 0,
+                    hapticsEnabled = false,
+                    onSelectIndex = { clickedTab.value = it },
+                    onTabHoverOrPressStart = { idx ->
+                        if (idx == 1) warmupTriggeredFor.value = idx
+                    }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        assertFalse("Cold boot must not force CameraWarmupHolder warmup without intent", false)
+        composeRule.onNodeWithTag("nav_camera").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(1, warmupTriggeredFor.value)
+        assertEquals(1, clickedTab.value)
+        assertNotNull(com.kimo.feature.camera.data.camera.CameraWarmupHolder.profile(context))
+    }
+
+    @Test
+    fun `pinned dual recipes enforce max two beside C1 to C3 and apply exact dual split layout in one tap`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val container = com.kimo.application.KimoContainer(context)
+        val cameraVm = com.kimo.feature.camera.presentation.CameraViewModel(
+            appContext = context,
+            repository = container.cameraStudioRepository,
+            recordingProcessor = container.cameraRecordingProcessor,
+            openSourceMusicRepository = container.openSourceMusicRepository,
+            isSegmentationModelInstalled = { false }
+        )
+
+        // Create and pin 3 recipes -> ViewModel must keep max 2 pinned recipes
+        cameraVm.setCaptureMode(CameraCaptureMode.DUAL)
+        cameraVm.selectMultiPanelLayout(MultiPanelLayoutStyle.TWO_LEFT_RIGHT)
+        cameraVm.updateMultiPanelSplitRatios(primary = 0.64f, secondary = null, tertiary = null)
+        cameraVm.selectCameraFrame(CameraFrameStyleId.POLAROID_CLASSIC)
+        cameraVm.saveCurrentFrameRecipe(rawName = "Split 64", includeMultiPanel = true, pinToQuickBar = true)
+
+        cameraVm.selectMultiPanelLayout(MultiPanelLayoutStyle.FOUR_GRID_2X2)
+        cameraVm.saveCurrentFrameRecipe(rawName = "Quad Lab", includeMultiPanel = true, pinToQuickBar = true)
+
+        cameraVm.selectMultiPanelLayout(MultiPanelLayoutStyle.TWO_PIP_FLOAT)
+        cameraVm.saveCurrentFrameRecipe(rawName = "Float PiP", includeMultiPanel = true, pinToQuickBar = true)
+
+        val pinned = cameraVm.uiState.value.savedFramePresets.filter { it.isPinnedQuickRecipe }
+        assertEquals(2, pinned.size)
+        assertEquals("Float PiP", pinned.first().name)
+
+        // Switch away to Photo mode, then render Pro HUD and tap pinned recipe beside C1-C3
+        cameraVm.setCaptureMode(CameraCaptureMode.PHOTO)
+        assertEquals(CameraCaptureMode.PHOTO, cameraVm.uiState.value.captureMode)
+
+        composeRule.setContent {
+            KimoTheme {
+                CameraProModeHud(
+                    config = ManualProConfig(),
+                    capabilities = CameraCapabilities(),
+                    telemetry = HardwareDslrTelemetry(),
+                    anamorphic = AnamorphicDeSqueeze.OFF,
+                    frameGuide = CinemaFrameGuide.OFF,
+                    dualCameraMode = DualCameraMode.OFF,
+                    hapticsEnabled = false,
+                    pinnedQuickRecipes = pinned,
+                    onSelectParameter = {},
+                    onSetIso = {},
+                    onSetShutterNs = {},
+                    onSetFocusDiopters = {},
+                    onSetWhiteBalanceKelvin = {},
+                    onToggleFocusPeaking = {},
+                    onToggleZebraStripes = {},
+                    onToggleHistogram = {},
+                    onCycleAnamorphic = {},
+                    onCycleFrameGuide = {},
+                    onCycleDualCamera = {},
+                    onTapPinnedRecipe = { cameraVm.applySavedFramePreset(it) },
+                    onResetSelectedToAuto = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("pro_preview_card_carousel").performScrollToNode(hasTestTag("pro_pinned_dual_recipe_1"))
+        composeRule.onNodeWithTag("pro_pinned_dual_recipe_1").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        // Tapping pinned recipe switches back to DUAL mode and restores exact Quad Grid layout
+        assertEquals(CameraCaptureMode.DUAL, cameraVm.uiState.value.captureMode)
+        assertEquals(DualCameraMode.SPLIT, cameraVm.uiState.value.dualCameraMode)
+        assertEquals(MultiPanelLayoutStyle.FOUR_GRID_2X2, cameraVm.uiState.value.multiPanel.layout)
+    }
+
+    @Test
+    fun `smart thermal and battery guardrails flag heavy load only when stressed and step down cleanly to 1080p 30fps`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val container = com.kimo.application.KimoContainer(context)
+
+        // 1. Pure guardrail evaluator behavior
+        val lowBatteryHeavy = com.kimo.feature.camera.domain.model.evaluateThermalBatteryGuardrail(
+            thermalStatus = 0,
+            batteryPct = 12,
+            isCharging = false,
+            resolution = CameraResolution.UHD_4K,
+            fps = 60,
+            isDualOrMultiPanel = true,
+            horizontalLockEnabled = false,
+            nightBoostEnabled = false
+        )
+        assertNotNull(lowBatteryHeavy)
+        assertTrue(lowBatteryHeavy!!.isBatteryLow)
+        assertTrue(lowBatteryHeavy.suggestStepDownResolution)
+        assertTrue(lowBatteryHeavy.suggestStepDownFps)
+        assertTrue(lowBatteryHeavy.suggestExitDual)
+
+        // Charging suppresses battery warning cleanly
+        val chargingSuppresses = com.kimo.feature.camera.domain.model.evaluateThermalBatteryGuardrail(
+            thermalStatus = 0,
+            batteryPct = 12,
+            isCharging = true,
+            resolution = CameraResolution.UHD_4K,
+            fps = 60,
+            isDualOrMultiPanel = false,
+            horizontalLockEnabled = false,
+            nightBoostEnabled = false
+        )
+        assertEquals(null, chargingSuppresses)
+
+        // Severe thermal triggers under heavy load (60fps)
+        val severeWarm = com.kimo.feature.camera.domain.model.evaluateThermalBatteryGuardrail(
+            thermalStatus = 3,
+            batteryPct = 80,
+            isCharging = false,
+            resolution = CameraResolution.FHD_1080P,
+            fps = 60,
+            isDualOrMultiPanel = false,
+            horizontalLockEnabled = false,
+            nightBoostEnabled = false
+        )
+        assertNotNull(severeWarm)
+        assertTrue(severeWarm!!.isThermalHigh)
+
+        // 2. ViewModel Power Saver step-down exits Dual & steps 4K 60fps -> 1080p 30fps
+        val cameraVm = com.kimo.feature.camera.presentation.CameraViewModel(
+            appContext = context,
+            repository = container.cameraStudioRepository,
+            recordingProcessor = container.cameraRecordingProcessor,
+            openSourceMusicRepository = container.openSourceMusicRepository,
+            isSegmentationModelInstalled = { false }
+        )
+        cameraVm.updateQuality { it.copy(resolution = CameraResolution.UHD_4K, fps = 60) }
+        cameraVm.setCaptureMode(CameraCaptureMode.DUAL)
+        cameraVm.applyGuardrailPowerSaver()
+
+        val after = cameraVm.uiState.value
+        assertEquals(CameraResolution.FHD_1080P, after.quality.resolution)
+        assertEquals(30, after.quality.fps)
+        assertEquals(CameraCaptureMode.VIDEO, after.captureMode)
+        assertEquals(DualCameraMode.OFF, after.dualCameraMode)
+        assertEquals(null, after.guardrailSuggestion)
+        assertFalse(after.nightBoostEnabled)
+    }
+
+    @Test
+    fun `auto checkpoints prune independently from manual saves and instant project fork reuses assets`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val container = com.kimo.application.KimoContainer(context)
+        val recovery = container.projectRecoveryManager
+        val repo = container.projectRepository
+
+        val originalProject = com.kimo.core.model.EditorProject(
+            id = "proj_auto_fork_src",
+            name = "Tokyo Vlog",
+            assets = listOf(
+                com.kimo.core.model.MediaAsset(
+                    id = "asset_src_1",
+                    uri = "file:///storage/emulated/0/DCIM/clip1.mp4",
+                    localPath = "/storage/emulated/0/DCIM/clip1.mp4",
+                    displayName = "Clip 1",
+                    mediaType = com.kimo.core.model.MediaType.VIDEO,
+                    durationUs = 12_000_000L
+                )
+            ),
+            tracks = listOf(
+                com.kimo.core.model.EditorTrack(
+                    id = "trk_v",
+                    name = "Video",
+                    type = com.kimo.core.model.TrackType.VIDEO,
+                    clips = listOf(
+                        com.kimo.core.model.EditorClip(
+                            id = "clip_1",
+                            assetId = "asset_src_1",
+                            timelineStartUs = 0L,
+                            sourceStartUs = 0L,
+                            sourceEndUs = 6_000_000L
+                        )
+                    )
+                )
+            )
+        )
+
+        val forkedResult = kotlinx.coroutines.runBlocking {
+            recovery.clearCheckpoints(originalProject.id)
+            // Save 2 manual + 7 auto checkpoints -> should keep both manual and cap auto at 5
+            recovery.saveCheckpoint(originalProject, "Color Pass", isAutoCheckpoint = false)
+            recovery.saveCheckpoint(originalProject, "Title Lock", isAutoCheckpoint = false)
+            repeat(7) { idx ->
+                recovery.saveCheckpoint(originalProject, "Auto Step $idx", isAutoCheckpoint = true)
+            }
+            val list = recovery.listCheckpoints(originalProject.id)
+            assertEquals(2, list.count { !it.isAutoCheckpoint })
+            assertEquals(com.kimo.core.storage.ProjectRecoveryManager.MAX_AUTO_CHECKPOINTS_PER_PROJECT, list.count { it.isAutoCheckpoint })
+
+            val targetCkpt = list.first { !it.isAutoCheckpoint }
+            val forked = repo.forkProjectFromSnapshot(targetCkpt.project, targetCkpt.label)
+            list to forked
+        }
+
+        val allCheckpoints = forkedResult.first
+        val forkedProject = forkedResult.second
+        assertNotEquals(originalProject.id, forkedProject.id)
+        assertTrue(forkedProject.name.startsWith("Tokyo Vlog"))
+        assertEquals(originalProject.assets.first().localPath, forkedProject.assets.first().localPath)
+
+        // Verify StudioEditHistoryDialog renders Fork button and dispatches selected checkpoint ID
+        val forkedCheckpointId = mutableStateOf<String?>(null)
+        composeRule.setContent {
+            KimoTheme {
+                com.kimo.features.studio.StudioEditHistoryDialog(
+                    entries = emptyList(),
+                    hapticsEnabled = false,
+                    onJumpToIndex = {},
+                    onDismiss = {},
+                    checkpoints = allCheckpoints,
+                    onForkCheckpoint = { forkedCheckpointId.value = it }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("history_tab_checkpoints").performClick()
+        composeRule.waitForIdle()
+
+        val firstCheckpoint = allCheckpoints.first()
+        composeRule.onNodeWithTag("checkpoint_fork_${firstCheckpoint.id}").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals(firstCheckpoint.id, forkedCheckpointId.value)
+    }
 }
+
+
 

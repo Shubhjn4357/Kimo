@@ -296,9 +296,15 @@ class MainViewModel(
     @Volatile
     private var studioPlayheadUs: Long = 0L
 
+    private var scrubWindowJob: Job? = null
     private var debouncedSaveJob: Job? = null
     @Volatile
     private var pendingDraftProject: EditorProject? = null
+    @Volatile
+    private var autoCheckpointEditCount: Int = 0
+    @Volatile
+    private var lastAutoCheckpointAtMs: Long = 0L
+    private var autoCheckpointJob: Job? = null
 
     private fun scheduleDebouncedProjectSave(
         project: EditorProject,
@@ -313,6 +319,16 @@ class MainViewModel(
                 container.projectRecoveryManager.writeDraft(project, actionLabel)
             }
         }
+        autoCheckpointEditCount += 1
+        if (autoCheckpointEditCount >= AUTO_CHECKPOINT_EDIT_THRESHOLD ||
+            (lastAutoCheckpointAtMs > 0L && now - lastAutoCheckpointAtMs >= AUTO_CHECKPOINT_INTERVAL_MS)
+        ) {
+            autoCheckpointEditCount = 0
+            lastAutoCheckpointAtMs = now
+            maybeSaveAutoCheckpointInBackground(project, actionLabel)
+        } else if (lastAutoCheckpointAtMs == 0L) {
+            lastAutoCheckpointAtMs = now
+        }
         debouncedSaveJob?.cancel()
         debouncedSaveJob = viewModelScope.launch {
             kotlinx.coroutines.delay(delayMs)
@@ -320,6 +336,24 @@ class MainViewModel(
             if (snapshot != null && snapshot.id == project.id) {
                 pendingDraftProject = null
                 container.projectRepository.saveProject(snapshot)
+            }
+        }
+    }
+
+    private fun maybeSaveAutoCheckpointInBackground(project: EditorProject, actionLabel: String) {
+        autoCheckpointJob?.cancel()
+        autoCheckpointJob = viewModelScope.launch(container.dispatchers.io) {
+            val cleanAction = actionLabel.trim().take(24).ifBlank { "Auto-Save" }
+            runCatching {
+                container.projectRecoveryManager.saveCheckpoint(
+                    project = project,
+                    label = "Auto · $cleanAction",
+                    isAutoCheckpoint = true
+                )
+                val updatedList = container.projectRecoveryManager.listCheckpoints(project.id)
+                if ((_activeProjectState.value as? ProjectLoadState.Ready)?.project?.id == project.id) {
+                    _projectCheckpoints.value = updatedList
+                }
             }
         }
     }
@@ -353,7 +387,25 @@ class MainViewModel(
     val copiedKeyframes: StateFlow<List<Keyframe>> = _copiedKeyframes.asStateFlow()
 
     fun updateStudioPlayheadUs(playheadUs: Long) {
-        studioPlayheadUs = playheadUs.coerceAtLeast(0L)
+        val clamped = playheadUs.coerceAtLeast(0L)
+        studioPlayheadUs = clamped
+        val project = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
+        if (project.assets.none { it.mediaType != MediaType.AUDIO }) return
+        scrubWindowJob?.cancel()
+        scrubWindowJob = viewModelScope.launch {
+            delay(240L)
+            val currentProject = (_activeProjectState.value as? ProjectLoadState.Ready)
+                ?.project
+                ?.takeIf { it.id == project.id }
+                ?: return@launch
+            val ranked = container.mediaImportEngine.rankAssetsAroundPlayhead(currentProject, clamped)
+            val topWindow = ranked.take(MAX_SCRUB_CACHE_WINDOW)
+            val missingNearby = topWindow.any { _thumbnailsByAssetId.value[it.id].isNullOrEmpty() }
+            val exceedsWindow = _thumbnailsByAssetId.value.size > MAX_SCRUB_CACHE_WINDOW
+            if (missingNearby || exceedsWindow) {
+                refreshAssetsAndThumbnails(currentProject, clamped)
+            }
+        }
     }
 
     private val _timelineZoom = MutableStateFlow(1f)
@@ -415,7 +467,7 @@ class MainViewModel(
         container.liveVoiceoverRecorder.state
 
     init {
-        viewModelScope.launch {
+        viewModelScope.launch(container.dispatchers.io) {
             container.modelRegistryRepository.ensureSeeded()
             refreshModelStorageStats()
         }
@@ -424,7 +476,6 @@ class MainViewModel(
                 _settingsLoaded.value = true
             }
         }
-        refreshGrantedFolders()
     }
 
     fun completeOnboarding() {
@@ -533,8 +584,14 @@ class MainViewModel(
         audioExtractionJob = null
         thumbnailRefreshJob?.cancel()
         thumbnailRefreshJob = null
+        scrubWindowJob?.cancel()
+        scrubWindowJob = null
+        autoCheckpointJob?.cancel()
+        autoCheckpointJob = null
         proxyGenerationJob?.cancel()
         proxyGenerationJob = null
+        autoCheckpointEditCount = 0
+        lastAutoCheckpointAtMs = 0L
         commandStack.clear()
         syncUndoRedoFlags()
         _pendingRecoveryDraft.value = null
@@ -552,6 +609,47 @@ class MainViewModel(
         _voiceoverUiState.value = VoiceoverUiState.Idle
         preFillerCutSnapshot = null
         _fillerRemovalUiState.value = com.kimo.features.studio.FillerRemovalUiState()
+    }
+
+    /**
+     * Deloads heavy Studio Editor background jobs, cached thumbnail path maps, waveform arrays,
+     * and undo history when leaving the Studio Editor so Camera & Dashboard stay fast and lean.
+     */
+    fun releaseStudioEditorCaches() {
+        flushPendingProjectSave()
+        audioExtractionJob?.cancel()
+        audioExtractionJob = null
+        thumbnailRefreshJob?.cancel()
+        thumbnailRefreshJob = null
+        scrubWindowJob?.cancel()
+        scrubWindowJob = null
+        autoCheckpointJob?.cancel()
+        autoCheckpointJob = null
+        proxyGenerationJob?.cancel()
+        proxyGenerationJob = null
+        autoCheckpointEditCount = 0
+        lastAutoCheckpointAtMs = 0L
+        commandStack.clear()
+        syncUndoRedoFlags()
+        _thumbnailsByAssetId.value = emptyMap()
+        container.mediaImportEngine.evictThumbnailStripsExcept(emptySet())
+        _waveformsByKey.value = emptyMap()
+        _audioExtractionErrors.value = emptyMap()
+        _copiedKeyframes.value = emptyList()
+        _missingAssetIds.value = emptySet()
+        _pendingRecoveryDraft.value = null
+        _projectCheckpoints.value = emptyList()
+        _selectedTrackId.value = null
+        _selectedClipId.value = null
+        _selectedMediaAssetIds.value = emptySet()
+        _previewLibraryAssetId.value = null
+        _aiAnalysisState.value = AiAnalysisUiState.Idle
+        _asrUiState.value = AsrUiState.Idle
+        _translationUiState.value = TranslationUiState.Idle
+        _voiceoverUiState.value = VoiceoverUiState.Idle
+        preFillerCutSnapshot = null
+        _fillerRemovalUiState.value = com.kimo.features.studio.FillerRemovalUiState()
+        _activeProjectState.value = ProjectLoadState.Idle
     }
 
     private fun pruneStaleTimelineSelection(project: EditorProject) {
@@ -578,10 +676,14 @@ class MainViewModel(
     }
 
     fun refreshGrantedFolders() {
-        val folders = container.mediaImportEngine.getPersistedStorageFolders()
-        _grantedFolders.value = folders
-        if (_activeFolderTreeUri.value == null && folders.isNotEmpty()) {
-            selectGrantedFolder(folders.first().treeUri)
+        viewModelScope.launch {
+            val folders = withContext(container.dispatchers.io) {
+                container.mediaImportEngine.getPersistedStorageFolders()
+            }
+            _grantedFolders.value = folders
+            if (_activeFolderTreeUri.value == null && folders.isNotEmpty()) {
+                selectGrantedFolder(folders.first().treeUri)
+            }
         }
     }
 
@@ -1589,21 +1691,38 @@ class MainViewModel(
         }
     }
 
-    private fun refreshAssetsAndThumbnails(project: EditorProject) {
+    private fun refreshAssetsAndThumbnails(
+        project: EditorProject,
+        playheadUs: Long = studioPlayheadUs
+    ) {
         thumbnailRefreshJob?.cancel()
         thumbnailRefreshJob = viewModelScope.launch(container.dispatchers.io) {
             runCatching {
                 _missingAssetIds.value = container.mediaImportEngine.checkMissingAssets(project.assets)
                 // Brief yield so ExoPlayer acquires primary hardware video decoder first without contention
                 delay(220L)
-                for (asset in project.assets) {
+                val rankedAssets = container.mediaImportEngine.rankAssetsAroundPlayhead(
+                    project = project,
+                    playheadUs = playheadUs
+                )
+                val windowAssets = rankedAssets.take(MAX_SCRUB_CACHE_WINDOW)
+                val keepIds = windowAssets.map { it.id }.toSet()
+                if (_thumbnailsByAssetId.value.size > MAX_SCRUB_CACHE_WINDOW) {
+                    _thumbnailsByAssetId.update { current ->
+                        current.filterKeys { it in keepIds }
+                    }
+                    container.mediaImportEngine.evictThumbnailStripsExcept(keepIds)
+                }
+                for (asset in windowAssets) {
                     ensureActive()
                     if (_thumbnailsByAssetId.value[asset.id].isNullOrEmpty()) {
                         val paths = runCatching {
                             container.mediaImportEngine.generateThumbnailStrip(asset)
                         }.getOrDefault(emptyList())
                         if (paths.isNotEmpty()) {
-                            _thumbnailsByAssetId.update { current -> current + (asset.id to paths) }
+                            _thumbnailsByAssetId.update { current ->
+                                (current + (asset.id to paths)).filterKeys { it in keepIds }
+                            }
                         }
                     }
                 }
@@ -3955,6 +4074,23 @@ class MainViewModel(
         }
     }
 
+    fun forkProjectFromCheckpoint(
+        checkpointId: String,
+        onForked: (String) -> Unit = {}
+    ) {
+        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
+        viewModelScope.launch {
+            val checkpoint = container.projectRecoveryManager.restoreCheckpoint(current.id, checkpointId)
+                ?: return@launch
+            val forked = container.projectRepository.forkProjectFromSnapshot(
+                snapshot = checkpoint.project,
+                forkLabel = checkpoint.label
+            )
+            showStudioNotification("Branched \"${forked.name}\".", StudioNotificationType.SUCCESS)
+            onForked(forked.id)
+        }
+    }
+
     fun exportProjectBackupToUri(projectId: String, destinationUri: Uri) {
         viewModelScope.launch {
             val backupJson = container.projectRepository.exportProjectBackupJson(projectId)
@@ -5549,6 +5685,10 @@ class MainViewModel(
     }
 
     companion object {
+        private const val MAX_SCRUB_CACHE_WINDOW = 16
+        private const val AUTO_CHECKPOINT_EDIT_THRESHOLD = 6
+        private const val AUTO_CHECKPOINT_INTERVAL_MS = 60_000L
+
         fun factory(container: KimoContainer): ViewModelProvider.Factory =
             object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")

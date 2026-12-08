@@ -29,7 +29,8 @@ data class ProjectCheckpoint(
     val createdAtMs: Long,
     val clipCount: Int,
     val durationUs: Long,
-    val project: EditorProject
+    val project: EditorProject,
+    val isAutoCheckpoint: Boolean = false
 )
 
 /**
@@ -116,13 +117,14 @@ class ProjectRecoveryManager(private val context: Context) {
 
     suspend fun saveCheckpoint(
         project: EditorProject,
-        label: String
+        label: String,
+        isAutoCheckpoint: Boolean = false
     ): ProjectCheckpoint = withContext(Dispatchers.IO) {
         lockFor(project.id).withLock {
             val dir = projectCheckpointsDir(project.id)
             val now = System.currentTimeMillis()
-            val id = "ckpt_${now}_${UUID.randomUUID().toString().take(6)}"
-            val cleanLabel = label.trim().ifBlank { "Checkpoint" }
+            val id = "${if (isAutoCheckpoint) "auto_ckpt" else "ckpt"}_${now}_${UUID.randomUUID().toString().take(6)}"
+            val cleanLabel = label.trim().ifBlank { if (isAutoCheckpoint) "Auto-Save" else "Checkpoint" }
             val checkpoint = ProjectCheckpoint(
                 id = id,
                 projectId = project.id,
@@ -130,7 +132,8 @@ class ProjectRecoveryManager(private val context: Context) {
                 createdAtMs = now,
                 clipCount = project.tracks.sumOf { it.clips.size },
                 durationUs = project.durationUs,
-                project = project
+                project = project,
+                isAutoCheckpoint = isAutoCheckpoint
             )
             val target = File(dir, "$id.json")
             val tmp = File(dir, "$id.json.tmp")
@@ -179,16 +182,26 @@ class ProjectRecoveryManager(private val context: Context) {
         }
     }
 
-    private fun pruneOldCheckpointsLocked(dir: File, maxKeep: Int = MAX_CHECKPOINTS_PER_PROJECT) {
-        val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".json") }
-            ?.sortedByDescending { it.lastModified() }
-            ?: return
-        if (files.size > maxKeep) {
-            files.drop(maxKeep).forEach { runCatching { it.delete() } }
+    private fun pruneOldCheckpointsLocked(
+        dir: File,
+        maxManualKeep: Int = MAX_CHECKPOINTS_PER_PROJECT,
+        maxAutoKeep: Int = MAX_AUTO_CHECKPOINTS_PER_PROJECT
+    ) {
+        val allFiles = dir.listFiles { f -> f.isFile && f.name.endsWith(".json") } ?: return
+        val autoFiles = allFiles.filter { it.name.startsWith("auto_ckpt_") }
+            .sortedByDescending { it.lastModified() }
+        if (autoFiles.size > maxAutoKeep) {
+            autoFiles.drop(maxAutoKeep).forEach { runCatching { it.delete() } }
+        }
+        val manualFiles = allFiles.filterNot { it.name.startsWith("auto_ckpt_") }
+            .sortedByDescending { it.lastModified() }
+        if (manualFiles.size > maxManualKeep) {
+            manualFiles.drop(maxManualKeep).forEach { runCatching { it.delete() } }
         }
     }
 
     companion object {
         const val MAX_CHECKPOINTS_PER_PROJECT = 15
+        const val MAX_AUTO_CHECKPOINTS_PER_PROJECT = 5
     }
 }

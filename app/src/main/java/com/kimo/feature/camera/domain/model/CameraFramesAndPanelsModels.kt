@@ -581,6 +581,11 @@ data class SavedFramePreset(
     val id: String,
     val name: String,
     val customization: CameraFrameCustomization,
+    val multiPanel: MultiPanelState? = null,
+    val isPinnedQuickRecipe: Boolean = false,
     val createdAtMs: Long = System.currentTimeMillis()
-)
+) {
+    val isDualRecipe: Boolean
+        get() = multiPanel != null
+}
 

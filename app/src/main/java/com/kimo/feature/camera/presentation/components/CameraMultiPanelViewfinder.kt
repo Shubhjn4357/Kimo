@@ -70,6 +70,7 @@ import com.kimo.design.tokens.KimoPalette
 import com.kimo.feature.camera.domain.model.MultiPanelLayoutStyle
 import com.kimo.feature.camera.domain.model.MultiPanelState
 import com.kimo.feature.camera.domain.model.PanelSlotTransform
+import com.kimo.feature.camera.domain.model.SavedFramePreset
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -856,6 +857,7 @@ fun CameraMultiPanelHudBar(
     panelState: MultiPanelState,
     hasFrozenSlots: Boolean = false,
     showAudioMixControl: Boolean = true,
+    pinnedRecipes: List<SavedFramePreset> = emptyList(),
     hapticsEnabled: Boolean,
     onSelectLayout: (MultiPanelLayoutStyle) -> Unit,
     onCycleGutter: () -> Unit,
@@ -863,6 +865,8 @@ fun CameraMultiPanelHudBar(
     onToggleSequentialCapture: () -> Unit = {},
     onClearFrozenSlots: () -> Unit = {},
     onSetDualAudioMix: (Float) -> Unit = {},
+    onPinCurrentRecipe: () -> Unit = {},
+    onApplyPinnedRecipe: (SavedFramePreset) -> Unit = {},
     onOpenFramesDeck: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1079,6 +1083,58 @@ fun CameraMultiPanelHudBar(
                                     .padding(horizontal = 6.dp, vertical = 3.dp)
                             )
                         }
+                    }
+                }
+            }
+            item("pin_recipe") {
+                Surface(
+                    onClick = {
+                        KimoHaptics.performConfirm(view, hapticsEnabled)
+                        onPinCurrentRecipe()
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    color = KimoPalette.FocusGold.copy(alpha = 0.22f),
+                    border = BorderStroke(0.9.dp, KimoPalette.FocusGold.copy(alpha = 0.80f)),
+                    modifier = Modifier.testTag("dual_panel_pin_recipe_btn")
+                ) {
+                    Text(
+                        text = "+ PIN",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        ),
+                        color = KimoPalette.FocusGold,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
+            pinnedRecipes.take(2).forEachIndexed { idx, recipe ->
+                item(key = "dual_pinned_${recipe.id}") {
+                    val active = recipe.multiPanel == panelState
+                    Surface(
+                        onClick = {
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            onApplyPinnedRecipe(recipe)
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (active) KimoPalette.FocusGold else Color.Black.copy(alpha = 0.34f),
+                        border = BorderStroke(
+                            0.8.dp,
+                            if (active) KimoPalette.FocusGold else Color.White.copy(alpha = 0.34f)
+                        ),
+                        modifier = Modifier.testTag("dual_pinned_recipe_$idx")
+                    ) {
+                        Text(
+                            text = "D${idx + 1} · ${recipe.name.take(8)}",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = if (active) Color.Black else Color.White,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
                     }
                 }
             }

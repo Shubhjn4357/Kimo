@@ -37,6 +37,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -62,6 +65,7 @@ fun FloatingGlassBottomNavBar(
     selectedIndex: Int,
     hapticsEnabled: Boolean,
     onSelectIndex: (Int) -> Unit,
+    onTabHoverOrPressStart: (Int) -> Unit = {},
     forceDarkChrome: Boolean = false,
     modifier: Modifier = Modifier
 ) {
@@ -175,6 +179,18 @@ fun FloatingGlassBottomNavBar(
                                 .weight(1f)
                                 .fillMaxHeight()
                                 .clip(CircleShape)
+                                .pointerInput(index) {
+                                    awaitPointerEventScope {
+                                        while (true) {
+                                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                                            if (event.type == PointerEventType.Press ||
+                                                event.type == PointerEventType.Enter
+                                            ) {
+                                                onTabHoverOrPressStart(index)
+                                            }
+                                        }
+                                    }
+                                }
                                 .clickable(
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = ripple(bounded = true, color = activeIconColor),

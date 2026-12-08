@@ -1,5 +1,6 @@
 package com.kimo.navigation
 import com.kimo.core.ui.icons.NavigationIcons
+import kotlinx.coroutines.launch
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -142,47 +143,7 @@ fun KimoApp(viewModel: MainViewModel) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val projects by viewModel.projects.collectAsStateWithLifecycle()
     val modelStates by viewModel.modelStates.collectAsStateWithLifecycle()
-    val activeProjectState by viewModel.activeProjectState.collectAsStateWithLifecycle()
     val stagedMedia by viewModel.stagedMedia.collectAsStateWithLifecycle()
-    val grantedFolders by viewModel.grantedFolders.collectAsStateWithLifecycle()
-    val activeFolderTreeUri by viewModel.activeFolderTreeUri.collectAsStateWithLifecycle()
-    val folderMediaItems by viewModel.folderMediaItems.collectAsStateWithLifecycle()
-    val isScanningFolder by viewModel.isScanningFolder.collectAsStateWithLifecycle()
-    val isImportingMedia by viewModel.isImportingMedia.collectAsStateWithLifecycle()
-    val uploadProcessingState by viewModel.uploadProcessingState.collectAsStateWithLifecycle()
-    val thumbnailsByAssetId by viewModel.thumbnailsByAssetId.collectAsStateWithLifecycle()
-    val waveformsByKey by viewModel.waveformsByKey.collectAsStateWithLifecycle()
-    val fillerRemovalUiState by viewModel.fillerRemovalUiState.collectAsStateWithLifecycle()
-    val copiedKeyframes by viewModel.copiedKeyframes.collectAsStateWithLifecycle()
-    val missingAssetIds by viewModel.missingAssetIds.collectAsStateWithLifecycle()
-    val selectedTrackId by viewModel.selectedTrackId.collectAsStateWithLifecycle()
-    val selectedClipId by viewModel.selectedClipId.collectAsStateWithLifecycle()
-    val mediaLibraryState by viewModel.mediaLibraryState.collectAsStateWithLifecycle()
-    val selectedMediaState by viewModel.selectedMediaState.collectAsStateWithLifecycle()
-    val previewSelectionState by viewModel.previewSelectionState.collectAsStateWithLifecycle()
-    val canUndo by viewModel.canUndo.collectAsStateWithLifecycle()
-    val canRedo by viewModel.canRedo.collectAsStateWithLifecycle()
-    val editHistoryEntries by viewModel.editHistoryEntries.collectAsStateWithLifecycle()
-    val projectCheckpoints by viewModel.projectCheckpoints.collectAsStateWithLifecycle()
-    val pendingRecoveryDraft by viewModel.pendingRecoveryDraft.collectAsStateWithLifecycle()
-    val timelineZoom by viewModel.timelineZoom.collectAsStateWithLifecycle()
-    val studioNotification by viewModel.studioNotification.collectAsStateWithLifecycle()
-    val exportState by viewModel.exportState.collectAsStateWithLifecycle()
-    val defaultBrandKit by viewModel.defaultBrandKit.collectAsStateWithLifecycle()
-    val modelDownloads by viewModel.modelDownloads.collectAsStateWithLifecycle()
-    val modelStorageBytes by viewModel.modelStorageBytes.collectAsStateWithLifecycle()
-    val aiAnalysisMode by viewModel.aiAnalysisMode.collectAsStateWithLifecycle()
-    val aiAnalysisState by viewModel.aiAnalysisState.collectAsStateWithLifecycle()
-    val asrMode by viewModel.asrMode.collectAsStateWithLifecycle()
-    val asrLanguage by viewModel.asrLanguage.collectAsStateWithLifecycle()
-    val captionConfig by viewModel.captionConfig.collectAsStateWithLifecycle()
-    val asrState by viewModel.asrUiState.collectAsStateWithLifecycle()
-    val translationMode by viewModel.translationMode.collectAsStateWithLifecycle()
-    val targetTranslationLanguage by viewModel.targetTranslationLanguage.collectAsStateWithLifecycle()
-    val subtitleDisplayMode by viewModel.subtitleDisplayMode.collectAsStateWithLifecycle()
-    val translationState by viewModel.translationUiState.collectAsStateWithLifecycle()
-    val voiceoverState by viewModel.voiceoverUiState.collectAsStateWithLifecycle()
-    val voiceoverRecordingState by viewModel.voiceoverRecordingState.collectAsStateWithLifecycle()
     val onDemandModelPrompt by viewModel.onDemandModelPrompt.collectAsStateWithLifecycle()
 
     var showBulkUploadSheet by remember { mutableStateOf(false) }
@@ -209,8 +170,6 @@ fun KimoApp(viewModel: MainViewModel) {
     val cameraViewModel: CameraViewModel = androidx.lifecycle.viewmodel.compose.viewModel(
         factory = CameraViewModel.factory(viewModel.kimoContainer)
     )
-    val cameraTakes by viewModel.kimoContainer.cameraStudioRepository.recordingsFlow
-        .collectAsStateWithLifecycle(initialValue = emptyList())
     androidx.compose.runtime.LaunchedEffect(
         settings.cameraSoundsEnabled,
         settings.cameraZoomSoundEnabled,
@@ -232,6 +191,17 @@ fun KimoApp(viewModel: MainViewModel) {
     val currentDestination = navBackStackEntry?.destination
     val startDestination: Any = if (settings.onboardingCompleted) HomeRoute else OnboardingRoute
 
+    val inStudioFlow = currentDestination?.let { dest ->
+        dest.hasRoute<StudioRoute>() || dest.hasRoute<ThumbnailStudioRoute>()
+    } ?: false
+    var wasInStudioFlow by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(inStudioFlow) {
+        if (wasInStudioFlow && !inStudioFlow) {
+            viewModel.releaseStudioEditorCaches()
+        }
+        wasInStudioFlow = inStudioFlow
+    }
+
     val showTopLevelChrome = currentDestination?.let { dest ->
         dest.hasRoute<IdeasRoute>() ||
             dest.hasRoute<CameraCreateRoute>() ||
@@ -244,7 +214,21 @@ fun KimoApp(viewModel: MainViewModel) {
             dest.hasRoute<SettingsRoute>()
     } ?: false
 
+    val coroutineScope = androidx.compose.runtime.rememberCoroutineScope()
+    val preWarmCameraSession: () -> Unit = {
+        if (!com.kimo.feature.camera.data.camera.CameraWarmupHolder.isWarmedUp()) {
+            coroutineScope.launch(kotlinx.coroutines.Dispatchers.Default) {
+                runCatching {
+                    com.kimo.feature.camera.data.camera.CameraWarmupHolder.warmup(viewModel.kimoContainer.appContext)
+                }
+            }
+        }
+    }
+
     fun navigateTopLevel(route: Any) {
+        if (route == CameraCreateRoute) {
+            preWarmCameraSession()
+        }
         navController.navigate(route) {
             popUpTo(navController.graph.findStartDestination().id) {
                 saveState = true
@@ -317,6 +301,9 @@ fun KimoApp(viewModel: MainViewModel) {
                         selectedIndex = selectedIndex,
                         hapticsEnabled = settings.hapticsEnabled,
                         forceDarkChrome = isCameraActive,
+                        onTabHoverOrPressStart = { idx ->
+                            if (idx == 2) preWarmCameraSession()
+                        },
                         onSelectIndex = { idx ->
                             val target: Any = when (idx) {
                                 0 -> HomeRoute
@@ -537,6 +524,8 @@ fun KimoApp(viewModel: MainViewModel) {
                     }
 
                     composable<HomeRoute> {
+                        val cameraTakes by viewModel.kimoContainer.cameraStudioRepository.recordingsFlow
+                            .collectAsStateWithLifecycle(initialValue = emptyList())
                         HomeCreationScreen(
                             settings = settings,
                             recentProjects = projects,
@@ -607,6 +596,8 @@ fun KimoApp(viewModel: MainViewModel) {
                     }
 
                     composable<ProjectsRoute> {
+                        val cameraTakes by viewModel.kimoContainer.cameraStudioRepository.recordingsFlow
+                            .collectAsStateWithLifecycle(initialValue = emptyList())
                         ProjectsScreen(
                             projects = projects,
                             hapticsEnabled = settings.hapticsEnabled,
@@ -713,6 +704,9 @@ fun KimoApp(viewModel: MainViewModel) {
                     }
 
                     composable<ModelsRoute> {
+                        val modelDownloads by viewModel.modelDownloads.collectAsStateWithLifecycle()
+                        val modelStorageBytes by viewModel.modelStorageBytes.collectAsStateWithLifecycle()
+                        val studioNotification by viewModel.studioNotification.collectAsStateWithLifecycle()
                         ModelsScreen(
                             catalog = viewModel.modelCatalog,
                             modelStates = modelStates,
@@ -833,6 +827,38 @@ fun KimoApp(viewModel: MainViewModel) {
 
                     composable<StudioRoute> { backStackEntry ->
                         val route = backStackEntry.toRoute<StudioRoute>()
+                        val activeProjectState by viewModel.activeProjectState.collectAsStateWithLifecycle()
+                        val thumbnailsByAssetId by viewModel.thumbnailsByAssetId.collectAsStateWithLifecycle()
+                        val waveformsByKey by viewModel.waveformsByKey.collectAsStateWithLifecycle()
+                        val fillerRemovalUiState by viewModel.fillerRemovalUiState.collectAsStateWithLifecycle()
+                        val copiedKeyframes by viewModel.copiedKeyframes.collectAsStateWithLifecycle()
+                        val missingAssetIds by viewModel.missingAssetIds.collectAsStateWithLifecycle()
+                        val selectedTrackId by viewModel.selectedTrackId.collectAsStateWithLifecycle()
+                        val selectedClipId by viewModel.selectedClipId.collectAsStateWithLifecycle()
+                        val mediaLibraryState by viewModel.mediaLibraryState.collectAsStateWithLifecycle()
+                        val selectedMediaState by viewModel.selectedMediaState.collectAsStateWithLifecycle()
+                        val previewSelectionState by viewModel.previewSelectionState.collectAsStateWithLifecycle()
+                        val canUndo by viewModel.canUndo.collectAsStateWithLifecycle()
+                        val canRedo by viewModel.canRedo.collectAsStateWithLifecycle()
+                        val editHistoryEntries by viewModel.editHistoryEntries.collectAsStateWithLifecycle()
+                        val projectCheckpoints by viewModel.projectCheckpoints.collectAsStateWithLifecycle()
+                        val pendingRecoveryDraft by viewModel.pendingRecoveryDraft.collectAsStateWithLifecycle()
+                        val timelineZoom by viewModel.timelineZoom.collectAsStateWithLifecycle()
+                        val studioNotification by viewModel.studioNotification.collectAsStateWithLifecycle()
+                        val exportState by viewModel.exportState.collectAsStateWithLifecycle()
+                        val defaultBrandKit by viewModel.defaultBrandKit.collectAsStateWithLifecycle()
+                        val aiAnalysisMode by viewModel.aiAnalysisMode.collectAsStateWithLifecycle()
+                        val aiAnalysisState by viewModel.aiAnalysisState.collectAsStateWithLifecycle()
+                        val asrMode by viewModel.asrMode.collectAsStateWithLifecycle()
+                        val asrLanguage by viewModel.asrLanguage.collectAsStateWithLifecycle()
+                        val captionConfig by viewModel.captionConfig.collectAsStateWithLifecycle()
+                        val asrState by viewModel.asrUiState.collectAsStateWithLifecycle()
+                        val translationMode by viewModel.translationMode.collectAsStateWithLifecycle()
+                        val targetTranslationLanguage by viewModel.targetTranslationLanguage.collectAsStateWithLifecycle()
+                        val subtitleDisplayMode by viewModel.subtitleDisplayMode.collectAsStateWithLifecycle()
+                        val translationState by viewModel.translationUiState.collectAsStateWithLifecycle()
+                        val voiceoverState by viewModel.voiceoverUiState.collectAsStateWithLifecycle()
+                        val voiceoverRecordingState by viewModel.voiceoverRecordingState.collectAsStateWithLifecycle()
                         StudioShellScreen(
                             projectId = route.projectId,
                             projectState = activeProjectState,
@@ -1015,6 +1041,11 @@ fun KimoApp(viewModel: MainViewModel) {
                             projectCheckpoints = projectCheckpoints,
                             onSaveProjectCheckpoint = viewModel::saveProjectCheckpoint,
                             onRestoreProjectCheckpoint = viewModel::restoreProjectCheckpoint,
+                            onForkProjectCheckpoint = { checkpointId ->
+                                viewModel.forkProjectFromCheckpoint(checkpointId) { forkedId ->
+                                    navController.navigate(StudioRoute(forkedId))
+                                }
+                            },
                             onDeleteProjectCheckpoint = viewModel::deleteProjectCheckpoint,
                             onPersistExportSettings = viewModel::updateProjectExportSettings,
                             onSaveExportCopyToUri = viewModel::saveExportCopyToSafUri,
@@ -1059,6 +1090,7 @@ fun KimoApp(viewModel: MainViewModel) {
 
                     composable<ThumbnailStudioRoute> { backStackEntry ->
                         val route = backStackEntry.toRoute<ThumbnailStudioRoute>()
+                        val activeProjectState by viewModel.activeProjectState.collectAsStateWithLifecycle()
                         val loadedProject = (activeProjectState as? com.kimo.features.ProjectLoadState.Ready)?.project
                             ?.takeIf { it.id == route.projectId }
                         androidx.compose.runtime.LaunchedEffect(route.projectId, loadedProject == null) {
@@ -1086,6 +1118,11 @@ fun KimoApp(viewModel: MainViewModel) {
         }
 
         if (showBulkUploadSheet) {
+            val grantedFolders by viewModel.grantedFolders.collectAsStateWithLifecycle()
+            val activeFolderTreeUri by viewModel.activeFolderTreeUri.collectAsStateWithLifecycle()
+            val folderMediaItems by viewModel.folderMediaItems.collectAsStateWithLifecycle()
+            val isScanningFolder by viewModel.isScanningFolder.collectAsStateWithLifecycle()
+            val uploadProcessingState by viewModel.uploadProcessingState.collectAsStateWithLifecycle()
             BulkMediaUploadSheet(
                 stagedItems = stagedMedia,
                 processingState = uploadProcessingState,
@@ -1183,6 +1220,7 @@ fun KimoApp(viewModel: MainViewModel) {
 
         val activePrompt = onDemandModelPrompt
         if (activePrompt != null) {
+            val modelDownloads by viewModel.modelDownloads.collectAsStateWithLifecycle()
             OnDemandModelDownloadSheet(
                 prompt = activePrompt,
                 modelStates = modelStates,

@@ -352,6 +352,7 @@ fun StudioShellScreen(
     projectCheckpoints: List<com.kimo.core.storage.ProjectCheckpoint> = emptyList(),
     onSaveProjectCheckpoint: (String) -> Unit = {},
     onRestoreProjectCheckpoint: (String) -> Unit = {},
+    onForkProjectCheckpoint: (String) -> Unit = {},
     onDeleteProjectCheckpoint: (String) -> Unit = {},
     onPersistExportSettings: (ExportRenderProfile) -> Unit = {},
     onSaveExportCopyToUri: (String, Uri) -> Unit = { _, _ -> },
@@ -4367,6 +4368,10 @@ fun StudioShellScreen(
                         onSaveCheckpoint = onSaveProjectCheckpoint,
                         onRestoreCheckpoint = { checkpointId ->
                             onRestoreProjectCheckpoint(checkpointId)
+                            showEditHistoryDialog = false
+                        },
+                        onForkCheckpoint = { checkpointId ->
+                            onForkProjectCheckpoint(checkpointId)
                             showEditHistoryDialog = false
                         },
                         onDeleteCheckpoint = onDeleteProjectCheckpoint

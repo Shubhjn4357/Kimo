@@ -5292,6 +5292,96 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
         }
     }
 
+    /**
+     * Releases GPU FBOs, textures, and scratch buffers for camera pipelines that are inactive
+     * in the current mode (e.g., Bokeh pyramid outside Portrait/Blur, Temporal Denoise outside Night Boost,
+     * Matte FBOs outside Green Screen/Portrait, or Tile FBO outside Filter/Effects/Multi-Panel).
+     */
+    fun trimInactivePipelines(
+        keepBokeh: Boolean,
+        keepTemporalDenoise: Boolean,
+        keepMatte: Boolean,
+        keepTileFbo: Boolean
+    ) {
+        val h = glHandler ?: return
+        if (released.get()) return
+        h.post {
+            if (released.get()) return@post
+            val display = eglDisplay
+            val ctx = eglContext
+            if (display == null || display == EGL14.EGL_NO_DISPLAY || ctx == null || ctx == EGL14.EGL_NO_CONTEXT) {
+                return@post
+            }
+            makeCurrent(pbufferSurface)
+            if (!keepBokeh && (bokehFboIds[0] != 0 || bokehFboIds[1] != 0 || bokehTexIds[0] != 0 || bokehTexIds[1] != 0)) {
+                if (bokehFboIds[0] != 0 || bokehFboIds[1] != 0) {
+                    GLES20.glDeleteFramebuffers(2, bokehFboIds, 0)
+                    bokehFboIds[0] = 0; bokehFboIds[1] = 0
+                }
+                if (bokehTexIds[0] != 0 || bokehTexIds[1] != 0) {
+                    GLES20.glDeleteTextures(2, bokehTexIds, 0)
+                    bokehTexIds[0] = 0; bokehTexIds[1] = 0
+                }
+                bokehPyramidReady = false
+            }
+            if (!keepTemporalDenoise && (temporalFboIds[0] != 0 || temporalFboIds[1] != 0 || temporalTexIds[0] != 0 || temporalTexIds[1] != 0)) {
+                if (temporalFboIds[0] != 0 || temporalFboIds[1] != 0) {
+                    GLES20.glDeleteFramebuffers(2, temporalFboIds, 0)
+                    temporalFboIds[0] = 0; temporalFboIds[1] = 0
+                }
+                if (temporalTexIds[0] != 0 || temporalTexIds[1] != 0) {
+                    GLES20.glDeleteTextures(2, temporalTexIds, 0)
+                    temporalTexIds[0] = 0; temporalTexIds[1] = 0
+                }
+                temporalDenoiseReady = false
+                temporalInitialized = false
+            }
+            if (!keepMatte) {
+                if (maskFboIds[0] != 0 || maskFboIds[1] != 0) {
+                    GLES20.glDeleteFramebuffers(2, maskFboIds, 0)
+                    maskFboIds[0] = 0; maskFboIds[1] = 0
+                }
+                if (maskTexIds[0] != 0 || maskTexIds[1] != 0) {
+                    GLES20.glDeleteTextures(2, maskTexIds, 0)
+                    maskTexIds[0] = 0; maskTexIds[1] = 0
+                }
+                if (bgPlateFboId != 0) {
+                    GLES20.glDeleteFramebuffers(1, intArrayOf(bgPlateFboId), 0)
+                    bgPlateFboId = 0
+                }
+                if (bgPlateTexId != 0) {
+                    GLES20.glDeleteTextures(1, intArrayOf(bgPlateTexId), 0)
+                    bgPlateTexId = 0
+                }
+                if (aiMaskTexId != 0) {
+                    GLES20.glDeleteTextures(1, intArrayOf(aiMaskTexId), 0)
+                    aiMaskTexId = 0
+                }
+                hasBgPlate = false
+                maskInitialized = false
+                aiMaskUploadedWidth = 0
+                aiMaskUploadedHeight = 0
+                aiMaskDirectBuf = null
+                clearAiPersonMask()
+            }
+            if (!keepTileFbo) {
+                if (tileFboId != 0) {
+                    GLES20.glDeleteFramebuffers(1, intArrayOf(tileFboId), 0)
+                    tileFboId = 0
+                }
+                if (tileFboTexId != 0) {
+                    GLES20.glDeleteTextures(1, intArrayOf(tileFboTexId), 0)
+                    tileFboTexId = 0
+                }
+                tileReadBuffer = null
+                tileIntPixels = null
+                tileBitmapPool[0] = null
+                tileBitmapPool[1] = null
+                tileSnapshotCaptured = false
+            }
+        }
+    }
+
     fun release() {
         tileSamplingEnabled = false
         tileCallback = null

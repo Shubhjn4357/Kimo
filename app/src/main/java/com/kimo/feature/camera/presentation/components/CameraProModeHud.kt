@@ -58,6 +58,7 @@ import com.kimo.feature.camera.domain.model.IntervalometerMode
 import com.kimo.feature.camera.domain.model.ManualProConfig
 import com.kimo.feature.camera.domain.model.ProControlParameter
 import com.kimo.feature.camera.domain.model.ProPresetSlot
+import com.kimo.feature.camera.domain.model.SavedFramePreset
 import com.kimo.feature.camera.domain.model.SavedProPreset
 import kotlin.math.exp
 import kotlin.math.ln
@@ -109,6 +110,7 @@ fun CameraProModeHud(
     hapticsEnabled: Boolean,
     liveHistogramBins: List<Float> = emptyList(),
     savedPresets: Map<ProPresetSlot, SavedProPreset> = emptyMap(),
+    pinnedQuickRecipes: List<SavedFramePreset> = emptyList(),
     onSetSubModeVideo: (Boolean) -> Unit = {},
     onSelectParameter: (ProControlParameter) -> Unit,
     onSetIso: (Int?) -> Unit,
@@ -126,6 +128,7 @@ fun CameraProModeHud(
     onCycleDualCamera: () -> Unit,
     onTapPreset: (ProPresetSlot) -> Unit = {},
     onLongPressSavePreset: (ProPresetSlot) -> Unit = {},
+    onTapPinnedRecipe: (SavedFramePreset) -> Unit = {},
     onSetRackPointA: () -> Unit = {},
     onSetRackPointB: () -> Unit = {},
     onCycleRackSpeed: () -> Unit = {},
@@ -303,6 +306,65 @@ fun CameraProModeHud(
                                 color = KimoPalette.FocusGold,
                                 radius = 2.6.dp.toPx(),
                                 center = Offset(cx, cy)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Pinned Dual / Frame Recipes right next to C1-C3 (up to 2) for 1-tap switching
+            pinnedQuickRecipes.take(2).forEachIndexed { idx, recipe ->
+                item(key = "pinned_recipe_${recipe.id}") {
+                    val split = recipe.multiPanel
+                    val recipeTitle = recipe.name.uppercase().take(6)
+                    val recipeSub = split?.layout?.shortLabel ?: recipe.customization.spec.shortTag
+                    val frameAccent = if (recipe.customization.isActive) {
+                        Color(recipe.customization.effectiveAccentHex)
+                    } else {
+                        activeAccent
+                    }
+                    ProVisualPreviewCard(
+                        title = recipeTitle,
+                        subtitle = recipeSub,
+                        active = split != null && dualCameraMode != DualCameraMode.OFF,
+                        accent = frameAccent,
+                        testTag = "pro_pinned_dual_recipe_$idx",
+                        onClick = {
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            onTapPinnedRecipe(recipe)
+                        }
+                    ) {
+                        if (split != null) {
+                            val rects = computeMultiPanelNormalizedRects(split)
+                            val gap = 3.dp.toPx()
+                            val cr = CornerRadius(2.5.dp.toPx(), 2.5.dp.toPx())
+                            rects.forEachIndexed { slotIdx, r ->
+                                val left = r.left * size.width + gap
+                                val top = r.top * size.height + gap
+                                val w = ((r.right - r.left) * size.width - gap * 2f).coerceAtLeast(3f)
+                                val h = ((r.bottom - r.top) * size.height - gap * 2f).coerceAtLeast(3f)
+                                drawRoundRect(
+                                    color = if (slotIdx == 0) frameAccent.copy(alpha = 0.25f) else Color.White.copy(alpha = 0.20f),
+                                    topLeft = Offset(left, top),
+                                    size = Size(w, h),
+                                    cornerRadius = cr
+                                )
+                                drawRoundRect(
+                                    color = if (slotIdx == 0) frameAccent else Color.White.copy(alpha = 0.85f),
+                                    topLeft = Offset(left, top),
+                                    size = Size(w, h),
+                                    cornerRadius = cr,
+                                    style = Stroke(width = 1.1.dp.toPx())
+                                )
+                            }
+                        } else {
+                            val m = 7.dp.toPx()
+                            drawRoundRect(
+                                color = frameAccent.copy(alpha = 0.85f),
+                                topLeft = Offset(m, m * 0.7f),
+                                size = Size(size.width - m * 2f, size.height - m * 1.9f),
+                                cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
+                                style = Stroke(width = 1.6.dp.toPx())
                             )
                         }
                     }

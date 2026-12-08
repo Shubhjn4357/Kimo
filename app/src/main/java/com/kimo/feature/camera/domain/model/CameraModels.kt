@@ -810,6 +810,57 @@ data class PhotographicStylePadConfig(
     }
 }
 
+@androidx.compose.runtime.Immutable
+data class CameraGuardrailSuggestion(
+    val title: String,
+    val actionLabel: String = "1080p 30fps",
+    val isThermalHigh: Boolean = false,
+    val isBatteryLow: Boolean = false,
+    val suggestStepDownResolution: Boolean = false,
+    val suggestStepDownFps: Boolean = false,
+    val suggestExitDual: Boolean = false
+)
+
+/**
+ * Pure guardrail evaluator for heavy capture loads (4K, >= 60fps, Dual, Horizon Lock, Night Boost)
+ * under severe thermal stress (`>= THERMAL_STATUS_SEVERE` = 3) or low non-charging battery (`<= 15%`).
+ */
+fun evaluateThermalBatteryGuardrail(
+    thermalStatus: Int,
+    batteryPct: Int?,
+    isCharging: Boolean,
+    resolution: CameraResolution,
+    fps: Int,
+    isDualOrMultiPanel: Boolean,
+    horizontalLockEnabled: Boolean,
+    nightBoostEnabled: Boolean
+): CameraGuardrailSuggestion? {
+    val isThermalSevere = thermalStatus >= 3
+    val isThermalCritical = thermalStatus >= 4
+    val isBatteryLow = batteryPct != null && batteryPct in 1..15 && !isCharging
+    if (!isThermalSevere && !isBatteryLow) return null
+
+    val heavyResolution = resolution.shortHeight >= CameraResolution.UHD_4K.shortHeight
+    val heavyFps = fps >= 60
+    val isHeavyLoad = heavyResolution || heavyFps || isDualOrMultiPanel || horizontalLockEnabled || nightBoostEnabled
+    if (!isHeavyLoad && !isThermalCritical) return null
+
+    val title = when {
+        isThermalCritical && isBatteryLow -> "Hot & $batteryPct% battery — switch to 1080p 30fps"
+        isThermalSevere -> "Warm under heavy load — switch to 1080p 30fps"
+        else -> "$batteryPct% battery — save power at 1080p 30fps"
+    }
+    return CameraGuardrailSuggestion(
+        title = title,
+        actionLabel = "1080p 30fps",
+        isThermalHigh = isThermalSevere,
+        isBatteryLow = isBatteryLow,
+        suggestStepDownResolution = heavyResolution,
+        suggestStepDownFps = heavyFps,
+        suggestExitDual = isDualOrMultiPanel
+    )
+}
+
 data class CameraUiState(
     val cameraPermissionGranted: Boolean = false,
     val cameraPermissionPermanentlyDenied: Boolean = false,
@@ -871,6 +922,8 @@ data class CameraUiState(
     val availableStorageMb: Long = 2048L,
     val isLowStorage: Boolean = false,
     val thermalWarningBanner: String? = null,
+    val guardrailSuggestion: CameraGuardrailSuggestion? = null,
+    val guardrailDismissed: Boolean = false,
     val selectedVisionModelId: String? = null,
     val selectedVisionModelLabel: String? = null,
     val segmentationModelInstalled: Boolean = false,
