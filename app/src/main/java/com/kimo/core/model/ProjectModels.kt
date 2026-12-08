@@ -1,5 +1,7 @@
 package com.kimo.core.model
 
+import com.kimo.feature.camera.domain.model.CameraFrameCustomization
+import com.kimo.feature.camera.domain.model.MultiPanelState
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -697,6 +699,8 @@ data class EditorProject(
     val coverFrameUs: Long = 0L,
     val exportSettings: ProjectExportSettings = ProjectExportSettings(),
     val links: List<ProjectLinkSpec> = emptyList(),
+    val activeFrame: CameraFrameCustomization? = null,
+    val splitCollage: MultiPanelState? = null,
     val durationUs: Long = 0L,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()

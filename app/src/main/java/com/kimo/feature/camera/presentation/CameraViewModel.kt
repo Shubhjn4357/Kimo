@@ -1,6 +1,7 @@
 package com.kimo.feature.camera.presentation
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Build
@@ -63,6 +64,7 @@ import com.kimo.feature.camera.domain.model.RackFocusSpeed
 import com.kimo.feature.camera.domain.model.RecordedTake
 import com.kimo.feature.camera.domain.model.RecordingPhase
 import com.kimo.feature.camera.domain.model.RetouchConfig
+import com.kimo.feature.camera.domain.model.SavedFramePreset
 import com.kimo.feature.camera.domain.model.SavedProPreset
 import com.kimo.feature.camera.domain.model.StoryboardScene
 import com.kimo.feature.camera.domain.model.StudioPortraitMode
@@ -102,6 +104,9 @@ class CameraViewModel(
 
     private val _uiState = MutableStateFlow(CameraUiState())
     val uiState: StateFlow<CameraUiState> = _uiState.asStateFlow()
+
+    private val _frozenPanelBitmaps = MutableStateFlow<Map<Int, android.graphics.Bitmap>>(emptyMap())
+    val frozenPanelBitmaps: StateFlow<Map<Int, android.graphics.Bitmap>> = _frozenPanelBitmaps.asStateFlow()
 
     private val _musicCatalogTracks = MutableStateFlow<List<StudioMusicTrack>>(emptyList())
     val musicCatalogTracks: StateFlow<List<StudioMusicTrack>> = _musicCatalogTracks.asStateFlow()
@@ -182,6 +187,7 @@ class CameraViewModel(
         val needsLiveTick = activeOnScreen &&
             (state.activeFrame.isActive || state.activeTool == CameraTool.FRAMES)
         if (needsLiveTick) {
+            locationProvider.startEnvironmentalSensors()
             if (stampClockJob?.isActive != true) {
                 stampClockJob = viewModelScope.launch {
                     while (isActive) {
@@ -197,6 +203,7 @@ class CameraViewModel(
             stampClockJob?.cancel()
             stampClockJob = null
             locationProvider.stopLocationUpdates()
+            locationProvider.stopEnvironmentalSensors()
         }
     }
 
@@ -749,7 +756,67 @@ class CameraViewModel(
         selectMultiPanelLayout(layout)
     }
 
-    // ---- 33-Frame Live Studio & Stamp Customizer ----
+    fun toggleSequentialMultiPanelCapture() {
+        _uiState.update { cur ->
+            val nextEnabled = !cur.multiPanel.sequentialCaptureEnabled
+            cur.copy(
+                multiPanel = cur.multiPanel.copy(
+                    sequentialCaptureEnabled = nextEnabled,
+                    sequentialNextSlotIndex = 0,
+                    activeSlotIndex = 0
+                ),
+                statusBanner = if (nextEnabled) "Sequential Photobooth • Tap shutter per panel" else "Instant Multi-Panel Capture"
+            )
+        }
+        if (!_uiState.value.multiPanel.sequentialCaptureEnabled) {
+            clearFrozenPanelBitmaps()
+        }
+    }
+
+    fun setDualAudioMixBalance(balance: Float) {
+        val clamped = balance.coerceIn(0f, 1f)
+        _uiState.update { cur ->
+            val label = when {
+                clamped < 0.30f -> "Mic • Main"
+                clamped > 0.70f -> "Mic • Voice+"
+                else -> "Mic • Dual 50/50"
+            }
+            cur.copy(
+                multiPanel = cur.multiPanel.copy(audioMixBalance = clamped),
+                statusBanner = label
+            )
+        }
+    }
+
+    fun toggleFreezePanelSlot(slotIndex: Int, snapshot: android.graphics.Bitmap?) {
+        val current = _frozenPanelBitmaps.value
+        if (current.containsKey(slotIndex)) {
+            _frozenPanelBitmaps.value = current - slotIndex
+        } else if (snapshot != null && !snapshot.isRecycled) {
+            val copy = snapshot.copy(android.graphics.Bitmap.Config.ARGB_8888, false)
+            if (copy != null) {
+                _frozenPanelBitmaps.value = current + (slotIndex to copy)
+            }
+        }
+    }
+
+    fun clearFrozenPanelBitmaps() {
+        _frozenPanelBitmaps.value = emptyMap()
+        _uiState.update { cur ->
+            cur.copy(multiPanel = cur.multiPanel.copy(sequentialNextSlotIndex = 0))
+        }
+    }
+
+    private fun scaleBitmapMaxEdge(src: Bitmap, maxEdge: Int): Bitmap {
+        val maxDim = maxOf(src.width, src.height)
+        if (maxDim <= maxEdge || maxDim <= 0) return src
+        val ratio = maxEdge.toFloat() / maxDim.toFloat()
+        val dstW = (src.width * ratio).toInt().coerceAtLeast(1)
+        val dstH = (src.height * ratio).toInt().coerceAtLeast(1)
+        return Bitmap.createScaledBitmap(src, dstW, dstH, true)
+    }
+
+    // ---- 33-Frame Live Studio, Telemetry & Saved Presets ----
 
     fun selectCameraFrame(frameId: CameraFrameStyleId) {
         _uiState.update { cur ->
@@ -817,10 +884,65 @@ class CameraViewModel(
         }
     }
 
+    fun toggleFrameCompass() {
+        _uiState.update { cur ->
+            cur.copy(activeFrame = cur.activeFrame.copy(showCompassStamp = !cur.activeFrame.showCompassStamp))
+        }
+    }
+
+    fun toggleFrameAltitude() {
+        _uiState.update { cur ->
+            cur.copy(activeFrame = cur.activeFrame.copy(showAltitudeStamp = !cur.activeFrame.showAltitudeStamp))
+        }
+    }
+
+    fun toggleFrameWeather() {
+        _uiState.update { cur ->
+            cur.copy(activeFrame = cur.activeFrame.copy(showWeatherStamp = !cur.activeFrame.showWeatherStamp))
+        }
+    }
+
     fun setFrameCaption(caption: String) {
         _uiState.update { cur ->
             cur.copy(activeFrame = cur.activeFrame.copy(customCaption = caption.take(40)))
         }
+    }
+
+    fun saveCurrentFrameAsPreset(rawName: String = "") {
+        val state = _uiState.value
+        if (!state.activeFrame.isActive) return
+        val cleanName = rawName.trim().ifBlank {
+            state.activeFrame.effectiveCaption.ifBlank { state.activeFrame.spec.name }
+        }.take(24)
+        val preset = SavedFramePreset(
+            id = "fpre_${UUID.randomUUID().toString().take(8)}",
+            name = cleanName,
+            customization = state.activeFrame
+        )
+        val updated = (listOf(preset) + state.savedFramePresets).take(24)
+        _uiState.update { cur ->
+            cur.copy(
+                savedFramePresets = updated,
+                statusBanner = "Saved frame preset • $cleanName"
+            )
+        }
+        viewModelScope.launch { repository.saveFramePresets(updated) }
+    }
+
+    fun applySavedFramePreset(preset: SavedFramePreset) {
+        _uiState.update { cur ->
+            cur.copy(
+                activeFrame = preset.customization,
+                statusBanner = "Preset • ${preset.name}"
+            )
+        }
+        syncLiveStampTelemetry(activeOnScreen = true)
+    }
+
+    fun deleteSavedFramePreset(presetId: String) {
+        val updated = _uiState.value.savedFramePresets.filterNot { it.id == presetId }
+        _uiState.update { cur -> cur.copy(savedFramePresets = updated) }
+        viewModelScope.launch { repository.saveFramePresets(updated) }
     }
 
     fun updateFrameFeedTransform(scaleDelta: Float, rotationDelta: Float, panXNorm: Float, panYNorm: Float) {
@@ -924,7 +1046,8 @@ class CameraViewModel(
                         ),
                         favoriteFilterIds = prefs.favoriteFilterIds,
                         activeScriptId = cur.activeScriptId ?: prefs.lastActiveScriptId,
-                        savedProPresets = prefs.savedProPresets
+                        savedProPresets = prefs.savedProPresets,
+                        savedFramePresets = prefs.savedFramePresets
                     )
                 }
             }
@@ -2145,22 +2268,50 @@ class CameraViewModel(
                                 liveGlProcessor = cameraController.liveGlProcessor
                             )
                         }
-                        // Bake Multi-Panel layout + Active Custom Camera Frame & Live Clock/GPS Stamps into saved JPEG
+                        // Sequential Multi-Panel Photobooth mode OR Full Collage + Custom Frame JPEG Bake
                         if (savedJpeg != null && (state.isDualOrMultiPanelActive || state.activeFrame.isActive)) {
-                            runCatching {
-                                val decoded = android.graphics.BitmapFactory.decodeFile(savedJpeg.absolutePath)
-                                if (decoded != null) {
+                            val seqActive = state.isDualOrMultiPanelActive && state.multiPanel.sequentialCaptureEnabled
+                            val panelCount = state.multiPanel.layout.panelCount
+                            val seqSlot = state.multiPanel.sequentialNextSlotIndex.coerceIn(0, panelCount - 1)
+                            val decoded = runCatching { android.graphics.BitmapFactory.decodeFile(savedJpeg.absolutePath) }.getOrNull()
+                            if (decoded != null && seqActive && seqSlot < panelCount - 1) {
+                                // Store shot for current panel and advance to next panel without exporting yet!
+                                val thumbSlot = scaleBitmapMaxEdge(decoded, 1440)
+                                _frozenPanelBitmaps.value = _frozenPanelBitmaps.value + (seqSlot to thumbSlot)
+                                if (thumbSlot !== decoded) decoded.recycle()
+                                runCatching { savedJpeg.delete() }
+                                val nextSlot = seqSlot + 1
+                                _uiState.update { cur ->
+                                    cur.copy(
+                                        multiPanel = cur.multiPanel.copy(
+                                            sequentialNextSlotIndex = nextSlot,
+                                            activeSlotIndex = nextSlot
+                                        ),
+                                        statusBanner = "Captured ${seqSlot + 1}/$panelCount — frame Panel ${nextSlot + 1}"
+                                    )
+                                }
+                                return@launch
+                            } else if (decoded != null) {
+                                runCatching {
                                     var composed = decoded
                                     if (state.isDualOrMultiPanelActive) {
+                                        val effectiveFrozen = if (seqActive) {
+                                            _frozenPanelBitmaps.value + (seqSlot to decoded)
+                                        } else {
+                                            _frozenPanelBitmaps.value
+                                        }
                                         val multi = com.kimo.feature.camera.effects.CameraFrameBitmapRenderer.composeMultiPanelBitmap(
                                             primaryBitmap = composed,
                                             secondaryBitmap = null,
-                                            frozenSlotBitmaps = emptyMap(),
+                                            frozenSlotBitmaps = effectiveFrozen,
                                             panelState = state.multiPanel
                                         )
                                         if (multi !== composed) {
                                             composed.recycle()
                                             composed = multi
+                                        }
+                                        if (seqActive) {
+                                            clearFrozenPanelBitmaps()
                                         }
                                     }
                                     if (state.activeFrame.isActive) {
@@ -2397,6 +2548,9 @@ class CameraViewModel(
             CameraCaptureMode.ACTION, CameraCaptureMode.PHOTO, CameraCaptureMode.PORTRAIT, CameraCaptureMode.DUAL, CameraCaptureMode.PRO -> CameraSpeedMode.NORMAL_1X
         }
         viewModelScope.launch {
+            val tel = cameraController.dslrTelemetry.value
+            val exif = "24mm · f/1.8 · ISO ${tel.iso} · ${tel.formattedShutterSpeed()}"
+            val startEpoch = (System.currentTimeMillis() - snapshot.recordingDurationMs.coerceAtLeast(0L))
             val take = runCatching {
                 recordingProcessor.finalizeRecordingTake(
                     rawFile = rawFile,
@@ -2412,7 +2566,13 @@ class CameraViewModel(
                     horizonRollTrack = capturedHorizonTrack,
                     alreadyGpuBaked = glBakedVideo,
                     horizonAlreadyGpuBaked = glBakedHorizon,
-                    markersMs = capturedMarkers
+                    markersMs = capturedMarkers,
+                    multiPanelState = if (snapshot.isDualOrMultiPanelActive) snapshot.multiPanel else null,
+                    frozenSlotBitmaps = _frozenPanelBitmaps.value,
+                    activeFrame = snapshot.activeFrame.takeIf { it.isActive },
+                    liveStampData = snapshot.liveStampData,
+                    exifSummary = exif,
+                    recordingStartEpochMs = startEpoch
                 )
             }.getOrNull()
 

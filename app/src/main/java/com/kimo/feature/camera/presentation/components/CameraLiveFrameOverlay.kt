@@ -96,6 +96,9 @@ fun CameraLiveFrameOverlay(
         stampData.formattedPlace(fallback = if (isCompactPreviewCard) "LOC STAMP" else "Tap for Location")
     } else ""
     val coordsText = if (customization.showLocationStamp) stampData.formattedCoordinates() else ""
+    val compassText = if (customization.showCompassStamp && !isCompactPreviewCard) stampData.formattedCompass().orEmpty() else ""
+    val altitudeText = if (customization.showAltitudeStamp && !isCompactPreviewCard) stampData.formattedAltitude().orEmpty() else ""
+    val weatherText = if (customization.showWeatherStamp) stampData.formattedWeather().orEmpty() else ""
     val caption = customization.effectiveCaption
 
     BoxWithConstraints(
@@ -633,11 +636,14 @@ fun CameraLiveFrameOverlay(
                             overflow = TextOverflow.Ellipsis
                         )
                         val sub = listOfNotNull(
+                            weatherText.takeIf { it.isNotBlank() },
+                            compassText.takeIf { it.isNotBlank() && spec.id != CameraFrameStyleId.DOC_LOWER_THIRD },
+                            altitudeText.takeIf { it.isNotBlank() && spec.id != CameraFrameStyleId.DOC_LOWER_THIRD },
                             clockText.takeIf { it.isNotBlank() },
                             dateText.takeIf { it.isNotBlank() },
                             coordsText.takeIf { it.isNotBlank() && spec.id == CameraFrameStyleId.LAT_LON_STAMP_CORNER },
                             exifSummary.takeIf { customization.showExifStamp && spec.id == CameraFrameStyleId.WEATHER_GEO_CARD }
-                        ).joinToString("  ·  ")
+                        ).take(if (isCompactPreviewCard) 2 else 4).joinToString("  ·  ")
                         if (sub.isNotBlank()) {
                             Text(
                                 text = sub,
@@ -696,8 +702,14 @@ fun CameraLiveFrameOverlay(
                             vertical = if (isCompactPreviewCard) 9.dp else 132.dp
                         )
                 ) {
+                    val telemetryFooter = listOfNotNull(
+                        exifSummary.takeIf { customization.showExifStamp },
+                        compassText.takeIf { it.isNotBlank() },
+                        altitudeText.takeIf { it.isNotBlank() },
+                        weatherText.takeIf { it.isNotBlank() }
+                    ).ifEmpty { listOf(placeText) }.take(if (isCompactPreviewCard) 1 else 3).joinToString(" · ")
                     Text(
-                        text = if (customization.showExifStamp) exifSummary else placeText,
+                        text = telemetryFooter,
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontFamily = JetBrainsMonoFontFamily,
                             fontSize = (9.5f * scaleFactor).coerceAtLeast(5.5f).sp,
@@ -860,6 +872,15 @@ fun CameraLiveFrameOverlay(
                         if (spec.usesLocation && customization.showLocationStamp && placeText.isNotBlank() && placeText != primaryFooter) {
                             add(placeText)
                         }
+                        if (weatherText.isNotBlank()) {
+                            add(weatherText)
+                        }
+                        if (compassText.isNotBlank() && (spec.usesLocation || spec.id == CameraFrameStyleId.GPS_FIELD_LOG || spec.id == CameraFrameStyleId.ROADTRIP_MILEPOST)) {
+                            add(compassText)
+                        }
+                        if (altitudeText.isNotBlank() && (spec.usesLocation || spec.id == CameraFrameStyleId.GPS_FIELD_LOG || spec.id == CameraFrameStyleId.ROADTRIP_MILEPOST)) {
+                            add(altitudeText)
+                        }
                         if (customization.showDateStamp && dateText.isNotBlank() && dateText != primaryFooter) {
                             add(dateText)
                         }
@@ -872,7 +893,7 @@ fun CameraLiveFrameOverlay(
                     }
                     if (secondaryParts.isNotEmpty()) {
                         Text(
-                            text = secondaryParts.take(if (isCompactPreviewCard) 2 else 3).joinToString(" · "),
+                            text = secondaryParts.take(if (isCompactPreviewCard) 2 else 4).joinToString(" · "),
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontFamily = JetBrainsMonoFontFamily,
                                 fontSize = (9.5f * scaleFactor).coerceAtLeast(5.5f).sp,

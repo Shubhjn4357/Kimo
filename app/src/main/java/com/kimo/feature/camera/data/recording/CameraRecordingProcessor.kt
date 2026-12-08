@@ -48,20 +48,26 @@ import com.kimo.feature.camera.domain.model.CameraEffectKind
 import com.kimo.feature.camera.domain.model.CameraEffectSpec
 import com.kimo.feature.camera.domain.model.CameraFilterCatalog
 import com.kimo.feature.camera.domain.model.CameraFilterPreset
+import com.kimo.feature.camera.domain.model.CameraFrameCustomization
 import com.kimo.feature.camera.domain.model.CameraLensFacing
 import com.kimo.feature.camera.domain.model.CameraMusicConfig
 import com.kimo.feature.camera.domain.model.CameraQualityConfig
 import com.kimo.feature.camera.domain.model.CameraResolution
 import com.kimo.feature.camera.domain.model.CameraSpeedMode
 import com.kimo.feature.camera.domain.model.GreenScreenConfig
+import com.kimo.feature.camera.domain.model.MultiPanelState
 import com.kimo.feature.camera.domain.model.RecordedTake
 import com.kimo.feature.camera.domain.model.RetouchConfig
 import com.kimo.feature.camera.domain.model.StudioPortraitMode
 import com.kimo.feature.camera.domain.model.TitleCardSpec
+import com.kimo.feature.camera.effects.CameraFrameVideoOverlay
 import com.kimo.feature.camera.effects.CameraLookRetouchGlEffect
 import com.kimo.feature.camera.effects.CameraVisualPreviewHelper
 import com.kimo.feature.camera.effects.ChromaKeyGlEffect
+import com.kimo.feature.camera.effects.DualCameraAudioMixProcessor
 import com.kimo.feature.camera.effects.HorizonLockGlEffect
+import com.kimo.feature.camera.effects.MultiPanelVideoGlEffect
+import com.kimo.feature.camera.sensors.CameraLiveStampData
 import com.kimo.feature.camera.sensors.HorizonRollTrack
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -105,13 +111,23 @@ class CameraRecordingProcessor(
         horizonRollTrack: HorizonRollTrack? = null,
         alreadyGpuBaked: Boolean = false,
         horizonAlreadyGpuBaked: Boolean = alreadyGpuBaked,
-        markersMs: List<Long> = emptyList()
+        markersMs: List<Long> = emptyList(),
+        multiPanelState: MultiPanelState? = null,
+        frozenSlotBitmaps: Map<Int, Bitmap> = emptyMap(),
+        activeFrame: CameraFrameCustomization? = null,
+        liveStampData: CameraLiveStampData? = null,
+        exifSummary: String = "24mm · f/1.8",
+        recordingStartEpochMs: Long = System.currentTimeMillis()
     ): RecordedTake = withContext(Dispatchers.IO) {
         val needsHorizonLock = !horizonAlreadyGpuBaked &&
             quality.horizontalLockEnabled &&
             horizonRollTrack?.hasMeaningfulMotion() == true
         val needsSpeedChange = kotlin.math.abs(speedMode.multiplier - 1.0f) > 0.01f
-        val needsVideoTransform = needsSpeedChange || needsHorizonLock || (
+        val needsMultiPanelBake = multiPanelState != null
+        val needsFrameOverlayBake = activeFrame?.isActive == true
+        val needsDualAudioMix = multiPanelState != null &&
+            kotlin.math.abs(multiPanelState.audioMixBalance - 0.5f) > 0.04f
+        val needsVideoTransform = needsSpeedChange || needsHorizonLock || needsMultiPanelBake || needsFrameOverlayBake || (
             !alreadyGpuBaked && (
                 greenScreen.enabled ||
                     (filter.id != CameraFilterCatalog.NONE.id && filterIntensity > 0.01f) ||
@@ -124,11 +140,12 @@ class CameraRecordingProcessor(
         val needsAudioMix = hasMusicFile && !music.preserveSeparateAudioTrack
         val needsAudioMute = music.enabled && music.mixMode == CameraAudioMixMode.MUSIC_ONLY
 
-        val finalFile = if (needsVideoTransform || needsAudioMix || needsAudioMute) {
+        val finalFile = if (needsVideoTransform || needsAudioMix || needsAudioMute || needsDualAudioMix) {
             val processedFile = File(recordingsDirectory(), "take_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}.mp4")
             val success = runMedia3Bake(
                 inputVideo = rawFile,
                 outputVideo = processedFile,
+                quality = quality,
                 speedMode = speedMode,
                 filter = filter,
                 filterIntensity = filterIntensity,
@@ -137,7 +154,13 @@ class CameraRecordingProcessor(
                 greenScreen = greenScreen,
                 music = music,
                 bakeMusicIntoTake = needsAudioMix,
-                horizonRollTrack = if (needsHorizonLock) horizonRollTrack else null
+                horizonRollTrack = if (needsHorizonLock) horizonRollTrack else null,
+                multiPanelState = multiPanelState,
+                frozenSlotBitmaps = frozenSlotBitmaps,
+                activeFrame = activeFrame?.takeIf { it.isActive },
+                liveStampData = liveStampData,
+                exifSummary = exifSummary,
+                recordingStartEpochMs = recordingStartEpochMs
             )
             if (success && processedFile.exists() && processedFile.length() > 8_192L) {
                 runCatching { rawFile.delete() }
@@ -424,6 +447,7 @@ class CameraRecordingProcessor(
     private suspend fun runMedia3Bake(
         inputVideo: File,
         outputVideo: File,
+        quality: CameraQualityConfig,
         speedMode: CameraSpeedMode,
         filter: CameraFilterPreset,
         filterIntensity: Float,
@@ -432,7 +456,13 @@ class CameraRecordingProcessor(
         greenScreen: GreenScreenConfig,
         music: CameraMusicConfig,
         bakeMusicIntoTake: Boolean,
-        horizonRollTrack: HorizonRollTrack? = null
+        horizonRollTrack: HorizonRollTrack? = null,
+        multiPanelState: MultiPanelState? = null,
+        frozenSlotBitmaps: Map<Int, Bitmap> = emptyMap(),
+        activeFrame: CameraFrameCustomization? = null,
+        liveStampData: CameraLiveStampData? = null,
+        exifSummary: String = "24mm · f/1.8",
+        recordingStartEpochMs: Long = System.currentTimeMillis()
     ): Boolean {
         val bgBitmap = if (greenScreen.enabled && !greenScreen.backgroundIsVideo) {
             CameraVisualPreviewHelper.loadBackgroundBitmap(greenScreen.backgroundLocalPath)
@@ -456,7 +486,29 @@ class CameraRecordingProcessor(
         if (!lookEffect.isNoOp(1080, 1920)) {
             videoEffects += lookEffect
         }
+        if (multiPanelState != null) {
+            videoEffects += MultiPanelVideoGlEffect(
+                panelState = multiPanelState,
+                frozenSlotBitmaps = frozenSlotBitmaps
+            )
+        }
+        if (activeFrame != null && activeFrame.isActive) {
+            val baseW = quality.aspectRatio.width.coerceAtLeast(360)
+            val baseH = quality.aspectRatio.height.coerceAtLeast(360)
+            val frameOverlay = CameraFrameVideoOverlay(
+                customization = activeFrame,
+                stampData = liveStampData ?: CameraLiveStampData(),
+                exifSummary = exifSummary,
+                recordingStartEpochMs = recordingStartEpochMs,
+                targetWidth = baseW,
+                targetHeight = baseH
+            )
+            videoEffects += androidx.media3.effect.OverlayEffect(listOf(frameOverlay))
+        }
         val audioProcessors = mutableListOf<AudioProcessor>()
+        if (multiPanelState != null && kotlin.math.abs(multiPanelState.audioMixBalance - 0.5f) > 0.04f) {
+            audioProcessors += DualCameraAudioMixProcessor(multiPanelState.audioMixBalance)
+        }
         val removeVideoAudio = music.enabled && music.mixMode == CameraAudioMixMode.MUSIC_ONLY
         val mainEditedBuilder = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(inputVideo)))
             .setRemoveAudio(removeVideoAudio)

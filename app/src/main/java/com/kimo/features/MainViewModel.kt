@@ -3398,6 +3398,18 @@ class MainViewModel(
         showStudioNotification("Canvas set to ${safeW} × ${safeH}.", StudioNotificationType.SUCCESS)
     }
 
+    fun updateActiveProjectFrame(customization: com.kimo.feature.camera.domain.model.CameraFrameCustomization?) {
+        updateActiveProject(recordHistory = true) { project ->
+            project.copy(activeFrame = customization?.takeIf { it.isActive })
+        }
+    }
+
+    fun updateActiveProjectSplitCollage(split: com.kimo.feature.camera.domain.model.MultiPanelState?) {
+        updateActiveProject(recordHistory = true) { project ->
+            project.copy(splitCollage = split)
+        }
+    }
+
     fun updateActiveProjectNotes(notes: String) {
         updateActiveProject(recordHistory = false) { project ->
             project.copy(notes = notes)

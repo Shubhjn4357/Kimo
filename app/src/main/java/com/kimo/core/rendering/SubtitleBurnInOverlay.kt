@@ -122,6 +122,7 @@ class SubtitleBurnInOverlay(
 
         // Quantize animation ticks to ~40ms buckets so static/steady frames skip redundant Canvas redraws
         val animBucket = presentationTimeUs / 40_000L
+        val frameSecBucket = if (project.activeFrame?.isActive == true) presentationTimeUs / 1_000_000L else -1L
         val subFrame = activeSubtitle?.let {
             SubtitleStyleEngine.evaluateRenderFrame(it, presentationTimeUs, project.subtitleStyle, displayMode)
         }
@@ -139,6 +140,10 @@ class SubtitleBurnInOverlay(
             append(if (activeRecipes.isEmpty()) "norecipe" else "${activeRecipes.size}_$animBucket")
             append(':')
             append(logoBitmap != null)
+            append(':')
+            append(project.activeFrame?.frameId?.name ?: "noframe")
+            append(':')
+            append(frameSecBucket)
         }
 
         if (signature == lastFrameSignature) {
@@ -179,6 +184,21 @@ class SubtitleBurnInOverlay(
         drawActiveTextClips(activeTexts, presentationTimeUs)
         if (subFrame != null) {
             drawSubtitleFrame(subFrame)
+        }
+        val activeFrame = project.activeFrame
+        if (activeFrame != null && activeFrame.isActive) {
+            val frameStamp = com.kimo.feature.camera.sensors.CameraLiveStampData(
+                epochMillis = project.createdAt + (presentationTimeUs / 1000L).coerceAtLeast(0L),
+                locationPermissionGranted = false
+            )
+            com.kimo.feature.camera.effects.CameraFrameBitmapRenderer.drawFrameOverlayLayer(
+                canvas = canvas,
+                w = targetWidth.toFloat(),
+                h = targetHeight.toFloat(),
+                customization = activeFrame,
+                stampData = frameStamp,
+                exifSummary = "${project.frameRateNumerator}fps · ${project.aspectRatio.label}"
+            )
         }
         return frameBitmap
     }
@@ -585,7 +605,8 @@ class SubtitleBurnInOverlay(
             val hasDoodles = project.tracks.any { it.visible && it.clips.any { c -> c.doodleSpec != null && c.doodleSpec.strokes.isNotEmpty() } }
             val hasMotionRecipes = project.tracks.any { it.visible && it.clips.any { c -> !c.motionRecipeId.isNullOrBlank() } }
             val hasLogo = project.brandKit.logoAssetId?.let { File(it).exists() } == true
-            if (!hasSubtitles && !hasTextClips && !hasDoodles && !hasMotionRecipes && !hasLogo) return null
+            val hasActiveFrame = project.activeFrame?.isActive == true
+            if (!hasSubtitles && !hasTextClips && !hasDoodles && !hasMotionRecipes && !hasLogo && !hasActiveFrame) return null
 
             val overlay = SubtitleBurnInOverlay(
                 context = context,

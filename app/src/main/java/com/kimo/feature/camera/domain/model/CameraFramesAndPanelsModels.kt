@@ -66,6 +66,9 @@ data class MultiPanelState(
     val pipRotationDeg: Float = 0f,
     val gutterWidthDp: Float = 3f,
     val panelCornerRadiusDp: Float = 12f,
+    val sequentialCaptureEnabled: Boolean = false,
+    val sequentialNextSlotIndex: Int = 0,
+    val audioMixBalance: Float = 0.5f,
     val slotTransforms: Map<Int, PanelSlotTransform> = mapOf(
         1 to PanelSlotTransform(useSecondaryLens = true)
     )
@@ -547,6 +550,9 @@ data class CameraFrameCustomization(
     val showDateStamp: Boolean = true,
     val showLocationStamp: Boolean = true,
     val showExifStamp: Boolean = true,
+    val showCompassStamp: Boolean = true,
+    val showAltitudeStamp: Boolean = true,
+    val showWeatherStamp: Boolean = true,
     val use24HourClock: Boolean = true,
     val customCaption: String = "",
     val feedScale: Float = 1f,
@@ -569,3 +575,12 @@ data class CameraFrameCustomization(
     val effectiveCaption: String
         get() = customCaption.ifBlank { spec.defaultCaption }
 }
+
+@Serializable
+data class SavedFramePreset(
+    val id: String,
+    val name: String,
+    val customization: CameraFrameCustomization,
+    val createdAtMs: Long = System.currentTimeMillis()
+)
+

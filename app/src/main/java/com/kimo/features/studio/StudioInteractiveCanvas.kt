@@ -1456,6 +1456,79 @@ fun StudioInteractiveCanvas(
                     )
                 }
 
+                // 5b. Live Split-Collage Multi-Panel Gutters & Active 33-Frame Studio Overlay
+                val splitSpec = project.splitCollage
+                if (splitSpec != null && !isTransforming) {
+                    val splitRects = remember(splitSpec) {
+                        com.kimo.feature.camera.presentation.components.computeMultiPanelNormalizedRects(splitSpec)
+                    }
+                    val isPipSplit = splitSpec.layout == com.kimo.feature.camera.domain.model.MultiPanelLayoutStyle.TWO_PIP_FLOAT
+                    androidx.compose.foundation.Canvas(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .zIndex(175f)
+                            .testTag("studio_canvas_split_collage_overlay")
+                    ) {
+                        val w = size.width
+                        val h = size.height
+                        val gutterPx = splitSpec.gutterWidthDp.dp.toPx()
+                        val cornerPx = splitSpec.panelCornerRadiusDp.dp.toPx()
+                        val maskPath = androidx.compose.ui.graphics.Path().apply {
+                            fillType = androidx.compose.ui.graphics.PathFillType.EvenOdd
+                            addRect(androidx.compose.ui.geometry.Rect(0f, 0f, w, h))
+                            splitRects.forEachIndexed { idx, r ->
+                                if (isPipSplit && idx == 1) return@forEachIndexed
+                                val l = r.left * w + if (r.left > 0.001f) gutterPx * 0.5f else 0f
+                                val t = r.top * h + if (r.top > 0.001f) gutterPx * 0.5f else 0f
+                                val ri = r.right * w - if (r.right < 0.999f) gutterPx * 0.5f else 0f
+                                val bo = r.bottom * h - if (r.bottom < 0.999f) gutterPx * 0.5f else 0f
+                                addRoundRect(
+                                    androidx.compose.ui.geometry.RoundRect(
+                                        left = l,
+                                        top = t,
+                                        right = ri.coerceAtLeast(l + 4f),
+                                        bottom = bo.coerceAtLeast(t + 4f),
+                                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(cornerPx, cornerPx)
+                                    )
+                                )
+                            }
+                        }
+                        drawPath(path = maskPath, color = Color(0xFF0A0B0E))
+                        splitRects.forEachIndexed { idx, r ->
+                            val l = r.left * w + if (r.left > 0.001f && !isPipSplit) gutterPx * 0.5f else 0f
+                            val t = r.top * h + if (r.top > 0.001f && !isPipSplit) gutterPx * 0.5f else 0f
+                            val ri = r.right * w - if (r.right < 0.999f && !isPipSplit) gutterPx * 0.5f else 0f
+                            val bo = r.bottom * h - if (r.bottom < 0.999f && !isPipSplit) gutterPx * 0.5f else 0f
+                            val cr = if (isPipSplit && idx == 1) cornerPx * 1.4f else cornerPx
+                            drawRoundRect(
+                                color = Color.White.copy(alpha = if (isPipSplit && idx == 1) 0.72f else 0.28f),
+                                topLeft = Offset(l, t),
+                                size = androidx.compose.ui.geometry.Size((ri - l).coerceAtLeast(2f), (bo - t).coerceAtLeast(2f)),
+                                cornerRadius = androidx.compose.ui.geometry.CornerRadius(cr, cr),
+                                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.2.dp.toPx())
+                            )
+                        }
+                    }
+                }
+                val projectFrame = project.activeFrame
+                if (projectFrame != null && projectFrame.isActive) {
+                    val frameStamp = remember(project.createdAt, playheadUs / 1_000_000L) {
+                        com.kimo.feature.camera.sensors.CameraLiveStampData(
+                            epochMillis = project.createdAt + (playheadUs / 1000L).coerceAtLeast(0L),
+                            locationPermissionGranted = false
+                        )
+                    }
+                    com.kimo.feature.camera.presentation.components.CameraLiveFrameOverlay(
+                        customization = projectFrame,
+                        stampData = frameStamp,
+                        exifSummary = "${project.frameRateNumerator}fps · ${project.aspectRatio.label}",
+                        isCompactPreviewCard = false,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .zIndex(176f)
+                    )
+                }
+
                 // 6. Frameless Center Snapping Guide Crosshairs + Transient Transform Readout (only while actively dragging/pinching/rotating)
                 if (showHorizontalGuide) {
                     Box(

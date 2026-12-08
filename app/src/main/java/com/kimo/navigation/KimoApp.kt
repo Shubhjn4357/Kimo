@@ -928,6 +928,8 @@ fun KimoApp(viewModel: MainViewModel) {
                             onUpdateSelectedClipTransitions = viewModel::updateSelectedClipTransitions,
                             onApplyTransitionToAllCuts = viewModel::applyTransitionToAllCuts,
                             onUpdateProjectVideoFormat = viewModel::updateProjectVideoFormat,
+                            onUpdateProjectFrame = viewModel::updateActiveProjectFrame,
+                            onUpdateProjectSplitCollage = viewModel::updateActiveProjectSplitCollage,
                             onExtractAudioFromVideo = viewModel::extractAudioFromSelectedVideoClip,
                             onBeginTransformEdit = viewModel::pushTransformUndoSnapshot,
                             onUpdateSelectedTransform = viewModel::updateSelectedClipTransform,

@@ -369,8 +369,12 @@ fun CameraMultiPanelOverlay(
                         .align(Alignment.TopStart)
                         .padding(8.dp)
                 ) {
+                    val isSeqTarget = panelState.sequentialCaptureEnabled &&
+                        panelState.sequentialNextSlotIndex == slotIndex &&
+                        frozenBitmap == null
                     val badgeText = when {
                         frozenBitmap != null -> "LOCKED ${slotIndex + 1}"
+                        isSeqTarget -> "NEXT ${slotIndex + 1}/${panelState.layout.panelCount}"
                         slotIndex == 1 && hasConcurrentDualHardware -> if (dualCameraSwapped) "REAR" else "FRONT"
                         slotIndex == 0 && hasConcurrentDualHardware -> if (dualCameraSwapped) "FRONT" else "REAR"
                         else -> "CAM ${slotIndex + 1}"
@@ -850,10 +854,15 @@ private fun PanelLivePlaceholder(slotIndex: Int, subtitle: String) {
 @Composable
 fun CameraMultiPanelHudBar(
     panelState: MultiPanelState,
+    hasFrozenSlots: Boolean = false,
+    showAudioMixControl: Boolean = true,
     hapticsEnabled: Boolean,
     onSelectLayout: (MultiPanelLayoutStyle) -> Unit,
     onCycleGutter: () -> Unit,
     onResetSplits: () -> Unit,
+    onToggleSequentialCapture: () -> Unit = {},
+    onClearFrozenSlots: () -> Unit = {},
+    onSetDualAudioMix: (Float) -> Unit = {},
     onOpenFramesDeck: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -873,7 +882,7 @@ fun CameraMultiPanelHudBar(
             .fillMaxWidth()
             .testTag("camera_multi_panel_hud")
     ) {
-        // Row 1: Clean borderless frame-count tabs (2 / 3 / 4 Frames) + quick Gap / Reset / Frames buttons
+        // Row 1: Clean borderless frame-count tabs (2 / 3 / 4 Frames)
         Row(
             horizontalArrangement = Arrangement.spacedBy(14.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -921,46 +930,10 @@ fun CameraMultiPanelHudBar(
             Surface(
                 onClick = {
                     KimoHaptics.performSnapTick(view, hapticsEnabled)
-                    onCycleGutter()
-                },
-                shape = RoundedCornerShape(10.dp),
-                color = Color.Black.copy(alpha = 0.28f),
-                border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.28f)),
-                modifier = Modifier.testTag("dual_panel_gutter_btn")
-            ) {
-                Text(
-                    text = if (panelState.gutterWidthDp <= 0.5f) "NO GAP" else "GAP ${panelState.gutterWidthDp.roundToInt()}",
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold),
-                    color = Color.White,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                )
-            }
-
-            Surface(
-                onClick = {
-                    KimoHaptics.performSnapTick(view, hapticsEnabled)
-                    onResetSplits()
-                },
-                shape = RoundedCornerShape(10.dp),
-                color = Color.Black.copy(alpha = 0.28f),
-                border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.28f)),
-                modifier = Modifier.testTag("dual_panel_reset_btn")
-            ) {
-                Text(
-                    text = "EVEN",
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold),
-                    color = Color.White,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                )
-            }
-
-            Surface(
-                onClick = {
-                    KimoHaptics.performSnapTick(view, hapticsEnabled)
                     onOpenFramesDeck()
                 },
                 shape = RoundedCornerShape(10.dp),
-                color = Color(0xFFD71921).copy(alpha = 0.26f),
+                color = Color(0xFFD71921).copy(alpha = 0.28f),
                 border = BorderStroke(0.9.dp, Color(0xFFD71921).copy(alpha = 0.85f)),
                 modifier = Modifier.testTag("dual_panel_open_frames_btn")
             ) {
@@ -973,7 +946,145 @@ fun CameraMultiPanelHudBar(
             }
         }
 
-        // Row 2: Visual layout style cards with crisp geometric preview diagrams
+        // Row 2: Quick Collage actions — Sequential Shutter, Clear Frozen, Gap, Even Splits, & Dual Mic Mix
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            item("seq") {
+                val seqActive = panelState.sequentialCaptureEnabled
+                Surface(
+                    onClick = {
+                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                        onToggleSequentialCapture()
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (seqActive) KimoPalette.FocusGold else Color.Black.copy(alpha = 0.30f),
+                    border = BorderStroke(
+                        0.9.dp,
+                        if (seqActive) KimoPalette.FocusGold else Color.White.copy(alpha = 0.30f)
+                    ),
+                    modifier = Modifier.testTag("dual_panel_sequential_btn")
+                ) {
+                    Text(
+                        text = if (seqActive) {
+                            "SEQ ${panelState.sequentialNextSlotIndex + 1}/${panelState.layout.panelCount}"
+                        } else {
+                            "BOOTH SEQ"
+                        },
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = if (seqActive) Color.Black else Color.White,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                    )
+                }
+            }
+            if (hasFrozenSlots) {
+                item("clear") {
+                    Surface(
+                        onClick = {
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            onClearFrozenSlots()
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color(0xFFEF4444).copy(alpha = 0.32f),
+                        border = BorderStroke(0.9.dp, Color(0xFFEF4444).copy(alpha = 0.78f)),
+                        modifier = Modifier.testTag("dual_panel_clear_frozen_btn")
+                    ) {
+                        Text(
+                            text = "CLEAR",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold),
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+            item("gutter") {
+                Surface(
+                    onClick = {
+                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                        onCycleGutter()
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    color = Color.Black.copy(alpha = 0.28f),
+                    border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.28f)),
+                    modifier = Modifier.testTag("dual_panel_gutter_btn")
+                ) {
+                    Text(
+                        text = if (panelState.gutterWidthDp <= 0.5f) "NO GAP" else "GAP ${panelState.gutterWidthDp.roundToInt()}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold),
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
+            item("even") {
+                Surface(
+                    onClick = {
+                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                        onResetSplits()
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    color = Color.Black.copy(alpha = 0.28f),
+                    border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.28f)),
+                    modifier = Modifier.testTag("dual_panel_reset_btn")
+                ) {
+                    Text(
+                        text = "EVEN",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold),
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
+            if (showAudioMixControl) {
+                item("audio_mix") {
+                    val bal = panelState.audioMixBalance
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color.Black.copy(alpha = 0.34f))
+                            .border(0.8.dp, Color.White.copy(alpha = 0.26f), RoundedCornerShape(10.dp))
+                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                            .testTag("dual_panel_audio_mix_bar")
+                    ) {
+                        listOf(
+                            "MAIN" to 0.1f,
+                            "50/50" to 0.5f,
+                            "VOICE+" to 0.9f
+                        ).forEach { (label, target) ->
+                            val selected = abs(bal - target) < 0.22f
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontSize = 8.5.sp,
+                                    fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium
+                                ),
+                                color = if (selected) Color.Black else Color.White.copy(alpha = 0.80f),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .background(if (selected) KimoPalette.FocusGold else Color.Transparent)
+                                    .clickable {
+                                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                        onSetDualAudioMix(target)
+                                    }
+                                    .padding(horizontal = 6.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Row 3: Visual layout style cards with crisp geometric preview diagrams
         LazyRow(
             contentPadding = PaddingValues(horizontal = 18.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),

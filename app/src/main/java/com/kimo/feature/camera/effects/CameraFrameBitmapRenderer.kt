@@ -19,8 +19,8 @@ import com.kimo.feature.camera.sensors.CameraLiveStampData
  * Hardware-independent Android Canvas renderer that bakes:
  * 1. Multi-Panel 2/3/4-frame Split & Collage layouts (respecting user's live draggable split ratios
  *    and per-panel pinch/zoom/rotate/mirror transforms + frozen slot snapshots), AND
- * 2. Any active Custom Camera Frame + Live Clock / Date / GPS Location / EXIF stamp
- * directly onto captured JPEG bitmaps so saved photos match the live viewfinder 1:1.
+ * 2. Any active Custom Camera Frame + Live Clock / Date / GPS Location / Compass / Altitude / Weather / EXIF stamp
+ * directly onto captured JPEG bitmaps (and transparent Media3 video overlays) so saved media matches live 1:1.
  */
 object CameraFrameBitmapRenderer {
 
@@ -103,7 +103,7 @@ object CameraFrameBitmapRenderer {
 
     /**
      * Bakes the active [CameraFrameCustomization] and real [CameraLiveStampData] (clock, date,
-     * GPS city/coordinates, EXIF, and user custom caption) onto [source].
+     * GPS city/coordinates, compass, altitude, weather, EXIF, and user custom caption) onto [source].
      */
     fun applyFrameOverlay(
         source: Bitmap,
@@ -114,7 +114,6 @@ object CameraFrameBitmapRenderer {
         if (!customization.isActive) return source
         val w = source.width.coerceAtLeast(1)
         val h = source.height.coerceAtLeast(1)
-        val unit = minOf(w, h).toFloat()
         val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
 
@@ -134,6 +133,31 @@ object CameraFrameBitmapRenderer {
         canvas.drawColor(Color.BLACK)
         canvas.drawBitmap(source, feedMatrix, photoPaint)
 
+        drawFrameOverlayLayer(
+            canvas = canvas,
+            w = w.toFloat(),
+            h = h.toFloat(),
+            customization = customization,
+            stampData = stampData,
+            exifSummary = exifSummary
+        )
+        return out
+    }
+
+    /**
+     * Draws ONLY the transparent hollow frame borders and live typographic telemetry stamps onto [canvas].
+     * Shared by both still JPEG baking and Media3 [BitmapOverlay] video export.
+     */
+    fun drawFrameOverlayLayer(
+        canvas: Canvas,
+        w: Float,
+        h: Float,
+        customization: CameraFrameCustomization,
+        stampData: CameraLiveStampData,
+        exifSummary: String = "24mm · f/1.8"
+    ) {
+        if (!customization.isActive) return
+        val unit = minOf(w, h)
         val spec = customization.spec
         val borderArgb = customization.effectiveBorderHex.toInt()
         val accentArgb = customization.effectiveAccentHex.toInt()
@@ -141,7 +165,7 @@ object CameraFrameBitmapRenderer {
         val isLightBorder = borderAlpha > 120 &&
             (0.299f * Color.red(borderArgb) + 0.587f * Color.green(borderArgb) + 0.114f * Color.blue(borderArgb)) > 140f
         val textArgb = if (isLightBorder) Color.rgb(20, 21, 24) else Color.rgb(246, 247, 249)
-        val mutedTextArgb = Color.argb(170, Color.red(textArgb), Color.green(textArgb), Color.blue(textArgb))
+        val mutedTextArgb = Color.argb(180, Color.red(textArgb), Color.green(textArgb), Color.blue(textArgb))
         val thick = customization.borderThicknessScale.coerceIn(0.55f, 1.65f)
         val cornerPx = (customization.cornerRadiusDp / 360f) * unit
 
@@ -149,7 +173,7 @@ object CameraFrameBitmapRenderer {
             if (borderAlpha <= 5) return
             val p = Path().apply {
                 fillType = Path.FillType.EVEN_ODD
-                addRect(0f, 0f, w.toFloat(), h.toFloat(), Path.Direction.CW)
+                addRect(0f, 0f, w, h, Path.Direction.CW)
                 addRoundRect(
                     RectF(l, t, w - r, h - b),
                     rad,
@@ -173,8 +197,8 @@ object CameraFrameBitmapRenderer {
             CameraFrameStyleId.ANAMORPHIC_239 -> {
                 val barH = h * 0.145f * thick.coerceIn(0.65f, 1.35f)
                 val p = Paint().apply { color = borderArgb }
-                canvas.drawRect(0f, 0f, w.toFloat(), barH, p)
-                canvas.drawRect(0f, h - barH, w.toFloat(), h.toFloat(), p)
+                canvas.drawRect(0f, 0f, w, barH, p)
+                canvas.drawRect(0f, h - barH, w, h, p)
             }
             CameraFrameStyleId.KODAK_35MM_SPROCKET,
             CameraFrameStyleId.CONTACT_SHEET_PRO -> {
@@ -204,12 +228,15 @@ object CameraFrameBitmapRenderer {
             }
         }
 
-        // Typographic stamps (live clock, date, GPS city, EXIF, custom caption)
+        // Typographic stamps (live clock, date, GPS city, compass, altitude, weather, EXIF, custom caption)
         val clockText = if (customization.showClockStamp) stampData.formattedClock(customization.use24HourClock) else ""
         val dateText = if (customization.showDateStamp) stampData.formattedDate() else ""
         val placeText = if (customization.showLocationStamp && stampData.locationPermissionGranted) {
             stampData.formattedPlace(fallback = "")
         } else ""
+        val compassText = if (customization.showCompassStamp) stampData.formattedCompass().orEmpty() else ""
+        val altText = if (customization.showAltitudeStamp) stampData.formattedAltitude().orEmpty() else ""
+        val weatherText = if (customization.showWeatherStamp) stampData.formattedWeather().orEmpty() else ""
         val caption = customization.effectiveCaption
 
         val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -220,8 +247,9 @@ object CameraFrameBitmapRenderer {
         }
         val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = mutedTextArgb
-            textSize = unit * 0.028f
+            textSize = unit * 0.026f
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
+            setShadowLayer(unit * 0.006f, 0f, unit * 0.002f, Color.argb(120, 0, 0, 0))
         }
 
         if (spec.id == CameraFrameStyleId.QUARTZ_DATE_98) {
@@ -238,10 +266,13 @@ object CameraFrameBitmapRenderer {
             val primaryLine = caption.ifBlank { placeText.ifBlank { clockText } }
             val subLine = listOfNotNull(
                 placeText.takeIf { it.isNotBlank() && it != primaryLine },
+                weatherText.takeIf { it.isNotBlank() },
+                compassText.takeIf { it.isNotBlank() },
+                altText.takeIf { it.isNotBlank() },
                 dateText.takeIf { it.isNotBlank() },
                 clockText.takeIf { it.isNotBlank() && it != primaryLine },
                 exifSummary.takeIf { spec.usesExif && customization.showExifStamp }
-            ).joinToString(" · ")
+            ).take(4).joinToString(" · ")
 
             val centered = spec.id in setOf(
                 CameraFrameStyleId.POLAROID_CLASSIC,
@@ -257,9 +288,8 @@ object CameraFrameBitmapRenderer {
                 canvas.drawText(primaryLine, anchorX, baseY, titlePaint)
             }
             if (subLine.isNotBlank()) {
-                canvas.drawText(subLine, anchorX, baseY + unit * 0.038f, subPaint)
+                canvas.drawText(subLine, anchorX, baseY + unit * 0.036f, subPaint)
             }
         }
-        return out
     }
 }

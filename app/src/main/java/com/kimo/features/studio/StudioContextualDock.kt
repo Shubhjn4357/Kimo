@@ -1,6 +1,7 @@
 package com.kimo.features.studio
 import com.kimo.core.ui.icons.AppIcons
 import com.kimo.core.ui.icons.AudioIcons
+import com.kimo.core.ui.icons.CameraIcons
 import com.kimo.core.ui.icons.EditorIcons
 import com.kimo.core.ui.icons.MediaIcons
 
@@ -92,6 +93,7 @@ enum class StudioToolOption(
     MOTION("Animate", AppIcons.Sparkle, "dock_tool_motion"),
     COLOR("Color", EditorIcons.Tune, "dock_tool_color"),
     LOOKS("Filters", EditorIcons.ColorPalette, "dock_tool_looks"),
+    FRAMES("Frames", CameraIcons.Frames, "dock_tool_frames"),
     AUDIO("Sound", AudioIcons.VolumeOn, "dock_tool_audio"),
     EXTRACT_AUDIO("Detach Sound", AudioIcons.Waveform, "dock_tool_extract_audio"),
     VOICEOVER("Voiceover", AudioIcons.Voiceover, "dock_tool_voiceover"),
@@ -119,6 +121,7 @@ object StudioContextualTools {
                 StudioToolOption.SUBTITLES,
                 StudioToolOption.COLOR,
                 StudioToolOption.LOOKS,
+                StudioToolOption.FRAMES,
                 StudioToolOption.MOTION,
                 StudioToolOption.VOICEOVER,
                 StudioToolOption.MUSIC,
@@ -138,6 +141,7 @@ object StudioContextualTools {
                 StudioToolOption.CUT,
                 StudioToolOption.COLOR,
                 StudioToolOption.LOOKS,
+                StudioToolOption.FRAMES,
                 StudioToolOption.AUDIO,
                 StudioToolOption.MOTION,
                 StudioToolOption.CUTOUTS,
@@ -150,6 +154,7 @@ object StudioContextualTools {
                 StudioToolOption.MOTION,
                 StudioToolOption.COLOR,
                 StudioToolOption.LOOKS,
+                StudioToolOption.FRAMES,
                 StudioToolOption.CUT,
                 StudioToolOption.DELETE
             )

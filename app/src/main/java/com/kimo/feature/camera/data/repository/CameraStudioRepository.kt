@@ -17,6 +17,7 @@ import com.kimo.feature.camera.domain.model.CameraQualityConfig
 import com.kimo.feature.camera.domain.model.CreatorIdea
 import com.kimo.feature.camera.domain.model.ProPresetSlot
 import com.kimo.feature.camera.domain.model.RecordedTake
+import com.kimo.feature.camera.domain.model.SavedFramePreset
 import com.kimo.feature.camera.domain.model.SavedProPreset
 import com.kimo.feature.camera.domain.model.StoryboardScene
 import com.kimo.feature.camera.domain.model.TeleprompterConfig
@@ -61,6 +62,7 @@ class CameraStudioRepository(
     suspend fun saveFavoriteTemplates(ids: Set<String>) = prefsDataStore.saveFavoriteTemplates(ids)
     suspend fun saveLastActiveScriptId(id: String?) = prefsDataStore.saveLastActiveScriptId(id)
     suspend fun saveProPresets(presets: Map<ProPresetSlot, SavedProPreset>) = prefsDataStore.saveProPresets(presets)
+    suspend fun saveFramePresets(presets: List<SavedFramePreset>) = prefsDataStore.saveFramePresets(presets)
 
     suspend fun upsertScript(script: TeleprompterScript): TeleprompterScript {
         val now = System.currentTimeMillis()

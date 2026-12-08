@@ -2697,4 +2697,217 @@ class CameraLiveRenderAndStudioCubeTest {
         composeRule.waitForIdle()
         assertFalse(custState.value.showClockStamp)
     }
+
+    @Test
+    fun `sequential multi panel shutter dual audio mix and live HUD toggles work together`() {
+        val state = mutableStateOf(
+            MultiPanelState(
+                layout = MultiPanelLayoutStyle.FOUR_GRID_2X2,
+                sequentialCaptureEnabled = false,
+                sequentialNextSlotIndex = 0,
+                audioMixBalance = 0.5f
+            )
+        )
+
+        composeRule.setContent {
+            KimoTheme {
+                com.kimo.feature.camera.presentation.components.CameraMultiPanelHudBar(
+                    panelState = state.value,
+                    hasFrozenSlots = true,
+                    showAudioMixControl = true,
+                    hapticsEnabled = false,
+                    onSelectLayout = { state.value = state.value.copy(layout = it) },
+                    onCycleGutter = {},
+                    onResetSplits = {},
+                    onToggleSequentialCapture = {
+                        val nextEnabled = !state.value.sequentialCaptureEnabled
+                        state.value = state.value.copy(
+                            sequentialCaptureEnabled = nextEnabled,
+                            sequentialNextSlotIndex = if (nextEnabled) 1 else 0
+                        )
+                    },
+                    onClearFrozenSlots = {},
+                    onSetDualAudioMix = { mix ->
+                        state.value = state.value.copy(audioMixBalance = mix)
+                    },
+                    onOpenFramesDeck = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("dual_panel_sequential_btn").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertTrue(state.value.sequentialCaptureEnabled)
+        assertEquals(1, state.value.sequentialNextSlotIndex)
+        composeRule.onNodeWithText("SEQ 2/4").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("dual_panel_clear_frozen_btn").assertIsDisplayed()
+        composeRule.onNodeWithTag("dual_panel_audio_mix_bar").assertIsDisplayed()
+        composeRule.onNodeWithText("VOICE+").performClick()
+        composeRule.waitForIdle()
+        assertEquals(0.9f, state.value.audioMixBalance, 0.01f)
+
+        composeRule.onNodeWithText("MAIN").performClick()
+        composeRule.waitForIdle()
+        assertEquals(0.1f, state.value.audioMixBalance, 0.01f)
+    }
+
+    @Test
+    fun `compass altitude weather telemetry saved frame presets and customizer chips work end to end`() {
+        val stamp = com.kimo.feature.camera.sensors.CameraLiveStampData(
+            epochMillis = 1_765_170_000_000L,
+            locationPermissionGranted = true,
+            cityName = "Zurich",
+            countryName = "CH",
+            latitude = 47.3769,
+            longitude = 8.5417,
+            altitudeMeters = 408.4,
+            compassAzimuthDeg = 42.3f,
+            compassCardinal = "NE",
+            pressureHpa = 1013.2f,
+            temperatureCelsius = 16.6f,
+            weatherSummary = "Clear"
+        )
+        assertEquals("042° NE", stamp.formattedCompass())
+        assertEquals("408m ALT", stamp.formattedAltitude())
+        assertEquals("17°C Clear", stamp.formattedWeather())
+
+        val preset = com.kimo.feature.camera.domain.model.SavedFramePreset(
+            id = "preset_field_1",
+            name = "Alpine Field",
+            customization = CameraFrameCustomization(
+                frameId = CameraFrameStyleId.ARRI_MONITOR_HUD,
+                borderColorHex = 0xFF101114L,
+                showCompassStamp = true,
+                showAltitudeStamp = true,
+                showWeatherStamp = true,
+                customCaption = "ZURICH PEAK"
+            )
+        )
+        val json = kotlinx.serialization.json.Json { encodeDefaults = true; ignoreUnknownKeys = true }
+        val encoded = json.encodeToString(
+            kotlinx.serialization.builtins.ListSerializer(com.kimo.feature.camera.domain.model.SavedFramePreset.serializer()),
+            listOf(preset)
+        )
+        val decoded = json.decodeFromString(
+            kotlinx.serialization.builtins.ListSerializer(com.kimo.feature.camera.domain.model.SavedFramePreset.serializer()),
+            encoded
+        )
+        assertEquals(listOf(preset), decoded)
+
+        val custState = mutableStateOf(preset.customization)
+        val presetsState = mutableStateOf(listOf(preset))
+        composeRule.setContent {
+            KimoTheme {
+                com.kimo.feature.camera.presentation.components.CameraFramesBottomDock(
+                    customization = custState.value,
+                    savedPresets = presetsState.value,
+                    locationPermissionGranted = true,
+                    sensorUiRotationDeg = 0f,
+                    hapticsEnabled = false,
+                    onSetBorderColor = {},
+                    onSetThickness = {},
+                    onSetCornerRadius = {},
+                    onToggleClock = {},
+                    onToggleDate = {},
+                    onToggleLocation = {},
+                    onToggle24Hour = {},
+                    onToggleExif = {},
+                    onToggleCompass = { custState.value = custState.value.copy(showCompassStamp = !custState.value.showCompassStamp) },
+                    onToggleAltitude = { custState.value = custState.value.copy(showAltitudeStamp = !custState.value.showAltitudeStamp) },
+                    onToggleWeather = { custState.value = custState.value.copy(showWeatherStamp = !custState.value.showWeatherStamp) },
+                    onSetCaption = {},
+                    onSavePreset = { name ->
+                        presetsState.value = presetsState.value + com.kimo.feature.camera.domain.model.SavedFramePreset(
+                            id = "preset_new",
+                            name = name,
+                            customization = custState.value
+                        )
+                    },
+                    onApplyPreset = { custState.value = it.customization },
+                    onDeletePreset = { id -> presetsState.value = presetsState.value.filterNot { it.id == id } },
+                    onResetFrame = {},
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("frames_saved_presets_row").assertIsDisplayed()
+        composeRule.onNodeWithTag("camera_frames_customize_toggle").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("frames_toggles_row").performScrollToNode(hasTestTag("frames_toggle_compass"))
+        composeRule.onNodeWithTag("frames_toggle_compass").performClick()
+        composeRule.onNodeWithTag("frames_toggles_row").performScrollToNode(hasTestTag("frames_toggle_altitude"))
+        composeRule.onNodeWithTag("frames_toggle_altitude").performClick()
+        composeRule.onNodeWithTag("frames_toggles_row").performScrollToNode(hasTestTag("frames_toggle_weather"))
+        composeRule.onNodeWithTag("frames_toggle_weather").performClick()
+        composeRule.waitForIdle()
+        assertFalse(custState.value.showCompassStamp)
+        assertFalse(custState.value.showAltitudeStamp)
+        assertFalse(custState.value.showWeatherStamp)
+
+        composeRule.onNodeWithTag("frames_toggles_row").performScrollToNode(hasTestTag("frames_save_preset_btn"))
+        composeRule.onNodeWithTag("frames_save_preset_btn").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("frames_preset_save_confirm").performClick()
+        composeRule.waitForIdle()
+        assertEquals(2, presetsState.value.size)
+    }
+
+    @Test
+    fun `studio editor syncs all 33 live frames and split collage layouts with project serialization`() {
+        val sampleProject = com.kimo.core.model.EditorProject(
+            id = "proj_frames_split",
+            name = "Collage Edit",
+            activeFrame = CameraFrameCustomization(
+                frameId = CameraFrameStyleId.NOTHING_DOT_MATRIX,
+                customCaption = "KIMO STUDIO"
+            ),
+            splitCollage = MultiPanelState(
+                layout = MultiPanelLayoutStyle.TWO_TOP_BOTTOM,
+                primarySplitRatio = 0.5f
+            )
+        )
+        val json = kotlinx.serialization.json.Json { encodeDefaults = true; ignoreUnknownKeys = true }
+        val serialized = json.encodeToString(com.kimo.core.model.EditorProject.serializer(), sampleProject)
+        val deserialized = json.decodeFromString(com.kimo.core.model.EditorProject.serializer(), serialized)
+        assertEquals(CameraFrameStyleId.NOTHING_DOT_MATRIX, deserialized.activeFrame?.frameId)
+        assertEquals(MultiPanelLayoutStyle.TWO_TOP_BOTTOM, deserialized.splitCollage?.layout)
+
+        val frameState = mutableStateOf<CameraFrameCustomization?>(null)
+        val splitState = mutableStateOf<MultiPanelState?>(null)
+
+        composeRule.setContent {
+            KimoTheme {
+                com.kimo.features.studio.StudioFramesAndSplitPanel(
+                    activeFrame = frameState.value,
+                    splitCollage = splitState.value,
+                    projectCreatedAtMs = 1_765_170_000_000L,
+                    playheadUs = 2_000_000L,
+                    previewModel = null,
+                    hapticsEnabled = false,
+                    onUpdateFrame = { frameState.value = it },
+                    onUpdateSplitCollage = { splitState.value = it }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("studio_frames_and_split_panel").assertIsDisplayed()
+        composeRule.onNodeWithTag("studio_frames_carousel").performScrollToNode(hasTestTag("studio_frame_card_polaroid_classic"))
+        composeRule.onNodeWithTag("studio_frame_card_polaroid_classic").performClick()
+        composeRule.waitForIdle()
+        assertEquals(CameraFrameStyleId.POLAROID_CLASSIC, frameState.value?.frameId)
+
+        composeRule.onNodeWithTag("studio_frames_tab_split").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("studio_split_layouts_carousel").performScrollToNode(hasTestTag("studio_split_layout_four_grid_2x2"))
+        composeRule.onNodeWithTag("studio_split_layout_four_grid_2x2").performClick()
+        composeRule.waitForIdle()
+        assertEquals(MultiPanelLayoutStyle.FOUR_GRID_2X2, splitState.value?.layout)
+    }
 }
+

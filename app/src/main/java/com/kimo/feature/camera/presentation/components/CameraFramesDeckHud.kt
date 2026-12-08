@@ -84,6 +84,7 @@ import com.kimo.feature.camera.domain.model.CameraFrameCategory
 import com.kimo.feature.camera.domain.model.CameraFrameCustomization
 import com.kimo.feature.camera.domain.model.CameraFrameSpec
 import com.kimo.feature.camera.domain.model.CameraFrameStyleId
+import com.kimo.feature.camera.domain.model.SavedFramePreset
 import com.kimo.feature.camera.sensors.CameraLiveStampData
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
@@ -576,6 +577,7 @@ fun CameraFramesLiveCardDeck(
 @Composable
 fun CameraFramesBottomDock(
     customization: CameraFrameCustomization,
+    savedPresets: List<SavedFramePreset> = emptyList(),
     locationPermissionGranted: Boolean,
     sensorUiRotationDeg: Float,
     hapticsEnabled: Boolean,
@@ -587,7 +589,13 @@ fun CameraFramesBottomDock(
     onToggleLocation: () -> Unit,
     onToggle24Hour: () -> Unit,
     onToggleExif: () -> Unit,
+    onToggleCompass: () -> Unit = {},
+    onToggleAltitude: () -> Unit = {},
+    onToggleWeather: () -> Unit = {},
     onSetCaption: (String) -> Unit,
+    onSavePreset: (String) -> Unit = {},
+    onApplyPreset: (SavedFramePreset) -> Unit = {},
+    onDeletePreset: (String) -> Unit = {},
     onResetFrame: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
@@ -595,8 +603,12 @@ fun CameraFramesBottomDock(
     val view = LocalView.current
     var showCustomizer by remember { mutableStateOf(false) }
     var showCaptionDialog by remember { mutableStateOf(false) }
+    var showSavePresetDialog by remember { mutableStateOf(false) }
     var captionDraft by remember(customization.customCaption, customization.frameId) {
         mutableStateOf(customization.effectiveCaption)
+    }
+    var presetNameDraft by remember(customization.frameId, savedPresets.size) {
+        mutableStateOf(customization.spec.name)
     }
 
     val uiRot by animateFloatAsState(
@@ -639,6 +651,40 @@ fun CameraFramesBottomDock(
         )
     }
 
+    if (showSavePresetDialog) {
+        AlertDialog(
+            onDismissRequest = { showSavePresetDialog = false },
+            title = { Text("Save Frame Preset", fontWeight = FontWeight.Bold) },
+            text = {
+                OutlinedTextField(
+                    value = presetNameDraft,
+                    onValueChange = { presetNameDraft = it.take(28) },
+                    singleLine = true,
+                    label = { Text("Preset Name") },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("frames_preset_name_input")
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onSavePreset(presetNameDraft.trim().ifBlank { customization.spec.name })
+                        showSavePresetDialog = false
+                    },
+                    modifier = Modifier.testTag("frames_preset_save_confirm")
+                ) {
+                    Text("Save")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSavePresetDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -646,7 +692,64 @@ fun CameraFramesBottomDock(
             .fillMaxWidth()
             .testTag("camera_frames_bottom_dock")
     ) {
-        // Inline live customization tray (color swatches, stamp chips, thickness & corner sliders)
+        // Saved Frame Presets quick strip when user has saved custom combinations
+        if (savedPresets.isNotEmpty()) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("frames_saved_presets_row")
+            ) {
+                items(savedPresets, key = { it.id }) { preset ->
+                    val isCurrent = customization == preset.customization
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (isCurrent) FramesAccentRed else Color.Black.copy(alpha = 0.45f))
+                            .border(
+                                0.8.dp,
+                                if (isCurrent) FramesAccentRed else Color.White.copy(alpha = 0.28f),
+                                RoundedCornerShape(12.dp)
+                            )
+                            .clickable {
+                                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                onApplyPreset(preset)
+                            }
+                            .padding(start = 10.dp, end = 6.dp, top = 5.dp, bottom = 5.dp)
+                            .testTag("frames_preset_chip_${preset.id}")
+                    ) {
+                        Text(
+                            text = preset.name,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Icon(
+                            imageVector = AppIcons.Close,
+                            contentDescription = "Delete saved preset ${preset.name}",
+                            tint = Color.White.copy(alpha = 0.78f),
+                            modifier = Modifier
+                                .size(14.dp)
+                                .clickable {
+                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                    onDeletePreset(preset.id)
+                                }
+                                .testTag("frames_preset_delete_${preset.id}")
+                        )
+                    }
+                }
+            }
+        }
+
+        // Inline live customization tray (color swatches, stamp chips, presets, thickness & corner sliders)
         AnimatedVisibility(
             visible = showCustomizer && customization.isActive,
             enter = fadeIn(tween(150)) + expandVertically(),
@@ -704,7 +807,8 @@ fun CameraFramesBottomDock(
                 // Row 2: Live Data Stamp toggles (Clock, Date, Location, 24h, EXIF, Edit Text)
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.testTag("frames_toggles_row")
                 ) {
                     item("clock") {
                         FrameToggleChip("Clock", customization.showClockStamp, "frames_toggle_clock") {
@@ -740,10 +844,35 @@ fun CameraFramesBottomDock(
                             onToggleExif()
                         }
                     }
+                    item("compass") {
+                        FrameToggleChip("Compass", customization.showCompassStamp, "frames_toggle_compass") {
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            onToggleCompass()
+                        }
+                    }
+                    item("altitude") {
+                        FrameToggleChip("Altitude", customization.showAltitudeStamp, "frames_toggle_altitude") {
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            onToggleAltitude()
+                        }
+                    }
+                    item("weather") {
+                        FrameToggleChip("Weather", customization.showWeatherStamp, "frames_toggle_weather") {
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            onToggleWeather()
+                        }
+                    }
                     item("caption") {
                         FrameToggleChip("Edit Text", customization.customCaption.isNotBlank(), "frames_edit_caption_btn") {
                             KimoHaptics.performSnapTick(view, hapticsEnabled)
                             showCaptionDialog = true
+                        }
+                    }
+                    item("save_preset") {
+                        FrameToggleChip("+ Save Preset", false, "frames_save_preset_btn") {
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            presetNameDraft = customization.customCaption.ifBlank { customization.spec.name }
+                            showSavePresetDialog = true
                         }
                     }
                 }

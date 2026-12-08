@@ -19,6 +19,7 @@ import com.kimo.feature.camera.domain.model.CameraQualityConfig
 import com.kimo.feature.camera.domain.model.CameraResolution
 import com.kimo.feature.camera.domain.model.CinemaFrameGuide
 import com.kimo.feature.camera.domain.model.ProPresetSlot
+import com.kimo.feature.camera.domain.model.SavedFramePreset
 import com.kimo.feature.camera.domain.model.SavedProPreset
 import com.kimo.feature.camera.domain.model.TeleprompterConfig
 import com.kimo.feature.camera.domain.model.TeleprompterScrollDirection
@@ -38,7 +39,8 @@ data class PersistedCameraStudioPrefs(
     val favoriteFilterIds: Set<String> = emptySet(),
     val favoriteTemplateIds: Set<String> = emptySet(),
     val lastActiveScriptId: String? = null,
-    val savedProPresets: Map<ProPresetSlot, SavedProPreset> = emptyMap()
+    val savedProPresets: Map<ProPresetSlot, SavedProPreset> = emptyMap(),
+    val savedFramePresets: List<SavedFramePreset> = emptyList()
 )
 
 class CameraPreferencesDataStore(context: Context) {
@@ -86,6 +88,7 @@ class CameraPreferencesDataStore(context: Context) {
         val FAV_TEMPLATES = stringSetPreferencesKey("fav_template_ids")
         val LAST_SCRIPT_ID = stringPreferencesKey("last_script_id")
         val PRO_PRESETS_JSON = stringPreferencesKey("pro_presets_json")
+        val FRAME_PRESETS_JSON = stringPreferencesKey("frame_presets_json")
     }
 
     private val proPresetJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
@@ -164,7 +167,12 @@ class CameraPreferencesDataStore(context: Context) {
                 runCatching {
                     proPresetJson.decodeFromString<List<SavedProPreset>>(raw).associateBy { it.slot }
                 }.getOrDefault(emptyMap())
-            } ?: emptyMap()
+            } ?: emptyMap(),
+            savedFramePresets = p[Keys.FRAME_PRESETS_JSON]?.let { raw ->
+                runCatching {
+                    proPresetJson.decodeFromString<List<SavedFramePreset>>(raw)
+                }.getOrDefault(emptyList())
+            } ?: emptyList()
         )
     }
 
@@ -233,6 +241,15 @@ class CameraPreferencesDataStore(context: Context) {
         }.getOrNull() ?: return
         dataStore.edit { p ->
             p[Keys.PRO_PRESETS_JSON] = encoded
+        }
+    }
+
+    suspend fun saveFramePresets(presets: List<SavedFramePreset>) {
+        val encoded = runCatching {
+            proPresetJson.encodeToString(presets.take(24))
+        }.getOrNull() ?: return
+        dataStore.edit { p ->
+            p[Keys.FRAME_PRESETS_JSON] = encoded
         }
     }
 }

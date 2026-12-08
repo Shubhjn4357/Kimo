@@ -249,6 +249,8 @@ fun StudioShellScreen(
     onUpdateSelectedClipTransitions: (com.kimo.core.model.ClipTransitionSpec, com.kimo.core.model.ClipTransitionSpec) -> Unit = { _, _ -> },
     onApplyTransitionToAllCuts: (String, Long) -> Unit = { _, _ -> },
     onUpdateProjectVideoFormat: (com.kimo.core.model.ExportResolution?, Int?) -> Unit = { _, _ -> },
+    onUpdateProjectFrame: (com.kimo.feature.camera.domain.model.CameraFrameCustomization?) -> Unit = {},
+    onUpdateProjectSplitCollage: (com.kimo.feature.camera.domain.model.MultiPanelState?) -> Unit = {},
     onExtractAudioFromVideo: () -> Unit = {},
     onBeginTransformEdit: () -> Unit,
     onUpdateSelectedTransform: (TransformSpec, Boolean) -> Unit,
@@ -3965,6 +3967,19 @@ fun StudioShellScreen(
                                 )
                             }
 
+                            StudioToolOption.FRAMES -> {
+                                StudioFramesAndSplitPanel(
+                                    activeFrame = project.activeFrame,
+                                    splitCollage = project.splitCollage,
+                                    projectCreatedAtMs = project.createdAt,
+                                    playheadUs = playheadUs,
+                                    previewModel = selectedClipPreviewModel,
+                                    hapticsEnabled = hapticsEnabled,
+                                    onUpdateFrame = onUpdateProjectFrame,
+                                    onUpdateSplitCollage = onUpdateProjectSplitCollage
+                                )
+                            }
+
                             else -> Unit
                         }
                     }
@@ -3978,7 +3993,9 @@ fun StudioShellScreen(
                             project.links,
                             project.subtitles,
                             project.tracks,
-                            project.aspectRatio
+                            project.aspectRatio,
+                            project.activeFrame,
+                            project.splitCollage
                         ) {
                             buildSet {
                                 val grade = effectiveVisualClip?.colorGrade
@@ -4032,6 +4049,9 @@ fun StudioShellScreen(
                                 }
                                 if (project.aspectRatio != com.kimo.core.model.AspectRatioPreset.PORTRAIT_9_16) {
                                     add(StudioToolOption.FORMAT)
+                                }
+                                if (project.activeFrame?.isActive == true || project.splitCollage != null) {
+                                    add(StudioToolOption.FRAMES)
                                 }
                             }
                         }

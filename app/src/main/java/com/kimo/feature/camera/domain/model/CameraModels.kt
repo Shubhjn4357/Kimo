@@ -901,6 +901,7 @@ data class CameraUiState(
     val multiPanel: MultiPanelState = MultiPanelState(),
     val isDualHardwareConcurrentActive: Boolean = false,
     val activeFrame: CameraFrameCustomization = CameraFrameCustomization(),
+    val savedFramePresets: List<SavedFramePreset> = emptyList(),
     val locationPermissionGranted: Boolean = false,
     val liveStampData: CameraLiveStampData = CameraLiveStampData(),
     val liveAudioLevelDb: Float = -60f,

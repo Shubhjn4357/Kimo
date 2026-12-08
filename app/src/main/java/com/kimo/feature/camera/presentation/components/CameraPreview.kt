@@ -255,12 +255,15 @@ fun CameraPreview(
     onSwapDualCamera: () -> Unit = {},
     onCloseDualCamera: () -> Unit = {},
     liveTileBitmapProvider: () -> ImageBitmap? = { null },
+    frozenSlotBitmaps: Map<Int, ImageBitmap> = emptyMap(),
     onDualHardwareStateChanged: (Boolean, String?) -> Unit = { _, _ -> },
     onSelectMultiPanelSlot: (Int) -> Unit = {},
     onUpdateMultiPanelSplitRatios: (Float?, Float?, Float?) -> Unit = { _, _, _ -> },
     onUpdateMultiPanelPipTransform: (Float, Float, Float, Float) -> Unit = { _, _, _, _ -> },
     onUpdateMultiPanelSlotTransform: (Int, Float, Float, Float, Float) -> Unit = { _, _, _, _, _ -> },
     onResetMultiPanelSlotTransform: (Int) -> Unit = {},
+    onToggleFreezeMultiPanelSlot: (Int, Bitmap?) -> Unit = { _, _ -> },
+    onClearFrozenMultiPanelSlots: () -> Unit = {},
     onToggleMultiPanelSlotMirror: (Int) -> Unit = {},
     onRequestLocationPermission: () -> Unit = {},
     onReady: () -> Unit,
@@ -273,7 +276,6 @@ fun CameraPreview(
     var previewViewRef by remember { mutableStateOf<PreviewView?>(null) }
     var secondaryPreviewViewRef by remember { mutableStateOf<PreviewView?>(null) }
     var dualHardwareBindFailed by remember { mutableStateOf(false) }
-    var frozenSlotBitmaps by remember { mutableStateOf<Map<Int, ImageBitmap>>(emptyMap()) }
     var containerSize by remember { mutableStateOf(IntSize(1, 1)) }
     var isStreaming by remember { mutableStateOf(false) }
     var glProcessorActive by remember { mutableStateOf(true) }
@@ -699,7 +701,7 @@ fun CameraPreview(
             controller.unbindDualConcurrentCamera(unbindProvider = false)
             secondaryPreviewViewRef = null
             dualHardwareBindFailed = false
-            frozenSlotBitmaps = emptyMap()
+            onClearFrozenMultiPanelSlots()
             onDualHardwareStateChanged(false, null)
             return@LaunchedEffect
         }
@@ -1361,14 +1363,12 @@ fun CameraPreview(
                     onResetSlotTransform = onResetMultiPanelSlotTransform,
                     onToggleFreezeSlot = { slotIdx ->
                         if (frozenSlotBitmaps.containsKey(slotIdx)) {
-                            frozenSlotBitmaps = frozenSlotBitmaps - slotIdx
+                            onToggleFreezeMultiPanelSlot(slotIdx, null)
                         } else {
                             val snap = previewViewRef?.let { pv ->
-                                controller.snapshotPreviewBitmap(pv)?.asImageBitmap()
-                            } ?: liveTileBitmapProvider()
-                            if (snap != null) {
-                                frozenSlotBitmaps = frozenSlotBitmaps + (slotIdx to snap)
+                                controller.snapshotPreviewBitmap(pv)
                             }
+                            onToggleFreezeMultiPanelSlot(slotIdx, snap)
                         }
                     },
                     onToggleMirrorSlot = onToggleMultiPanelSlotMirror,

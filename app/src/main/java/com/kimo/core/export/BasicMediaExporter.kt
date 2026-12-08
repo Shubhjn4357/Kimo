@@ -566,9 +566,13 @@ class BasicMediaExporter(private val context: Context) {
         val singleVideoAsset = if (visualClips.size == 1) {
             project.assets.firstOrNull { it.id == visualClips.first().assetId }
         } else null
+        val hasSplitCollage = project.splitCollage != null
+        val hasActiveFrame = project.activeFrame?.isActive == true
         val singleClipIsPlainVideo = singleVideoAsset != null &&
             singleVideoAsset.mediaType == com.kimo.core.model.MediaType.VIDEO &&
             burnIn == null &&
+            !hasSplitCollage &&
+            !hasActiveFrame &&
             visualClips.first().effects.none { it.enabled } &&
             !visualClips.first().colorGrade.enabled &&
             visualClips.first().keyframes.none { it.enabled } &&
@@ -584,6 +588,12 @@ class BasicMediaExporter(private val context: Context) {
                     targetH,
                     Presentation.LAYOUT_SCALE_TO_FIT
                 )
+            )
+        }
+        val splitCollage = project.splitCollage
+        if (splitCollage != null) {
+            compositionVideoEffects.add(
+                com.kimo.feature.camera.effects.MultiPanelVideoGlEffect(splitCollage)
             )
         }
         if (burnIn != null) {

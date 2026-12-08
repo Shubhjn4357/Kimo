@@ -58,6 +58,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -354,6 +355,11 @@ fun CameraScreen(
             // Stream throttled (~11fps, 144x180 4:5 aspect-fill offscreen FBO) live camera frame into GPU Filter & Effect cards
             val shouldSampleLiveTiles = hudMode.shouldSampleLiveTiles
 
+            val frozenPanelRaw by viewModel.frozenPanelBitmaps.collectAsStateWithLifecycle()
+            val frozenPanelImageBitmaps = remember(frozenPanelRaw) {
+                frozenPanelRaw.mapValues { (_, bmp) -> bmp.asImageBitmap() }
+            }
+
             CameraPreview(
                 state = state,
                 controller = viewModel.cameraController,
@@ -382,12 +388,15 @@ fun CameraScreen(
                 onSwapDualCamera = viewModel::swapDualCamera,
                 onCloseDualCamera = { viewModel.setDualCameraMode(DualCameraMode.OFF) },
                 liveTileBitmapProvider = { liveTileBitmapState.value },
+                frozenSlotBitmaps = frozenPanelImageBitmaps,
                 onDualHardwareStateChanged = viewModel::setDualHardwareConcurrentActive,
                 onSelectMultiPanelSlot = viewModel::selectMultiPanelSlot,
                 onUpdateMultiPanelSplitRatios = viewModel::updateMultiPanelSplitRatios,
                 onUpdateMultiPanelPipTransform = viewModel::updateMultiPanelPipTransform,
                 onUpdateMultiPanelSlotTransform = viewModel::updateMultiPanelSlotTransform,
                 onResetMultiPanelSlotTransform = viewModel::resetMultiPanelSlotTransform,
+                onToggleFreezeMultiPanelSlot = viewModel::toggleFreezePanelSlot,
+                onClearFrozenMultiPanelSlots = viewModel::clearFrozenPanelBitmaps,
                 onToggleMultiPanelSlotMirror = viewModel::toggleMultiPanelSlotMirror,
                 onRequestLocationPermission = requestLocationForFrameStamp,
                 onSplitScreenDrag = viewModel::setSplitScreenPosition,
@@ -984,12 +993,18 @@ fun CameraScreen(
                                     onSelectStageWhiteBackdrop = viewModel::setStudioStageWhiteBackdrop
                                 )
                             } else if (state.captureMode == CameraCaptureMode.DUAL && !isCapturing) {
+                                val frozenSlotsNow by viewModel.frozenPanelBitmaps.collectAsStateWithLifecycle()
                                 com.kimo.feature.camera.presentation.components.CameraMultiPanelHudBar(
                                     panelState = state.multiPanel,
+                                    hasFrozenSlots = frozenSlotsNow.isNotEmpty(),
+                                    showAudioMixControl = state.quality.recordAudio,
                                     hapticsEnabled = hapticsEnabled,
                                     onSelectLayout = viewModel::selectMultiPanelLayout,
                                     onCycleGutter = viewModel::cycleMultiPanelGutter,
                                     onResetSplits = viewModel::resetMultiPanelSplits,
+                                    onToggleSequentialCapture = viewModel::toggleSequentialMultiPanelCapture,
+                                    onClearFrozenSlots = viewModel::clearFrozenPanelBitmaps,
+                                    onSetDualAudioMix = viewModel::setDualAudioMixBalance,
                                     onOpenFramesDeck = { viewModel.selectTool(CameraTool.FRAMES) }
                                 )
                             } else {
@@ -1115,6 +1130,7 @@ fun CameraScreen(
                 } else if (isFramesDeckHud) {
                     com.kimo.feature.camera.presentation.components.CameraFramesBottomDock(
                         customization = state.activeFrame,
+                        savedPresets = state.savedFramePresets,
                         locationPermissionGranted = state.locationPermissionGranted,
                         sensorUiRotationDeg = sensorUiRotationDeg,
                         hapticsEnabled = hapticsEnabled,
@@ -1132,7 +1148,13 @@ fun CameraScreen(
                         },
                         onToggle24Hour = viewModel::toggleFrame24Hour,
                         onToggleExif = viewModel::toggleFrameExif,
+                        onToggleCompass = viewModel::toggleFrameCompass,
+                        onToggleAltitude = viewModel::toggleFrameAltitude,
+                        onToggleWeather = viewModel::toggleFrameWeather,
                         onSetCaption = viewModel::setFrameCaption,
+                        onSavePreset = viewModel::saveCurrentFrameAsPreset,
+                        onApplyPreset = viewModel::applySavedFramePreset,
+                        onDeletePreset = viewModel::deleteSavedFramePreset,
                         onResetFrame = viewModel::resetCameraFrame,
                         onDismiss = { viewModel.selectTool(null) }
                     )
