@@ -875,7 +875,6 @@ data class CameraUiState(
     val zoomRatio: Float = 1.0f,
     val exposureIndex: Int = 0,
     val focusIndicator: FocusTapIndicator? = null,
-    val deviceTiltDegrees: Float = 0f,
     val capabilities: CameraCapabilities = CameraCapabilities(),
     val quality: CameraQualityConfig = CameraQualityConfig(),
     val activeTool: CameraTool? = null,
@@ -957,14 +956,11 @@ data class CameraUiState(
     val savedFramePresets: List<SavedFramePreset> = emptyList(),
     val locationPermissionGranted: Boolean = false,
     val liveStampData: CameraLiveStampData = CameraLiveStampData(),
-    val liveAudioLevelDb: Float = -60f,
-    val liveAudioPeakHoldDb: Float = -60f,
-    val liveAudioClipping: Boolean = false,
-    val liveHistogramBins: List<Float> = emptyList(),
-    val activeRecordingMarkersMs: List<Long> = emptyList()
+    val activeRecordingMarkersMs: List<Long> = emptyList(),
+    val showDepthMapOverlay: Boolean = false
 ) {
     val isDualOrMultiPanelActive: Boolean
-        get() = captureMode == CameraCaptureMode.DUAL || dualCameraMode != DualCameraMode.OFF
+        get() = captureMode == CameraCaptureMode.DUAL
 
     val isEffectiveStillCaptureMode: Boolean
         get() = captureMode.isStillCaptureMode ||

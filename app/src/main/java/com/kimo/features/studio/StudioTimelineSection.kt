@@ -66,9 +66,12 @@ import androidx.compose.ui.graphics.graphicsLayer
 import kotlinx.coroutines.launch
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.foundation.layout.defaultMinSize
+import coil.request.ImageRequest
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -253,6 +256,11 @@ fun StudioTimelineSection(
     splitCutUs: Long = -1L,
     onPauseForScrub: () -> Unit = {},
     onClipDragActiveChanged: (Boolean) -> Unit = {},
+    playheadUsProvider: () -> Long = { playheadUs },
+    snapEnabled: Boolean = true,
+    onToggleSnap: ((Boolean) -> Unit)? = null,
+    rippleEnabled: Boolean = false,
+    onToggleRipple: ((Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
@@ -286,6 +294,7 @@ fun StudioTimelineSection(
     val latestZoom by rememberUpdatedState(timelineZoom)
     val latestOnZoomChange by rememberUpdatedState(onZoomChange)
     val latestPlayheadUs by rememberUpdatedState(playheadUs)
+    val latestPlayheadUsProvider by rememberUpdatedState(playheadUsProvider)
     val latestTotalDurationUs by rememberUpdatedState(totalDurationUs)
     val latestPxPerSecPx by rememberUpdatedState(pxPerSecPx)
     val latestOnSeekToUs by rememberUpdatedState(onSeekToUs)
@@ -377,6 +386,67 @@ fun StudioTimelineSection(
             .background(Color(0xFF0A0B0E))
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
+            if ((onToggleSnap != null || onToggleRipple != null) && activeDrag == null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (onToggleSnap != null) {
+                        Surface(
+                            onClick = {
+                                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                onToggleSnap(!snapEnabled)
+                            },
+                            shape = CircleShape,
+                            color = if (snapEnabled) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f) else Color(0xFF171A21),
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (snapEnabled) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.16f)
+                            ),
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 28.dp)
+                                .testTag("studio_timeline_snap_pill")
+                        ) {
+                            Text(
+                                text = if (snapEnabled) "Snap ON" else "Snap OFF",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (snapEnabled) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.72f),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                    if (onToggleRipple != null) {
+                        Surface(
+                            onClick = {
+                                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                onToggleRipple(!rippleEnabled)
+                            },
+                            shape = CircleShape,
+                            color = if (rippleEnabled) MaterialTheme.colorScheme.secondary.copy(alpha = 0.22f) else Color(0xFF171A21),
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (rippleEnabled) MaterialTheme.colorScheme.secondary else Color.White.copy(alpha = 0.16f)
+                            ),
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 28.dp)
+                                .testTag("studio_timeline_ripple_pill")
+                        ) {
+                            Text(
+                                text = if (rippleEnabled) "Ripple ON" else "Ripple OFF",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (rippleEnabled) MaterialTheme.colorScheme.secondary else Color.White.copy(alpha = 0.72f),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
             // Contextual tool strip positioned cleanly ABOVE the filmstrip (never covering video/overlay clips)
             androidx.compose.animation.AnimatedVisibility(
                 visible = selectedClip != null && selectionActionBar != null && activeDrag == null,
@@ -517,6 +587,19 @@ fun StudioTimelineSection(
                                                 if (abs(zoomChange - 1f) > 0.008f) {
                                                     val nextZoom = (latestZoom * zoomChange).coerceIn(0.35f, 4.0f)
                                                     latestOnZoomChange(nextZoom)
+                                                    val nextPxPerSec = with(density) { (48f * nextZoom).dp.toPx() }
+                                                    val anchoredScroll = playheadUsToScrollPx(
+                                                        latestPlayheadUsProvider(),
+                                                        nextPxPerSec
+                                                    ).coerceIn(0, timelineScrollState.maxValue.coerceAtLeast(0))
+                                                    coroutineScope.launch {
+                                                        isProgrammaticScroll = true
+                                                        try {
+                                                            timelineScrollState.scrollTo(anchoredScroll)
+                                                        } finally {
+                                                            isProgrammaticScroll = false
+                                                        }
+                                                    }
                                                 }
                                                 event.changes.forEach { it.consume() }
                                             }
@@ -1398,6 +1481,7 @@ private fun TimelineDraggableClipItem(
     onTrimEnd: (Long) -> Unit
 ) {
     val view = LocalView.current
+    val context = LocalContext.current
     val density = LocalDensity.current
     val baseOffsetPx = with(density) { offsetX.toPx() }
     val latestClipStartUs by rememberUpdatedState(clip.timelineStartUs)
@@ -1555,8 +1639,15 @@ private fun TimelineDraggableClipItem(
                                     val thumbIdx = ((slotIdx.toFloat() / frameCount.coerceAtLeast(1)) * validThumbs.size)
                                         .toInt()
                                         .coerceIn(0, validThumbs.lastIndex)
+                                    val thumbModel = remember(validThumbs[thumbIdx].absolutePath) {
+                                        ImageRequest.Builder(context)
+                                            .data(validThumbs[thumbIdx])
+                                            .size(96, 96)
+                                            .crossfade(false)
+                                            .build()
+                                    }
                                     AsyncImage(
-                                        model = validThumbs[thumbIdx],
+                                        model = thumbModel,
                                         contentDescription = clip.label,
                                         contentScale = ContentScale.Fit,
                                         modifier = Modifier
@@ -1567,8 +1658,15 @@ private fun TimelineDraggableClipItem(
                                 }
                             }
                         } else if (directVisualModel != null) {
+                            val directModel = remember(directVisualModel) {
+                                ImageRequest.Builder(context)
+                                    .data(directVisualModel)
+                                    .size(96, 96)
+                                    .crossfade(false)
+                                    .build()
+                            }
                             AsyncImage(
-                                model = directVisualModel,
+                                model = directModel,
                                 contentDescription = clip.label,
                                 contentScale = ContentScale.Fit,
                                 modifier = Modifier
@@ -1585,8 +1683,15 @@ private fun TimelineDraggableClipItem(
                             val thumbIdx = ((slotIdx.toFloat() / frameCount.coerceAtLeast(1)) * validThumbs.size)
                                 .toInt()
                                 .coerceIn(0, validThumbs.lastIndex)
+                            val thumbModel = remember(validThumbs[thumbIdx].absolutePath) {
+                                ImageRequest.Builder(context)
+                                    .data(validThumbs[thumbIdx])
+                                    .size(96, 96)
+                                    .crossfade(false)
+                                    .build()
+                            }
                             AsyncImage(
-                                model = validThumbs[thumbIdx],
+                                model = thumbModel,
                                 contentDescription = clip.label,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier
@@ -1597,8 +1702,15 @@ private fun TimelineDraggableClipItem(
                     }
                 }
                 directVisualModel != null -> {
+                    val directModel = remember(directVisualModel) {
+                        ImageRequest.Builder(context)
+                            .data(directVisualModel)
+                            .size(96, 96)
+                            .crossfade(false)
+                            .build()
+                    }
                     AsyncImage(
-                        model = directVisualModel,
+                        model = directModel,
                         contentDescription = clip.label,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()

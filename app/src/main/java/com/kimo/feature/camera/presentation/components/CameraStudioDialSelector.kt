@@ -232,6 +232,8 @@ fun CameraStudioDialSelector(
     onSelectCutoutBackdropHex: (Long) -> Unit = {},
     stageWhiteBackdrop: Boolean = false,
     onSelectStageWhiteBackdrop: (Boolean) -> Unit = {},
+    showDepthMapOverlay: Boolean = false,
+    onToggleDepthMap: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
@@ -350,6 +352,40 @@ fun CameraStudioDialSelector(
                     ),
                     fontWeight = FontWeight.Bold,
                     color = Color.White
+                )
+            }
+
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(
+                        if (showDepthMapOverlay) Color(0xFF00E5FF).copy(alpha = 0.28f)
+                        else Color.Black.copy(alpha = 0.20f)
+                    )
+                    .border(
+                        width = 0.85.dp,
+                        color = if (showDepthMapOverlay) Color(0xFF00E5FF) else Color.White.copy(alpha = 0.30f),
+                        shape = CircleShape
+                    )
+                    .clickable {
+                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                        onToggleDepthMap()
+                    }
+                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                    .testTag("camera_studio_depth_map_toggle")
+            ) {
+                Text(
+                    text = if (showDepthMapOverlay) "DEPTH ON" else "DEPTH",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 10.sp,
+                        letterSpacing = 0.6.sp,
+                        fontWeight = FontWeight.Bold,
+                        shadow = opticalShadow
+                    ),
+                    color = if (showDepthMapOverlay) Color(0xFF00E5FF) else Color.White.copy(alpha = 0.88f),
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
         }

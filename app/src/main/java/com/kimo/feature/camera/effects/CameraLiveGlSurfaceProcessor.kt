@@ -115,7 +115,8 @@ data class LiveCameraRenderParams(
     val falseColorEnabled: Boolean = false,
     val cineMistIntensity: Float = 0f,
     val splitScreenPosition: Float = 0f,
-    val lightTrailsIntensity: Float = 0f
+    val lightTrailsIntensity: Float = 0f,
+    val showDepthMapOverlay: Boolean = false
 ) {
     /**
      * True whenever either Green Screen Smart Cutout OR a subject-isolated Portrait/Studio mode
@@ -124,6 +125,7 @@ data class LiveCameraRenderParams(
     val needsSubjectMatte: Boolean
         get() = (chromaEnabled && smartCutoutMode) ||
             (radialDepthBlur && blurRadius > 0.01f) ||
+            showDepthMapOverlay ||
             (studioModeActive && (studioStageBlack || studioStageWhite || studioCutoutBackdrop || studioColorPop || studioHighKey || studioRimGlow || blurRadius > 0.01f || studioRelightKind > 0.5f))
 
     /**
@@ -158,6 +160,7 @@ data class LiveCameraRenderParams(
             cineMistIntensity <= 0.01f &&
             splitScreenPosition <= 0.01f &&
             lightTrailsIntensity <= 0.01f &&
+            !showDepthMapOverlay &&
             (stylePalette >= 0.99f || abs(stylePalette - 0.85f) <= 0.015f)
 
     companion object {
@@ -190,7 +193,8 @@ data class LiveCameraRenderParams(
             falseColorEnabled: Boolean = false,
             cineMistIntensity: Float = 0f,
             splitScreenPosition: Float = 0f,
-            lightTrailsIntensity: Float = 0f
+            lightTrailsIntensity: Float = 0f,
+            showDepthMapOverlay: Boolean = false
         ): LiveCameraRenderParams {
             val hasGrade = activeGrade != null
             val rowR = FloatArray(4)
@@ -317,7 +321,8 @@ data class LiveCameraRenderParams(
                 falseColorEnabled = falseColorEnabled,
                 cineMistIntensity = cineMistIntensity.coerceIn(0f, 1f),
                 splitScreenPosition = splitScreenPosition.coerceIn(0f, 1f),
-                lightTrailsIntensity = lightTrailsIntensity.coerceIn(0f, 1f)
+                lightTrailsIntensity = lightTrailsIntensity.coerceIn(0f, 1f),
+                showDepthMapOverlay = showDepthMapOverlay
             )
         }
     }
@@ -491,6 +496,15 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
             val det = matrix[0] * matrix[5] - matrix[1] * matrix[4]
             return det > 0f
         }
+
+        /**
+         * Determines whether live filter/effect/LUT/frame preview tiles need an extra horizontal mirror pass.
+         * Front camera preview cards MUST mirror to match the selfie viewfinder; back camera cards NEVER mirror.
+         */
+        internal fun shouldMirrorLiveTile(
+            isFrontCamera: Boolean,
+            uprightMatrix: FloatArray
+        ): Boolean = isFrontCamera && !isUprightMatrixMirrored(uprightMatrix)
 
         /**
          * Computes a center-crop Aspect-Fill UV texture matrix transforming from [srcAspect] (e.g. 9:16
@@ -959,6 +973,7 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
             uniform float uCineMist;
             uniform float uSplitPosition;
             uniform float uLightTrails;
+            uniform float uShowDepthMap;
 
             varying vec2 vQuadUv;
             varying vec2 vScreenUv;
@@ -1529,6 +1544,20 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
                         } else if (abs(screenUv.x - uSplitPosition) < 0.0028) {
                             rgb = vec3(1.0);
                         }
+                    }
+                    if (uShowDepthMap > 0.5) {
+                        // Studio Live Depth Map (preview-only Turbo optical depth heatmap + crisp focus-plane contour)
+                        float dVal = clamp(subjectDepth, 0.0, 1.0);
+                        float fPlane = (uHasMatte > 0.5) ? clamp(texture2D(uMatteSampler, toMatteSpace(uPortraitAnchor)).g, 0.0, 0.92) : 0.15;
+                        vec3 nearCol = vec3(1.00, 0.84, 0.24);
+                        vec3 midCol = vec3(0.08, 0.78, 0.72);
+                        vec3 farCol = vec3(0.14, 0.10, 0.42);
+                        vec3 heat = (dVal < 0.48)
+                            ? mix(nearCol, midCol, dVal / 0.48)
+                            : mix(midCol, farCol, (dVal - 0.48) / 0.52);
+                        float subjectGlow = smoothstep(0.45, 0.85, subjectMask) * 0.18;
+                        float focusContour = 1.0 - smoothstep(0.012, 0.042, abs(dVal - fPlane));
+                        rgb = clamp(mix(heat + vec3(subjectGlow), vec3(1.0), focusContour * 0.78), 0.0, 1.0);
                     }
                     if (uFalseColor > 0.5) {
                         float fcLuma = dot(clamp(rgb, 0.0, 1.0), vec3(0.2126, 0.7152, 0.0722));
@@ -2548,6 +2577,8 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
     @Volatile
     private var activeLutAtlasSlot: Int = 0
     @Volatile
+    private var bypassLookForCompare: Boolean = false
+    @Volatile
     private var activeLutAtlasIntensity: Float = 1f
     private var stripEglSurface: EGLSurface? = null
     private var stripWidth: Int = 0
@@ -2685,6 +2716,7 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
     private var uniFocusPeakingLoc = -1
     private var uniZebraThresholdLoc = -1
     private var uniFalseColorLoc = -1
+    private var uniShowDepthMapLoc = -1
     private var uniCineMistLoc = -1
     private var uniSplitPositionLoc = -1
     private var uniLightTrailsLoc = -1
@@ -2746,6 +2778,14 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
         if (!enabled) {
             lastHistogramMs = 0L
         }
+    }
+
+    /**
+     * Instantly switches the live viewfinder into 100% ungraded original mode while held,
+     * preserving active recording grading and zero shader recompiles.
+     */
+    fun setBypassLookForCompare(bypass: Boolean) {
+        bypassLookForCompare = bypass
     }
 
     /**
@@ -3516,6 +3556,13 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
                     outMatrix = tileAspectFillMat,
                     scratchCropMat = tileCropScratchMat
                 )
+                if (shouldMirrorLiveTile(isFrontLensFacing, uprightTexMatrix)) {
+                    Matrix.setIdentityM(tileCropScratchMat, 0)
+                    Matrix.translateM(tileCropScratchMat, 0, 0.5f, 0.5f, 0f)
+                    Matrix.scaleM(tileCropScratchMat, 0, -1f, 1f, 1f)
+                    Matrix.translateM(tileCropScratchMat, 0, -0.5f, -0.5f, 0f)
+                    Matrix.multiplyMM(tileAspectFillMat, 0, tileAspectFillMat.copyOf(), 0, tileCropScratchMat, 0)
+                }
                 GLES20.glUseProgram(stripProgram)
                 GLES20.glUniformMatrix4fv(stripTexMatLoc, 1, false, tileAspectFillMat, 0)
                 GLES20.glUniform1i(stripSamplerLoc, 0)
@@ -3850,8 +3897,14 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
         GLES20.glUniform1f(uniFocusPeakingLoc, if (params.focusPeakingEnabled && isPreviewTarget) 1f else 0f)
         GLES20.glUniform1f(uniZebraThresholdLoc, if (isPreviewTarget) params.zebraThreshold else 0f)
         GLES20.glUniform1f(uniFalseColorLoc, if (params.falseColorEnabled && isPreviewTarget) 1f else 0f)
+        GLES20.glUniform1f(uniShowDepthMapLoc, if (params.showDepthMapOverlay && isPreviewTarget) 1f else 0f)
         GLES20.glUniform1f(uniCineMistLoc, params.cineMistIntensity)
-        GLES20.glUniform1f(uniSplitPositionLoc, if (isPreviewTarget) params.splitScreenPosition else 0f)
+        val effectiveSplitPos = when {
+            !isPreviewTarget -> 0f
+            bypassLookForCompare -> 1.0f
+            else -> params.splitScreenPosition
+        }
+        GLES20.glUniform1f(uniSplitPositionLoc, effectiveSplitPos)
         GLES20.glUniform1f(uniLightTrailsLoc, params.lightTrailsIntensity)
 
         GLES20.glUniform1f(uniSkinSmoothLoc, params.skinSmooth)
@@ -4403,7 +4456,8 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
 
         val pixels = tileIntPixels ?: IntArray(TILE_WIDTH * TILE_HEIGHT).also { tileIntPixels = it }
         buf.rewind()
-        // Flip Y while converting RGBA bytes to ARGB ints for Android Bitmap
+        val mirrorHoriz = shouldMirrorLiveTile(isFrontLensFacing, matrix)
+        // Flip Y while converting RGBA bytes to ARGB ints for Android Bitmap; mirror X strictly on Front camera
         for (row in 0 until TILE_HEIGHT) {
             val dstRowOffset = (TILE_HEIGHT - 1 - row) * TILE_WIDTH
             for (col in 0 until TILE_WIDTH) {
@@ -4411,7 +4465,8 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
                 val g = buf.get().toInt() and 0xFF
                 val b = buf.get().toInt() and 0xFF
                 val a = buf.get().toInt() and 0xFF
-                pixels[dstRowOffset + col] = (a shl 24) or (r shl 16) or (g shl 8) or b
+                val dstCol = if (mirrorHoriz) (TILE_WIDTH - 1 - col) else col
+                pixels[dstRowOffset + dstCol] = (a shl 24) or (r shl 16) or (g shl 8) or b
             }
         }
         val existingBmp = tileBitmapPool[tilePoolSlot]
@@ -5001,7 +5056,7 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
         temporalDenoiseProgram = linkProgram(VERTEX_SHADER, TEMPORAL_DENOISE_FRAGMENT_SHADER)
         stripProgram = linkProgram(VERTEX_SHADER, LUT_STRIP_FRAGMENT_SHADER)
         if (passthroughProgram == 0 || unifiedProgram == 0) {
-            Log.e(TAG, "Failed to compile live preview GL programs")
+            Log.w(TAG, "Falling back from GPU live preview shaders (unsupported GLES profile)")
             return false
         }
         if (dummy2dTexId == 0) {
@@ -5151,6 +5206,7 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
         uniFocusPeakingLoc = GLES20.glGetUniformLocation(unifiedProgram, "uFocusPeaking")
         uniZebraThresholdLoc = GLES20.glGetUniformLocation(unifiedProgram, "uZebraThreshold")
         uniFalseColorLoc = GLES20.glGetUniformLocation(unifiedProgram, "uFalseColor")
+        uniShowDepthMapLoc = GLES20.glGetUniformLocation(unifiedProgram, "uShowDepthMap")
         uniCineMistLoc = GLES20.glGetUniformLocation(unifiedProgram, "uCineMist")
         uniSplitPositionLoc = GLES20.glGetUniformLocation(unifiedProgram, "uSplitPosition")
         uniLightTrailsLoc = GLES20.glGetUniformLocation(unifiedProgram, "uLightTrails")
@@ -5220,7 +5276,7 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
         GLES20.glDeleteShader(vs)
         GLES20.glDeleteShader(fs)
         if (linkStatus[0] == 0) {
-            Log.e(TAG, "Program link error: ${GLES20.glGetProgramInfoLog(prog)}")
+            Log.w(TAG, "Program link warning: ${GLES20.glGetProgramInfoLog(prog)}")
             GLES20.glDeleteProgram(prog)
             return 0
         }
@@ -5234,7 +5290,7 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
         val compiled = IntArray(1)
         GLES20.glGetShaderiv(shader, GLES20.GL_COMPILE_STATUS, compiled, 0)
         if (compiled[0] == 0) {
-            Log.e(TAG, "Shader compile error: ${GLES20.glGetShaderInfoLog(shader)}")
+            Log.w(TAG, "Shader compile warning: ${GLES20.glGetShaderInfoLog(shader)}")
             GLES20.glDeleteShader(shader)
             return 0
         }

@@ -247,8 +247,9 @@ fun CinemaFrameGuidesOverlay(
 }
 
 /**
- * Real-time ghost-style Audio Level Meter pill (`-60..0 dBFS`) with peak-hold tick,
- * green/amber/red level bar, clipping alert dot, and optional Voice Isolation badge.
+ * Real-time vertical studio Audio Level Meter (`-60..0 dBFS`) positioned along the top-right edge
+ * with bottom-to-top green/amber/red fill, horizontal peak-hold tick, clipping alert border,
+ * and tap-to-toggle Voice Isolation badge.
  */
 @Composable
 fun LiveAudioLevelMeterOverlay(
@@ -262,66 +263,79 @@ fun LiveAudioLevelMeterOverlay(
     val normLevel = ((levelDb.coerceIn(-60f, 0f) + 60f) / 60f).coerceIn(0f, 1f)
     val normPeak = ((peakHoldDb.coerceIn(-60f, 0f) + 60f) / 60f).coerceIn(0f, 1f)
 
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(5.dp),
         modifier = modifier
+            .width(34.dp)
             .clip(RoundedCornerShape(14.dp))
-            .background(Color.Black.copy(alpha = 0.24f))
+            .background(Color.Black.copy(alpha = 0.34f))
             .border(
-                width = 0.8.dp,
-                color = if (isClipping) Color(0xFFFF5252).copy(alpha = 0.85f) else Color.White.copy(alpha = 0.26f),
+                width = 0.85.dp,
+                color = if (isClipping) Color(0xFFFF5252).copy(alpha = 0.88f) else Color.White.copy(alpha = 0.28f),
                 shape = RoundedCornerShape(14.dp)
             )
             .clickable(onClick = onToggleVoiceIsolation)
-            .padding(horizontal = 8.dp, vertical = 5.dp)
+            .padding(horizontal = 5.dp, vertical = 7.dp)
             .testTag("live_audio_level_meter")
     ) {
         Icon(
             imageVector = AudioIcons.Microphone,
-            contentDescription = if (voiceIsolationEnabled) "Voice Isolation Active" else "Live Microphone Meter",
-            tint = if (voiceIsolationEnabled) Color(0xFF00E5FF) else Color.White.copy(alpha = 0.88f),
+            contentDescription = if (voiceIsolationEnabled) "Voice Isolation Active" else "Live Vertical Microphone Meter",
+            tint = if (voiceIsolationEnabled) Color(0xFF00E5FF) else Color.White.copy(alpha = 0.90f),
             modifier = Modifier.size(13.dp)
         )
         Box(
             modifier = Modifier
-                .width(68.dp)
-                .height(6.dp)
-                .clip(RoundedCornerShape(3.dp))
+                .width(8.dp)
+                .height(74.dp)
+                .clip(RoundedCornerShape(4.dp))
                 .background(Color.White.copy(alpha = 0.16f))
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
-                val fillW = size.width * normLevel
-                if (fillW > 0.5f) {
+                val fillH = size.height * normLevel
+                if (fillH > 0.5f) {
                     drawRect(
-                        brush = Brush.horizontalGradient(
-                            0.0f to Color(0xFF22C55E),
-                            0.72f to Color(0xFFFACC15),
-                            1.0f to Color(0xFFEF4444)
+                        brush = Brush.verticalGradient(
+                            0.0f to Color(0xFFEF4444),
+                            0.28f to Color(0xFFFACC15),
+                            1.0f to Color(0xFF22C55E)
                         ),
-                        size = Size(fillW, size.height)
+                        topLeft = Offset(0f, size.height - fillH),
+                        size = Size(size.width, fillH)
                     )
                 }
-                val peakX = (size.width * normPeak).coerceIn(1f, size.width - 1f)
+                // Subtle segmented tick marks
+                for (seg in 1..5) {
+                    val segY = size.height * (seg / 6f)
+                    drawLine(
+                        color = Color.Black.copy(alpha = 0.35f),
+                        start = Offset(0f, segY),
+                        end = Offset(size.width, segY),
+                        strokeWidth = 1f
+                    )
+                }
+                val peakY = (size.height * (1f - normPeak)).coerceIn(1f, size.height - 1f)
                 drawLine(
                     color = if (isClipping) Color(0xFFFF5252) else Color.White,
-                    start = Offset(peakX, 0f),
-                    end = Offset(peakX, size.height),
-                    strokeWidth = 2f
+                    start = Offset(0f, peakY),
+                    end = Offset(size.width, peakY),
+                    strokeWidth = 2.2f
                 )
             }
         }
         Text(
-            text = if (voiceIsolationEnabled) "ISO" else "${levelDb.roundToInt()}dB",
+            text = if (voiceIsolationEnabled) "ISO" else "${levelDb.roundToInt()}",
             style = MaterialTheme.typography.labelSmall.copy(
-                fontSize = 9.sp,
+                fontSize = 8.5.sp,
                 fontWeight = FontWeight.Bold
             ),
             color = when {
                 isClipping -> Color(0xFFFF5252)
                 voiceIsolationEnabled -> Color(0xFF00E5FF)
-                else -> Color.White.copy(alpha = 0.85f)
-            }
+                else -> Color.White.copy(alpha = 0.88f)
+            },
+            maxLines = 1
         )
     }
 }

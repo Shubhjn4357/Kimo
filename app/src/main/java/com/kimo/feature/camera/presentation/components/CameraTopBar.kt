@@ -25,11 +25,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -42,16 +42,56 @@ import com.kimo.design.components.StudioOdometerText
 import com.kimo.design.components.StudioTallyDot
 import com.kimo.design.tokens.JetBrainsMonoFontFamily
 import com.kimo.design.tokens.KimoPalette
+import com.kimo.feature.camera.domain.model.CameraCaptureMode
 import com.kimo.feature.camera.domain.model.CameraColorMode
 import com.kimo.feature.camera.domain.model.CameraFlashMode
+import com.kimo.feature.camera.domain.model.CameraResolution
 import com.kimo.feature.camera.domain.model.CameraUiState
 import com.kimo.feature.camera.domain.model.RecordingPhase
+import kotlin.math.roundToInt
+
+enum class TopRightGhostSlot {
+    REVIEW,
+    LOW_STORAGE,
+    FLASH,
+    HDR,
+    QUALITY
+}
+
+/**
+ * Computes strictly at most 3 dynamic interactive ghost buttons for the top-right slot
+ * based on recording state, active capture mode, Flash/HDR states, and pending review takes.
+ */
+fun resolveTopRightGhostSlots(state: CameraUiState, maxCount: Int = 3): List<TopRightGhostSlot> {
+    val isRecording = state.recordingPhase == RecordingPhase.RECORDING || state.recordingPhase == RecordingPhase.PAUSED
+    if (isRecording) {
+        return if (state.isLowStorage) listOf(TopRightGhostSlot.LOW_STORAGE) else emptyList()
+    }
+    val candidates = mutableListOf<TopRightGhostSlot>()
+    if (state.sessionTakes.isNotEmpty()) {
+        candidates += TopRightGhostSlot.REVIEW
+    }
+    if (state.isLowStorage) {
+        candidates += TopRightGhostSlot.LOW_STORAGE
+    }
+    candidates += TopRightGhostSlot.FLASH
+    if (state.quality.colorMode == CameraColorMode.HDR ||
+        state.captureMode == CameraCaptureMode.PHOTO ||
+        state.captureMode == CameraCaptureMode.PORTRAIT
+    ) {
+        candidates += TopRightGhostSlot.HDR
+    }
+    if (!state.isEffectiveStillCaptureMode) {
+        candidates += TopRightGhostSlot.QUALITY
+    }
+    return candidates.take(maxCount.coerceIn(1, 3))
+}
 
 /**
  * Integrated, pill-free flagship Camera Top Header (inspired by Leica Lux, Halide, & Nothing OS):
- * - Uses a subtle edge-to-edge optical top scrim instead of disconnected floating bordered pills.
- * - Crisp borderless iconographic actions separated by fine hairlines and tabular monospace telemetry.
- * - Subtle text/icon shadow ensures effortless legibility over bright or dark live scenes.
+ * - Left: Borderless Import + Hairline + Storyboard (or Recording Timer while live).
+ * - Center: Clean PHOTO · VIDEO selector in PRO / DUAL modes.
+ * - Right: Strictly MAX 3 dynamic interactive ghost actions (Flash, mode-aware HDR/Quality, Review / Low Storage).
  */
 @Composable
 fun CameraTopBar(
@@ -62,6 +102,9 @@ fun CameraTopBar(
     onImportToEditor: () -> Unit,
     onOpenClipReview: () -> Unit,
     onSetProSubModeVideo: (Boolean) -> Unit = {},
+    onCycleFlash: () -> Unit = onOpenToolsWindow,
+    onToggleHdr: () -> Unit = onOpenToolsWindow,
+    onCycleQuality: () -> Unit = onOpenToolsWindow,
     modifier: Modifier = Modifier
 ) {
     val isRecording = state.recordingPhase == RecordingPhase.RECORDING || state.recordingPhase == RecordingPhase.PAUSED
@@ -75,6 +118,7 @@ fun CameraTopBar(
         offset = Offset(0f, 1.5f),
         blurRadius = 4f
     )
+    val rightSlots = resolveTopRightGhostSlots(state, maxCount = 3)
 
     Box(
         modifier = modifier
@@ -171,7 +215,6 @@ fun CameraTopBar(
                         )
                     }
 
-                    // Delicate Leica-style vertical hairline separator
                     Box(
                         modifier = Modifier
                             .width(1.dp)
@@ -214,8 +257,8 @@ fun CameraTopBar(
             }
 
             // Center: Clean pill-free top PHOTO · VIDEO option selector in PRO and DUAL modes
-            if (!isRecording && (state.captureMode == com.kimo.feature.camera.domain.model.CameraCaptureMode.PRO ||
-                    state.captureMode == com.kimo.feature.camera.domain.model.CameraCaptureMode.DUAL)
+            if (!isRecording && (state.captureMode == CameraCaptureMode.PRO ||
+                    state.captureMode == CameraCaptureMode.DUAL)
             ) {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -284,119 +327,188 @@ fun CameraTopBar(
                 }
             }
 
-            // Right: Borderless micro-telemetry status (Flash / HDR / Low storage) + sleek inline Review CTA
+            // Right: Dynamic ghost interactive buttons capped strictly at 3 items
             Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.testTag("camera_top_right_ghost_row")
             ) {
-                if (!isRecording && state.flashMode != CameraFlashMode.OFF) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .clip(CircleShape)
-                            .clickable(onClick = onOpenToolsWindow)
-                            .padding(6.dp)
-                            .testTag("camera_header_flash_status")
-                    ) {
-                        Icon(
-                            imageVector = if (state.flashMode == CameraFlashMode.AUTO) CameraIcons.FlashAuto else CameraIcons.FlashOn,
-                            contentDescription = "Flash ${state.flashMode.label}",
-                            tint = KimoPalette.FocusGold,
-                            modifier = Modifier
-                                .size(18.dp)
-                                .graphicsLayer { rotationZ = uiRot }
-                        )
-                    }
-                }
+                rightSlots.forEach { slot ->
+                    when (slot) {
+                        TopRightGhostSlot.FLASH -> {
+                            val flashActive = state.flashMode != CameraFlashMode.OFF
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = if (flashActive) 0.34f else 0.20f))
+                                    .border(
+                                        1.dp,
+                                        if (flashActive) KimoPalette.FocusGold.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.22f),
+                                        CircleShape
+                                    )
+                                    .clickable(onClick = onCycleFlash)
+                                    .padding(8.dp)
+                                    .testTag("camera_header_flash_status")
+                            ) {
+                                Icon(
+                                    imageVector = when (state.flashMode) {
+                                        CameraFlashMode.AUTO -> CameraIcons.FlashAuto
+                                        CameraFlashMode.ON, CameraFlashMode.TORCH -> CameraIcons.FlashOn
+                                        CameraFlashMode.OFF -> CameraIcons.FlashOff
+                                    },
+                                    contentDescription = "Flash ${state.flashMode.label}",
+                                    tint = if (flashActive) KimoPalette.FocusGold else Color.White.copy(alpha = 0.84f),
+                                    modifier = Modifier
+                                        .size(17.dp)
+                                        .graphicsLayer { rotationZ = uiRot }
+                                )
+                            }
+                        }
 
-                if (!isRecording && state.quality.colorMode == CameraColorMode.HDR) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable(onClick = onOpenToolsWindow)
-                            .padding(horizontal = 6.dp, vertical = 6.dp)
-                            .testTag("camera_header_hdr_status")
-                    ) {
-                        Text(
-                            text = "HDR",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 0.8.sp,
-                                shadow = legibleShadow
-                            ),
-                            color = KimoPalette.FocusGold
-                        )
-                        Box(
-                            modifier = Modifier
-                                .width(16.dp)
-                                .height(1.5.dp)
-                                .background(KimoPalette.FocusGold.copy(alpha = 0.85f))
-                        )
-                    }
-                }
+                        TopRightGhostSlot.HDR -> {
+                            val hdrOn = state.quality.colorMode == CameraColorMode.HDR
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = if (hdrOn) 0.34f else 0.20f))
+                                    .border(
+                                        1.dp,
+                                        if (hdrOn) KimoPalette.FocusGold.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.22f),
+                                        CircleShape
+                                    )
+                                    .clickable(onClick = onToggleHdr)
+                                    .padding(horizontal = 9.dp, vertical = 6.dp)
+                                    .testTag("camera_header_hdr_status")
+                            ) {
+                                Text(
+                                    text = "HDR",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        letterSpacing = 0.7.sp,
+                                        shadow = legibleShadow
+                                    ),
+                                    color = if (hdrOn) KimoPalette.FocusGold else Color.White.copy(alpha = 0.66f),
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
 
-                if (state.isLowStorage) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        modifier = Modifier
-                            .padding(horizontal = 4.dp, vertical = 4.dp)
-                            .testTag("camera_low_storage_badge")
-                    ) {
-                        Icon(
-                            imageVector = AppIcons.WarningFilled,
-                            contentDescription = "Low storage warning",
-                            tint = KimoPalette.HardwareRed,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Text(
-                            text = "${state.availableStorageMb}MB",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontWeight = FontWeight.Bold,
-                                shadow = legibleShadow
-                            ),
-                            color = KimoPalette.HardwareRed
-                        )
-                    }
-                }
+                        TopRightGhostSlot.QUALITY -> {
+                            val resShort = when (state.quality.resolution) {
+                                CameraResolution.UHD_8K -> "8K"
+                                CameraResolution.UHD_4K -> "4K"
+                                CameraResolution.QHD_1440P -> "2K"
+                                CameraResolution.FHD_1080P -> "1080"
+                                CameraResolution.HD_720P -> "720"
+                            }
+                            val fpsActive = if (state.captureMode == CameraCaptureMode.SLOW_MO) {
+                                state.slowMoTargetFps
+                            } else {
+                                state.quality.fps
+                            }
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.22f))
+                                    .border(1.dp, Color.White.copy(alpha = 0.24f), CircleShape)
+                                    .clickable(onClick = onCycleQuality)
+                                    .padding(horizontal = 9.dp, vertical = 6.dp)
+                                    .testTag("camera_header_quality_button")
+                            ) {
+                                Text(
+                                    text = "$resShort·$fpsActive",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        letterSpacing = 0.5.sp,
+                                        shadow = legibleShadow
+                                    ),
+                                    color = Color.White.copy(alpha = 0.92f),
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
 
-                if (state.sessionTakes.isNotEmpty() && !isRecording) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.20f))
-                            .border(1.dp, Color.White.copy(alpha = 0.80f), CircleShape)
-                            .clickable(onClick = onOpenClipReview)
-                            .padding(horizontal = 12.dp, vertical = 7.dp)
-                            .testTag("camera_review_clips_button")
-                    ) {
-                        Text(
-                            text = "REVIEW ${state.sessionTakes.size}",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                letterSpacing = 0.7.sp,
-                                shadow = legibleShadow
-                            ),
-                            color = Color.White
-                        )
-                        Icon(
-                            imageVector = AppIcons.ChevronRight,
-                            contentDescription = "Review recorded clips",
-                            tint = Color.White,
-                            modifier = Modifier.size(14.dp)
-                        )
+                        TopRightGhostSlot.LOW_STORAGE -> {
+                            val mbPerMin = state.quality.estimateMegabytes(60).coerceAtLeast(1)
+                            val estMinLeft = (state.availableStorageMb / mbPerMin).toInt().coerceAtLeast(0)
+                            val label = if (!state.isEffectiveStillCaptureMode && estMinLeft in 1..99) {
+                                "~${estMinLeft}m left"
+                            } else {
+                                "${state.availableStorageMb}MB"
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(KimoPalette.HardwareRed.copy(alpha = 0.22f))
+                                    .border(1.dp, KimoPalette.HardwareRed.copy(alpha = 0.65f), CircleShape)
+                                    .padding(horizontal = 8.dp, vertical = 5.dp)
+                                    .testTag("camera_low_storage_badge")
+                            ) {
+                                Icon(
+                                    imageVector = AppIcons.WarningFilled,
+                                    contentDescription = "Low storage warning",
+                                    tint = KimoPalette.HardwareRed,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        shadow = legibleShadow
+                                    ),
+                                    color = Color.White
+                                )
+                            }
+                        }
+
+                        TopRightGhostSlot.REVIEW -> {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.22f))
+                                    .border(1.dp, Color.White.copy(alpha = 0.80f), CircleShape)
+                                    .clickable(onClick = onOpenClipReview)
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                                    .testTag("camera_review_clips_button")
+                            ) {
+                                Text(
+                                    text = "REVIEW ${state.sessionTakes.size}",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        letterSpacing = 0.6.sp,
+                                        shadow = legibleShadow
+                                    ),
+                                    color = Color.White
+                                )
+                                Icon(
+                                    imageVector = AppIcons.ChevronRight,
+                                    contentDescription = "Review recorded clips",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }

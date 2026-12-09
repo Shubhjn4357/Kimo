@@ -37,12 +37,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -89,6 +89,7 @@ import com.kimo.design.components.StudioSelectableChip
 import com.kimo.design.components.StudioSurfaceCard
 import androidx.compose.ui.layout.ContentScale
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.kimo.design.tokens.KimoDesign
 import com.kimo.design.tokens.KimoHaptics
 import com.kimo.design.tokens.KimoSpacing
@@ -128,6 +129,7 @@ fun HomeCreationScreen(
     recentTakes: List<RecordedTake> = emptyList(),
     onLaunchProCamera: () -> Unit = {},
     onLaunchTeleprompter: () -> Unit = {},
+    onSendToTeleprompter: (String) -> Unit = {},
     onOpenTemplates: () -> Unit = {},
     onOpenTakeInEditor: (RecordedTake) -> Unit = {},
     modifier: Modifier = Modifier
@@ -237,46 +239,62 @@ fun HomeCreationScreen(
         AspectRatioPreset.LANDSCAPE_16_9
     )
 
-    Column(
+    LazyColumn(
         modifier = modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = KimoSpacing.md, vertical = KimoSpacing.md),
+            .testTag("home_creation_list"),
+        contentPadding = PaddingValues(horizontal = KimoSpacing.md, vertical = KimoSpacing.md),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Column(
-            modifier = Modifier
-                .widthIn(max = 600.dp)
-                .fillMaxWidth()
-        ) {
-            // Hero prompt headline matching Screen 2 of reference
-            Text(
-                text = buildAnnotatedString {
-                    append(stringResource(R.string.home_title_prefix))
-                    withStyle(SpanStyle(color = MaterialTheme.colorScheme.primary)) {
-                        append(stringResource(R.string.home_title_highlight))
-                    }
-                    append(stringResource(R.string.home_title_suffix))
-                },
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.ExtraBold,
-                color = MaterialTheme.colorScheme.onBackground
-            )
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // 1. Continue Editing Hero Card (most recent project + 1-tap Resume)
-            val heroProject = remember(recentProjects) {
-                recentProjects.maxByOrNull { it.updatedAt }
-            }
-            if (heroProject != null) {
-                ContinueEditingHeroCard(
-                    project = heroProject,
-                    hapticsEnabled = settings.hapticsEnabled,
-                    onResume = { onOpenProject(heroProject.id) }
+        item(key = "home_hero_headline") {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 600.dp)
+                    .fillMaxWidth()
+            ) {
+                // Hero prompt headline matching Screen 2 of reference
+                Text(
+                    text = buildAnnotatedString {
+                        append(stringResource(R.string.home_title_prefix))
+                        withStyle(SpanStyle(color = MaterialTheme.colorScheme.primary)) {
+                            append(stringResource(R.string.home_title_highlight))
+                        }
+                        append(stringResource(R.string.home_title_suffix))
+                    },
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = MaterialTheme.colorScheme.onBackground
                 )
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(12.dp))
             }
+        }
+
+        // 1. Continue Editing Hero Card (most recent project + 1-tap Resume)
+        val heroProject = recentProjects.maxByOrNull { it.updatedAt }
+        if (heroProject != null) {
+            item(key = "home_continue_editing_${heroProject.id}") {
+                Column(
+                    modifier = Modifier
+                        .widthIn(max = 600.dp)
+                        .fillMaxWidth()
+                ) {
+                    ContinueEditingHeroCard(
+                        project = heroProject,
+                        hapticsEnabled = settings.hapticsEnabled,
+                        onResume = { onOpenProject(heroProject.id) }
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                }
+            }
+        }
+
+        // 2. One-Tap Creator Shortcuts Row + Mode Selector
+        item(key = "home_shortcuts_and_mode") {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 600.dp)
+                    .fillMaxWidth()
+            ) {
 
             // 2. One-Tap Creator Shortcuts Row
             Row(
@@ -356,6 +374,16 @@ fun HomeCreationScreen(
             )
 
             Spacer(modifier = Modifier.height(KimoSpacing.md))
+            }
+        }
+
+        // 3. Dark studio container housing the Light Dotted Script Canvas + (+), Mic, Send-to-Teleprompter, and Model Pill
+        item(key = "home_script_canvas") {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 600.dp)
+                    .fillMaxWidth()
+            ) {
 
             // Dark studio container housing the Light Dotted Script Canvas + (+), Mic, and Real Model Pill
             StudioSurfaceCard(modifier = Modifier.fillMaxWidth()) {
@@ -453,6 +481,19 @@ fun HomeCreationScreen(
                             hapticsEnabled = settings.hapticsEnabled,
                             testTag = "home_voice_script_button"
                         )
+
+                        StudioIconButton(
+                            icon = CameraIcons.Teleprompter,
+                            contentDescription = "Send script draft to Teleprompter",
+                            onClick = {
+                                KimoHaptics.performSnapTick(view, settings.hapticsEnabled)
+                                onSendToTeleprompter(promptNotes.trim())
+                            },
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            tint = if (promptNotes.isNotBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            hapticsEnabled = settings.hapticsEnabled,
+                            testTag = "home_send_to_teleprompter_button"
+                        )
                     }
 
                     StudioDropdownPill(
@@ -508,7 +549,16 @@ fun HomeCreationScreen(
             }
 
             Spacer(modifier = Modifier.height(10.dp))
+            }
+        }
 
+        // 4. Collapsible Format & Quality bar + Create CTA
+        item(key = "home_format_and_cta") {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 600.dp)
+                    .fillMaxWidth()
+            ) {
             // Collapsible Format & Quality bar (keeps Create screen clean, fast, and uncluttered)
             StudioSurfaceCard(modifier = Modifier.fillMaxWidth()) {
                 Row(
@@ -640,7 +690,16 @@ fun HomeCreationScreen(
             }
 
             Spacer(modifier = Modifier.height(KimoSpacing.lg))
+            }
+        }
 
+        // 5. Recent Projects Section
+        item(key = "home_recent_projects_section") {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 600.dp)
+                    .fillMaxWidth()
+            ) {
             // Recent Projects Section
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -718,6 +777,7 @@ fun HomeCreationScreen(
             }
 
             Spacer(modifier = Modifier.height(104.dp))
+            }
         }
     }
 
@@ -931,8 +991,16 @@ private fun ContinueEditingHeroCard(
                 contentAlignment = Alignment.Center
             ) {
                 if (thumbFile != null) {
+                    val context = LocalContext.current
+                    val thumbRequest = remember(thumbFile, context) {
+                        ImageRequest.Builder(context)
+                            .data(thumbFile)
+                            .size(320, 240)
+                            .crossfade(false)
+                            .build()
+                    }
                     AsyncImage(
-                        model = thumbFile,
+                        model = thumbRequest,
                         contentDescription = project.name,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
@@ -1045,8 +1113,16 @@ private fun RecentTakeCard(
                 contentAlignment = Alignment.Center
             ) {
                 if (thumbFile != null) {
+                    val context = LocalContext.current
+                    val thumbRequest = remember(thumbFile, context) {
+                        ImageRequest.Builder(context)
+                            .data(thumbFile)
+                            .size(320, 240)
+                            .crossfade(false)
+                            .build()
+                    }
                     AsyncImage(
-                        model = thumbFile,
+                        model = thumbRequest,
                         contentDescription = "Recorded take",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()

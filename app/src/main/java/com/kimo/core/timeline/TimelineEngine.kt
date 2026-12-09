@@ -793,29 +793,43 @@ object TimelineEngine {
         return next.copy(durationUs = computeProjectDurationUs(next))
     }
 
+    @JvmOverloads
     fun deleteClip(
         project: EditorProject,
         trackId: String,
-        clipId: String
+        clipId: String,
+        rippleGap: Boolean = false
     ): EditorProject {
         val track = project.tracks.firstOrNull { it.id == trackId } ?: return project
         if (track.locked) return project
         val deletedClip = track.clips.firstOrNull { it.id == clipId } ?: return project
+        val deletedDurUs = clipDurationUs(deletedClip)
+        val deletedStartUs = deletedClip.timelineStartUs
         val linkedAudioToDelete = if (!deletedClip.audioDetached) deletedClip.linkedAudioClipId else null
         val parentVideoToDetach = deletedClip.sourceVideoClipId
 
         val updatedTracks = project.tracks.map { t ->
-            t.copy(
-                clips = t.clips.mapNotNull { c ->
-                    when {
-                        t.id == trackId && c.id == clipId -> null
-                        linkedAudioToDelete != null && c.id == linkedAudioToDelete -> null
-                        parentVideoToDetach != null && c.id == parentVideoToDetach ->
-                            c.copy(linkedAudioClipId = null, audioDetached = true)
-                        else -> c
+            val filtered = t.clips.mapNotNull { c ->
+                when {
+                    t.id == trackId && c.id == clipId -> null
+                    linkedAudioToDelete != null && c.id == linkedAudioToDelete -> null
+                    parentVideoToDetach != null && c.id == parentVideoToDetach ->
+                        c.copy(linkedAudioClipId = null, audioDetached = true)
+                    else -> c
+                }
+            }
+            val finalClips = if (rippleGap && t.id == trackId && deletedDurUs > 0L) {
+                filtered.map { c ->
+                    if (c.timelineStartUs > deletedStartUs) {
+                        c.copy(timelineStartUs = (c.timelineStartUs - deletedDurUs).coerceAtLeast(deletedStartUs))
+                    } else {
+                        c
                     }
                 }
-            )
+            } else {
+                filtered
+            }
+            t.copy(clips = finalClips)
         }
         val next = project.copy(tracks = pruneEmptyDynamicTracks(updatedTracks))
         return next.copy(durationUs = computeProjectDurationUs(next))

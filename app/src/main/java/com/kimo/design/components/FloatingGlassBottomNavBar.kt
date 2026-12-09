@@ -101,18 +101,18 @@ fun FloatingGlassBottomNavBar(
             .fillMaxWidth()
             .background(trayBackground)
             .navigationBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 6.dp),
         contentAlignment = Alignment.Center
     ) {
         Box(
             modifier = Modifier
                 .widthIn(max = 460.dp)
                 .fillMaxWidth()
-                .height(56.dp)
+                .height(52.dp)
                 .clip(CircleShape)
                 .background(capsuleColor)
                 .border(1.dp, capsuleBorderColor, CircleShape)
-                .padding(4.dp)
+                .padding(3.dp)
                 .testTag("floating_glass_bottom_nav")
         ) {
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {

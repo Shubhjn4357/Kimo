@@ -63,7 +63,7 @@ class Phase9StabilityCameraAndEditorUnitTest {
         val slowMoTools = visibleRailToolsForMode(CameraCaptureMode.SLOW_MO)
 
         for (list in listOf(photoTools, videoTools, slowMoTools)) {
-            assertFalse("EFFECTS must not duplicate on left rail", CameraTool.EFFECTS in list)
+            assertTrue("EFFECTS lives on the left tool rail", CameraTool.EFFECTS in list)
             assertFalse("TIMER must not duplicate on left rail", CameraTool.TIMER in list)
         }
         assertFalse("Photo mode hides Teleprompter", CameraTool.TELEPROMPTER in photoTools)

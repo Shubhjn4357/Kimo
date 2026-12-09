@@ -38,7 +38,17 @@ class CameraLookController(
     val nothingLutIntensity: StateFlow<Float> = _nothingLutIntensity.asStateFlow()
 
     fun selectFilter(filterId: String) {
-        uiState.update { it.copy(activeFilterId = filterId) }
+        val currentLutSlot = _activeNothingLutSlot.value
+        val result = com.kimo.feature.camera.domain.model.CameraConflictGuard.resolveSelectFilter(
+            current = uiState.value,
+            filterId = filterId,
+            activeNothingLutSlot = currentLutSlot
+        )
+        if (result.clearNothingLutSlot) {
+            _activeNothingLutSlot.value = 0
+            glProcessorProvider().setActiveLutAtlasSlot(0, 1f)
+        }
+        uiState.value = result.nextState
     }
 
     fun setFilterIntensity(intensity: Float) {
@@ -90,6 +100,17 @@ class CameraLookController(
         val clamped = slot.coerceIn(0, gl.cubeLutAtlas.maxSlots - 1)
         _activeNothingLutSlot.value = clamped
         gl.setActiveLutAtlasSlot(clamped, _nothingLutIntensity.value)
+        if (clamped > 0) {
+            val resolved = com.kimo.feature.camera.domain.model.CameraConflictGuard.resolveSelectNothingLutSlot(
+                current = uiState.value,
+                slot = clamped
+            )
+            if (resolved.nextState != uiState.value) {
+                gl.updateColorMatrixUniforms(null)
+                gl.updateStyleUniforms(0f, 0f, 0.8f)
+                uiState.value = resolved.nextState
+            }
+        }
     }
 
     fun setNothingLutIntensity(intensity: Float) {
@@ -136,15 +157,8 @@ class CameraLookController(
     }
 
     fun selectEffect(kind: CameraEffectKind) {
-        uiState.update {
-            it.copy(
-                activeEffect = CameraEffectSpec(
-                    id = kind.name.lowercase(),
-                    kind = kind,
-                    enabled = kind != CameraEffectKind.NONE,
-                    intensity = if (it.activeEffect.kind == kind) it.activeEffect.intensity else 0.55f
-                )
-            )
+        uiState.update { cur ->
+            com.kimo.feature.camera.domain.model.CameraConflictGuard.resolveSelectEffect(cur, kind)
         }
     }
 

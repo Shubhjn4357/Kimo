@@ -1064,16 +1064,17 @@ class CameraLiveRenderAndStudioCubeTest {
 
             val filterId = CameraFilterCatalog.presets.first { it.id != CameraFilterCatalog.NONE.id }.id
             lookController.selectFilter(filterId)
+            assertEquals(filterId, stateFlow.value.activeFilterId)
             lookController.setFilterIntensity(0.75f)
-            lookController.updatePhotographicStyle(tone = -0.35f, color = 0.45f, skinProtection = 0.85f)
             lookController.updateRetouch { it.copy(enabled = true, skinSmoothing = 0.5f, exposure = 0.15f) }
             lookController.selectEffect(CameraEffectKind.BG_BLUR)
             lookController.selectNothingLutSlot(2)
+            assertEquals(CameraFilterCatalog.NONE.id, stateFlow.value.activeFilterId)
+            assertEquals(2, lookController.activeNothingLutSlot.value)
+            lookController.updatePhotographicStyle(tone = -0.35f, color = 0.45f, skinProtection = 0.85f)
             lookController.updateGreenScreenSubjectTransform(scale = 9.0f, offsetX = 5.0f, offsetY = -5.0f)
 
             val current = stateFlow.value
-            assertEquals(filterId, current.activeFilterId)
-            assertEquals(2, lookController.activeNothingLutSlot.value)
             assertEquals(GreenScreenTransformState.MAX_SCALE, current.greenScreen.subjectScale, 0.001f)
             assertEquals(GreenScreenTransformState.MAX_OFFSET, current.greenScreen.subjectOffsetX, 0.001f)
             assertEquals(-GreenScreenTransformState.MAX_OFFSET, current.greenScreen.subjectOffsetY, 0.001f)
@@ -2450,8 +2451,12 @@ class CameraLiveRenderAndStudioCubeTest {
 
         composeRule.onNodeWithTag("home_continue_editing_card").assertIsDisplayed()
         composeRule.onNodeWithTag("home_continue_editing_resume").performClick()
-        composeRule.onNodeWithTag("home_shortcut_pro_camera").performScrollTo().performClick()
-        composeRule.onNodeWithTag("home_recent_takes_strip").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("home_creation_list")
+            .performScrollToNode(hasTestTag("home_creator_shortcuts_row"))
+        composeRule.onNodeWithTag("home_shortcut_pro_camera").performClick()
+        composeRule.onNodeWithTag("home_creation_list")
+            .performScrollToNode(hasTestTag("home_recent_takes_strip"))
+        composeRule.onNodeWithTag("home_recent_takes_strip").assertIsDisplayed()
         composeRule.waitForIdle()
 
         assertEquals("proj_1", resumedProjectId)
@@ -2523,8 +2528,25 @@ class CameraLiveRenderAndStudioCubeTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("settings_profile_cinema").performScrollTo().performClick()
+        composeRule.onNodeWithTag("settings_category_editor").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_open_storage_subpage").performScrollTo().performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("settings_storage_clear_cache_btn").performScrollTo().performClick()
+        composeRule.onNodeWithTag("settings_stack_back_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_stack_back_button").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("settings_category_camera").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_open_diagnostics_subpage").performScrollTo().performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("settings_camera_diagnostics_card").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_stack_back_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_open_backup_subpage").performScrollTo().performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("settings_backup_restore_card").performScrollTo().assertIsDisplayed()
         composeRule.waitForIdle()
 
@@ -2583,31 +2605,29 @@ class CameraLiveRenderAndStudioCubeTest {
         composed.recycle()
         srcBmp.recycle()
 
-        // Multi-Panel HUD UI selection switches between 2, 3, and 4 frames
+        // Streamlined Dual HUD UI switches cleanly between Split, PiP, and Quad Grid + Reset Splits (no duplicate flip icon)
         val panelStateUi = mutableStateOf(MultiPanelState())
-        var framesBtnClicked = false
+        var resetClicked = false
         composeRule.setContent {
             KimoTheme {
                 com.kimo.feature.camera.presentation.components.CameraMultiPanelHudBar(
                     panelState = panelStateUi.value,
                     hapticsEnabled = false,
                     onSelectLayout = { panelStateUi.value = panelStateUi.value.copy(layout = it) },
-                    onCycleGutter = {},
-                    onResetSplits = {},
-                    onOpenFramesDeck = { framesBtnClicked = true }
+                    onResetSplits = { resetClicked = true }
                 )
             }
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("camera_multi_panel_hud").assertIsDisplayed()
-        composeRule.onNodeWithTag("dual_panel_count_3").performClick()
+        composeRule.onNodeWithTag("dual_layout_two_pip_float").performClick()
         composeRule.waitForIdle()
-        assertEquals(3, panelStateUi.value.layout.panelCount)
-        composeRule.onNodeWithTag("dual_panel_count_4").performClick()
+        assertEquals(MultiPanelLayoutStyle.TWO_PIP_FLOAT, panelStateUi.value.layout)
+        composeRule.onNodeWithTag("dual_layout_four_grid_2x2").performClick()
         composeRule.waitForIdle()
         assertEquals(4, panelStateUi.value.layout.panelCount)
-        composeRule.onNodeWithTag("dual_panel_open_frames_btn").performClick()
-        assertTrue(framesBtnClicked)
+        composeRule.onNodeWithTag("dual_panel_reset_btn").performClick()
+        assertTrue(resetClicked)
     }
 
     @Test
@@ -2709,6 +2729,8 @@ class CameraLiveRenderAndStudioCubeTest {
             )
         )
 
+        // Streamlined Dual HUD shows clean LIVE reset pill when frozen slots exist
+        var clearedFrozen = false
         composeRule.setContent {
             KimoTheme {
                 com.kimo.feature.camera.presentation.components.CameraMultiPanelHudBar(
@@ -2717,40 +2739,18 @@ class CameraLiveRenderAndStudioCubeTest {
                     showAudioMixControl = true,
                     hapticsEnabled = false,
                     onSelectLayout = { state.value = state.value.copy(layout = it) },
-                    onCycleGutter = {},
-                    onResetSplits = {},
-                    onToggleSequentialCapture = {
-                        val nextEnabled = !state.value.sequentialCaptureEnabled
-                        state.value = state.value.copy(
-                            sequentialCaptureEnabled = nextEnabled,
-                            sequentialNextSlotIndex = if (nextEnabled) 1 else 0
-                        )
-                    },
-                    onClearFrozenSlots = {},
-                    onSetDualAudioMix = { mix ->
-                        state.value = state.value.copy(audioMixBalance = mix)
-                    },
-                    onOpenFramesDeck = {}
+                    onClearFrozenSlots = { clearedFrozen = true }
                 )
             }
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("dual_panel_sequential_btn").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("camera_multi_panel_hud").assertIsDisplayed()
+        composeRule.onNodeWithTag("dual_layout_two_left_right").performClick()
         composeRule.waitForIdle()
-        assertTrue(state.value.sequentialCaptureEnabled)
-        assertEquals(1, state.value.sequentialNextSlotIndex)
-        composeRule.onNodeWithText("SEQ 2/4").assertIsDisplayed()
-
-        composeRule.onNodeWithTag("dual_panel_clear_frozen_btn").assertIsDisplayed()
-        composeRule.onNodeWithTag("dual_panel_audio_mix_bar").assertIsDisplayed()
-        composeRule.onNodeWithText("VOICE+").performClick()
-        composeRule.waitForIdle()
-        assertEquals(0.9f, state.value.audioMixBalance, 0.01f)
-
-        composeRule.onNodeWithText("MAIN").performClick()
-        composeRule.waitForIdle()
-        assertEquals(0.1f, state.value.audioMixBalance, 0.01f)
+        assertEquals(MultiPanelLayoutStyle.TWO_LEFT_RIGHT, state.value.layout)
+        composeRule.onNodeWithTag("dual_panel_clear_frozen_btn").assertIsDisplayed().performClick()
+        assertTrue(clearedFrozen)
     }
 
     @Test
@@ -2959,7 +2959,7 @@ class CameraLiveRenderAndStudioCubeTest {
         cameraVm.setCaptureMode(CameraCaptureMode.VIDEO)
         assertTrue(
             "Leaving PRO mode must clear live histogram bins",
-            cameraVm.uiState.value.liveHistogramBins.isEmpty()
+            cameraVm.liveHistogramBins.value.isEmpty()
         )
         cameraVm.onCameraScreenDisposed()
         assertTrue(cameraVm.frozenPanelBitmaps.value.isEmpty())

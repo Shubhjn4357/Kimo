@@ -40,6 +40,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -164,6 +165,9 @@ fun StudioMotionPanel(
     onDeleteKeyframeById: ((String) -> Unit)? = null,
     onResetKeyframeProperty: ((KeyframeProperty) -> Unit)? = null,
     onUpdateClipTransitions: ((ClipTransitionSpec, ClipTransitionSpec) -> Unit)? = null,
+    onPreviewMotionRecipeParams: ((Float, Float) -> Unit)? = null,
+    onPreviewClipTransitions: ((ClipTransitionSpec, ClipTransitionSpec) -> Unit)? = null,
+    onPreviewEffectIntensity: ((String, Float) -> Unit)? = null,
     copiedKeyframesCount: Int = 0,
     animateLiveTiles: Boolean = true
 ) {
@@ -382,26 +386,44 @@ fun StudioMotionPanel(
                                 testTag = "motion_recipe_clear_button"
                             )
                         }
+                        var draftRecipeIntensity by remember(selectedClip.id, selectedClip.motionRecipeIntensity) {
+                            mutableFloatStateOf(selectedClip.motionRecipeIntensity.coerceIn(0.15f, 1.5f))
+                        }
+                        var draftRecipeSpeed by remember(selectedClip.id, selectedClip.motionRecipeSpeed) {
+                            mutableFloatStateOf(selectedClip.motionRecipeSpeed.coerceIn(0.35f, 2.5f))
+                        }
                         StudioSlider(
                             label = "Intensity",
-                            valueText = "${(selectedClip.motionRecipeIntensity * 100).toInt()}%",
-                            value = selectedClip.motionRecipeIntensity.coerceIn(0.15f, 1.5f),
+                            valueText = "${(draftRecipeIntensity * 100).toInt()}%",
+                            value = draftRecipeIntensity,
                             valueRange = 0.15f..1.5f,
                             compact = true,
                             onValueChange = { nextIntensity ->
-                                onUpdateMotionRecipeParams(nextIntensity, selectedClip.motionRecipeSpeed)
+                                draftRecipeIntensity = nextIntensity
+                                (onPreviewMotionRecipeParams ?: onUpdateMotionRecipeParams)(nextIntensity, draftRecipeSpeed)
+                            },
+                            onValueChangeFinished = {
+                                if (onPreviewMotionRecipeParams != null) {
+                                    onUpdateMotionRecipeParams(draftRecipeIntensity, draftRecipeSpeed)
+                                }
                             },
                             hapticsEnabled = hapticsEnabled,
                             testTag = "motion_recipe_intensity_slider"
                         )
                         StudioSlider(
                             label = "Speed",
-                            valueText = String.format(Locale.US, "%.2fx", selectedClip.motionRecipeSpeed),
-                            value = selectedClip.motionRecipeSpeed.coerceIn(0.35f, 2.5f),
+                            valueText = String.format(Locale.US, "%.2fx", draftRecipeSpeed),
+                            value = draftRecipeSpeed,
                             valueRange = 0.35f..2.5f,
                             compact = true,
                             onValueChange = { nextSpeed ->
-                                onUpdateMotionRecipeParams(selectedClip.motionRecipeIntensity, nextSpeed)
+                                draftRecipeSpeed = nextSpeed
+                                (onPreviewMotionRecipeParams ?: onUpdateMotionRecipeParams)(draftRecipeIntensity, nextSpeed)
+                            },
+                            onValueChangeFinished = {
+                                if (onPreviewMotionRecipeParams != null) {
+                                    onUpdateMotionRecipeParams(draftRecipeIntensity, draftRecipeSpeed)
+                                }
                             },
                             hapticsEnabled = hapticsEnabled,
                             testTag = "motion_recipe_speed_slider"
@@ -634,16 +656,32 @@ fun StudioMotionPanel(
                 }
 
                 if (activeType != TimelineTransitionType.NONE) {
+                    var draftTransitionMs by remember(selectedClip.id, editingOutTransition, activeSpec.durationMs) {
+                        mutableLongStateOf(activeSpec.durationMs.coerceIn(150L, 1500L))
+                    }
                     StudioSlider(
                         label = "Duration",
-                        valueText = "${activeSpec.durationMs} ms",
-                        value = activeSpec.durationMs.toFloat().coerceIn(150f, 1500f),
+                        valueText = "$draftTransitionMs ms",
+                        value = draftTransitionMs.toFloat().coerceIn(150f, 1500f),
                         onValueChange = { ms ->
-                            val nextSpec = activeSpec.copy(durationMs = ms.toLong())
+                            val clampedMs = ms.toLong().coerceIn(150L, 1500L)
+                            draftTransitionMs = clampedMs
+                            val nextSpec = activeSpec.copy(durationMs = clampedMs)
+                            val dispatch = onPreviewClipTransitions ?: onUpdateClipTransitions
                             if (editingOutTransition) {
-                                onUpdateClipTransitions(selectedClip.inTransition, nextSpec)
+                                dispatch(selectedClip.inTransition, nextSpec)
                             } else {
-                                onUpdateClipTransitions(nextSpec, selectedClip.outTransition)
+                                dispatch(nextSpec, selectedClip.outTransition)
+                            }
+                        },
+                        onValueChangeFinished = {
+                            if (onPreviewClipTransitions != null) {
+                                val nextSpec = activeSpec.copy(durationMs = draftTransitionMs)
+                                if (editingOutTransition) {
+                                    onUpdateClipTransitions(selectedClip.inTransition, nextSpec)
+                                } else {
+                                    onUpdateClipTransitions(nextSpec, selectedClip.outTransition)
+                                }
                             }
                         },
                         valueRange = 150f..1500f,
@@ -1132,12 +1170,23 @@ fun StudioMotionPanel(
                     val presetName = VisualEffectPresetId.entries
                         .firstOrNull { it.effectType == effect.effectType }
                         ?.label ?: effect.effectType
+                    var draftEffectIntensity by remember(selectedClip.id, effect.effectType, effect.intensity) {
+                        mutableFloatStateOf(effect.intensity.coerceIn(0.05f, 1f))
+                    }
                     StudioSlider(
                         label = "$presetName Strength",
-                        valueText = "${(effect.intensity * 100).toInt()}%",
-                        value = effect.intensity.coerceIn(0.05f, 1f),
+                        valueText = "${(draftEffectIntensity * 100).toInt()}%",
+                        value = draftEffectIntensity,
                         valueRange = 0.05f..1f,
-                        onValueChange = { onUpdateEffectIntensity(effect.effectType, it) },
+                        onValueChange = { nextIntensity ->
+                            draftEffectIntensity = nextIntensity
+                            (onPreviewEffectIntensity ?: onUpdateEffectIntensity)(effect.effectType, nextIntensity)
+                        },
+                        onValueChangeFinished = {
+                            if (onPreviewEffectIntensity != null) {
+                                onUpdateEffectIntensity(effect.effectType, draftEffectIntensity)
+                            }
+                        },
                         testTag = "effect_slider_${effect.effectType}"
                     )
                 }

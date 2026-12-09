@@ -55,7 +55,10 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -307,9 +310,21 @@ fun CameraZoomSelector(
                 blurRadius = 3f
             )
 
+            val pillTextStyle = MaterialTheme.typography.labelSmall.copy(
+                fontFamily = JetBrainsMonoFontFamily,
+                fontFeatureSettings = "tnum",
+                lineHeight = 12.sp,
+                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                lineHeightStyle = LineHeightStyle(
+                    alignment = LineHeightStyle.Alignment.Center,
+                    trim = LineHeightStyle.Trim.Both
+                ),
+                shadow = textShadow
+            )
+
             Surface(
                 shape = CircleShape,
-                color = Color.Black.copy(alpha = 0.24f),
+                color = Color.Black.copy(alpha = 0.42f),
                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
                 modifier = Modifier
                     .padding(bottom = 2.dp)
@@ -321,9 +336,9 @@ fun CameraZoomSelector(
                     }
             ) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally),
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 3.dp)
                 ) {
                     stops.forEach { stop ->
                         val isSelected = stop == closestStop
@@ -333,31 +348,22 @@ fun CameraZoomSelector(
                         } else {
                             stop.label
                         }
-                        val pillScale by animateFloatAsState(
-                            targetValue = if (isSelected) 1.04f else 0.96f,
-                            animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
-                            label = "zoom_stop_scale_${stop.label}"
-                        )
 
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .height(30.dp)
-                                .defaultMinSize(minWidth = if (isFractional) 40.dp else 30.dp)
-                                .graphicsLayer {
-                                    scaleX = pillScale
-                                    scaleY = pillScale
-                                }
+                                .height(32.dp)
+                                .defaultMinSize(minWidth = if (isFractional) 44.dp else 34.dp)
                                 .clip(CircleShape)
                                 .background(
                                     if (isSelected) Color.White.copy(alpha = 0.22f)
-                                    else Color.White.copy(alpha = 0.05f)
+                                    else Color.Transparent
                                 )
                                 .then(
                                     if (isSelected) {
                                         Modifier.border(
                                             width = 1.dp,
-                                            color = KimoPalette.FocusGold.copy(alpha = 0.92f),
+                                            color = KimoPalette.FocusGold.copy(alpha = 0.94f),
                                             shape = CircleShape
                                         )
                                     } else {
@@ -369,19 +375,17 @@ fun CameraZoomSelector(
                                     activeZoom = stop.ratio
                                     latestOnAnimateZoom(stop.ratio)
                                 }
-                                .padding(horizontal = if (isFractional) 8.dp else 6.dp)
+                                .padding(horizontal = if (isFractional) 9.dp else 7.dp)
                                 .testTag("camera_zoom_stop_${stop.label}")
                         ) {
                             Text(
                                 text = displayLabel,
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontFamily = JetBrainsMonoFontFamily,
-                                    fontSize = if (isSelected) 10.5.sp else 10.sp,
-                                    fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
-                                    fontFeatureSettings = "tnum",
-                                    shadow = textShadow
+                                style = pillTextStyle.copy(
+                                    fontSize = if (isSelected) 11.sp else 10.5.sp,
+                                    fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold
                                 ),
-                                color = if (isSelected) KimoPalette.FocusGold else Color.White.copy(alpha = 0.84f),
+                                textAlign = TextAlign.Center,
+                                color = if (isSelected) KimoPalette.FocusGold else Color.White.copy(alpha = 0.88f),
                                 maxLines = 1,
                                 softWrap = false
                             )
@@ -539,12 +543,22 @@ fun CameraZoomSelector(
                     }
 
                     // Positioned curved optical stops (`0.5x / 13MM`, `1x / 26MM`, `2x / 52MM`, etc.)
+                    // Aligned 1:1 radially along each stop's major tick ray with zero vertical font-padding drift
+                    val dialLabelStyle = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontFeatureSettings = "tnum",
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                        lineHeightStyle = LineHeightStyle(
+                            alignment = LineHeightStyle.Alignment.Center,
+                            trim = LineHeightStyle.Trim.Both
+                        )
+                    )
                     stops.forEach { stop ->
                         val stopNorm = zoomRatioToNormalized(stop.ratio, safeMin, safeMax)
                         val relDeg = (stopNorm - curNorm) * spanDeg
                         if (abs(relDeg) <= 44f) {
                             val angleRad = (relDeg - 90f) * (PI / 180.0)
-                            val labelRadiusPx = wheelRadiusPx - with(density) { 38.dp.toPx() }
+                            val labelRadiusPx = wheelRadiusPx - with(density) { 40.dp.toPx() }
                             val lx = centerX + (cos(angleRad) * labelRadiusPx).toFloat()
                             val ly = centerY + (sin(angleRad) * labelRadiusPx).toFloat()
                             if (ly in 0f..(hPx + 6f)) {
@@ -554,13 +568,15 @@ fun CameraZoomSelector(
                                 val halfH = with(density) { 14.dp.toPx() }
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center,
                                     modifier = Modifier
                                         .align(Alignment.TopStart)
                                         .offset {
                                             IntOffset((lx - halfW).roundToInt(), (ly - halfH).roundToInt())
                                         }
                                         .width(52.dp)
-                                        .graphicsLayer { rotationZ = relDeg * 0.55f }
+                                        .height(28.dp)
+                                        .graphicsLayer { rotationZ = relDeg }
                                         .clip(RoundedCornerShape(10.dp))
                                         .clickable(enabled = dialExpanded) {
                                             KimoHaptics.performSnapTick(view, latestHaptics)
@@ -568,12 +584,15 @@ fun CameraZoomSelector(
                                             lastInteractionMs = System.currentTimeMillis()
                                             latestOnAnimateZoom(stop.ratio)
                                         }
-                                        .padding(vertical = 2.dp)
                                         .testTag("camera_dial_focal_${stop.label}")
                                 ) {
                                     Text(
                                         text = stop.label.uppercase(),
-                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                                        style = dialLabelStyle.copy(
+                                            fontSize = 10.5.sp,
+                                            lineHeight = 12.sp
+                                        ),
+                                        textAlign = TextAlign.Center,
                                         fontWeight = if (isNear) FontWeight.ExtraBold else FontWeight.SemiBold,
                                         color = if (isNear) KimoPalette.FocusGold else Color.White,
                                         maxLines = 1,
@@ -581,9 +600,13 @@ fun CameraZoomSelector(
                                     )
                                     Text(
                                         text = "${focalMm}MM",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp),
+                                        style = dialLabelStyle.copy(
+                                            fontSize = 8.sp,
+                                            lineHeight = 9.sp
+                                        ),
+                                        textAlign = TextAlign.Center,
                                         fontWeight = FontWeight.Medium,
-                                        color = if (isNear) KimoPalette.FocusGold.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.56f),
+                                        color = if (isNear) KimoPalette.FocusGold.copy(alpha = 0.88f) else Color.White.copy(alpha = 0.62f),
                                         maxLines = 1,
                                         softWrap = false
                                     )

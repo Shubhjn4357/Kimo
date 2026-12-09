@@ -237,13 +237,22 @@ jobs:
           BUILD_TOOLS_DIR=$(ls -d "${ANDROID_SDK_ROOT}/build-tools/"* | sort -V | tail -n 1)
           "${BUILD_TOOLS_DIR}/apksigner" verify --verbose "$APK_SOURCE"
 
-          # Determine release tag
+          # Determine release tag aligned with version.properties (v1.0.43+) & CI run number
+          FILE_PATCH=$(awk -F= '/^VERSION_PATCH=/{print $2}' version.properties | tr -d '[:space:]')
+          FILE_MAJOR=$(awk -F= '/^VERSION_MAJOR=/{print $2}' version.properties | tr -d '[:space:]')
+          FILE_MINOR=$(awk -F= '/^VERSION_MINOR=/{print $2}' version.properties | tr -d '[:space:]')
+          FILE_PATCH=${FILE_PATCH:-43}
+          FILE_MAJOR=${FILE_MAJOR:-1}
+          FILE_MINOR=${FILE_MINOR:-0}
+          RUN_NUM=${GITHUB_RUN_NUMBER:-0}
+          RESOLVED_PATCH=$(( RUN_NUM > FILE_PATCH ? RUN_NUM : FILE_PATCH ))
+
           if [ -n "${{ github.event.inputs.release_tag }}" ]; then
             TAG="${{ github.event.inputs.release_tag }}"
           elif [[ "${GITHUB_REF}" == refs/tags/* ]]; then
             TAG="${GITHUB_REF#refs/tags/}"
           else
-            TAG="v1.0.${GITHUB_RUN_NUMBER}"
+            TAG="v${FILE_MAJOR}.${FILE_MINOR}.${RESOLVED_PATCH}"
           fi
 
           OUT_DIR="${RUNNER_TEMP}/release-assets"

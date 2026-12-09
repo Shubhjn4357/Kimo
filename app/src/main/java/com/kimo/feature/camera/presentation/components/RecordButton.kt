@@ -133,37 +133,20 @@ fun RecordButtonBar(
             .fillMaxWidth()
             .padding(horizontal = 22.dp, vertical = 2.dp)
     ) {
-        // 1. Left: Pause/Resume during capture OR Ghost Effects icon when idle
-        if (!compactShutterOnly) {
+        // 1. Left: Pause/Resume during active capture only (Effects lives cleanly on CameraToolRail)
+        if (!compactShutterOnly && isActiveCapture) {
             Box(modifier = Modifier.align(Alignment.CenterStart)) {
-                if (isActiveCapture) {
-                    FrostedCameraCircleIcon(
-                        icon = if (isPaused) CameraIcons.ResumeRecording else CameraIcons.PauseRecording,
-                        contentDescription = if (isPaused) "Resume recording" else "Pause recording",
-                        active = isPaused,
-                        iconRotation = uiRot,
-                        testTag = "camera_pause_resume_button",
-                        onClick = {
-                            KimoHaptics.performSnapTick(view, hapticsEnabled)
-                            onTogglePauseResume()
-                        }
-                    )
-                } else {
-                    val hasActiveLook = (state.activeEffect.enabled && state.activeEffect.kind != CameraEffectKind.NONE) ||
-                        state.activeTool == CameraTool.EFFECTS ||
-                        state.activeTool == CameraTool.FILTERS
-                    FrostedCameraCircleIcon(
-                        icon = if (hasActiveLook) CameraIcons.EffectsActive else CameraIcons.Effects,
-                        contentDescription = "Camera effects",
-                        active = hasActiveLook,
-                        iconRotation = uiRot,
-                        testTag = "camera_effects_shortcut_button",
-                        onClick = {
-                            KimoHaptics.performSnapTick(view, hapticsEnabled)
-                            onOpenEffects()
-                        }
-                    )
-                }
+                FrostedCameraCircleIcon(
+                    icon = if (isPaused) CameraIcons.ResumeRecording else CameraIcons.PauseRecording,
+                    contentDescription = if (isPaused) "Resume recording" else "Pause recording",
+                    active = isPaused,
+                    iconRotation = uiRot,
+                    testTag = "camera_pause_resume_button",
+                    onClick = {
+                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                        onTogglePauseResume()
+                    }
+                )
             }
         }
 

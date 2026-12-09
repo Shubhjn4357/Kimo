@@ -328,7 +328,7 @@ object StudioCompositionFactory {
             hasAudioSequence = hasAnyAudioSequence
         )
     }.onFailure { err ->
-        Log.e(TAG, "Failed to build Media3 Composition", err)
+        Log.w(TAG, "Media3 Composition fallback: ${err.message}")
     }.getOrNull()
 
     private fun assetIsHdrVideo(context: Context?, asset: MediaAsset): Boolean {

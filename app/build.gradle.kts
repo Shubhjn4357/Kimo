@@ -1,4 +1,46 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import java.util.Properties
+
+val versionPropsFile = rootProject.file("version.properties")
+val versionProps = Properties().apply {
+  if (versionPropsFile.exists()) {
+    versionPropsFile.inputStream().use { load(it) }
+  }
+}
+val versionMajor = (versionProps.getProperty("VERSION_MAJOR")?.toIntOrNull() ?: 1).coerceAtLeast(1)
+val versionMinor = (versionProps.getProperty("VERSION_MINOR")?.toIntOrNull() ?: 0).coerceAtLeast(0)
+val filePatch = (versionProps.getProperty("VERSION_PATCH")?.toIntOrNull() ?: 43).coerceAtLeast(43)
+val fileCode = (versionProps.getProperty("VERSION_CODE")?.toIntOrNull() ?: 43).coerceAtLeast(43)
+val ciRunNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
+val requestedTasks = gradle.startParameter.taskNames
+val isPackageBuild = requestedTasks.any { task ->
+  val lower = task.lowercase()
+  (lower.contains("assemble") || lower.contains("bundle")) &&
+    !lower.contains("test") &&
+    !lower.contains("lint")
+}
+
+val (resolvedPatch, resolvedCode) = when {
+  ciRunNumber != null -> {
+    val patch = maxOf(filePatch, ciRunNumber)
+    patch to maxOf(fileCode, patch)
+  }
+  isPackageBuild -> {
+    val patch = filePatch + 1
+    val code = maxOf(fileCode + 1, patch)
+    val updatedProps = """
+      VERSION_MAJOR=$versionMajor
+      VERSION_MINOR=$versionMinor
+      VERSION_PATCH=$patch
+      VERSION_CODE=$code
+      """.trimIndent() + "\n"
+    versionPropsFile.writeText(updatedProps)
+    patch to code
+  }
+  else -> filePatch to fileCode
+}
+val resolvedVersionName = "$versionMajor.$versionMinor.$resolvedPatch"
+val resolvedGitTagRef = "v$resolvedVersionName"
 
 plugins {
   alias(libs.plugins.android.application)
@@ -17,8 +59,9 @@ android {
     applicationId = "com.aistudio.brandmotion.kxmpzq"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = resolvedCode
+    versionName = resolvedVersionName
+    buildConfigField("String", "GIT_TAG_REF", "\"$resolvedGitTagRef\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

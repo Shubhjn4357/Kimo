@@ -31,7 +31,8 @@ data class CameraLookRecipe(
     val falseColorEnabled: Boolean = false,
     val cineMistIntensity: Float = 0f,
     val splitScreenPosition: Float = 0f,
-    val lightTrailsIntensity: Float = 0f
+    val lightTrailsIntensity: Float = 0f,
+    val showDepthMapOverlay: Boolean = false
 ) {
     /**
      * Merges Filter + Retouch + Effect + Studio Portrait color grading into one ColorGradeSpec.
@@ -115,7 +116,8 @@ data class CameraLookRecipe(
             falseColorEnabled = falseColorEnabled,
             cineMistIntensity = cineMistIntensity,
             splitScreenPosition = splitScreenPosition,
-            lightTrailsIntensity = lightTrailsIntensity
+            lightTrailsIntensity = lightTrailsIntensity,
+            showDepthMapOverlay = showDepthMapOverlay
         )
     }
 
@@ -163,7 +165,8 @@ data class CameraLookRecipe(
                 0.85f
             } else {
                 0f
-            }
+            },
+            showDepthMapOverlay = state.captureMode.isPortraitOrStudio && state.showDepthMapOverlay
         )
     }
 }

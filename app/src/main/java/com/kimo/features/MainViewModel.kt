@@ -252,6 +252,13 @@ class MainViewModel(
         lastContinuousEditAtMs = now
     }
 
+    private val _timelineRippleEnabled = MutableStateFlow(false)
+    val timelineRippleEnabled: StateFlow<Boolean> = _timelineRippleEnabled.asStateFlow()
+
+    fun setTimelineRippleEnabled(enabled: Boolean) {
+        _timelineRippleEnabled.value = enabled
+    }
+
     private val _selectedTrackId = MutableStateFlow<String?>(null)
     val selectedTrackId: StateFlow<String?> = _selectedTrackId.asStateFlow()
 
@@ -2373,15 +2380,19 @@ class MainViewModel(
             showStudioNotification("${track.name} is locked.", StudioNotificationType.WARNING)
             return
         }
-        val updated = TimelineEngine.deleteClip(current, trackId, clipId)
+        val rippleGap = _timelineRippleEnabled.value
+        val updated = TimelineEngine.deleteClip(current, trackId, clipId, rippleGap = rippleGap)
         if (updated != current) {
-            commandStack.pushBeforeEdit(current, "Delete Clip")
+            commandStack.pushBeforeEdit(current, if (rippleGap) "Ripple Delete Clip" else "Delete Clip")
             syncUndoRedoFlags()
             _selectedClipId.value = null
             _selectedTrackId.value = null
             _activeProjectState.value = ProjectLoadState.Ready(updated)
             persistProjectImmediately(updated)
-            showStudioNotification("Asset removed (Undo available).", StudioNotificationType.INFO)
+            showStudioNotification(
+                if (rippleGap) "Clip removed & gap closed (Undo available)." else "Asset removed (Undo available).",
+                StudioNotificationType.INFO
+            )
         }
     }
 
@@ -2476,6 +2487,20 @@ class MainViewModel(
         }
     }
 
+    fun previewSelectedClipTransitions(
+        inTransition: ClipTransitionSpec,
+        outTransition: ClipTransitionSpec
+    ) {
+        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
+        val targetPair = resolveTargetTrackAndClip(current, studioPlayheadUs) ?: return
+        val (trackId, clipId) = targetPair
+        val updated = TimelineEngine.updateClipTransitions(current, trackId, clipId, inTransition, outTransition)
+        if (updated != current) {
+            pushContinuousHistorySnapshot(current, "Clip Transition")
+            _activeProjectState.value = ProjectLoadState.Ready(updated)
+        }
+    }
+
     fun updateSelectedClipTransitions(
         inTransition: ClipTransitionSpec,
         outTransition: ClipTransitionSpec
@@ -2485,7 +2510,7 @@ class MainViewModel(
         val (trackId, clipId) = targetPair
         val updated = TimelineEngine.updateClipTransitions(current, trackId, clipId, inTransition, outTransition)
         if (updated != current) {
-            commandStack.pushBeforeEdit(current, "Clip Transition")
+            pushContinuousHistorySnapshot(current, "Clip Transition")
             syncUndoRedoFlags()
             _activeProjectState.value = ProjectLoadState.Ready(updated)
             persistProjectImmediately(updated)
@@ -2850,14 +2875,25 @@ class MainViewModel(
         }
     }
 
-    fun updateSelectedClipMotionRecipeParams(intensity: Float, speed: Float) {
+    fun previewSelectedClipMotionRecipeParams(intensity: Float, speed: Float) {
         val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
         val (trackId, clipId) = resolveTargetVisualClip(current) ?: return
         val updated = MotionRecipeEngine.updateMotionRecipeParams(current, trackId, clipId, intensity, speed)
         if (updated != current) {
+            pushContinuousHistorySnapshot(current, "Motion Recipe")
             _activeProjectState.value = ProjectLoadState.Ready(updated)
-            viewModelScope.launch { container.projectRepository.saveProject(updated) }
         }
+    }
+
+    fun updateSelectedClipMotionRecipeParams(intensity: Float, speed: Float) {
+        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
+        val (trackId, clipId) = resolveTargetVisualClip(current) ?: return
+        val updated = MotionRecipeEngine.updateMotionRecipeParams(current, trackId, clipId, intensity, speed)
+        pushContinuousHistorySnapshot(current, "Motion Recipe")
+        if (updated != current) {
+            _activeProjectState.value = ProjectLoadState.Ready(updated)
+        }
+        scheduleDebouncedProjectSave(updated, actionLabel = "Motion Recipe")
     }
 
     private fun resolveTargetKeyframeClip(
@@ -3069,15 +3105,25 @@ class MainViewModel(
         }
     }
 
-    fun updateVisualEffectIntensity(effectType: String, intensity: Float) {
+    fun previewVisualEffectIntensity(effectType: String, intensity: Float) {
         val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
         val (trackId, clipId) = resolveTargetVisualClip(current) ?: return
         val updated = MotionPresetEngine.updateEffectIntensity(current, trackId, clipId, effectType, intensity)
         if (updated != current) {
             pushContinuousHistorySnapshot(current, "Filter Intensity")
             _activeProjectState.value = ProjectLoadState.Ready(updated)
-            scheduleDebouncedProjectSave(updated, actionLabel = "Filter Intensity")
         }
+    }
+
+    fun updateVisualEffectIntensity(effectType: String, intensity: Float) {
+        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
+        val (trackId, clipId) = resolveTargetVisualClip(current) ?: return
+        val updated = MotionPresetEngine.updateEffectIntensity(current, trackId, clipId, effectType, intensity)
+        pushContinuousHistorySnapshot(current, "Filter Intensity")
+        if (updated != current) {
+            _activeProjectState.value = ProjectLoadState.Ready(updated)
+        }
+        scheduleDebouncedProjectSave(updated, actionLabel = "Filter Intensity")
     }
 
     fun resetSelectedClipEffects() {

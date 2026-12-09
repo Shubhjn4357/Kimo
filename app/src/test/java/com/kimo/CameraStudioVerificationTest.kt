@@ -170,7 +170,7 @@ class CameraStudioVerificationTest {
         com.kimo.feature.camera.presentation.components.visibleRailToolsForMode(state.captureMode).forEach { tool ->
             composeRule.onNodeWithTag("camera_rail_${tool.name.lowercase()}").assertExists()
         }
-        composeRule.onNodeWithTag("camera_rail_effects").assertDoesNotExist()
+        composeRule.onNodeWithTag("camera_rail_effects").assertExists()
         composeRule.onNodeWithTag("camera_rail_timer").assertDoesNotExist()
         composeRule.onNodeWithTag("camera_rail_teleprompter").performClick()
         assertEquals(CameraTool.TELEPROMPTER, activeTool)

@@ -1268,6 +1268,7 @@ fun CameraPreview(
                     .pointerInput(Unit) {
                         detectTapGestures(
                             onDoubleTap = {
+                                KimoHaptics.performConfirm(view, latestHaptics)
                                 latestOnFlipCamera()
                             },
                             onLongPress = { offset ->
@@ -1458,6 +1459,42 @@ fun CameraPreview(
                     onSwapDualLenses = onSwapDualCamera,
                     modifier = Modifier.fillMaxSize()
                 )
+            }
+
+            // Live Canvas / Aspect Ratio crop matte overlay when aspect ratio != 9:16 Full
+            if (state.quality.aspectRatio != com.kimo.core.model.AspectRatioPreset.PORTRAIT_9_16 &&
+                state.quality.aspectRatio != com.kimo.core.model.AspectRatioPreset.CUSTOM
+            ) {
+                val targetAspect = state.quality.aspectRatio.width.toFloat() /
+                    state.quality.aspectRatio.height.toFloat().coerceAtLeast(1f)
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("camera_aspect_ratio_mask")
+                ) {
+                    val w = size.width
+                    val h = size.height
+                    if (w > 1f && h > 1f) {
+                        val viewAspect = w / h
+                        val matteColor = Color.Black.copy(alpha = 0.68f)
+                        val guideColor = Color.White.copy(alpha = 0.42f)
+                        if (targetAspect > viewAspect) {
+                            val cropH = (w / targetAspect).coerceIn(1f, h)
+                            val barH = ((h - cropH) / 2f).coerceAtLeast(0f)
+                            drawRect(matteColor, Offset(0f, 0f), androidx.compose.ui.geometry.Size(w, barH))
+                            drawRect(matteColor, Offset(0f, h - barH), androidx.compose.ui.geometry.Size(w, barH))
+                            drawLine(guideColor, Offset(0f, barH), Offset(w, barH), strokeWidth = 1.dp.toPx())
+                            drawLine(guideColor, Offset(0f, h - barH), Offset(w, h - barH), strokeWidth = 1.dp.toPx())
+                        } else {
+                            val cropW = (h * targetAspect).coerceIn(1f, w)
+                            val barW = ((w - cropW) / 2f).coerceAtLeast(0f)
+                            drawRect(matteColor, Offset(0f, 0f), androidx.compose.ui.geometry.Size(barW, h))
+                            drawRect(matteColor, Offset(w - barW, 0f), androidx.compose.ui.geometry.Size(barW, h))
+                            drawLine(guideColor, Offset(barW, 0f), Offset(barW, h), strokeWidth = 1.dp.toPx())
+                            drawLine(guideColor, Offset(w - barW, 0f), Offset(w - barW, h), strokeWidth = 1.dp.toPx())
+                        }
+                    }
+                }
             }
 
             // Live 33-Frame Customizable Frame & Clock/GPS Stamp Overlay

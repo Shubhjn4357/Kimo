@@ -129,6 +129,21 @@ class CameraViewModel(
     private val _recordingStartedNonce = MutableStateFlow(0)
     val recordingStartedNonce: StateFlow<Int> = _recordingStartedNonce.asStateFlow()
 
+    data class LiveAudioTelemetry(
+        val levelDb: Float = -60f,
+        val peakHoldDb: Float = -60f,
+        val isClipping: Boolean = false
+    )
+
+    private val _deviceTiltDegrees = MutableStateFlow(0f)
+    val deviceTiltDegrees: StateFlow<Float> = _deviceTiltDegrees.asStateFlow()
+
+    private val _liveAudioTelemetry = MutableStateFlow(LiveAudioTelemetry())
+    val liveAudioTelemetry: StateFlow<LiveAudioTelemetry> = _liveAudioTelemetry.asStateFlow()
+
+    private val _liveHistogramBins = MutableStateFlow<List<Float>>(emptyList())
+    val liveHistogramBins: StateFlow<List<Float>> = _liveHistogramBins.asStateFlow()
+
     private val captureSettingsController = com.kimo.feature.camera.presentation.controller.CameraCaptureSettingsController()
     private val lookController = com.kimo.feature.camera.presentation.controller.CameraLookController(
         uiState = _uiState,
@@ -213,19 +228,16 @@ class CameraViewModel(
     private fun observeAudioLevelMonitor() {
         viewModelScope.launch {
             audioLevelMonitor.reading.collect { reading ->
-                _uiState.update { cur ->
-                    if (cur.liveAudioLevelDb == reading.levelDb &&
-                        cur.liveAudioPeakHoldDb == reading.peakHoldDb &&
-                        cur.liveAudioClipping == reading.isClipping
-                    ) {
-                        cur
-                    } else {
-                        cur.copy(
-                            liveAudioLevelDb = reading.levelDb,
-                            liveAudioPeakHoldDb = reading.peakHoldDb,
-                            liveAudioClipping = reading.isClipping
-                        )
-                    }
+                val cur = _liveAudioTelemetry.value
+                if (cur.levelDb != reading.levelDb ||
+                    cur.peakHoldDb != reading.peakHoldDb ||
+                    cur.isClipping != reading.isClipping
+                ) {
+                    _liveAudioTelemetry.value = LiveAudioTelemetry(
+                        levelDb = reading.levelDb,
+                        peakHoldDb = reading.peakHoldDb,
+                        isClipping = reading.isClipping
+                    )
                 }
             }
         }
@@ -559,17 +571,21 @@ class CameraViewModel(
     }
 
     fun toggleExposureHistogram() {
+        var enabledNow = false
         _uiState.update { cur ->
             val next = !cur.manualPro.histogramEnabled
+            enabledNow = next
             cur.copy(
-                manualPro = cur.manualPro.copy(histogramEnabled = next),
-                liveHistogramBins = if (next) cur.liveHistogramBins else emptyList()
+                manualPro = cur.manualPro.copy(histogramEnabled = next)
             )
+        }
+        if (!enabledNow) {
+            _liveHistogramBins.value = emptyList()
         }
     }
 
     fun onHistogramUpdated(bins: List<Float>) {
-        _uiState.update { it.copy(liveHistogramBins = bins) }
+        _liveHistogramBins.value = bins
     }
 
     fun cycleAnamorphicDeSqueeze() {
@@ -598,6 +614,9 @@ class CameraViewModel(
 
     fun setDualCameraMode(mode: DualCameraMode) {
         if (_uiState.value.recordingPhase != RecordingPhase.IDLE) return
+        if (mode != DualCameraMode.OFF && _uiState.value.captureMode != CameraCaptureMode.DUAL) {
+            setCaptureMode(CameraCaptureMode.DUAL)
+        }
         _uiState.update { cur ->
             val mappedLayout = when (mode) {
                 DualCameraMode.PIP -> MultiPanelLayoutStyle.TWO_PIP_FLOAT
@@ -1003,9 +1022,9 @@ class CameraViewModel(
                 dualCameraMode = targetDualMode,
                 multiPanel = targetMulti,
                 activeFrame = preset.customization,
-                liveHistogramBins = emptyList(),
                 statusBanner = "Recipe • ${preset.name}"
             )
+            _liveHistogramBins.value = emptyList()
             _uiState.value = nextState
             clearFrozenPanelBitmaps()
             trimUnusedGlPipelinesForState(nextState)
@@ -1357,6 +1376,37 @@ class CameraViewModel(
         cameraController.applyFlashMode(next, _uiState.value.lensFacing)
     }
 
+    fun toggleHdrMode() {
+        val cur = _uiState.value
+        val nextColor = if (cur.quality.colorMode == CameraColorMode.HDR) {
+            CameraColorMode.SDR
+        } else if (cur.capabilities.supportsHdr) {
+            CameraColorMode.HDR
+        } else {
+            _uiState.update { it.copy(statusBanner = "10-bit HDR unavailable on this sensor") }
+            return
+        }
+        updateQuality { it.copy(colorMode = nextColor) }
+        _uiState.update {
+            it.copy(statusBanner = if (nextColor == CameraColorMode.HDR) "HDR Capture ON" else "HDR OFF (SDR)")
+        }
+    }
+
+    fun cycleTopBarQuality() {
+        val cur = _uiState.value
+        if (cur.captureMode == CameraCaptureMode.SLOW_MO) {
+            cycleFps()
+            return
+        }
+        val nextRes = captureSettingsController.nextCycledResolution(cur)
+        if (nextRes != null && nextRes != cur.quality.resolution) {
+            updateQuality { it.copy(resolution = nextRes) }
+            _uiState.update { it.copy(statusBanner = "Quality • ${nextRes.label} ${cur.quality.fps}fps") }
+        } else {
+            cycleFps()
+        }
+    }
+
     /**
      * Immediate zero-latency zoom dispatch used by continuous pinch-to-zoom and semicircular dial drags.
      */
@@ -1656,20 +1706,18 @@ class CameraViewModel(
         val result = captureSettingsController.transitionCaptureMode(prev, mode)
         result.hardwareZoomToApply?.let { cameraController.setZoomRatio(it) }
         val next = result.nextState
-        val clearedState = if (prev.captureMode == CameraCaptureMode.PRO && mode != CameraCaptureMode.PRO && next.liveHistogramBins.isNotEmpty()) {
-            next.copy(liveHistogramBins = emptyList())
-        } else {
-            next
+        if (prev.captureMode == CameraCaptureMode.PRO && mode != CameraCaptureMode.PRO) {
+            _liveHistogramBins.value = emptyList()
         }
-        _uiState.value = clearedState
+        _uiState.value = next
         if (prev.captureMode == CameraCaptureMode.DUAL && mode != CameraCaptureMode.DUAL) {
             clearFrozenPanelBitmaps()
         }
-        if (prev.activeTool == CameraTool.MUSIC && clearedState.activeTool != CameraTool.MUSIC) {
+        if (prev.activeTool == CameraTool.MUSIC && next.activeTool != CameraTool.MUSIC) {
             musicSearchJob?.cancel()
             stopMusicPlayback()
         }
-        trimUnusedGlPipelinesForState(clearedState)
+        trimUnusedGlPipelinesForState(next)
     }
 
     /**
@@ -1703,30 +1751,83 @@ class CameraViewModel(
         _uiState.update { it.copy(studioStageWhiteBackdrop = white) }
     }
 
+    /**
+     * Toggles the live optical Depth Map visualization (preview-only false-color depth heatmap
+     * with crisp white focus-plane contour) inside Portrait mode.
+     */
+    fun toggleDepthMapOverlay() {
+        _uiState.update { cur ->
+            if (!cur.captureMode.isPortraitOrStudio) return@update cur
+            val next = !cur.showDepthMapOverlay
+            cur.copy(
+                showDepthMapOverlay = next,
+                statusBanner = if (next) "Depth Map • Live" else "Depth Map • Off"
+            )
+        }
+        trimUnusedGlPipelinesForState(_uiState.value)
+    }
+
     fun updateDeviceTilt(degrees: Float) {
         latestRollDegrees = degrees
-        _uiState.update { it.copy(deviceTiltDegrees = degrees) }
+        _deviceTiltDegrees.value = degrees
     }
 
     // Tool Rail selection
     fun selectTool(tool: CameraTool?) {
         val prevTool = _uiState.value.activeTool
         var openingMusic = false
+        var toggledFrames = false
         _uiState.update { cur ->
-            val next = if (cur.activeTool == tool) null else tool
-            val showTeleprompter = if (tool == CameraTool.TELEPROMPTER) {
-                !cur.teleprompter.visible
+            if (tool == CameraTool.FRAMES) {
+                toggledFrames = true
+                if (!cur.activeFrame.isActive) {
+                    val defaultId = CameraFrameStyleId.POLAROID_CLASSIC
+                    val spec = CameraFrameCatalog.byId(defaultId)
+                    cur.copy(
+                        activeTool = null,
+                        showSettingsSheet = false,
+                        activeFrame = cur.activeFrame.copy(
+                            frameId = defaultId,
+                            borderColorHex = null,
+                            accentColorHex = null
+                        ),
+                        statusBanner = "Frame • ${spec.name}"
+                    )
+                } else {
+                    cur.copy(
+                        activeTool = null,
+                        showSettingsSheet = false,
+                        activeFrame = cur.activeFrame.copy(frameId = CameraFrameStyleId.NONE),
+                        statusBanner = "Frame • Off"
+                    )
+                }
             } else {
-                cur.teleprompter.visible
+                val next = if (cur.activeTool == tool) null else tool
+                val showTeleprompter = if (tool == CameraTool.TELEPROMPTER) {
+                    !cur.teleprompter.visible
+                } else {
+                    cur.teleprompter.visible
+                }
+                openingMusic = (tool == CameraTool.MUSIC && next == CameraTool.MUSIC)
+                val baseNext = cur.copy(
+                    activeTool = if (tool == CameraTool.TELEPROMPTER) null else next,
+                    teleprompter = cur.teleprompter.copy(visible = showTeleprompter),
+                    showSettingsSheet = false
+                )
+                if (next == CameraTool.GREEN_SCREEN && !baseNext.greenScreen.enabled) {
+                    com.kimo.feature.camera.domain.model.CameraConflictGuard.resolveUpdateGreenScreen(
+                        baseNext,
+                        baseNext.greenScreen.copy(enabled = true)
+                    )
+                } else {
+                    baseNext
+                }
             }
-            openingMusic = (tool == CameraTool.MUSIC && next == CameraTool.MUSIC)
-            cur.copy(
-                activeTool = if (tool == CameraTool.TELEPROMPTER) null else next,
-                teleprompter = cur.teleprompter.copy(visible = showTeleprompter),
-                showSettingsSheet = false
-            )
         }
         val currentState = _uiState.value
+        if (toggledFrames && currentState.activeFrame.isActive) {
+            syncLiveStampTelemetry(activeOnScreen = true)
+        }
         if (prevTool == CameraTool.MUSIC && currentState.activeTool != CameraTool.MUSIC) {
             musicSearchJob?.cancel()
             stopMusicPlayback()
@@ -1982,7 +2083,10 @@ class CameraViewModel(
 
     // Green Screen
     fun updateGreenScreen(transform: (GreenScreenConfig) -> GreenScreenConfig) {
-        _uiState.update { it.copy(greenScreen = transform(it.greenScreen)) }
+        _uiState.update { cur ->
+            val candidate = transform(cur.greenScreen)
+            com.kimo.feature.camera.domain.model.CameraConflictGuard.resolveUpdateGreenScreen(cur, candidate)
+        }
         trimUnusedGlPipelinesForState(_uiState.value)
     }
 
@@ -2990,6 +3094,35 @@ class CameraViewModel(
             )
         }
         viewModelScope.launch { repository.saveLastActiveScriptId(scriptId) }
+    }
+
+    fun launchTeleprompterWithDraftText(draftText: String) {
+        val cleaned = draftText.trim()
+        if (cleaned.isBlank()) {
+            _uiState.update {
+                it.copy(teleprompter = it.teleprompter.copy(visible = true, isExpanded = true))
+            }
+            return
+        }
+        viewModelScope.launch {
+            val saved = repository.upsertScript(
+                TeleprompterScript(
+                    id = "scr_home_draft",
+                    title = "Home Script",
+                    body = cleaned,
+                    category = "Creator Draft"
+                )
+            )
+            _uiState.update { cur ->
+                val targetMode = if (cur.captureMode.isStillCaptureMode) CameraCaptureMode.VIDEO else cur.captureMode
+                cur.copy(
+                    captureMode = targetMode,
+                    activeScriptId = saved.id,
+                    teleprompter = cur.teleprompter.copy(visible = true, isExpanded = true),
+                    statusBanner = "Script ready in Teleprompter"
+                )
+            }
+        }
     }
 
     fun applyRecordingPreset(

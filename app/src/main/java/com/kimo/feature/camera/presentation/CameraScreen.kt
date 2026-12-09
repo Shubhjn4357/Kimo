@@ -23,6 +23,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -55,6 +56,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shadow
@@ -88,6 +90,9 @@ import com.kimo.feature.camera.domain.model.CameraColorMode
 import com.kimo.feature.camera.domain.model.CameraEffectKind
 import com.kimo.feature.camera.domain.model.CameraFilterCatalog
 import com.kimo.feature.camera.domain.model.CameraFlashMode
+import com.kimo.feature.camera.domain.model.CameraFrameCatalog
+import com.kimo.feature.camera.domain.model.CameraFrameStyleId
+import com.kimo.feature.camera.domain.model.CameraSpeedMode
 import com.kimo.feature.camera.domain.model.CameraTool
 import com.kimo.feature.camera.domain.model.DualCameraMode
 import com.kimo.feature.camera.domain.model.RecordingPhase
@@ -97,6 +102,8 @@ import com.kimo.feature.camera.presentation.components.CameraActiveToolSheet
 import com.kimo.feature.camera.presentation.components.CameraEffectsBottomDock
 import com.kimo.feature.camera.presentation.components.CameraEffectsSwipeCarousel
 import com.kimo.feature.camera.presentation.components.CameraEffectsViewfinderSwipeLayer
+import com.kimo.feature.camera.presentation.components.CameraFrameChevronPill
+import com.kimo.feature.camera.presentation.components.CameraFramesFullScreenCardPicker
 import com.kimo.feature.camera.presentation.components.CameraModeCarousel
 import com.kimo.feature.camera.presentation.components.CameraMusicBottomDrawer
 import com.kimo.feature.camera.presentation.components.CameraOpenerEditDrawer
@@ -108,7 +115,6 @@ import com.kimo.feature.camera.presentation.components.CameraRetouchParamSelecto
 import com.kimo.feature.camera.presentation.components.CameraRetouchTelemetryHeader
 import com.kimo.feature.camera.presentation.components.CameraRetouchViewfinderSwipeLayer
 import com.kimo.feature.camera.presentation.components.CameraStudioDialSelector
-import com.kimo.feature.camera.presentation.components.CameraToolRail
 import com.kimo.feature.camera.presentation.components.CameraToolsOptionWindow
 import com.kimo.feature.camera.presentation.components.CameraTopBar
 import com.kimo.feature.camera.presentation.components.CameraZoomSelector
@@ -124,6 +130,7 @@ import com.kimo.feature.camera.presentation.components.RecordButtonBar
 import com.kimo.feature.camera.presentation.components.StoryboardSheet
 import com.kimo.feature.camera.presentation.components.TeleprompterOverlay
 import com.kimo.feature.camera.presentation.components.rememberIphoneFilterLiveDragState
+import com.kimo.feature.camera.presentation.components.visibleRailToolsForMode
 import com.kimo.feature.camera.presentation.state.CameraHudMode
 import kotlinx.coroutines.delay
 import java.io.File
@@ -375,7 +382,13 @@ fun CameraScreen(
                 onSetExposure = viewModel::setExposureIndex,
                 onFocusTap = viewModel::onFocusTap,
                 onUnlockAeAf = viewModel::unlockAeAf,
-                onFlipCamera = viewModel::toggleLensFacing,
+                onFlipCamera = {
+                    if (state.captureMode == CameraCaptureMode.DUAL) {
+                        viewModel.swapDualCamera()
+                    } else {
+                        viewModel.toggleLensFacing()
+                    }
+                },
                 onSensorOrientationChanged = { sensorUiRotationDeg = it },
                 onHorizonRollChanged = viewModel::onHorizonRollUpdated,
                 onTapOpener = { focusSubtitle -> viewModel.openOpenerEditDrawer(focusSubtitle) },
@@ -404,7 +417,38 @@ fun CameraScreen(
                 modifier = Modifier.fillMaxSize()
             )
 
-            // Integrated viewfinder swipe layers for Filter, Frames, Effects, & Retouch modes
+            // Top & Bottom Dark Gradient Scrims for crystal-clear legibility of icons, telemetry & controls over bright scenes
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .height(124.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            0.0f to Color.Black.copy(alpha = 0.72f),
+                            0.52f to Color.Black.copy(alpha = 0.28f),
+                            1.0f to Color.Transparent
+                        )
+                    )
+                    .testTag("camera_top_scrim")
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(276.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            0.0f to Color.Transparent,
+                            0.30f to Color.Black.copy(alpha = 0.34f),
+                            0.68f to Color.Black.copy(alpha = 0.72f),
+                            1.0f to Color.Black.copy(alpha = 0.88f)
+                        )
+                    )
+                    .testTag("camera_bottom_scrim")
+            )
+
+            // Integrated viewfinder swipe layers for Filter, Effects, & Retouch modes
             if (isIphoneFilterHud && !showNothingLutStrip) {
                 IphoneFilterViewfinderSwipeLayer(
                     presets = CameraFilterCatalog.presets,
@@ -414,22 +458,6 @@ fun CameraScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(top = 84.dp, bottom = 260.dp)
-                )
-            } else if (isFramesDeckHud) {
-                com.kimo.feature.camera.presentation.components.CameraFramesViewfinderSwipeLayer(
-                    frames = filteredFrames,
-                    activeFrameId = state.activeFrame.frameId,
-                    hapticsEnabled = hapticsEnabled,
-                    onSelectFrame = { frameId ->
-                        viewModel.selectCameraFrame(frameId)
-                        val spec = com.kimo.feature.camera.domain.model.CameraFrameCatalog.byId(frameId)
-                        if (spec.usesLocation && !state.locationPermissionGranted) {
-                            requestLocationForFrameStamp()
-                        }
-                    },
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(top = 92.dp, bottom = 280.dp)
                 )
             } else if (isEffectsSwipeHud) {
                 CameraEffectsViewfinderSwipeLayer(
@@ -478,19 +506,6 @@ fun CameraScreen(
                         .align(Alignment.TopCenter)
                         .fillMaxWidth()
                 )
-            } else if (isFramesDeckHud) {
-                com.kimo.feature.camera.presentation.components.CameraFramesTelemetryHeader(
-                    customization = state.activeFrame,
-                    selectedCategory = activeFrameCategory,
-                    filteredFrames = filteredFrames,
-                    locationPermissionGranted = state.locationPermissionGranted,
-                    hapticsEnabled = hapticsEnabled,
-                    onSelectCategory = { activeFrameCategory = it },
-                    onRequestLocationPermission = requestLocationForFrameStamp,
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .fillMaxWidth()
-                )
             } else if (isRetouchHud) {
                 CameraRetouchTelemetryHeader(
                     retouch = state.retouch,
@@ -501,7 +516,7 @@ fun CameraScreen(
                         .align(Alignment.TopCenter)
                         .fillMaxWidth()
                 )
-            } else {
+            } else if (!isFramesDeckHud) {
                 CameraTopBar(
                     state = state,
                     sensorUiRotationDeg = sensorUiRotationDeg,
@@ -518,25 +533,19 @@ fun CameraScreen(
                 )
             }
 
-            // Left Floating Borderless Creator Tool Rail (driven by unified CameraHudMode)
-            if (!hudMode.hidesLeftToolRail) {
-                CameraToolRail(
-                    state = state,
-                    expanded = railExpanded,
+            // Minimal Frame Chevron Pill when a Frame is active (tapping opens the Nothing-style full-screen Card Picker)
+            if (state.activeFrame.isActive && !isCapturing && !isFramesDeckHud && !isIphoneFilterHud && !isRetouchHud && !isEffectsSwipeHud) {
+                CameraFrameChevronPill(
+                    customization = state.activeFrame,
                     hapticsEnabled = hapticsEnabled,
-                    sensorUiRotationDeg = sensorUiRotationDeg,
-                    onSetExpanded = { next ->
-                        railExpanded = next
-                        railInteractionToken = System.currentTimeMillis()
+                    onOpenPicker = {
+                        viewModel.setShowSettingsSheet(false)
+                        viewModel.selectTool(CameraTool.FRAMES)
                     },
-                    onSelectTool = { tool ->
-                        railInteractionToken = System.currentTimeMillis()
-                        if (state.showSettingsSheet) viewModel.setShowSettingsSheet(false)
-                        viewModel.selectTool(tool)
-                    },
+                    onClearFrame = { viewModel.selectCameraFrame(CameraFrameStyleId.NONE) },
                     modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .padding(top = 56.dp, bottom = 166.dp)
+                        .align(Alignment.TopCenter)
+                        .padding(top = 56.dp)
                 )
             }
 
@@ -647,6 +656,37 @@ fun CameraScreen(
                 }
             }
 
+            // Translucent tap-outside dismiss backdrop behind ALL open camera windows, tool sheets & filter/effect docks
+            val hasDismissibleOverlay = hudMode is CameraHudMode.ToolsWindow ||
+                hudMode.activeSheetToolOrNull != null ||
+                isIphoneFilterHud ||
+                isEffectsSwipeHud ||
+                isRetouchHud
+            AnimatedVisibility(
+                visible = hasDismissibleOverlay,
+                enter = fadeIn(tween(150)),
+                exit = fadeOut(tween(120)),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.28f))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) {
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            if (hudMode is CameraHudMode.ToolsWindow) {
+                                viewModel.setShowSettingsSheet(false)
+                            } else {
+                                viewModel.selectTool(null)
+                            }
+                        }
+                        .testTag("camera_dismiss_backdrop")
+                )
+            }
+
             // Bottom Overlaid Controls INSIDE Rounded Camera Frame
             Column(
                 modifier = Modifier
@@ -657,7 +697,10 @@ fun CameraScreen(
             ) {
                 val activeSheetKey = hudMode.activeSheetToolOrNull
 
-                // Single-source-of-truth Frosted Tools Option Window (opens on Tools tap OR long-pressing mode pill)
+                // Single-source-of-truth Frosted Tools Option Window (Canvas Size + Creator Tools + Flash/Timer/Res/FPS/VU/Voice Iso)
+                val availableCreatorTools = remember(state.captureMode) {
+                    visibleRailToolsForMode(state.captureMode)
+                }
                 CameraToolsOptionWindow(
                     visible = hudMode is CameraHudMode.ToolsWindow,
                     captureMode = state.captureMode,
@@ -669,6 +712,41 @@ fun CameraScreen(
                     supportsHdr = state.capabilities.supportsHdr,
                     hapticsEnabled = hapticsEnabled,
                     nightBoostEnabled = state.nightBoostEnabled,
+                    availableCreatorTools = availableCreatorTools,
+                    activeCreatorTool = state.activeTool,
+                    isCreatorToolActive = { tool ->
+                        when (tool) {
+                            CameraTool.GREEN_SCREEN -> state.greenScreen.enabled
+                            CameraTool.TELEPROMPTER -> state.teleprompter.visible
+                            CameraTool.MUSIC -> state.music.enabled && state.music.title.isNotBlank()
+                            CameraTool.SPEED -> state.speedMode != CameraSpeedMode.NORMAL_1X
+                            CameraTool.FILTERS -> state.activeFilter.id != CameraFilterCatalog.NONE.id || state.photographicStyle.isActive
+                            CameraTool.RETOUCH -> state.retouch.enabled && !state.retouch.isDefault
+                            CameraTool.FRAMES -> state.activeFrame.isActive
+                            CameraTool.EFFECTS -> state.activeEffect.enabled && state.activeEffect.kind != CameraEffectKind.NONE
+                            CameraTool.TIMER -> state.timerMode != TimerCountdownMode.OFF
+                        }
+                    },
+                    speedLabel = state.speedMode.label.replace("x", "×"),
+                    onSelectCreatorTool = { tool ->
+                        viewModel.setShowSettingsSheet(false)
+                        if (tool == CameraTool.FRAMES) {
+                            if (!state.activeFrame.isActive) {
+                                val defaultFrameId = CameraFrameCatalog
+                                    .filtered(com.kimo.feature.camera.domain.model.CameraFrameCategory.ALL)
+                                    .firstOrNull { it.id != CameraFrameStyleId.NONE }?.id
+                                    ?: CameraFrameStyleId.NONE
+                                viewModel.selectCameraFrame(defaultFrameId)
+                            } else {
+                                viewModel.selectTool(CameraTool.FRAMES)
+                            }
+                        } else {
+                            viewModel.selectTool(tool)
+                        }
+                    },
+                    onSelectAspectRatio = { ratio ->
+                        viewModel.updateQuality { it.copy(aspectRatio = ratio) }
+                    },
                     onToggleNightBoost = viewModel::toggleNightBoost,
                     onCycleFlash = viewModel::cycleFlashMode,
                     onToggleHorizontalLock = viewModel::toggleHorizontalLock,
@@ -691,6 +769,8 @@ fun CameraScreen(
                         }
                     },
                     onToggleAudio = { viewModel.updateQuality { it.copy(recordAudio = !it.recordAudio) } },
+                    onToggleAudioMeter = { viewModel.updateQuality { it.copy(audioMeterEnabled = !it.audioMeterEnabled) } },
+                    onToggleVoiceIsolation = viewModel::toggleVoiceIsolation,
                     onOpenFullSettings = {
                         viewModel.setShowSettingsSheet(false)
                         onOpenCameraSettings()
@@ -793,25 +873,6 @@ fun CameraScreen(
                             liveTileBitmapProvider = { liveTileBitmapState.value },
                             onSelectEffect = viewModel::selectEffect,
                             modifier = Modifier.padding(bottom = 8.dp)
-                        )
-                    } else if (isFramesDeckHud) {
-                        val tel by viewModel.cameraController.dslrTelemetry.collectAsStateWithLifecycle()
-                        val exifText = "24mm · f/1.8 · ISO ${tel.iso} · ${tel.formattedShutterSpeed()}"
-                        com.kimo.feature.camera.presentation.components.CameraFramesLiveCardDeck(
-                            frames = filteredFrames,
-                            customization = state.activeFrame,
-                            stampData = state.liveStampData,
-                            exifSummary = exifText,
-                            hapticsEnabled = hapticsEnabled,
-                            liveTileBitmapProvider = { liveTileBitmapState.value },
-                            onSelectFrame = { frameId ->
-                                viewModel.selectCameraFrame(frameId)
-                                val spec = com.kimo.feature.camera.domain.model.CameraFrameCatalog.byId(frameId)
-                                if (spec.usesLocation && !state.locationPermissionGranted) {
-                                    requestLocationForFrameStamp()
-                                }
-                            },
-                            modifier = Modifier.padding(bottom = 4.dp)
                         )
                     } else if (isRetouchHud) {
                         CameraRetouchParamSelector(
@@ -1052,7 +1113,8 @@ fun CameraScreen(
                                         )
                                     },
                                     onApplyPinnedRecipe = viewModel::applySavedFramePreset,
-                                    onOpenFramesDeck = { viewModel.selectTool(CameraTool.FRAMES) }
+                                    onOpenFramesDeck = { viewModel.selectTool(CameraTool.FRAMES) },
+                                    onSwapDualLenses = viewModel::swapDualCamera
                                 )
                             } else {
                                 CameraZoomSelector(
@@ -1174,38 +1236,6 @@ fun CameraScreen(
                         onReset = viewModel::resetEffect,
                         onDismiss = { viewModel.selectTool(null) }
                     )
-                } else if (isFramesDeckHud) {
-                    com.kimo.feature.camera.presentation.components.CameraFramesBottomDock(
-                        customization = state.activeFrame,
-                        savedPresets = state.savedFramePresets,
-                        locationPermissionGranted = state.locationPermissionGranted,
-                        sensorUiRotationDeg = sensorUiRotationDeg,
-                        hapticsEnabled = hapticsEnabled,
-                        onSetBorderColor = viewModel::setFrameBorderColor,
-                        onSetThickness = viewModel::setFrameThickness,
-                        onSetCornerRadius = viewModel::setFrameCornerRadius,
-                        onToggleClock = viewModel::toggleFrameClock,
-                        onToggleDate = viewModel::toggleFrameDate,
-                        onToggleLocation = {
-                            if (!state.locationPermissionGranted) {
-                                requestLocationForFrameStamp()
-                            } else {
-                                viewModel.toggleFrameLocation()
-                            }
-                        },
-                        onToggle24Hour = viewModel::toggleFrame24Hour,
-                        onToggleExif = viewModel::toggleFrameExif,
-                        onToggleCompass = viewModel::toggleFrameCompass,
-                        onToggleAltitude = viewModel::toggleFrameAltitude,
-                        onToggleWeather = viewModel::toggleFrameWeather,
-                        onSetCaption = viewModel::setFrameCaption,
-                        onSavePreset = { name -> viewModel.saveCurrentFrameAsPreset(name) },
-                        onApplyPreset = viewModel::applySavedFramePreset,
-                        onTogglePinPreset = viewModel::togglePinSavedFramePreset,
-                        onDeletePreset = viewModel::deleteSavedFramePreset,
-                        onResetFrame = viewModel::resetCameraFrame,
-                        onDismiss = { viewModel.selectTool(null) }
-                    )
                 } else if (isRetouchHud) {
                     CameraRetouchBottomDock(
                         retouch = state.retouch,
@@ -1283,22 +1313,89 @@ fun CameraScreen(
                             }
                         )
 
-                        // Right slot: Flip Camera button — pure Z-axis rotation so rotating phone never squishes on Y axis
-                        FrostedCameraCircleIcon(
-                            icon = CameraIcons.FlipCamera,
-                            contentDescription = "Switch front and rear camera",
-                            enabled = state.capabilities.hasFrontCamera && state.capabilities.hasBackCamera,
-                            iconRotation = uiRot + flipSpin,
-                            flip3DYAxis = false,
-                            testTag = "camera_flip_button",
-                            onClick = {
-                                KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                flipSpinDeg += 180f
-                                viewModel.toggleLensFacing()
-                            }
-                        )
+                        // Right slot: Flip Camera button (hidden in Dual Mode where the Dual HUD owns the single Swap action)
+                        if (state.captureMode == CameraCaptureMode.DUAL) {
+                            Spacer(modifier = Modifier.size(44.dp))
+                        } else {
+                            FrostedCameraCircleIcon(
+                                icon = CameraIcons.FlipCamera,
+                                contentDescription = "Switch front and rear camera",
+                                enabled = state.capabilities.hasFrontCamera && state.capabilities.hasBackCamera,
+                                iconRotation = uiRot + flipSpin,
+                                flip3DYAxis = false,
+                                testTag = "camera_flip_button",
+                                onClick = {
+                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                    flipSpinDeg += 180f
+                                    viewModel.toggleLensFacing()
+                                }
+                            )
+                        }
                     }
                 }
+            }
+
+            // Full-Screen Nothing OS Presets-style Frame Card Picker overlay
+            if (isFramesDeckHud && !isCapturing) {
+                val tel by viewModel.cameraController.dslrTelemetry.collectAsStateWithLifecycle()
+                val exifText = "24mm · f/1.8 · ISO ${tel.iso} · ${tel.formattedShutterSpeed()}"
+                CameraFramesFullScreenCardPicker(
+                    frames = filteredFrames,
+                    selectedCategory = activeFrameCategory,
+                    customization = state.activeFrame,
+                    stampData = state.liveStampData,
+                    exifSummary = exifText,
+                    savedPresets = state.savedFramePresets,
+                    locationPermissionGranted = state.locationPermissionGranted,
+                    sensorUiRotationDeg = sensorUiRotationDeg,
+                    hapticsEnabled = hapticsEnabled,
+                    mirrorPreview = false,
+                    liveTileBitmapProvider = { liveTileBitmapState.value },
+                    onSelectCategory = { activeFrameCategory = it },
+                    onPreviewFrame = { frameId ->
+                        viewModel.selectCameraFrame(frameId)
+                        val spec = CameraFrameCatalog.byId(frameId)
+                        if (spec.usesLocation && !state.locationPermissionGranted) {
+                            requestLocationForFrameStamp()
+                        }
+                    },
+                    onConfirmFrame = { frameId ->
+                        viewModel.selectCameraFrame(frameId)
+                        val spec = CameraFrameCatalog.byId(frameId)
+                        if (spec.usesLocation && !state.locationPermissionGranted) {
+                            requestLocationForFrameStamp()
+                        }
+                        viewModel.selectTool(null)
+                    },
+                    onRequestLocationPermission = requestLocationForFrameStamp,
+                    onSetBorderColor = viewModel::setFrameBorderColor,
+                    onSetThickness = viewModel::setFrameThickness,
+                    onSetCornerRadius = viewModel::setFrameCornerRadius,
+                    onToggleClock = viewModel::toggleFrameClock,
+                    onToggleDate = viewModel::toggleFrameDate,
+                    onToggleLocation = {
+                        if (!state.locationPermissionGranted) {
+                            requestLocationForFrameStamp()
+                        } else {
+                            viewModel.toggleFrameLocation()
+                        }
+                    },
+                    onToggle24Hour = viewModel::toggleFrame24Hour,
+                    onToggleExif = viewModel::toggleFrameExif,
+                    onToggleCompass = viewModel::toggleFrameCompass,
+                    onToggleAltitude = viewModel::toggleFrameAltitude,
+                    onToggleWeather = viewModel::toggleFrameWeather,
+                    onSetCaption = viewModel::setFrameCaption,
+                    onSavePreset = { name -> viewModel.saveCurrentFrameAsPreset(name) },
+                    onApplyPreset = viewModel::applySavedFramePreset,
+                    onTogglePinPreset = viewModel::togglePinSavedFramePreset,
+                    onDeletePreset = viewModel::deleteSavedFramePreset,
+                    onResetFrame = viewModel::resetCameraFrame,
+                    onDismiss = { viewModel.selectTool(null) },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .zIndex(900f)
+                )
             }
         }
 

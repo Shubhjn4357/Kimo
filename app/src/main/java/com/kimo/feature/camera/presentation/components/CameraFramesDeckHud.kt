@@ -290,6 +290,7 @@ fun CameraFramesLiveCardDeck(
     stampData: CameraLiveStampData,
     exifSummary: String,
     hapticsEnabled: Boolean = true,
+    mirrorPreview: Boolean = false,
     liveTileBitmapProvider: () -> ImageBitmap? = { null },
     onSelectFrame: (CameraFrameStyleId) -> Unit,
     modifier: Modifier = Modifier
@@ -455,7 +456,11 @@ fun CameraFramesLiveCardDeck(
                             bitmap = liveBitmap,
                             contentDescription = "${frameSpec.name} live frame preview",
                             contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    scaleX = if (mirrorPreview) -1f else 1f
+                                }
                         )
                     } else {
                         Box(

@@ -112,58 +112,89 @@ class ProxyMediaManager(private val context: Context) {
         }
     }
 
+    private fun hasAudioTrack(sourceUri: Uri): Boolean {
+        val extractor = android.media.MediaExtractor()
+        return try {
+            extractor.setDataSource(context, sourceUri, null)
+            var found = false
+            for (i in 0 until extractor.trackCount) {
+                val mime = extractor.getTrackFormat(i).getString(android.media.MediaFormat.KEY_MIME)
+                if (mime != null && mime.startsWith("audio/")) {
+                    found = true
+                    break
+                }
+            }
+            found
+        } catch (_: Throwable) {
+            false
+        } finally {
+            runCatching { extractor.release() }
+        }
+    }
+
     @OptIn(UnstableApi::class)
     private suspend fun runProxyTranscode(
         sourceUri: Uri,
         tmpOutputFile: File
-    ): Boolean = suspendCancellableCoroutine { cont: CancellableContinuation<Boolean> ->
-        val settled = AtomicBoolean(false)
-        fun finish(result: Boolean) {
-            if (settled.compareAndSet(false, true) && cont.isActive) {
-                cont.resume(result)
+    ): Boolean {
+        val includeAudio = withContext(Dispatchers.IO) { hasAudioTrack(sourceUri) }
+        return suspendCancellableCoroutine { cont: CancellableContinuation<Boolean> ->
+            val settled = AtomicBoolean(false)
+            fun finish(result: Boolean) {
+                if (settled.compareAndSet(false, true) && cont.isActive) {
+                    cont.resume(result)
+                }
             }
-        }
 
-        val transformerHolder = arrayOfNulls<Transformer>(1)
-        runCatching {
-            val scaleEffect = Presentation.createForShortSide(540)
-            val edited = EditedMediaItem.Builder(MediaItem.fromUri(sourceUri))
-                .setEffects(Effects(emptyList(), listOf(scaleEffect)))
-                .build()
-            val sequence = EditedMediaItemSequence.Builder(
-                setOf(C.TRACK_TYPE_VIDEO, C.TRACK_TYPE_AUDIO)
-            ).addItem(edited).build()
-            val composition = Composition.Builder(listOf(sequence)).build()
+            val transformerHolder = arrayOfNulls<Transformer>(1)
+            runCatching {
+                val scaleEffect = Presentation.createForShortSide(540)
+                val edited = EditedMediaItem.Builder(MediaItem.fromUri(sourceUri))
+                    .setRemoveAudio(!includeAudio)
+                    .setEffects(Effects(emptyList(), listOf(scaleEffect)))
+                    .build()
+                val trackTypes = if (includeAudio) {
+                    setOf(C.TRACK_TYPE_VIDEO, C.TRACK_TYPE_AUDIO)
+                } else {
+                    setOf(C.TRACK_TYPE_VIDEO)
+                }
+                val sequence = EditedMediaItemSequence.Builder(trackTypes)
+                    .addItem(edited)
+                    .build()
+                val composition = Composition.Builder(listOf(sequence)).build()
 
-            val transformer = Transformer.Builder(context)
-                .setVideoMimeType(MimeTypes.VIDEO_H264)
-                .setAudioMimeType(MimeTypes.AUDIO_AAC)
-                .addListener(object : Transformer.Listener {
-                    override fun onCompleted(composition: Composition, exportResult: ExportResult) {
-                        finish(true)
-                    }
+                val builder = Transformer.Builder(context)
+                    .setVideoMimeType(MimeTypes.VIDEO_H264)
+                    .addListener(object : Transformer.Listener {
+                        override fun onCompleted(composition: Composition, exportResult: ExportResult) {
+                            finish(true)
+                        }
 
-                    override fun onError(
-                        composition: Composition,
-                        exportResult: ExportResult,
-                        exportException: ExportException
-                    ) {
-                        Log.d(TAG, "Proxy transcode fallback (using original for preview): ${exportException.message}")
-                        finish(false)
-                    }
-                })
-                .build()
-            transformerHolder[0] = transformer
-            transformer.start(composition, tmpOutputFile.absolutePath)
-        }.onFailure { err ->
-            Log.d(TAG, "Proxy transcode skipped (using original): ${err.message}")
-            finish(false)
-        }
+                        override fun onError(
+                            composition: Composition,
+                            exportResult: ExportResult,
+                            exportException: ExportException
+                        ) {
+                            Log.d(TAG, "Proxy transcode fallback (using original for preview): ${exportException.message}")
+                            finish(false)
+                        }
+                    })
+                if (includeAudio) {
+                    builder.setAudioMimeType(MimeTypes.AUDIO_AAC)
+                }
+                val transformer = builder.build()
+                transformerHolder[0] = transformer
+                transformer.start(composition, tmpOutputFile.absolutePath)
+            }.onFailure { err ->
+                Log.d(TAG, "Proxy transcode skipped (using original): ${err.message}")
+                finish(false)
+            }
 
-        cont.invokeOnCancellation {
-            mainHandler.post {
-                runCatching { transformerHolder[0]?.cancel() }
-                runCatching { tmpOutputFile.delete() }
+            cont.invokeOnCancellation {
+                mainHandler.post {
+                    runCatching { transformerHolder[0]?.cancel() }
+                    runCatching { tmpOutputFile.delete() }
+                }
             }
         }
     }

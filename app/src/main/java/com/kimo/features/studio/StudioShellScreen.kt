@@ -934,13 +934,23 @@ fun StudioShellScreen(
                     }.getOrNull()
                 }
 
-                DisposableEffect(player, lifecycleOwner, isVisualTimelinePureVideo, previewSlices.size) {
+                val latestIsPureVideo by androidx.compose.runtime.rememberUpdatedState(isVisualTimelinePureVideo)
+                val latestPreviewSlices by androidx.compose.runtime.rememberUpdatedState(previewSlices)
+
+                DisposableEffect(player) {
+                    onDispose {
+                        runCatching { player?.release() }
+                    }
+                }
+
+                DisposableEffect(player, lifecycleOwner) {
                     val listener = object : Player.Listener {
                         override fun onPlaybackStateChanged(playbackState: Int) {
-                            if (playbackState == Player.STATE_ENDED && isVisualTimelinePureVideo) {
+                            if (playbackState == Player.STATE_ENDED && latestIsPureVideo) {
+                                val slices = latestPreviewSlices
                                 val atLastSlice = player == null ||
-                                    previewSlices.isEmpty() ||
-                                    player.currentMediaItemIndex >= previewSlices.lastIndex
+                                    slices.isEmpty() ||
+                                    player.currentMediaItemIndex >= slices.lastIndex
                                 if (atLastSlice) {
                                     isPlaying = false
                                     player?.pause()
@@ -956,7 +966,7 @@ fun StudioShellScreen(
                             } else {
                                 Log.d("KimoStudioPlayer", "Using canvas preview fallback: ${error.errorCodeName}")
                                 playerErrorOccurred = true
-                                if (isVisualTimelinePureVideo) {
+                                if (latestIsPureVideo) {
                                     isPlaying = false
                                 }
                             }
@@ -975,7 +985,6 @@ fun StudioShellScreen(
                     onDispose {
                         lifecycleOwner.lifecycle.removeObserver(observer)
                         player?.removeListener(listener)
-                        runCatching { player?.release() }
                     }
                 }
 

@@ -56,8 +56,8 @@ import com.kimo.feature.camera.domain.model.CameraUiState
 import com.kimo.feature.camera.domain.model.TimerCountdownMode
 
 /**
- * Mode-aware, zero-duplicate left rail tool selection:
- * - Removes `EFFECTS` (lives on shutter bar left) and `TIMER` (lives in CameraToolsOptionWindow).
+ * Mode-aware left rail tool selection:
+ * - Includes `EFFECTS` cleanly on the floating rail (removed from bottom-left shutter corner).
  * - Shows only tools genuinely applicable to the active [CameraCaptureMode].
  */
 fun visibleRailToolsForMode(mode: CameraCaptureMode): List<CameraTool> = when (mode) {
@@ -65,18 +65,21 @@ fun visibleRailToolsForMode(mode: CameraCaptureMode): List<CameraTool> = when (m
         CameraTool.MUSIC,
         CameraTool.TELEPROMPTER,
         CameraTool.FILTERS,
+        CameraTool.EFFECTS,
         CameraTool.FRAMES,
         CameraTool.RETOUCH
     )
     CameraCaptureMode.PHOTO -> listOf(
         CameraTool.FRAMES,
         CameraTool.FILTERS,
+        CameraTool.EFFECTS,
         CameraTool.GREEN_SCREEN,
         CameraTool.RETOUCH
     )
     CameraCaptureMode.PORTRAIT -> listOf(
         CameraTool.FRAMES,
         CameraTool.FILTERS,
+        CameraTool.EFFECTS,
         CameraTool.RETOUCH,
         CameraTool.GREEN_SCREEN
     )
@@ -87,21 +90,25 @@ fun visibleRailToolsForMode(mode: CameraCaptureMode): List<CameraTool> = when (m
         CameraTool.SPEED,
         CameraTool.TELEPROMPTER,
         CameraTool.FILTERS,
+        CameraTool.EFFECTS,
         CameraTool.RETOUCH
     )
     CameraCaptureMode.SLOW_MO -> listOf(
         CameraTool.FILTERS,
+        CameraTool.EFFECTS,
         CameraTool.FRAMES,
         CameraTool.RETOUCH
     )
     CameraCaptureMode.DUAL -> listOf(
         CameraTool.FRAMES,
         CameraTool.FILTERS,
+        CameraTool.EFFECTS,
         CameraTool.RETOUCH
     )
     CameraCaptureMode.PRO -> listOf(
         CameraTool.FRAMES,
         CameraTool.FILTERS,
+        CameraTool.EFFECTS,
         CameraTool.RETOUCH,
         CameraTool.TELEPROMPTER
     )

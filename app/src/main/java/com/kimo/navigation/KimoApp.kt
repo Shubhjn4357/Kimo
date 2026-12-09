@@ -583,6 +583,10 @@ fun KimoApp(viewModel: MainViewModel) {
                                 cameraViewModel.updateTeleprompter { it.copy(visible = true) }
                                 navigateTopLevel(CameraCreateRoute)
                             },
+                            onSendToTeleprompter = { draftText ->
+                                cameraViewModel.launchTeleprompterWithDraftText(draftText)
+                                navigateTopLevel(CameraCreateRoute)
+                            },
                             onOpenTemplates = {
                                 navController.navigate(TemplatesRoute) { launchSingleTop = true }
                             },
@@ -859,6 +863,7 @@ fun KimoApp(viewModel: MainViewModel) {
                         val translationState by viewModel.translationUiState.collectAsStateWithLifecycle()
                         val voiceoverState by viewModel.voiceoverUiState.collectAsStateWithLifecycle()
                         val voiceoverRecordingState by viewModel.voiceoverRecordingState.collectAsStateWithLifecycle()
+                        val timelineRippleEnabled by viewModel.timelineRippleEnabled.collectAsStateWithLifecycle()
                         StudioShellScreen(
                             projectId = route.projectId,
                             projectState = activeProjectState,
@@ -952,6 +957,7 @@ fun KimoApp(viewModel: MainViewModel) {
                             onAddTextOverlay = viewModel::addTextOverlay,
                             onUpdateSelectedClipTextStyle = viewModel::updateSelectedClipTextStyle,
                             onUpdateSelectedClipTransitions = viewModel::updateSelectedClipTransitions,
+                            onPreviewSelectedClipTransitions = viewModel::previewSelectedClipTransitions,
                             onApplyTransitionToAllCuts = viewModel::applyTransitionToAllCuts,
                             onUpdateProjectVideoFormat = viewModel::updateProjectVideoFormat,
                             onUpdateProjectFrame = viewModel::updateActiveProjectFrame,
@@ -979,6 +985,7 @@ fun KimoApp(viewModel: MainViewModel) {
                             onApplyMotionPreset = viewModel::applyMotionPresetToSelectedClip,
                             onApplyMotionRecipe = viewModel::applyMotionRecipeToSelectedClip,
                             onUpdateMotionRecipeParams = viewModel::updateSelectedClipMotionRecipeParams,
+                            onPreviewMotionRecipeParams = viewModel::previewSelectedClipMotionRecipeParams,
                             onToggleKeyframeAtPlayhead = viewModel::toggleKeyframeAtPlayhead,
                             onAddKeyframeAtPlayhead = viewModel::addKeyframeAtPlayhead,
                             onRemoveKeyframesNearPlayhead = viewModel::removeKeyframesNearPlayhead,
@@ -990,6 +997,11 @@ fun KimoApp(viewModel: MainViewModel) {
                             onUpdateSelectedClipEasing = viewModel::updateSelectedClipEasingCurve,
                             onToggleVisualEffect = viewModel::toggleVisualEffectOnSelectedClip,
                             onUpdateVisualEffectIntensity = viewModel::updateVisualEffectIntensity,
+                            onPreviewVisualEffectIntensity = viewModel::previewVisualEffectIntensity,
+                            snapEnabled = settings.timelineSnapEnabled,
+                            onToggleSnap = viewModel::setTimelineSnapEnabled,
+                            rippleEnabled = timelineRippleEnabled,
+                            onToggleRipple = viewModel::setTimelineRippleEnabled,
                             onApplyBrandKit = viewModel::applyBrandKit,
                             onImportBrandLogo = viewModel::importBrandLogo,
                             onSetAiAnalysisMode = viewModel::setAiAnalysisMode,

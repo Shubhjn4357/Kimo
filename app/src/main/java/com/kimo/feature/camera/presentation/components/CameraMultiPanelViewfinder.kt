@@ -36,9 +36,12 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -261,7 +264,11 @@ fun CameraMultiPanelOverlay(
                             },
                             onDoubleTap = {
                                 KimoHaptics.performConfirm(view, latestHaptics)
-                                onResetSlotTransform(slotIndex)
+                                if (latestPanelState.transformFor(slotIndex).isIdentity) {
+                                    onSwapDualLenses()
+                                } else {
+                                    onResetSlotTransform(slotIndex)
+                                }
                             }
                         )
                     }
@@ -428,28 +435,36 @@ fun CameraMultiPanelOverlay(
                     }
                 }
 
-                // Swap button on Slot 1 when Dual Hardware is active
-                if (slotIndex == 1 && hasConcurrentDualHardware) {
+                // Accessible corner resize handle on floating PiP slot (zero duplicate rotate icons on Slot 1)
+                if (isFloatingPipSlot) {
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(6.dp)
-                            .size(30.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.42f))
-                            .border(0.8.dp, Color.White.copy(alpha = 0.36f), CircleShape)
-                            .clickable {
-                                KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                onSwapDualLenses()
+                            .align(Alignment.BottomEnd)
+                            .minimumInteractiveComponentSize()
+                            .size(48.dp)
+                            .semantics { contentDescription = "Resize picture-in-picture window" }
+                            .pointerInput(totalW, totalH) {
+                                detectDragGestures(
+                                    onDragStart = { KimoHaptics.performSnapTick(view, latestHaptics) }
+                                ) { change, dragAmount ->
+                                    change.consume()
+                                    val st = latestPanelState
+                                    val deltaFrac = (dragAmount.x / totalW + dragAmount.y / totalH) * 0.65f
+                                    val nextW = (st.pipWidthFraction + deltaFrac).coerceIn(0.22f, 0.60f)
+                                    val clampedX = st.pipOffsetXNorm.coerceIn(0.02f, (0.98f - nextW).coerceAtLeast(0.02f))
+                                    val clampedY = st.pipOffsetYNorm.coerceIn(0.05f, (0.88f - nextW).coerceAtLeast(0.05f))
+                                    latestOnUpdatePip(clampedX, clampedY, nextW, st.pipRotationDeg)
+                                }
                             }
-                            .testTag("dual_cam_swap_button")
+                            .testTag("dual_pip_resize_handle")
                     ) {
-                        Icon(
-                            imageVector = CameraIcons.FlipCamera,
-                            contentDescription = "Swap dual cameras",
-                            tint = Color.White,
-                            modifier = Modifier.size(15.dp)
+                        Box(
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.56f))
+                                .border(1.4.dp, KimoPalette.FocusGold, CircleShape)
                         )
                     }
                 }
@@ -692,30 +707,53 @@ private fun HorizontalSplitHandle(
     testTag: String,
     onDragDeltaY: (Float) -> Unit
 ) {
+    val view = LocalView.current
     val density = LocalDensity.current
-    val hitW = with(density) { 88.dp.toPx() }
-    val hitH = with(density) { 48.dp.toPx() }
+    var isDragging by remember { mutableStateOf(false) }
+    val hitW = with(density) { 104.dp.toPx() }
+    val hitH = with(density) { 56.dp.toPx() }
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .offset { IntOffset((centerXPx - hitW * 0.5f).roundToInt(), (yPx - hitH * 0.5f).roundToInt()) }
-            .size(width = 88.dp, height = 48.dp)
+            .size(width = 104.dp, height = 56.dp)
+            .semantics { contentDescription = "Drag vertically to resize top and bottom split panels" }
             .pointerInput(testTag) {
-                detectDragGestures { change, dragAmount ->
-                    change.consume()
-                    onDragDeltaY(dragAmount.y)
-                }
+                detectDragGestures(
+                    onDragStart = {
+                        isDragging = true
+                        KimoHaptics.performSnapTick(view, true)
+                    },
+                    onDragEnd = { isDragging = false },
+                    onDragCancel = { isDragging = false },
+                    onDrag = { change, dragAmount ->
+                        change.consume()
+                        onDragDeltaY(dragAmount.y)
+                    }
+                )
             }
             .testTag(testTag)
     ) {
         Box(
+            contentAlignment = Alignment.Center,
             modifier = Modifier
-                .width(54.dp)
-                .height(8.dp)
+                .width(if (isDragging) 72.dp else 60.dp)
+                .height(if (isDragging) 14.dp else 11.dp)
                 .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.92f))
-                .border(1.dp, Color.Black.copy(alpha = 0.45f), CircleShape)
-        )
+                .background(if (isDragging) KimoPalette.FocusGold else Color.White.copy(alpha = 0.94f))
+                .border(1.4.dp, Color.Black.copy(alpha = 0.58f), CircleShape)
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                repeat(3) {
+                    Box(
+                        modifier = Modifier
+                            .size(3.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.55f))
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -726,30 +764,53 @@ private fun VerticalSplitHandle(
     testTag: String,
     onDragDeltaX: (Float) -> Unit
 ) {
+    val view = LocalView.current
     val density = LocalDensity.current
-    val hitW = with(density) { 48.dp.toPx() }
-    val hitH = with(density) { 88.dp.toPx() }
+    var isDragging by remember { mutableStateOf(false) }
+    val hitW = with(density) { 56.dp.toPx() }
+    val hitH = with(density) { 104.dp.toPx() }
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .offset { IntOffset((xPx - hitW * 0.5f).roundToInt(), (centerYPx - hitH * 0.5f).roundToInt()) }
-            .size(width = 48.dp, height = 88.dp)
+            .size(width = 56.dp, height = 104.dp)
+            .semantics { contentDescription = "Drag horizontally to resize left and right split panels" }
             .pointerInput(testTag) {
-                detectDragGestures { change, dragAmount ->
-                    change.consume()
-                    onDragDeltaX(dragAmount.x)
-                }
+                detectDragGestures(
+                    onDragStart = {
+                        isDragging = true
+                        KimoHaptics.performSnapTick(view, true)
+                    },
+                    onDragEnd = { isDragging = false },
+                    onDragCancel = { isDragging = false },
+                    onDrag = { change, dragAmount ->
+                        change.consume()
+                        onDragDeltaX(dragAmount.x)
+                    }
+                )
             }
             .testTag(testTag)
     ) {
         Box(
+            contentAlignment = Alignment.Center,
             modifier = Modifier
-                .width(8.dp)
-                .height(54.dp)
+                .width(if (isDragging) 14.dp else 11.dp)
+                .height(if (isDragging) 72.dp else 60.dp)
                 .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.92f))
-                .border(1.dp, Color.Black.copy(alpha = 0.45f), CircleShape)
-        )
+                .background(if (isDragging) KimoPalette.FocusGold else Color.White.copy(alpha = 0.94f))
+                .border(1.4.dp, Color.Black.copy(alpha = 0.58f), CircleShape)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                repeat(3) {
+                    Box(
+                        modifier = Modifier
+                            .size(3.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.55f))
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -760,34 +821,45 @@ private fun CrosshairSplitHandle(
     testTag: String,
     onDragDelta: (Float, Float) -> Unit
 ) {
+    val view = LocalView.current
     val density = LocalDensity.current
-    val hit = with(density) { 52.dp.toPx() }
+    var isDragging by remember { mutableStateOf(false) }
+    val hit = with(density) { 58.dp.toPx() }
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .offset { IntOffset((xPx - hit * 0.5f).roundToInt(), (yPx - hit * 0.5f).roundToInt()) }
-            .size(52.dp)
+            .size(58.dp)
+            .semantics { contentDescription = "Drag in any direction to resize 4-panel grid" }
             .pointerInput(testTag) {
-                detectDragGestures { change, dragAmount ->
-                    change.consume()
-                    onDragDelta(dragAmount.x, dragAmount.y)
-                }
+                detectDragGestures(
+                    onDragStart = {
+                        isDragging = true
+                        KimoHaptics.performSnapTick(view, true)
+                    },
+                    onDragEnd = { isDragging = false },
+                    onDragCancel = { isDragging = false },
+                    onDrag = { change, dragAmount ->
+                        change.consume()
+                        onDragDelta(dragAmount.x, dragAmount.y)
+                    }
+                )
             }
             .testTag(testTag)
     ) {
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
-                .size(28.dp)
+                .size(if (isDragging) 36.dp else 32.dp)
                 .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.92f))
-                .border(1.5.dp, Color.Black.copy(alpha = 0.48f), CircleShape)
+                .background(if (isDragging) KimoPalette.FocusGold else Color.White.copy(alpha = 0.94f))
+                .border(1.8.dp, Color.Black.copy(alpha = 0.55f), CircleShape)
         ) {
             Box(
                 modifier = Modifier
-                    .size(8.dp)
+                    .size(9.dp)
                     .clip(CircleShape)
-                    .background(KimoPalette.FocusGold)
+                    .background(if (isDragging) Color.Black else KimoPalette.FocusGold)
             )
         }
     }
@@ -850,7 +922,9 @@ private fun PanelLivePlaceholder(slotIndex: Int, subtitle: String) {
 }
 
 /**
- * Clean, integrated borderless Multi-Panel Split Selector HUD (2 / 3 / 4 frames + Top-Down / Left-Right / Grid cards).
+ * Clean, uncluttered Dual Camera Control Strip:
+ * - Shows ONE compact row of essential Dual layouts (`Top/Down`, `Side`, `PiP`, `2×2`), ONE single Swap button,
+ *   and an optional collapsible "More" chip for advanced 3/4-panel & Gap/Reset options — zero duplicate icons!
  */
 @Composable
 fun CameraMultiPanelHudBar(
@@ -862,6 +936,7 @@ fun CameraMultiPanelHudBar(
     onSelectLayout: (MultiPanelLayoutStyle) -> Unit,
     onCycleGutter: () -> Unit,
     onResetSplits: () -> Unit,
+    onSwapDualLenses: () -> Unit = {},
     onToggleSequentialCapture: () -> Unit = {},
     onClearFrozenSlots: () -> Unit = {},
     onSetDualAudioMix: (Float) -> Unit = {},
@@ -871,316 +946,236 @@ fun CameraMultiPanelHudBar(
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
-    var selectedCountTab by remember(panelState.layout.panelCount) {
-        mutableIntStateOf(panelState.layout.panelCount.coerceIn(2, 4))
+    var showAdvancedLayouts by remember { mutableStateOf(false) }
+
+    val primaryLayouts = remember {
+        listOf(
+            MultiPanelLayoutStyle.TWO_TOP_BOTTOM,
+            MultiPanelLayoutStyle.TWO_LEFT_RIGHT,
+            MultiPanelLayoutStyle.TWO_PIP_FLOAT,
+            MultiPanelLayoutStyle.FOUR_GRID_2X2
+        )
     }
-    val layoutsForTab = remember(selectedCountTab) {
-        MultiPanelLayoutStyle.forPanelCount(selectedCountTab)
-    }
-    val textShadow = Shadow(color = Color.Black.copy(alpha = 0.80f), offset = Offset(0f, 1.5f), blurRadius = 4f)
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
         modifier = modifier
             .fillMaxWidth()
             .testTag("camera_multi_panel_hud")
     ) {
-        // Row 1: Clean borderless frame-count tabs (2 / 3 / 4 Frames)
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = 12.dp)
-        ) {
-            listOf(2, 3, 4).forEach { count ->
-                val active = selectedCountTab == count
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .clickable {
-                            KimoHaptics.performSegmentSelect(view, hapticsEnabled)
-                            selectedCountTab = count
-                            val firstLayout = MultiPanelLayoutStyle.forPanelCount(count).first()
-                            if (panelState.layout.panelCount != count) {
-                                onSelectLayout(firstLayout)
-                            }
-                        }
-                        .padding(horizontal = 6.dp, vertical = 3.dp)
-                        .testTag("dual_panel_count_$count")
-                ) {
-                    Text(
-                        text = "$count FRAMES",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 10.5.sp,
-                            fontWeight = if (active) FontWeight.ExtraBold else FontWeight.SemiBold,
-                            letterSpacing = 0.6.sp,
-                            shadow = textShadow
-                        ),
-                        color = if (active) KimoPalette.FocusGold else Color.White.copy(alpha = 0.74f),
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                    Box(
-                        modifier = Modifier
-                            .width(24.dp)
-                            .height(2.dp)
-                            .background(if (active) KimoPalette.FocusGold else Color.Transparent)
-                    )
-                }
-            }
-
-            Surface(
-                onClick = {
-                    KimoHaptics.performSnapTick(view, hapticsEnabled)
-                    onOpenFramesDeck()
-                },
-                shape = RoundedCornerShape(10.dp),
-                color = Color(0xFFD71921).copy(alpha = 0.28f),
-                border = BorderStroke(0.9.dp, Color(0xFFD71921).copy(alpha = 0.85f)),
-                modifier = Modifier.testTag("dual_panel_open_frames_btn")
+        // Optional expanded advanced panel strip (3-frame, 4-frame, gap, reset, clear)
+        if (showAdvancedLayouts) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "FRAMES",
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold),
-                    color = Color.White,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                )
-            }
-        }
-
-        // Row 2: Quick Collage actions — Sequential Shutter, Clear Frozen, Gap, Even Splits, & Dual Mic Mix
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            item("seq") {
-                val seqActive = panelState.sequentialCaptureEnabled
-                Surface(
-                    onClick = {
-                        KimoHaptics.performSnapTick(view, hapticsEnabled)
-                        onToggleSequentialCapture()
-                    },
-                    shape = RoundedCornerShape(10.dp),
-                    color = if (seqActive) KimoPalette.FocusGold else Color.Black.copy(alpha = 0.30f),
-                    border = BorderStroke(
-                        0.9.dp,
-                        if (seqActive) KimoPalette.FocusGold else Color.White.copy(alpha = 0.30f)
+                items(
+                    listOf(
+                        MultiPanelLayoutStyle.THREE_TOP_DOWN,
+                        MultiPanelLayoutStyle.THREE_HERO_TOP,
+                        MultiPanelLayoutStyle.FOUR_TOP_DOWN
                     ),
-                    modifier = Modifier.testTag("dual_panel_sequential_btn")
-                ) {
-                    Text(
-                        text = if (seqActive) {
-                            "SEQ ${panelState.sequentialNextSlotIndex + 1}/${panelState.layout.panelCount}"
-                        } else {
-                            "BOOTH SEQ"
-                        },
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontSize = 9.5.sp,
-                            fontWeight = FontWeight.Bold
-                        ),
-                        color = if (seqActive) Color.Black else Color.White,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                    )
-                }
-            }
-            if (hasFrozenSlots) {
-                item("clear") {
+                    key = { it.name }
+                ) { extraStyle ->
+                    val selected = panelState.layout == extraStyle
                     Surface(
                         onClick = {
-                            KimoHaptics.performSnapTick(view, hapticsEnabled)
-                            onClearFrozenSlots()
+                            KimoHaptics.performSegmentSelect(view, hapticsEnabled)
+                            onSelectLayout(extraStyle)
                         },
                         shape = RoundedCornerShape(10.dp),
-                        color = Color(0xFFEF4444).copy(alpha = 0.32f),
-                        border = BorderStroke(0.9.dp, Color(0xFFEF4444).copy(alpha = 0.78f)),
-                        modifier = Modifier.testTag("dual_panel_clear_frozen_btn")
+                        color = if (selected) KimoPalette.FocusGold else Color.Black.copy(alpha = 0.48f),
+                        border = BorderStroke(
+                            0.85.dp,
+                            if (selected) KimoPalette.FocusGold else Color.White.copy(alpha = 0.28f)
+                        ),
+                        modifier = Modifier.testTag("dual_layout_${extraStyle.name.lowercase()}")
                     ) {
                         Text(
-                            text = "CLEAR",
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold),
-                            color = Color.White,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                            text = extraStyle.label,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = if (selected) Color.Black else Color.White,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                         )
                     }
                 }
-            }
-            item("gutter") {
-                Surface(
-                    onClick = {
-                        KimoHaptics.performSnapTick(view, hapticsEnabled)
-                        onCycleGutter()
-                    },
-                    shape = RoundedCornerShape(10.dp),
-                    color = Color.Black.copy(alpha = 0.28f),
-                    border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.28f)),
-                    modifier = Modifier.testTag("dual_panel_gutter_btn")
-                ) {
-                    Text(
-                        text = if (panelState.gutterWidthDp <= 0.5f) "NO GAP" else "GAP ${panelState.gutterWidthDp.roundToInt()}",
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold),
-                        color = Color.White,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
-                }
-            }
-            item("even") {
-                Surface(
-                    onClick = {
-                        KimoHaptics.performSnapTick(view, hapticsEnabled)
-                        onResetSplits()
-                    },
-                    shape = RoundedCornerShape(10.dp),
-                    color = Color.Black.copy(alpha = 0.28f),
-                    border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.28f)),
-                    modifier = Modifier.testTag("dual_panel_reset_btn")
-                ) {
-                    Text(
-                        text = "EVEN",
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold),
-                        color = Color.White,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
-                }
-            }
-            if (showAudioMixControl) {
-                item("audio_mix") {
-                    val bal = panelState.audioMixBalance
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(Color.Black.copy(alpha = 0.34f))
-                            .border(0.8.dp, Color.White.copy(alpha = 0.26f), RoundedCornerShape(10.dp))
-                            .padding(horizontal = 4.dp, vertical = 2.dp)
-                            .testTag("dual_panel_audio_mix_bar")
+                item("gutter") {
+                    Surface(
+                        onClick = {
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            onCycleGutter()
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color.Black.copy(alpha = 0.48f),
+                        border = BorderStroke(0.85.dp, Color.White.copy(alpha = 0.28f)),
+                        modifier = Modifier.testTag("dual_panel_gutter_btn")
                     ) {
-                        listOf(
-                            "MAIN" to 0.1f,
-                            "50/50" to 0.5f,
-                            "VOICE+" to 0.9f
-                        ).forEach { (label, target) ->
-                            val selected = abs(bal - target) < 0.22f
+                        Text(
+                            text = if (panelState.gutterWidthDp <= 0.5f) "NO GAP" else "GAP ${panelState.gutterWidthDp.roundToInt()}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+                item("even") {
+                    Surface(
+                        onClick = {
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            onResetSplits()
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color.Black.copy(alpha = 0.48f),
+                        border = BorderStroke(0.85.dp, Color.White.copy(alpha = 0.28f)),
+                        modifier = Modifier.testTag("dual_panel_reset_btn")
+                    ) {
+                        Text(
+                            text = "RESET",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+                if (hasFrozenSlots) {
+                    item("clear") {
+                        Surface(
+                            onClick = {
+                                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                onClearFrozenSlots()
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color(0xFFEF4444).copy(alpha = 0.36f),
+                            border = BorderStroke(0.9.dp, Color(0xFFEF4444)),
+                            modifier = Modifier.testTag("dual_panel_clear_frozen_btn")
+                        ) {
                             Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontFamily = JetBrainsMonoFontFamily,
-                                    fontSize = 8.5.sp,
-                                    fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium
-                                ),
-                                color = if (selected) Color.Black else Color.White.copy(alpha = 0.80f),
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(7.dp))
-                                    .background(if (selected) KimoPalette.FocusGold else Color.Transparent)
-                                    .clickable {
-                                        KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                        onSetDualAudioMix(target)
-                                    }
-                                    .padding(horizontal = 6.dp, vertical = 3.dp)
+                                text = "UNFREEZE",
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                             )
                         }
                     }
                 }
             }
-            item("pin_recipe") {
-                Surface(
-                    onClick = {
-                        KimoHaptics.performConfirm(view, hapticsEnabled)
-                        onPinCurrentRecipe()
-                    },
-                    shape = RoundedCornerShape(10.dp),
-                    color = KimoPalette.FocusGold.copy(alpha = 0.22f),
-                    border = BorderStroke(0.9.dp, KimoPalette.FocusGold.copy(alpha = 0.80f)),
-                    modifier = Modifier.testTag("dual_panel_pin_recipe_btn")
-                ) {
-                    Text(
-                        text = "+ PIN",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontSize = 9.5.sp,
-                            fontWeight = FontWeight.ExtraBold
-                        ),
-                        color = KimoPalette.FocusGold,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
-                }
-            }
-            pinnedRecipes.take(2).forEachIndexed { idx, recipe ->
-                item(key = "dual_pinned_${recipe.id}") {
-                    val active = recipe.multiPanel == panelState
-                    Surface(
-                        onClick = {
-                            KimoHaptics.performSnapTick(view, hapticsEnabled)
-                            onApplyPinnedRecipe(recipe)
-                        },
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (active) KimoPalette.FocusGold else Color.Black.copy(alpha = 0.34f),
-                        border = BorderStroke(
-                            0.8.dp,
-                            if (active) KimoPalette.FocusGold else Color.White.copy(alpha = 0.34f)
-                        ),
-                        modifier = Modifier.testTag("dual_pinned_recipe_$idx")
-                    ) {
-                        Text(
-                            text = "D${idx + 1} · ${recipe.name.take(8)}",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontSize = 9.5.sp,
-                                fontWeight = FontWeight.Bold
-                            ),
-                            color = if (active) Color.Black else Color.White,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
-                    }
-                }
-            }
         }
 
-        // Row 3: Visual layout style cards with crisp geometric preview diagrams
+        // Single clean primary row: [ Top/Down | Side | PiP | 2×2 | Swap | More ]
         LazyRow(
-            contentPadding = PaddingValues(horizontal = 18.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            items(layoutsForTab, key = { it.name }) { style ->
+            items(primaryLayouts, key = { it.name }) { style ->
                 val isSelected = panelState.layout == style
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(if (isSelected) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.26f))
+                        .height(38.dp)
+                        .clip(RoundedCornerShape(19.dp))
+                        .background(if (isSelected) KimoPalette.FocusGold else Color.Black.copy(alpha = 0.46f))
                         .border(
-                            width = if (isSelected) 1.5.dp else 0.8.dp,
-                            color = if (isSelected) KimoPalette.FocusGold else Color.White.copy(alpha = 0.26f),
-                            shape = RoundedCornerShape(14.dp)
+                            width = 0.9.dp,
+                            color = if (isSelected) KimoPalette.FocusGold else Color.White.copy(alpha = 0.28f),
+                            shape = RoundedCornerShape(19.dp)
                         )
                         .clickable {
                             KimoHaptics.performSegmentSelect(view, hapticsEnabled)
                             onSelectLayout(style)
                         }
-                        .padding(horizontal = 10.dp, vertical = 7.dp)
+                        .padding(horizontal = 11.dp)
                         .testTag("dual_layout_${style.name.lowercase()}")
                 ) {
                     MultiPanelMiniDiagram(
                         style = style,
-                        tint = if (isSelected) KimoPalette.FocusGold else Color.White.copy(alpha = 0.85f),
-                        modifier = Modifier.size(width = 34.dp, height = 26.dp)
+                        tint = if (isSelected) Color.Black else Color.White.copy(alpha = 0.90f),
+                        modifier = Modifier.size(width = 18.dp, height = 16.dp)
                     )
                     Text(
-                        text = style.label,
+                        text = style.shortLabel,
                         style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 9.5.sp,
-                            fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Medium
+                            fontSize = 10.5.sp,
+                            fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold
                         ),
-                        color = if (isSelected) KimoPalette.FocusGold else Color.White.copy(alpha = 0.82f),
+                        color = if (isSelected) Color.Black else Color.White,
                         maxLines = 1,
                         softWrap = false
+                    )
+                }
+            }
+
+            // Single Swap Cameras pill (replaces both bottom-right flip & slot 1 duplicate flip!)
+            item("swap_lenses") {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .height(38.dp)
+                        .clip(RoundedCornerShape(19.dp))
+                        .background(Color.Black.copy(alpha = 0.46f))
+                        .border(0.9.dp, Color.White.copy(alpha = 0.30f), RoundedCornerShape(19.dp))
+                        .clickable {
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            onSwapDualLenses()
+                        }
+                        .padding(horizontal = 11.dp)
+                        .testTag("dual_cam_swap_button")
+                ) {
+                    Icon(
+                        imageVector = CameraIcons.FlipCamera,
+                        contentDescription = "Swap dual cameras",
+                        tint = Color.White,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = "Swap",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = Color.White,
+                        maxLines = 1
+                    )
+                }
+            }
+
+            item("more_dual") {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .height(38.dp)
+                        .clip(RoundedCornerShape(19.dp))
+                        .background(if (showAdvancedLayouts) Color.White.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.46f))
+                        .border(
+                            0.9.dp,
+                            if (showAdvancedLayouts) Color.White.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.28f),
+                            RoundedCornerShape(19.dp)
+                        )
+                        .clickable {
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            showAdvancedLayouts = !showAdvancedLayouts
+                        }
+                        .padding(horizontal = 11.dp)
+                        .testTag("dual_panel_more_toggle")
+                ) {
+                    Text(
+                        text = if (showAdvancedLayouts) "Less" else "More",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = Color.White,
+                        maxLines = 1
                     )
                 }
             }

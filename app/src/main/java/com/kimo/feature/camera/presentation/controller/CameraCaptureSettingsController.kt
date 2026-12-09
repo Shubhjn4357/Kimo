@@ -125,7 +125,7 @@ class CameraCaptureSettingsController {
             restoredBaseQuality.fps
         }
 
-        return when (mode) {
+        val rawResult = when (mode) {
             CameraCaptureMode.SLOW_MO -> {
                 val slowOptions = caps.slowMoFpsOptions
                 val slowFps = if (current.slowMoTargetFps in slowOptions) {
@@ -249,6 +249,18 @@ class CameraCaptureSettingsController {
                 hardwareZoomToApply = zoomToRestore
             )
         }
+        val sanitizedNext = com.kimo.feature.camera.domain.model.CameraConflictGuard.sanitizeOnModeTransition(rawResult.nextState)
+        val isolatedNext = sanitizedNext.copy(
+            dualCameraMode = if (mode == CameraCaptureMode.DUAL) sanitizedNext.dualCameraMode else com.kimo.feature.camera.domain.model.DualCameraMode.OFF,
+            isDualHardwareConcurrentActive = if (mode == CameraCaptureMode.DUAL) sanitizedNext.isDualHardwareConcurrentActive else false,
+            multiPanel = if (mode == CameraCaptureMode.DUAL) {
+                sanitizedNext.multiPanel
+            } else {
+                sanitizedNext.multiPanel.copy(sequentialCaptureEnabled = false)
+            },
+            showDepthMapOverlay = if (mode.isPortraitOrStudio) sanitizedNext.showDepthMapOverlay else false
+        )
+        return rawResult.copy(nextState = isolatedNext)
     }
 
     fun nextCycledResolution(current: CameraUiState): CameraResolution? {

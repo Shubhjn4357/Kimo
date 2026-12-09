@@ -305,10 +305,11 @@ class CameraXController(
             onReady = onReady,
             onError = onError
         )
-        if (dualCameraBound) {
+        if (dualCameraBound || dualConcurrentCamera != null) {
             dualCameraBound = false
             dualConcurrentCamera = null
             lastBindSignature = null
+            runCatching { cameraProvider?.unbindAll() }
         }
         val previewIdentity = System.identityHashCode(previewView)
         val uwFlag = if (activeUsingPhysicalUltraWide && lensFacing == CameraLensFacing.BACK) "UW" else "MAIN"
@@ -374,9 +375,11 @@ class CameraXController(
             }
 
             val detectedUltraWideId = if (lensFacing == CameraLensFacing.BACK && hasBack) {
-                detectPhysicalRearUltraWideCameraId(provider)
+                physicalUltraWideCameraId ?: detectPhysicalRearUltraWideCameraId(provider)
             } else null
-            physicalUltraWideCameraId = detectedUltraWideId
+            if (detectedUltraWideId != null) {
+                physicalUltraWideCameraId = detectedUltraWideId
+            }
 
             val baseSelector = when {
                 lensFacing == CameraLensFacing.FRONT && hasFront -> CameraSelector.DEFAULT_FRONT_CAMERA
@@ -387,7 +390,11 @@ class CameraXController(
                 else -> CameraSelector.DEFAULT_FRONT_CAMERA
             }
 
-            if (extensionsManager == null) {
+            // Defer ExtensionsManager IPC query to modes that actually inspect OEM vendor extensions (speeds up cold open!)
+            val needsExtensionProbe = captureMode == CameraCaptureMode.PHOTO ||
+                nightBoostEnabled ||
+                qualityConfig.colorMode == CameraColorMode.HDR
+            if (extensionsManager == null && needsExtensionProbe) {
                 runCatching {
                     val extFuture = ExtensionsManager.getInstanceAsync(context, provider)
                     extFuture.addListener({

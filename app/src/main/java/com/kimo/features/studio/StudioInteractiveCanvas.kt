@@ -162,6 +162,7 @@ fun StudioInteractiveCanvas(
     doodleReplayEpoch: Int = 0,
     showSafeZoneOverlay: Boolean = false,
     onAssetDragActiveChanged: (Boolean) -> Unit = {},
+    onHoldCompareOriginalChanged: ((Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
@@ -1613,6 +1614,46 @@ fun StudioInteractiveCanvas(
                                 }
                             }
                         }
+                    }
+                }
+                // 7. Instant Hold-to-Compare Original pill (when any look, restyle, or filter is applied)
+                val baseClipHasLook = baseClip != null && (
+                    baseClip.colorGrade.enabled ||
+                        !baseClip.restylePresetId.isNullOrBlank() ||
+                        baseClip.effects.any { it.enabled }
+                    )
+                if (onHoldCompareOriginalChanged != null && baseClipHasLook && !isDoodleDrawMode && !isTransforming) {
+                    Surface(
+                        shape = CircleShape,
+                        color = if (colorCompareBefore) MaterialTheme.colorScheme.primary.copy(alpha = 0.92f) else Color(0xBF111318),
+                        border = BorderStroke(
+                            0.8.dp,
+                            if (colorCompareBefore) Color.White else Color.White.copy(alpha = 0.28f)
+                        ),
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .zIndex(202f)
+                            .padding(top = 8.dp, end = 8.dp)
+                            .pointerInput(onHoldCompareOriginalChanged) {
+                                detectTapGestures(
+                                    onPress = {
+                                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                        onHoldCompareOriginalChanged(true)
+                                        tryAwaitRelease()
+                                        onHoldCompareOriginalChanged(false)
+                                    }
+                                )
+                            }
+                            .testTag("studio_hold_compare_original_pill")
+                    ) {
+                        Text(
+                            text = if (colorCompareBefore) "ORIGINAL" else "HOLD RAW",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (colorCompareBefore) Color.Black else Color.White,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                        )
                     }
                 }
             }
