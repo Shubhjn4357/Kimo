@@ -321,6 +321,7 @@ fun CameraPreview(
     val latestHaptics by rememberUpdatedState(hapticsEnabled)
     val latestOnHistogramUpdated by rememberUpdatedState(onHistogramUpdated)
     val latestOnCloseDualCamera by rememberUpdatedState(onCloseDualCamera)
+    val latestLensFacing by rememberUpdatedState(state.lensFacing)
 
     // Ensure preview ref clears cleanly when permission drops so re-grant remounts cleanly immediately
     LaunchedEffect(state.cameraPermissionGranted) {
@@ -539,6 +540,7 @@ fun CameraPreview(
         }
     }
 
+    val latestStageLightMaskAnalyzer by rememberUpdatedState(stageLightMaskAnalyzer)
     val useAiGpuMaskFeed = glProcessorActive && wantsSubjectCutout && (stageLightMaskAnalyzer?.isModelReady == true)
     val useNeuralPersonCutout = !glProcessorActive &&
         hasSelfieSegmenterModel &&
@@ -605,6 +607,13 @@ fun CameraPreview(
         }
     }
 
+    // Reset Portrait focus plane back to auto subject tracking on lens switch or leaving Portrait mode
+    LaunchedEffect(state.lensFacing, state.captureMode.isPortraitOrStudio, stageLightMaskAnalyzer, controller) {
+        controller.liveGlProcessor.clearUserFocusOverride()
+        stageLightMaskAnalyzer?.focusPointNormX = 0.5f
+        stageLightMaskAnalyzer?.focusPointNormY = 0.46f
+    }
+
     val hasCustomGpuLook = (state.activeFilter.id != CameraFilterCatalog.NONE.id && state.filterIntensity > 0.02f) ||
         state.photographicStyle.isActive ||
         state.quality.colorMode == com.kimo.feature.camera.domain.model.CameraColorMode.LOG ||
@@ -614,7 +623,7 @@ fun CameraPreview(
         state.quality.horizontalLockEnabled ||
         state.quality.anamorphicDeSqueeze != AnamorphicDeSqueeze.OFF ||
         controller.liveGlProcessor.hasActive3dLutForPhotoCapture() ||
-        (state.captureMode.isPortraitOrStudio && (state.studioPortraitMode != StudioPortraitMode.NATURAL || kotlin.math.abs(state.studioBlurIntensity - 0.55f) > 0.08f))
+        state.captureMode.isPortraitOrStudio
 
     // Rebind CameraX ONLY when hardware session inputs genuinely change (never on Horizon Lock or Video/Photo/Studio switches!)
     val lastAnalysisTs = remember { java.util.concurrent.atomic.AtomicLong(0L) }
@@ -1281,9 +1290,10 @@ fun CameraPreview(
                                 KimoHaptics.performConfirm(view, latestHaptics)
                                 val fx = (offset.x / containerSize.width.coerceAtLeast(1)).coerceIn(0.05f, 0.95f)
                                 val fy = (offset.y / containerSize.height.coerceAtLeast(1)).coerceIn(0.05f, 0.95f)
+                                val analyzerFx = if (latestLensFacing == CameraLensFacing.FRONT) 1f - fx else fx
                                 controller.liveGlProcessor.updateFocusPoint(fx, 1f - fy)
-                                stageLightMaskAnalyzer?.focusPointNormX = fx
-                                stageLightMaskAnalyzer?.focusPointNormY = fy
+                                latestStageLightMaskAnalyzer?.focusPointNormX = analyzerFx
+                                latestStageLightMaskAnalyzer?.focusPointNormY = fy
                                 latestOnFocusTap(fx, fy, true)
                             },
                             onTap = { offset ->
@@ -1292,9 +1302,10 @@ fun CameraPreview(
                                 KimoHaptics.performSnapTick(view, latestHaptics)
                                 val fx = (offset.x / containerSize.width.coerceAtLeast(1)).coerceIn(0.05f, 0.95f)
                                 val fy = (offset.y / containerSize.height.coerceAtLeast(1)).coerceIn(0.05f, 0.95f)
+                                val analyzerFx = if (latestLensFacing == CameraLensFacing.FRONT) 1f - fx else fx
                                 controller.liveGlProcessor.updateFocusPoint(fx, 1f - fy)
-                                stageLightMaskAnalyzer?.focusPointNormX = fx
-                                stageLightMaskAnalyzer?.focusPointNormY = fy
+                                latestStageLightMaskAnalyzer?.focusPointNormX = analyzerFx
+                                latestStageLightMaskAnalyzer?.focusPointNormY = fy
                                 latestOnFocusTap(fx, fy, false)
                             }
                         )
@@ -1739,7 +1750,11 @@ fun CameraPreview(
                 exposureStepEv = state.capabilities.exposureStepEv,
                 hapticsEnabled = hapticsEnabled,
                 onSetExposure = onSetExposure,
-                onUnlockAeAf = onUnlockAeAf
+                onUnlockAeAf = {
+                    stageLightMaskAnalyzer?.focusPointNormX = 0.5f
+                    stageLightMaskAnalyzer?.focusPointNormY = 0.46f
+                    onUnlockAeAf()
+                }
             )
 
             // Integrated borderless Green Screen status indicator (+ quick Reset action when pinched/dragged)

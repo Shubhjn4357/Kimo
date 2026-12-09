@@ -1105,6 +1105,8 @@ fun CameraScreen(
                                     blurIntensity = state.studioBlurIntensity,
                                     cutoutBackdropHex = state.studioCutoutBackdropHex,
                                     stageWhiteBackdrop = state.studioStageWhiteBackdrop,
+                                    showDepthMapOverlay = state.showDepthMapOverlay,
+                                    onToggleDepthMap = viewModel::toggleDepthMapOverlay,
                                     hapticsEnabled = hapticsEnabled,
                                     onSelectMode = viewModel::selectStudioPortraitMode,
                                     onChangeBlur = viewModel::setStudioBlurIntensity,

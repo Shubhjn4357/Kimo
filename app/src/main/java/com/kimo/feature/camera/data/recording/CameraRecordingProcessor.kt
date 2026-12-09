@@ -361,29 +361,39 @@ class CameraRecordingProcessor(
                     canvas.drawBitmap(src, 0f, 0f, paint)
 
                     if (hasStudio) {
-                        val cx = out.width * 0.5f
-                        val cy = out.height * 0.42f
-                        val radius = maxOf(out.width, out.height) * 0.72f
-                        val falloffAlpha = ((studioMode.spotlightFalloff + studioBlurIntensity * 0.22f).coerceIn(0.10f, 0.92f) * 255f).toInt()
                         val overlayPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-                        if (studioMode.highKey) {
-                            val outerAlpha = (falloffAlpha * 0.65f).toInt().coerceIn(25, 145)
-                            overlayPaint.shader = android.graphics.RadialGradient(
-                                cx, cy, radius,
-                                intArrayOf(0x00FFFFFF, (0x24 shl 24) or 0xFFFFFF, (outerAlpha shl 24) or 0xFFFFFF),
-                                floatArrayOf(0f, 0.58f, 1f),
-                                android.graphics.Shader.TileMode.CLAMP
-                            )
-                        } else {
-                            val midAlpha = (falloffAlpha * 0.35f).toInt().coerceIn(10, 120)
-                            overlayPaint.shader = android.graphics.RadialGradient(
-                                cx, cy, radius,
-                                intArrayOf(0x00000000, (midAlpha shl 24), (falloffAlpha shl 24)),
-                                floatArrayOf(0f, 0.54f, 1f),
-                                android.graphics.Shader.TileMode.CLAMP
-                            )
+                        when {
+                            studioMode.highKey -> {
+                                val liftAlpha = ((0.18f + studioBlurIntensity * 0.14f).coerceIn(0.12f, 0.36f) * 255f).toInt()
+                                overlayPaint.shader = android.graphics.LinearGradient(
+                                    0f, 0f, 0f, out.height.toFloat(),
+                                    intArrayOf((liftAlpha shl 24) or 0xFFFFFF, 0x08FFFFFF, (liftAlpha shl 24) or 0xFFFFFF),
+                                    floatArrayOf(0f, 0.5f, 1f),
+                                    android.graphics.Shader.TileMode.CLAMP
+                                )
+                                canvas.drawRect(0f, 0f, out.width.toFloat(), out.height.toFloat(), overlayPaint)
+                            }
+                            studioMode.stageBlackBackdrop -> {
+                                val edgeAlpha = ((0.55f + studioBlurIntensity * 0.25f).coerceIn(0.45f, 0.84f) * 255f).toInt()
+                                overlayPaint.shader = android.graphics.LinearGradient(
+                                    0f, 0f, out.width.toFloat(), out.height.toFloat(),
+                                    intArrayOf((edgeAlpha shl 24), 0x10000000, (edgeAlpha shl 24)),
+                                    floatArrayOf(0f, 0.5f, 1f),
+                                    android.graphics.Shader.TileMode.CLAMP
+                                )
+                                canvas.drawRect(0f, 0f, out.width.toFloat(), out.height.toFloat(), overlayPaint)
+                            }
+                            studioMode.spotlightFalloff > 0.35f -> {
+                                val edgeAlpha = ((studioMode.spotlightFalloff * 0.38f).coerceIn(0.08f, 0.36f) * 255f).toInt()
+                                overlayPaint.shader = android.graphics.LinearGradient(
+                                    0f, 0f, 0f, out.height.toFloat(),
+                                    intArrayOf((edgeAlpha shl 24), 0x00000000, (edgeAlpha shl 24)),
+                                    floatArrayOf(0f, 0.52f, 1f),
+                                    android.graphics.Shader.TileMode.CLAMP
+                                )
+                                canvas.drawRect(0f, 0f, out.width.toFloat(), out.height.toFloat(), overlayPaint)
+                            }
                         }
-                        canvas.drawRect(0f, 0f, out.width.toFloat(), out.height.toFloat(), overlayPaint)
                     }
                     out
                 }

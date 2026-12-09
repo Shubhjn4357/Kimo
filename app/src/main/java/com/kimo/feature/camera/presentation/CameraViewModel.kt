@@ -2622,7 +2622,11 @@ class CameraViewModel(
                                 anamorphicFactor = state.quality.anamorphicDeSqueeze.factor,
                                 manualWbKelvin = if (state.captureMode == CameraCaptureMode.PRO) state.manualPro.whiteBalanceKelvin else null,
                                 cineMistIntensity = if (state.captureMode == CameraCaptureMode.PRO) state.manualPro.cineMistStrength.intensity else 0f,
-                                focusNormX = focusPt?.xFraction ?: 0.5f,
+                                focusNormX = if (state.lensFacing == CameraLensFacing.FRONT) {
+                                    1f - (focusPt?.xFraction ?: 0.5f)
+                                } else {
+                                    focusPt?.xFraction ?: 0.5f
+                                },
                                 focusNormY = focusPt?.yFraction ?: 0.46f,
                                 liveGlProcessor = cameraController.liveGlProcessor
                             )

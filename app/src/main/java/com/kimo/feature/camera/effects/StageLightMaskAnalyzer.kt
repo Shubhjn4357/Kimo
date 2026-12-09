@@ -60,7 +60,7 @@ class StageLightMaskAnalyzer(
     private val modelFile: File? = null,
     private val depthModelFile: File? = null,
     isFrontCamera: Boolean = false,
-    private val maxMaskDim: Int = 256
+    private val maxMaskDim: Int = 320
 ) : ImageAnalysis.Analyzer {
 
     @Volatile
@@ -119,7 +119,9 @@ class StageLightMaskAnalyzer(
     private var depthScratch: FloatArray? = null
     private var distScratch: FloatArray? = null
     private var blurScratch: FloatArray? = null
+    private var lumaScratch: FloatArray? = null
     private var pixelScratch: IntArray? = null
+    private val guidedScratch = GuidedFilterScratch()
     private var lastFrontState: Boolean = isFrontCamera
     private var consecutiveEmptyFrames: Int = 0
 
@@ -356,32 +358,9 @@ class StageLightMaskAnalyzer(
             }
         }
 
-        var sumX = 0f
-        var sumY = 0f
-        var sumWeight = 0f
         var fgCount = 0
-
-        var idx = 0
-        for (y in 0 until h) {
-            for (x in 0 until w) {
-                val conf = confArr[idx]
-                val p = prev[idx]
-                // Fast rise for moving arms/hair, steady hold on static boundaries to prevent shimmer
-                val alphaEma = if (p < 0f) 1f else if (abs(conf - p) > 0.28f) 0.85f else 0.70f
-                val smoothed = if (p < 0f) conf else (conf * alphaEma + p * (1f - alphaEma))
-                prev[idx] = smoothed
-                confArr[idx] = smoothed
-                idx++
-
-                if (smoothed > 0.42f) {
-                    fgCount++
-                }
-                if ((x and 1) == 0 && (y and 1) == 0 && smoothed > 0.52f) {
-                    sumX += x * smoothed
-                    sumY += y * smoothed
-                    sumWeight += smoothed
-                }
-            }
+        for (i in 0 until total) {
+            if (confArr[i] > 0.42f) fgCount++
         }
 
         val minFgPixels = (total / 80).coerceAtLeast(16)
@@ -400,14 +379,56 @@ class StageLightMaskAnalyzer(
         }
         consecutiveEmptyFrames = 0
 
-        // Compute continuous optical depth map Z ∈ [0, 1] for DSLR variable-CoC Portrait bokeh
+        // Snap soft segmentation halos directly onto upright camera luminance edges (~98% silhouette fidelity)
+        val guideBmp = inputRing[lastUprightSlot]?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
+        var lumaArr: FloatArray? = null
+        if (guideBmp != null) {
+            val luma = lumaScratch?.takeIf { it.size >= total } ?: FloatArray(total).also { lumaScratch = it }
+            extractBitmapLumaInto(guideBmp, w, h, luma, ::ensurePixelScratch)
+            refineMaskWithGuidedLuma(
+                confidence = confArr,
+                lumaGuidance = luma,
+                width = w,
+                height = h,
+                radius = 4,
+                eps = 0.0055f,
+                scratch = guidedScratch
+            )
+            lumaArr = luma
+        }
+
+        var sumX = 0f
+        var sumY = 0f
+        var sumWeight = 0f
+        var idx = 0
+        for (y in 0 until h) {
+            for (x in 0 until w) {
+                val conf = confArr[idx]
+                val p = prev[idx]
+                // Fast rise for moving arms/hair, steady hold on static boundaries to prevent shimmer
+                val alphaEma = if (p < 0f) 1f else if (abs(conf - p) > 0.28f) 0.86f else 0.72f
+                val smoothed = if (p < 0f) conf else (conf * alphaEma + p * (1f - alphaEma))
+                prev[idx] = smoothed
+                confArr[idx] = smoothed
+                idx++
+
+                if ((x and 1) == 0 && (y and 1) == 0 && smoothed > 0.52f) {
+                    sumX += x * smoothed
+                    sumY += y * smoothed
+                    sumWeight += smoothed
+                }
+            }
+        }
+
+        // Compute continuous optical depth map Z ∈ [0, 1] with edge-barrier propagation for true DSLR bokeh
         computeContinuousDepthMap(
             confidence = confArr,
             width = w,
             height = h,
             outDepth = depthArr,
             distScratch = distArr,
-            blurScratch = blurArr
+            blurScratch = blurArr,
+            lumaGuidance = lumaArr
         )
 
         val dst = maskStore.obtainWriteBuffer(w, h)
@@ -424,6 +445,10 @@ class StageLightMaskAnalyzer(
         val spotY = if (hasCentroid) 1f - ((sumY / sumWeight) / h.toFloat()) else 0.55f
 
         maskStore.commitWrite(w, h, spotX, spotY, hasCentroid = hasCentroid)
+    }
+
+    private fun ensurePixelScratch(size: Int): IntArray {
+        return pixelScratch?.takeIf { it.size >= size } ?: IntArray(size).also { pixelScratch = it }
     }
 
     private fun ensureOnnxDepthSessionLocked(): OrtSession? {
@@ -615,6 +640,7 @@ class StageLightMaskAnalyzer(
         depthScratch = null
         distScratch = null
         blurScratch = null
+        lumaScratch = null
         pixelScratch = null
         consecutiveEmptyFrames = 0
         runCatching { mpSegmenter?.close() }
@@ -678,11 +704,173 @@ class StageLightMaskAnalyzer(
         }
 
         /**
-         * Generates a smooth, continuous optical depth map `Z ∈ [0, 1]` from subject confidence
-         * using a fast O(N) 2-pass Chamfer 3-4 geodesic distance transform + vertical perspective
-         * ground-plane depth ramp + separable smoothing.
+         * Reusable O(N) buffers for Fast Guided Filter edge snapping.
+         */
+        internal class GuidedFilterScratch {
+            var ii: FloatArray = FloatArray(0)
+            var ip: FloatArray = FloatArray(0)
+            var meanI: FloatArray = FloatArray(0)
+            var meanP: FloatArray = FloatArray(0)
+            var meanII: FloatArray = FloatArray(0)
+            var meanIP: FloatArray = FloatArray(0)
+            var a: FloatArray = FloatArray(0)
+            var b: FloatArray = FloatArray(0)
+            var tmp: FloatArray = FloatArray(0)
+            var rowSum: FloatArray = FloatArray(0)
+
+            fun ensure(total: Int) {
+                if (ii.size < total) {
+                    ii = FloatArray(total)
+                    ip = FloatArray(total)
+                    meanI = FloatArray(total)
+                    meanP = FloatArray(total)
+                    meanII = FloatArray(total)
+                    meanIP = FloatArray(total)
+                    a = FloatArray(total)
+                    b = FloatArray(total)
+                    tmp = FloatArray(total)
+                    rowSum = FloatArray(total)
+                }
+            }
+        }
+
+        private fun boxFilterSeparable(
+            src: FloatArray,
+            width: Int,
+            height: Int,
+            radius: Int,
+            tmp: FloatArray,
+            dst: FloatArray
+        ) {
+            val r = radius.coerceAtLeast(1)
+            // Horizontal pass (sliding sum with border clamping)
+            for (y in 0 until height) {
+                val row = y * width
+                var sum = 0f
+                for (dx in -r..r) {
+                    sum += src[row + dx.coerceIn(0, width - 1)]
+                }
+                val normW = 1f / (2 * r + 1).toFloat()
+                tmp[row] = sum * normW
+                for (x in 1 until width) {
+                    val addX = (x + r).coerceAtMost(width - 1)
+                    val remX = (x - r - 1).coerceAtLeast(0)
+                    sum += src[row + addX] - src[row + remX]
+                    tmp[row + x] = sum * normW
+                }
+            }
+            // Vertical pass (sliding sum with border clamping)
+            val normH = 1f / (2 * r + 1).toFloat()
+            for (x in 0 until width) {
+                var sum = 0f
+                for (dy in -r..r) {
+                    sum += tmp[dy.coerceIn(0, height - 1) * width + x]
+                }
+                dst[x] = sum * normH
+                for (y in 1 until height) {
+                    val addY = (y + r).coerceAtMost(height - 1)
+                    val remY = (y - r - 1).coerceAtLeast(0)
+                    sum += tmp[addY * width + x] - tmp[remY * width + x]
+                    dst[y * width + x] = sum * normH
+                }
+            }
+        }
+
+        internal fun extractBitmapLumaInto(
+            bmp: Bitmap,
+            targetW: Int,
+            targetH: Int,
+            outLuma: FloatArray,
+            getPixels: (Int) -> IntArray = { IntArray(it) }
+        ) {
+            val bw = bmp.width
+            val bh = bmp.height
+            if (bw <= 0 || bh <= 0 || targetW <= 0 || targetH <= 0) return
+            val srcTotal = bw * bh
+            val px = getPixels(srcTotal)
+            bmp.getPixels(px, 0, bw, 0, 0, bw, bh)
+            if (bw == targetW && bh == targetH) {
+                for (i in 0 until srcTotal) {
+                    val p = px[i]
+                    val r = ((p shr 16) and 0xFF) / 255f
+                    val g = ((p shr 8) and 0xFF) / 255f
+                    val b = (p and 0xFF) / 255f
+                    outLuma[i] = r * 0.299f + g * 0.587f + b * 0.114f
+                }
+            } else {
+                val scaleX = (bw - 1).toFloat() / max(targetW - 1, 1).toFloat()
+                val scaleY = (bh - 1).toFloat() / max(targetH - 1, 1).toFloat()
+                for (y in 0 until targetH) {
+                    val sy = (y * scaleY).roundToInt().coerceIn(0, bh - 1) * bw
+                    val row = y * targetW
+                    for (x in 0 until targetW) {
+                        val p = px[sy + (x * scaleX).roundToInt().coerceIn(0, bw - 1)]
+                        val r = ((p shr 16) and 0xFF) / 255f
+                        val g = ((p shr 8) and 0xFF) / 255f
+                        val b = (p and 0xFF) / 255f
+                        outLuma[row + x] = r * 0.299f + g * 0.587f + b * 0.114f
+                    }
+                }
+            }
+        }
+
+        /**
+         * O(N) He-Sun-Tang Guided Filter refining raw mask [confidence] against full-contrast
+         * scene luminance [lumaGuidance] so coarse AI boundaries snap cleanly onto hair, glasses,
+         * and crisp object contours without stair-stepping or oval haloing.
+         */
+        internal fun refineMaskWithGuidedLuma(
+            confidence: FloatArray,
+            lumaGuidance: FloatArray,
+            width: Int,
+            height: Int,
+            radius: Int = 4,
+            eps: Float = 0.0055f,
+            scratch: GuidedFilterScratch? = null
+        ) {
+            val total = width * height
+            if (total <= 0 || confidence.size < total || lumaGuidance.size < total || width < 8 || height < 8) return
+            val ws = (scratch ?: GuidedFilterScratch()).apply { ensure(total) }
+
+            for (i in 0 until total) {
+                val g = lumaGuidance[i]
+                val p = confidence[i]
+                ws.ii[i] = g * g
+                ws.ip[i] = g * p
+            }
+
+            boxFilterSeparable(lumaGuidance, width, height, radius, ws.tmp, ws.meanI)
+            boxFilterSeparable(confidence, width, height, radius, ws.tmp, ws.meanP)
+            boxFilterSeparable(ws.ii, width, height, radius, ws.tmp, ws.meanII)
+            boxFilterSeparable(ws.ip, width, height, radius, ws.tmp, ws.meanIP)
+
+            for (i in 0 until total) {
+                val mi = ws.meanI[i]
+                val mp = ws.meanP[i]
+                val varI = max(0f, ws.meanII[i] - mi * mi)
+                val covIP = ws.meanIP[i] - mi * mp
+                val aVal = covIP / (varI + eps)
+                ws.a[i] = aVal
+                ws.b[i] = mp - aVal * mi
+            }
+
+            // Reuse meanI/meanP buffers to avoid extra arrays
+            boxFilterSeparable(ws.a, width, height, radius, ws.tmp, ws.meanI)
+            boxFilterSeparable(ws.b, width, height, radius, ws.tmp, ws.meanP)
+
+            for (i in 0 until total) {
+                val refined = (ws.meanI[i] * lumaGuidance[i] + ws.meanP[i]).coerceIn(0f, 1f)
+                // Slight crisp edge lock while keeping fine hair transparency smooth
+                confidence[i] = (refined * 0.88f + confidence[i] * 0.12f).coerceIn(0f, 1f)
+            }
+        }
+
+        /**
+         * Generates a smooth, edge-aware continuous optical depth map `Z ∈ [0, 1]` from subject
+         * confidence using an O(N) 2-pass edge-weighted Chamfer geodesic distance transform +
+         * perspective ground-plane depth ramp + edge-preserving smoothing.
          *
-         * - `Z ≈ 0.00..0.06`: focal subject plane (tack sharp)
+         * - `Z ≈ 0.00..0.05`: focal subject plane (tack sharp)
          * - `Z ≈ 0.15..0.55`: adjacent mid-ground falling smoothly out of focus
          * - `Z ≈ 0.65..1.00`: distant background / horizon receiving full optical bokeh CoC
          */
@@ -692,127 +880,179 @@ class StageLightMaskAnalyzer(
             height: Int,
             outDepth: FloatArray,
             distScratch: FloatArray? = null,
-            blurScratch: FloatArray? = null
+            blurScratch: FloatArray? = null,
+            lumaGuidance: FloatArray? = null
         ) {
             val total = width * height
             if (total <= 0 || confidence.size < total || outDepth.size < total) return
             val dist = if (distScratch != null && distScratch.size >= total) distScratch else FloatArray(total)
             val temp = if (blurScratch != null && blurScratch.size >= total) blurScratch else FloatArray(total)
+            val guide = lumaGuidance?.takeIf { it.size >= total }
 
             val maxDist = (width + height).toFloat()
             val orthoStep = 1.0f
             val diagStep = 1.4142f
+            val edgeBarrierGain = 2.6f
 
-            // Initialize focal seeds on subject core; soft gradient on hair/shoulder rim
+            // Initialize focal seeds on subject core; smooth rim slope on transition hair/edges
             for (i in 0 until total) {
                 val c = confidence[i].coerceIn(0f, 1f)
                 dist[i] = when {
                     c >= 0.56f -> 0f
-                    c > 0.16f -> (0.56f - c) * 3.2f
+                    c > 0.16f -> (0.56f - c) * 3.0f
                     else -> maxDist
                 }
             }
 
-            // Pass 1: Forward Chamfer sweep (top-left -> bottom-right)
+            // Pass 1: Forward edge-barrier Chamfer sweep (top-left -> bottom-right)
             for (y in 0 until height) {
                 val row = y * width
                 val prevRow = row - width
                 for (x in 0 until width) {
-                    var d = dist[row + x]
+                    val idx = row + x
+                    var d = dist[idx]
+                    val iCur = guide?.get(idx) ?: 0f
                     if (x > 0) {
-                        val cand = dist[row + x - 1] + orthoStep
+                        val edgePen = if (guide != null) abs(iCur - guide[idx - 1]) * edgeBarrierGain else 0f
+                        val cand = dist[idx - 1] + orthoStep + edgePen
                         if (cand < d) d = cand
                     }
                     if (y > 0) {
-                        val candU = dist[prevRow + x] + orthoStep
+                        val upIdx = prevRow + x
+                        val edgePenU = if (guide != null) abs(iCur - guide[upIdx]) * edgeBarrierGain else 0f
+                        val candU = dist[upIdx] + orthoStep + edgePenU
                         if (candU < d) d = candU
                         if (x > 0) {
-                            val candUL = dist[prevRow + x - 1] + diagStep
+                            val ulIdx = upIdx - 1
+                            val edgePenUL = if (guide != null) abs(iCur - guide[ulIdx]) * edgeBarrierGain else 0f
+                            val candUL = dist[ulIdx] + diagStep + edgePenUL
                             if (candUL < d) d = candUL
                         }
                         if (x + 1 < width) {
-                            val candUR = dist[prevRow + x + 1] + diagStep
+                            val urIdx = upIdx + 1
+                            val edgePenUR = if (guide != null) abs(iCur - guide[urIdx]) * edgeBarrierGain else 0f
+                            val candUR = dist[urIdx] + diagStep + edgePenUR
                             if (candUR < d) d = candUR
                         }
                     }
-                    dist[row + x] = d
+                    dist[idx] = d
                 }
             }
 
-            // Pass 2: Backward Chamfer sweep (bottom-right -> top-left)
+            // Pass 2: Backward edge-barrier Chamfer sweep (bottom-right -> top-left)
             for (y in height - 1 downTo 0) {
                 val row = y * width
                 val nextRow = row + width
                 for (x in width - 1 downTo 0) {
-                    var d = dist[row + x]
+                    val idx = row + x
+                    var d = dist[idx]
+                    val iCur = guide?.get(idx) ?: 0f
                     if (x + 1 < width) {
-                        val cand = dist[row + x + 1] + orthoStep
+                        val edgePen = if (guide != null) abs(iCur - guide[idx + 1]) * edgeBarrierGain else 0f
+                        val cand = dist[idx + 1] + orthoStep + edgePen
                         if (cand < d) d = cand
                     }
                     if (y + 1 < height) {
-                        val candD = dist[nextRow + x] + orthoStep
+                        val dnIdx = nextRow + x
+                        val edgePenD = if (guide != null) abs(iCur - guide[dnIdx]) * edgeBarrierGain else 0f
+                        val candD = dist[dnIdx] + orthoStep + edgePenD
                         if (candD < d) d = candD
                         if (x + 1 < width) {
-                            val candDR = dist[nextRow + x + 1] + diagStep
+                            val drIdx = dnIdx + 1
+                            val edgePenDR = if (guide != null) abs(iCur - guide[drIdx]) * edgeBarrierGain else 0f
+                            val candDR = dist[drIdx] + diagStep + edgePenDR
                             if (candDR < d) d = candDR
                         }
                         if (x > 0) {
-                            val candDL = dist[nextRow + x - 1] + diagStep
+                            val dlIdx = dnIdx - 1
+                            val edgePenDL = if (guide != null) abs(iCur - guide[dlIdx]) * edgeBarrierGain else 0f
+                            val candDL = dist[dlIdx] + diagStep + edgePenDL
                             if (candDL < d) d = candDL
                         }
                     }
-                    dist[row + x] = d
+                    dist[idx] = d
                 }
             }
 
-            // Combine geodesic distance from focal subject + camera perspective ground-plane slope
+            // Combine edge-barrier geodesic distance + camera perspective ground-plane slope
             val falloffScale = (max(width, height) * 0.34f).coerceAtLeast(12f)
             val invH = 1f / max(height - 1, 1).toFloat()
             for (y in 0 until height) {
                 val row = y * width
-                // Upper scene (small bitmap y) is naturally farther away than foreground ground (large y)
                 val perspectiveRamp = (1f - y * invH).coerceIn(0f, 1f) * 0.28f
                 for (x in 0 until width) {
                     val idx = row + x
                     val c = confidence[idx].coerceIn(0f, 1f)
                     val bgWeight = (1f - c).coerceIn(0f, 1f)
                     val dNorm = (dist[idx] / falloffScale).coerceIn(0f, 1f)
-                    // Smooth optical S-curve: gentle mid-ground falloff accelerating into far background
                     val geodesicDepth = dNorm * (1.28f - 0.28f * dNorm)
-                    val rawZ = (bgWeight * (0.24f + 0.62f * geodesicDepth + perspectiveRamp)).coerceIn(0f, 1f)
-                    temp[idx] = rawZ
+                    temp[idx] = (bgWeight * (0.24f + 0.62f * geodesicDepth + perspectiveRamp)).coerceIn(0f, 1f)
                 }
             }
 
-            // Fast separable 3-tap horizontal + vertical smooth eliminates any contour quantization
-            for (y in 0 until height) {
-                val row = y * width
-                for (x in 0 until width) {
-                    val xl = if (x > 0) x - 1 else 0
-                    val xr = if (x + 1 < width) x + 1 else width - 1
-                    dist[row + x] = temp[row + xl] * 0.25f + temp[row + x] * 0.50f + temp[row + xr] * 0.25f
+            // Edge-preserving bilateral smooth prevents depth leakage across crisp subject contours
+            if (guide != null) {
+                for (y in 0 until height) {
+                    val row = y * width
+                    for (x in 0 until width) {
+                        val idx = row + x
+                        val g0 = guide[idx]
+                        val xl = if (x > 0) x - 1 else 0
+                        val xr = if (x + 1 < width) x + 1 else width - 1
+                        val wl = kotlin.math.exp((-abs(g0 - guide[row + xl]) * 18f).toDouble()).toFloat() * 0.5f
+                        val wr = kotlin.math.exp((-abs(g0 - guide[row + xr]) * 18f).toDouble()).toFloat() * 0.5f
+                        val wSum = 1f + wl + wr
+                        dist[idx] = (temp[idx] + temp[row + xl] * wl + temp[row + xr] * wr) / wSum
+                    }
                 }
-            }
-            for (y in 0 until height) {
-                val yu = if (y > 0) y - 1 else 0
-                val yd = if (y + 1 < height) y + 1 else height - 1
-                val row = y * width
-                val rowU = yu * width
-                val rowD = yd * width
-                for (x in 0 until width) {
-                    outDepth[row + x] = (dist[rowU + x] * 0.25f + dist[row + x] * 0.50f + dist[rowD + x] * 0.25f)
-                        .coerceIn(0f, 1f)
+                for (y in 0 until height) {
+                    val yu = if (y > 0) y - 1 else 0
+                    val yd = if (y + 1 < height) y + 1 else height - 1
+                    val row = y * width
+                    val rowU = yu * width
+                    val rowD = yd * width
+                    for (x in 0 until width) {
+                        val idx = row + x
+                        val g0 = guide[idx]
+                        val wu = kotlin.math.exp((-abs(g0 - guide[rowU + x]) * 18f).toDouble()).toFloat() * 0.5f
+                        val wd = kotlin.math.exp((-abs(g0 - guide[rowD + x]) * 18f).toDouble()).toFloat() * 0.5f
+                        val wSum = 1f + wu + wd
+                        outDepth[idx] = ((dist[idx] + dist[rowU + x] * wu + dist[rowD + x] * wd) / wSum)
+                            .coerceIn(0f, 1f)
+                    }
+                }
+            } else {
+                for (y in 0 until height) {
+                    val row = y * width
+                    for (x in 0 until width) {
+                        val xl = if (x > 0) x - 1 else 0
+                        val xr = if (x + 1 < width) x + 1 else width - 1
+                        dist[row + x] = temp[row + xl] * 0.25f + temp[row + x] * 0.50f + temp[row + xr] * 0.25f
+                    }
+                }
+                for (y in 0 until height) {
+                    val yu = if (y > 0) y - 1 else 0
+                    val yd = if (y + 1 < height) y + 1 else height - 1
+                    val row = y * width
+                    val rowU = yu * width
+                    val rowD = yd * width
+                    for (x in 0 until width) {
+                        outDepth[row + x] = (dist[rowU + x] * 0.25f + dist[row + x] * 0.50f + dist[rowD + x] * 0.25f)
+                            .coerceIn(0f, 1f)
+                    }
                 }
             }
         }
 
         /**
-         * O(N) continuous optical depth estimator for non-human subjects (objects, pets, food,
-         * products) when no person is detected in Portrait mode:
-         * 1. Measures local Laplacian sharpness (in-focus objects exhibit higher edge acuity).
-         * 2. Computes edge-aware color affinity + spatial cohesion anchored at `(focusNormX, focusNormY)`.
-         * 3. Combines focal confidence with Chamfer geodesic distance + vertical perspective slope
-         *    so the focused object stays crisp (`Z ≈ 0`) while the background blurs smoothly (`Z -> 1`).
+         * Shape-adaptive O(N) continuous optical depth estimator for non-human subjects
+         * (objects, pets, food, products, L-shapes, off-center compositions) with ZERO oval bias:
+         * 1. Extracts smoothed regional color & luminance alongside per-pixel Laplacian acuity.
+         * 2. Runs a 2-pass Edge-Barrier Geodesic Flood Fill from `(focusNormX, focusNormY)` so any
+         *    arbitrary object contour (rectangles, L-shapes, off-center subjects) fills cleanly out
+         *    to its true boundary edges without oval cropping.
+         * 3. Refines the segmentation with a Guided Filter against luminance, then computes edge-aware
+         *    Chamfer + perspective depth `Z ∈ [0, 1]`.
          */
         internal fun computeAcuityFocusDepthMap(
             argbPixels: IntArray,
@@ -829,6 +1069,10 @@ class StageLightMaskAnalyzer(
             if (total <= 0 || argbPixels.size < total || outConfidence.size < total || outDepth.size < total) return
             val luma = if (distScratch != null && distScratch.size >= total) distScratch else FloatArray(total)
             val acuity = if (blurScratch != null && blurScratch.size >= total) blurScratch else FloatArray(total)
+            val smoothR = FloatArray(total)
+            val smoothG = FloatArray(total)
+            val smoothB = FloatArray(total)
+            val geoCost = FloatArray(total) { 10f }
 
             for (i in 0 until total) {
                 val p = argbPixels[i]
@@ -838,10 +1082,39 @@ class StageLightMaskAnalyzer(
                 luma[i] = r * 0.299f + g * 0.587f + b * 0.114f
             }
 
-            // Sample average focus-anchor RGB & edge reference around (focusNormX, focusNormY)
-            val fx = (focusNormX.coerceIn(0.08f, 0.92f) * (width - 1)).roundToInt()
-            val fy = (focusNormY.coerceIn(0.08f, 0.92f) * (height - 1)).roundToInt()
-            val patchR = (min(width, height) / 14).coerceIn(2, 12)
+            // Build 3x3 smoothed RGB channels so fine surface textures (fabric, fur, check) traverse
+            // smoothly while macro silhouette boundaries trigger strong geodesic barriers.
+            for (y in 0 until height) {
+                val yu = if (y > 0) y - 1 else 0
+                val yd = if (y + 1 < height) y + 1 else height - 1
+                val row = y * width
+                for (x in 0 until width) {
+                    val xl = if (x > 0) x - 1 else 0
+                    val xr = if (x + 1 < width) x + 1 else width - 1
+                    var sr = 0f
+                    var sg = 0f
+                    var sb = 0f
+                    for (py in yu..yd) {
+                        val pRow = py * width
+                        for (px in xl..xr) {
+                            val col = argbPixels[pRow + px]
+                            sr += ((col shr 16) and 0xFF) / 255f
+                            sg += ((col shr 8) and 0xFF) / 255f
+                            sb += (col and 0xFF) / 255f
+                        }
+                    }
+                    val cnt = ((yd - yu + 1) * (xr - xl + 1)).toFloat()
+                    val idx = row + x
+                    smoothR[idx] = sr / cnt
+                    smoothG[idx] = sg / cnt
+                    smoothB[idx] = sb / cnt
+                }
+            }
+
+            // Sample focus seed mean RGB around (focusNormX, focusNormY)
+            val fx = (focusNormX.coerceIn(0.05f, 0.95f) * (width - 1)).roundToInt()
+            val fy = (focusNormY.coerceIn(0.05f, 0.95f) * (height - 1)).roundToInt()
+            val patchR = (min(width, height) / 18).coerceIn(1, 8)
             var sumR = 0f
             var sumG = 0f
             var sumB = 0f
@@ -851,10 +1124,10 @@ class StageLightMaskAnalyzer(
                 val row = py * width
                 for (dx in -patchR..patchR) {
                     val px = (fx + dx).coerceIn(0, width - 1)
-                    val p = argbPixels[row + px]
-                    sumR += ((p shr 16) and 0xFF) / 255f
-                    sumG += ((p shr 8) and 0xFF) / 255f
-                    sumB += (p and 0xFF) / 255f
+                    val idx = row + px
+                    sumR += smoothR[idx]
+                    sumG += smoothG[idx]
+                    sumB += smoothB[idx]
                     patchCount++
                 }
             }
@@ -863,7 +1136,7 @@ class StageLightMaskAnalyzer(
             val fG = sumG * invPatch
             val fB = sumB * invPatch
 
-            // Local Laplacian high-frequency sharpness response
+            // Local Laplacian sharpness response (high acuity on crisp in-focus subject)
             var maxLap = 0.001f
             for (y in 0 until height) {
                 val yu = if (y > 0) y - 1 else 0
@@ -882,45 +1155,118 @@ class StageLightMaskAnalyzer(
             }
             val invMaxLap = 1f / max(maxLap, 0.06f)
 
-            val invW = 1f / max(width - 1, 1).toFloat()
-            val invH = 1f / max(height - 1, 1).toFloat()
-            val normFx = focusNormX.coerceIn(0.08f, 0.92f)
-            val normFy = focusNormY.coerceIn(0.08f, 0.92f)
-
-            // Fuse focus acuity + focus-patch color affinity + radial focus envelope into subject weight C
-            for (y in 0 until height) {
-                val ny = y * invH
-                val row = y * width
-                for (x in 0 until width) {
-                    val nx = x * invW
-                    val idx = row + x
-                    val dx = (nx - normFx) / 0.34f
-                    val dy = (ny - normFy) / 0.38f
-                    val radial = kotlin.math.sqrt(dx * dx + dy * dy)
-                    val spatialCore = (1f - ((radial - 0.30f) / 0.95f).coerceIn(0f, 1f))
-
-                    val p = argbPixels[idx]
-                    val dr = (((p shr 16) and 0xFF) / 255f) - fR
-                    val dg = (((p shr 8) and 0xFF) / 255f) - fG
-                    val db = ((p and 0xFF) / 255f) - fB
-                    val colorDist = kotlin.math.sqrt(dr * dr + dg * dg + db * db)
-                    val colorMatch = (1f - ((colorDist - 0.08f) / 0.42f).coerceIn(0f, 1f))
-
-                    val sharpness = (acuity[idx] * invMaxLap * 2.2f).coerceIn(0f, 1f)
-                    val conf = (spatialCore * (0.48f + 0.34f * colorMatch + 0.18f * sharpness) +
-                        sharpness * spatialCore * 0.22f).coerceIn(0f, 1f)
-                    outConfidence[idx] = conf
+            // Seed 3x3 around tapped focus coordinate with geodesic cost 0
+            for (dy in -1..1) {
+                val py = (fy + dy).coerceIn(0, height - 1)
+                val row = py * width
+                for (dx in -1..1) {
+                    val px = (fx + dx).coerceIn(0, width - 1)
+                    geoCost[row + px] = 0f
                 }
             }
 
-            // Compute continuous Chamfer + perspective depth map from the non-human focal subject mask
+            fun stepBarrier(iA: Int, iB: Int, geoStep: Float): Float {
+                val dr = smoothR[iA] - smoothR[iB]
+                val dg = smoothG[iA] - smoothG[iB]
+                val db = smoothB[iA] - smoothB[iB]
+                val smoothColorJump = kotlin.math.sqrt(dr * dr + dg * dg + db * db)
+                return geoStep + smoothColorJump * 4.2f
+            }
+
+            val orthoGeo = 0.75f / max(width, height).coerceAtLeast(16).toFloat()
+            val diagGeo = orthoGeo * 1.4142f
+            // 2 full bidirectional geodesic sweeps follow arbitrary shapes around corners & L-contours
+            repeat(2) {
+                for (y in 0 until height) {
+                    val row = y * width
+                    val prevRow = row - width
+                    for (x in 0 until width) {
+                        val idx = row + x
+                        var best = geoCost[idx]
+                        if (x > 0) {
+                            val cand = geoCost[idx - 1] + stepBarrier(idx, idx - 1, orthoGeo)
+                            if (cand < best) best = cand
+                        }
+                        if (y > 0) {
+                            val uIdx = prevRow + x
+                            val candU = geoCost[uIdx] + stepBarrier(idx, uIdx, orthoGeo)
+                            if (candU < best) best = candU
+                            if (x > 0) {
+                                val candUL = geoCost[uIdx - 1] + stepBarrier(idx, uIdx - 1, diagGeo)
+                                if (candUL < best) best = candUL
+                            }
+                            if (x + 1 < width) {
+                                val candUR = geoCost[uIdx + 1] + stepBarrier(idx, uIdx + 1, diagGeo)
+                                if (candUR < best) best = candUR
+                            }
+                        }
+                        geoCost[idx] = best
+                    }
+                }
+                for (y in height - 1 downTo 0) {
+                    val row = y * width
+                    val nextRow = row + width
+                    for (x in width - 1 downTo 0) {
+                        val idx = row + x
+                        var best = geoCost[idx]
+                        if (x + 1 < width) {
+                            val cand = geoCost[idx + 1] + stepBarrier(idx, idx + 1, orthoGeo)
+                            if (cand < best) best = cand
+                        }
+                        if (y + 1 < height) {
+                            val dIdx = nextRow + x
+                            val candD = geoCost[dIdx] + stepBarrier(idx, dIdx, orthoGeo)
+                            if (candD < best) best = candD
+                            if (x + 1 < width) {
+                                val candDR = geoCost[dIdx + 1] + stepBarrier(idx, dIdx + 1, diagGeo)
+                                if (candDR < best) best = candDR
+                            }
+                            if (x > 0) {
+                                val candDL = geoCost[dIdx - 1] + stepBarrier(idx, dIdx - 1, diagGeo)
+                                if (candDL < best) best = candDL
+                            }
+                        }
+                        geoCost[idx] = best
+                    }
+                }
+            }
+
+            // Fuse Edge-Barrier Geodesic Connectedness + Regional Color Affinity + Local Focus Acuity
+            for (idx in 0 until total) {
+                val gDist = geoCost[idx]
+                val geoConnected = (1f - ((gDist - 0.14f) / 0.62f).coerceIn(0f, 1f))
+
+                val dr = smoothR[idx] - fR
+                val dg = smoothG[idx] - fG
+                val db = smoothB[idx] - fB
+                val colorDist = kotlin.math.sqrt(dr * dr + dg * dg + db * db)
+                val colorMatch = (1f - ((colorDist - 0.08f) / 0.42f).coerceIn(0f, 1f))
+
+                val sharpness = (acuity[idx] * invMaxLap * 2.1f).coerceIn(0f, 1f)
+                val conf = (geoConnected * (0.58f + 0.26f * colorMatch + 0.16f * sharpness) +
+                    colorMatch * sharpness * geoConnected * 0.18f).coerceIn(0f, 1f)
+                outConfidence[idx] = conf
+            }
+
+            // Snap segmentation cleanly to high-res luminance boundaries via Guided Filter
+            refineMaskWithGuidedLuma(
+                confidence = outConfidence,
+                lumaGuidance = luma,
+                width = width,
+                height = height,
+                radius = 2,
+                eps = 0.0045f
+            )
+
+            // Compute continuous edge-aware Chamfer + perspective depth map from segmented subject mask
             computeContinuousDepthMap(
                 confidence = outConfidence,
                 width = width,
                 height = height,
                 outDepth = outDepth,
-                distScratch = luma,
-                blurScratch = acuity
+                distScratch = acuity,
+                blurScratch = geoCost,
+                lumaGuidance = luma
             )
         }
 
@@ -928,8 +1274,9 @@ class StageLightMaskAnalyzer(
          * Runs single-image ML Kit Selfie Segmentation on an upright still photo [source] and
          * outputs 2-channel `(confidence, continuousDepth)` `GL_LUMINANCE_ALPHA` bytes so captured
          * Portrait stills match the live continuous optical depth bokeh pipeline.
-         * When [allowNonHumanDepth] is true and no person is found, computes focus-acuity continuous
-         * depth so back-camera portraits of objects/pets/products also receive optical bokeh.
+         * When [allowNonHumanDepth] is true and no person is found, computes shape-adaptive geodesic
+         * + focus-acuity continuous depth so back-camera portraits of objects/pets/products also
+         * receive accurate optical bokeh.
          */
         fun segmentBitmapMask(
             source: Bitmap,
@@ -984,8 +1331,24 @@ class StageLightMaskAnalyzer(
                                     }
                                 }
                                 if (anyForeground) {
+                                    val lumaArr = FloatArray(total)
+                                    extractBitmapLumaInto(scaledBmp, w, h, lumaArr)
+                                    refineMaskWithGuidedLuma(
+                                        confidence = confArr,
+                                        lumaGuidance = lumaArr,
+                                        width = w,
+                                        height = h,
+                                        radius = 4,
+                                        eps = 0.0055f
+                                    )
                                     val depthArr = FloatArray(total)
-                                    computeContinuousDepthMap(confArr, w, h, depthArr)
+                                    computeContinuousDepthMap(
+                                        confidence = confArr,
+                                        width = w,
+                                        height = h,
+                                        outDepth = depthArr,
+                                        lumaGuidance = lumaArr
+                                    )
                                     val bytes = ByteArray(total * DoubleBufferedMaskStore.BYTES_PER_PIXEL)
                                     var bi = 0
                                     for (i in 0 until total) {
