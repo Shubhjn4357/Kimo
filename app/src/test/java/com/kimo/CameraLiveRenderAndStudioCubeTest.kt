@@ -162,7 +162,7 @@ class CameraLiveRenderAndStudioCubeTest {
             filterIntensity = 1f,
             retouch = RetouchConfig(enabled = true, skinSmoothing = 0.5f),
             activeEffect = CameraEffectSpec(enabled = true, kind = CameraEffectKind.SUBTLE_GRAIN, intensity = 0.6f),
-            captureMode = CameraCaptureMode.PORTRAIT,
+            captureMode = CameraCaptureMode.STUDIO,
             studioPortraitMode = StudioPortraitMode.STAGE_MONO,
             studioBlurIntensity = 0.65f,
             greenScreen = GreenScreenConfig(enabled = false),
@@ -193,6 +193,7 @@ class CameraLiveRenderAndStudioCubeTest {
         assertEquals("STANDARD", controller.hardwareSessionGroup(CameraCaptureMode.VIDEO))
         assertEquals("STANDARD", controller.hardwareSessionGroup(CameraCaptureMode.PHOTO))
         assertEquals("STANDARD", controller.hardwareSessionGroup(CameraCaptureMode.PORTRAIT))
+        assertEquals("STANDARD", controller.hardwareSessionGroup(CameraCaptureMode.STUDIO))
         assertEquals("SLOW_MO", controller.hardwareSessionGroup(CameraCaptureMode.SLOW_MO))
         assertEquals("ACTION", controller.hardwareSessionGroup(CameraCaptureMode.ACTION))
         controller.shutdown()
@@ -359,7 +360,7 @@ class CameraLiveRenderAndStudioCubeTest {
             filterIntensity = 1f,
             retouch = RetouchConfig(),
             activeEffect = CameraEffectSpec(),
-            captureMode = CameraCaptureMode.PORTRAIT,
+            captureMode = CameraCaptureMode.STUDIO,
             studioPortraitMode = StudioPortraitMode.STAGE_LIGHT,
             studioBlurIntensity = 0.6f,
             studioStageWhiteBackdrop = false,
@@ -376,7 +377,7 @@ class CameraLiveRenderAndStudioCubeTest {
             filterIntensity = 1f,
             retouch = RetouchConfig(),
             activeEffect = CameraEffectSpec(),
-            captureMode = CameraCaptureMode.PORTRAIT,
+            captureMode = CameraCaptureMode.STUDIO,
             studioPortraitMode = StudioPortraitMode.STAGE_MONO,
             studioBlurIntensity = 0.6f,
             studioStageWhiteBackdrop = true,
@@ -1052,7 +1053,7 @@ class CameraLiveRenderAndStudioCubeTest {
         try {
             val stateFlow = MutableStateFlow(
                 CameraUiState(
-                    captureMode = CameraCaptureMode.PORTRAIT,
+                    captureMode = CameraCaptureMode.STUDIO,
                     studioPortraitMode = StudioPortraitMode.STAGE_MONO,
                     studioStageWhiteBackdrop = true
                 )
@@ -1110,7 +1111,7 @@ class CameraLiveRenderAndStudioCubeTest {
             filterIntensity = 1f,
             retouch = RetouchConfig(),
             activeEffect = CameraEffectSpec(),
-            captureMode = CameraCaptureMode.PORTRAIT,
+            captureMode = CameraCaptureMode.STUDIO,
             studioPortraitMode = StudioPortraitMode.NATURAL,
             studioBlurIntensity = 1.0f,
             greenScreen = GreenScreenConfig(enabled = false),
@@ -1128,7 +1129,7 @@ class CameraLiveRenderAndStudioCubeTest {
             filterIntensity = 1f,
             retouch = RetouchConfig(),
             activeEffect = CameraEffectSpec(),
-            captureMode = CameraCaptureMode.PORTRAIT,
+            captureMode = CameraCaptureMode.STUDIO,
             studioPortraitMode = StudioPortraitMode.NATURAL,
             studioBlurIntensity = 0.0f,
             greenScreen = GreenScreenConfig(enabled = false),
@@ -1274,7 +1275,7 @@ class CameraLiveRenderAndStudioCubeTest {
                     filterIntensity = 1f,
                     retouch = RetouchConfig(),
                     activeEffect = CameraEffectSpec(),
-                    captureMode = CameraCaptureMode.PORTRAIT,
+                    captureMode = CameraCaptureMode.STUDIO,
                     studioPortraitMode = StudioPortraitMode.NATURAL,
                     studioBlurIntensity = 0.8f,
                     greenScreen = GreenScreenConfig(enabled = false),

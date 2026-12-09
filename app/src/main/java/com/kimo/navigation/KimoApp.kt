@@ -137,35 +137,59 @@ private val TOP_LEVEL_ITEMS = listOf(
     )
 )
 
+internal fun resolveInitialStartDestination(): Any = CameraCreateRoute
+
+@Composable
+private fun KimoCameraVisionSyncHost(
+    viewModel: MainViewModel,
+    cameraViewModel: CameraViewModel,
+    selectedVisionModelId: String?
+) {
+    if (selectedVisionModelId == null) {
+        androidx.compose.runtime.LaunchedEffect(Unit) {
+            cameraViewModel.syncVisionModelSelection(viewModel.settings.value, viewModel.modelCatalog, emptySet())
+        }
+        return
+    }
+    val modelStates by viewModel.modelStates.collectAsStateWithLifecycle()
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    androidx.compose.runtime.LaunchedEffect(selectedVisionModelId, modelStates) {
+        val installedIds = modelStates
+            .filter { it.installStatus == ModelInstallStatus.INSTALLED.name }
+            .map { it.id }
+            .toSet()
+        cameraViewModel.syncVisionModelSelection(settings, viewModel.modelCatalog, installedIds)
+    }
+}
+
+@Composable
+private fun KimoOnDemandModelPromptHost(
+    viewModel: MainViewModel,
+    onOpenModelsLibrary: () -> Unit
+) {
+    val activePrompt by viewModel.onDemandModelPrompt.collectAsStateWithLifecycle()
+    val prompt = activePrompt ?: return
+    val modelStates by viewModel.modelStates.collectAsStateWithLifecycle()
+    val modelDownloads by viewModel.modelDownloads.collectAsStateWithLifecycle()
+    OnDemandModelDownloadSheet(
+        prompt = prompt,
+        modelStates = modelStates,
+        modelDownloads = modelDownloads,
+        onDownloadModel = viewModel::downloadModel,
+        onCancelDownload = viewModel::cancelModelDownload,
+        onDismiss = viewModel::dismissOnDemandModelPrompt,
+        onOpenModelsLibrary = onOpenModelsLibrary
+    )
+}
+
 @Composable
 fun KimoApp(viewModel: MainViewModel) {
-    val settingsLoaded by viewModel.settingsLoaded.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
-    val projects by viewModel.projects.collectAsStateWithLifecycle()
-    val modelStates by viewModel.modelStates.collectAsStateWithLifecycle()
-    val stagedMedia by viewModel.stagedMedia.collectAsStateWithLifecycle()
-    val onDemandModelPrompt by viewModel.onDemandModelPrompt.collectAsStateWithLifecycle()
 
     var showBulkUploadSheet by remember { mutableStateOf(false) }
     var showPromptCreationDrawer by remember { mutableStateOf(false) }
     var uploadTargetContext by remember { mutableStateOf<UploadTargetContext>(UploadTargetContext.HomeNewProject) }
     var pendingHomeDraft by remember { mutableStateOf(PendingHomeDraft()) }
-
-    if (!settingsLoaded) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background),
-            contentAlignment = Alignment.Center
-        ) {
-            com.kimo.design.components.StudioLoadingSpinner(
-                color = MaterialTheme.colorScheme.primary,
-                size = 32.dp,
-                strokeWidth = 3.dp
-            )
-        }
-        return
-    }
 
     val cameraViewModel: CameraViewModel = androidx.lifecycle.viewmodel.compose.viewModel(
         factory = CameraViewModel.factory(viewModel.kimoContainer)
@@ -179,17 +203,15 @@ fun KimoApp(viewModel: MainViewModel) {
     ) {
         cameraViewModel.syncSoundSettings(settings)
     }
-    androidx.compose.runtime.LaunchedEffect(settings.selectedVisionModelId, modelStates) {
-        val installedIds = modelStates
-            .filter { it.installStatus == ModelInstallStatus.INSTALLED.name }
-            .map { it.id }
-            .toSet()
-        cameraViewModel.syncVisionModelSelection(settings, viewModel.modelCatalog, installedIds)
-    }
+    KimoCameraVisionSyncHost(
+        viewModel = viewModel,
+        cameraViewModel = cameraViewModel,
+        selectedVisionModelId = settings.selectedVisionModelId
+    )
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = navBackStackEntry?.destination
-    val startDestination: Any = if (settings.onboardingCompleted) HomeRoute else OnboardingRoute
+    val startDestination: Any = remember { resolveInitialStartDestination() }
 
     val inStudioFlow = currentDestination?.let { dest ->
         dest.hasRoute<StudioRoute>() || dest.hasRoute<ThumbnailStudioRoute>()
@@ -247,43 +269,56 @@ fun KimoApp(viewModel: MainViewModel) {
             containerColor = if (isCameraActive) com.kimo.design.tokens.KimoDesign.colors.cameraTrayBackground else MaterialTheme.colorScheme.background,
             bottomBar = {
                 if (showTopLevelChrome && !useNavigationRail) {
-                    val capsuleNavItems = listOf(
-                        FloatingGlassNavItem(
-                            id = "dashboard",
-                            label = stringResource(R.string.nav_dashboard),
-                            selectedIcon = NavigationIcons.DashboardSelected,
-                            unselectedIcon = NavigationIcons.Dashboard,
-                            testTag = "nav_tab_dashboard"
-                        ),
-                        FloatingGlassNavItem(
-                            id = "projects",
-                            label = stringResource(R.string.nav_projects),
-                            selectedIcon = NavigationIcons.ProjectsGridSelected,
-                            unselectedIcon = NavigationIcons.ProjectsGrid,
-                            testTag = "nav_tab_projects"
-                        ),
-                        FloatingGlassNavItem(
-                            id = "camera",
-                            label = stringResource(R.string.nav_create),
-                            selectedIcon = NavigationIcons.CameraRingSelected,
-                            unselectedIcon = NavigationIcons.CameraRing,
-                            testTag = "nav_tab_create"
-                        ),
-                        FloatingGlassNavItem(
-                            id = "ideas",
-                            label = stringResource(R.string.nav_ideas),
-                            selectedIcon = NavigationIcons.IdeasSelected,
-                            unselectedIcon = NavigationIcons.Ideas,
-                            testTag = "nav_tab_ideas"
-                        ),
-                        FloatingGlassNavItem(
-                            id = "settings",
-                            label = stringResource(R.string.nav_settings),
-                            selectedIcon = NavigationIcons.SettingsSelected,
-                            unselectedIcon = NavigationIcons.Settings,
-                            testTag = "nav_tab_settings"
+                    val dashboardLabel = stringResource(R.string.nav_dashboard)
+                    val projectsLabel = stringResource(R.string.nav_projects)
+                    val createLabel = stringResource(R.string.nav_create)
+                    val ideasLabel = stringResource(R.string.nav_ideas)
+                    val settingsLabel = stringResource(R.string.nav_settings)
+                    val capsuleNavItems = remember(
+                        dashboardLabel,
+                        projectsLabel,
+                        createLabel,
+                        ideasLabel,
+                        settingsLabel
+                    ) {
+                        listOf(
+                            FloatingGlassNavItem(
+                                id = "dashboard",
+                                label = dashboardLabel,
+                                selectedIcon = NavigationIcons.DashboardSelected,
+                                unselectedIcon = NavigationIcons.Dashboard,
+                                testTag = "nav_tab_dashboard"
+                            ),
+                            FloatingGlassNavItem(
+                                id = "projects",
+                                label = projectsLabel,
+                                selectedIcon = NavigationIcons.ProjectsGridSelected,
+                                unselectedIcon = NavigationIcons.ProjectsGrid,
+                                testTag = "nav_tab_projects"
+                            ),
+                            FloatingGlassNavItem(
+                                id = "camera",
+                                label = createLabel,
+                                selectedIcon = NavigationIcons.CameraRingSelected,
+                                unselectedIcon = NavigationIcons.CameraRing,
+                                testTag = "nav_tab_create"
+                            ),
+                            FloatingGlassNavItem(
+                                id = "ideas",
+                                label = ideasLabel,
+                                selectedIcon = NavigationIcons.IdeasSelected,
+                                unselectedIcon = NavigationIcons.Ideas,
+                                testTag = "nav_tab_ideas"
+                            ),
+                            FloatingGlassNavItem(
+                                id = "settings",
+                                label = settingsLabel,
+                                selectedIcon = NavigationIcons.SettingsSelected,
+                                unselectedIcon = NavigationIcons.Settings,
+                                testTag = "nav_tab_settings"
+                            )
                         )
-                    )
+                    }
                     val selectedIndex = when {
                         currentDestination.hasRoute<HomeRoute>() ||
                             currentDestination.hasRoute<TemplatesRoute>() -> 0
@@ -373,7 +408,7 @@ fun KimoApp(viewModel: MainViewModel) {
                         OnboardingScreen(
                             onGetStarted = {
                                 viewModel.completeOnboarding()
-                                navController.navigate(HomeRoute) {
+                                navController.navigate(CameraCreateRoute) {
                                     popUpTo<OnboardingRoute> { inclusive = true }
                                 }
                             },
@@ -389,7 +424,7 @@ fun KimoApp(viewModel: MainViewModel) {
                             onBack = { navController.popBackStack() },
                             onContinue = {
                                 viewModel.completeOnboarding()
-                                navController.navigate(HomeRoute) {
+                                navController.navigate(CameraCreateRoute) {
                                     popUpTo<OnboardingRoute> { inclusive = true }
                                 }
                             }
@@ -397,6 +432,7 @@ fun KimoApp(viewModel: MainViewModel) {
                     }
 
                     composable<IdeasRoute> {
+                        val projects by viewModel.projects.collectAsStateWithLifecycle()
                         IdeasHubScreen(
                             projects = projects,
                             templatePresets = viewModel.templatePresets,
@@ -480,6 +516,7 @@ fun KimoApp(viewModel: MainViewModel) {
                     }
 
                     composable<SavedRoute> {
+                        val projects by viewModel.projects.collectAsStateWithLifecycle()
                         SavedStudioScreen(
                             projects = projects,
                             templatePresets = viewModel.templatePresets,
@@ -524,6 +561,9 @@ fun KimoApp(viewModel: MainViewModel) {
                     }
 
                     composable<HomeRoute> {
+                        val projects by viewModel.projects.collectAsStateWithLifecycle()
+                        val modelStates by viewModel.modelStates.collectAsStateWithLifecycle()
+                        val stagedMedia by viewModel.stagedMedia.collectAsStateWithLifecycle()
                         val cameraTakes by viewModel.kimoContainer.cameraStudioRepository.recordingsFlow
                             .collectAsStateWithLifecycle(initialValue = emptyList())
                         HomeCreationScreen(
@@ -600,6 +640,7 @@ fun KimoApp(viewModel: MainViewModel) {
                     }
 
                     composable<ProjectsRoute> {
+                        val projects by viewModel.projects.collectAsStateWithLifecycle()
                         val cameraTakes by viewModel.kimoContainer.cameraStudioRepository.recordingsFlow
                             .collectAsStateWithLifecycle(initialValue = emptyList())
                         ProjectsScreen(
@@ -650,6 +691,8 @@ fun KimoApp(viewModel: MainViewModel) {
                     }
 
                     composable<TemplatesRoute> {
+                        val projects by viewModel.projects.collectAsStateWithLifecycle()
+                        val stagedMedia by viewModel.stagedMedia.collectAsStateWithLifecycle()
                         val templatePreviewModel: Any? = remember(projects, stagedMedia) {
                             val projectThumb = projects.firstOrNull { !it.thumbnailUri.isNullOrBlank() }?.thumbnailUri
                             when {
@@ -708,6 +751,7 @@ fun KimoApp(viewModel: MainViewModel) {
                     }
 
                     composable<ModelsRoute> {
+                        val modelStates by viewModel.modelStates.collectAsStateWithLifecycle()
                         val modelDownloads by viewModel.modelDownloads.collectAsStateWithLifecycle()
                         val modelStorageBytes by viewModel.modelStorageBytes.collectAsStateWithLifecycle()
                         val studioNotification by viewModel.studioNotification.collectAsStateWithLifecycle()
@@ -743,7 +787,12 @@ fun KimoApp(viewModel: MainViewModel) {
                     }
 
                     composable<SettingsRoute> {
-                        var cacheUsageMb by remember { mutableStateOf(viewModel.currentCacheUsageMb()) }
+                        var cacheUsageMb by remember { mutableStateOf(0L) }
+                        androidx.compose.runtime.LaunchedEffect(Unit) {
+                            cacheUsageMb = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                viewModel.currentCacheUsageMb()
+                            }
+                        }
                         SettingsScreen(
                             settings = settings,
                             onThemeModeChange = viewModel::setThemeMode,
@@ -780,10 +829,22 @@ fun KimoApp(viewModel: MainViewModel) {
                             cacheUsageMb = cacheUsageMb,
                             onCacheLimitChange = { limit ->
                                 viewModel.setCacheLimitMb(limit)
-                                cacheUsageMb = viewModel.currentCacheUsageMb()
+                                coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                    val updated = viewModel.currentCacheUsageMb()
+                                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                        cacheUsageMb = updated
+                                    }
+                                }
                             },
                             onClearTemporaryCache = {
-                                viewModel.clearTemporaryCache { cacheUsageMb = viewModel.currentCacheUsageMb() }
+                                viewModel.clearTemporaryCache {
+                                    coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                        val updated = viewModel.currentCacheUsageMb()
+                                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                            cacheUsageMb = updated
+                                        }
+                                    }
+                                }
                             },
                             onExportSettingsBackup = viewModel::exportSettingsAndPresetsToUri,
                             onImportSettingsBackup = viewModel::importSettingsAndPresetsFromUri,
@@ -1136,6 +1197,7 @@ fun KimoApp(viewModel: MainViewModel) {
         }
 
         if (showBulkUploadSheet) {
+            val stagedMedia by viewModel.stagedMedia.collectAsStateWithLifecycle()
             val grantedFolders by viewModel.grantedFolders.collectAsStateWithLifecycle()
             val activeFolderTreeUri by viewModel.activeFolderTreeUri.collectAsStateWithLifecycle()
             val folderMediaItems by viewModel.folderMediaItems.collectAsStateWithLifecycle()
@@ -1236,20 +1298,11 @@ fun KimoApp(viewModel: MainViewModel) {
             )
         }
 
-        val activePrompt = onDemandModelPrompt
-        if (activePrompt != null) {
-            val modelDownloads by viewModel.modelDownloads.collectAsStateWithLifecycle()
-            OnDemandModelDownloadSheet(
-                prompt = activePrompt,
-                modelStates = modelStates,
-                modelDownloads = modelDownloads,
-                onDownloadModel = viewModel::downloadModel,
-                onCancelDownload = viewModel::cancelModelDownload,
-                onDismiss = viewModel::dismissOnDemandModelPrompt,
-                onOpenModelsLibrary = {
-                    navigateTopLevel(ModelsRoute)
-                }
-            )
-        }
+        KimoOnDemandModelPromptHost(
+            viewModel = viewModel,
+            onOpenModelsLibrary = {
+                navigateTopLevel(ModelsRoute)
+            }
+        )
     }
 }

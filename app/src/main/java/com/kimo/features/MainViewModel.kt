@@ -477,6 +477,8 @@ class MainViewModel(
 
     init {
         viewModelScope.launch(container.dispatchers.io) {
+            // Defer model catalog seeding & disk stats slightly so CameraX cold startup gets full CPU/IO priority.
+            delay(1200L)
             runCatching { container.modelRegistryRepository.ensureSeeded() }
             runCatching { refreshModelStorageStats() }
         }
@@ -5010,7 +5012,7 @@ class MainViewModel(
 
     fun updateActiveProjectAudioEnhancement(
         spec: AudioEnhancementSpec,
-        applyOnlyToSelectedClip: Boolean = false
+        applyOnlyToSelectedClip: Boolean = true
     ) {
         val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
         val targetClipId = _selectedClipId.value
@@ -5023,10 +5025,10 @@ class MainViewModel(
                     } else {
                         clip.copy(
                             audioEnhancement = spec.copy(
-                                volume = if (applyOnlyToSelectedClip) spec.volume else clip.audioEnhancement.volume,
-                                muted = if (applyOnlyToSelectedClip) spec.muted else clip.audioEnhancement.muted,
-                                fadeInUs = if (applyOnlyToSelectedClip) spec.fadeInUs else clip.audioEnhancement.fadeInUs,
-                                fadeOutUs = if (applyOnlyToSelectedClip) spec.fadeOutUs else clip.audioEnhancement.fadeOutUs,
+                                volume = spec.volume.coerceIn(0f, 1.5f),
+                                muted = spec.muted,
+                                fadeInUs = spec.fadeInUs.coerceAtLeast(0L),
+                                fadeOutUs = spec.fadeOutUs.coerceAtLeast(0L),
                                 suppressionStrength = spec.suppressionStrength.coerceIn(0f, 1f),
                                 voiceIsolationLevel = spec.voiceIsolationLevel.coerceIn(0f, 1f),
                                 voiceClarityBoost = spec.voiceClarityBoost.coerceIn(0f, 1f),

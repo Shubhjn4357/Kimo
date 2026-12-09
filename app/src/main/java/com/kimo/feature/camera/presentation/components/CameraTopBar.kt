@@ -77,7 +77,8 @@ fun resolveTopRightGhostSlots(state: CameraUiState, maxCount: Int = 3): List<Top
     candidates += TopRightGhostSlot.FLASH
     if (state.quality.colorMode == CameraColorMode.HDR ||
         state.captureMode == CameraCaptureMode.PHOTO ||
-        state.captureMode == CameraCaptureMode.PORTRAIT
+        state.captureMode == CameraCaptureMode.PORTRAIT ||
+        state.captureMode == CameraCaptureMode.STUDIO
     ) {
         candidates += TopRightGhostSlot.HDR
     }

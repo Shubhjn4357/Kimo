@@ -126,18 +126,35 @@ internal fun rememberStudioPlaybackController(
     val lifecycleOwner = LocalLifecycleOwner.current
 
     var notesDraft by remember(project.id) { mutableStateOf(project.notes) }
-    val firstClipEnhancement = project.tracks
-        .flatMap { it.clips }
-        .firstOrNull()
-        ?.audioEnhancement
+    val selectedOrFirstClip = remember(project.tracks, selectedTrackId, selectedClipId) {
+        val byTrack = if (selectedClipId != null && selectedTrackId != null) {
+            project.tracks.firstOrNull { it.id == selectedTrackId }?.clips?.firstOrNull { it.id == selectedClipId }
+        } else null
+        val byId = if (byTrack == null && selectedClipId != null) {
+            project.tracks.flatMap { it.clips }.firstOrNull { it.id == selectedClipId }
+        } else null
+        byTrack ?: byId ?: project.tracks.flatMap { it.clips }.firstOrNull()
+    }
+    val selectedClipEnhancement = selectedOrFirstClip?.audioEnhancement
     var noiseCleanEnabled by remember(project.id) {
-        mutableStateOf(firstClipEnhancement?.noiseCleanEnabled ?: defaultNoiseCleanEnabled)
+        mutableStateOf(selectedClipEnhancement?.noiseCleanEnabled ?: defaultNoiseCleanEnabled)
     }
     var noisePreset by remember(project.id) {
-        mutableStateOf(firstClipEnhancement?.preset ?: defaultNoiseCleanPreset)
+        mutableStateOf(selectedClipEnhancement?.preset ?: defaultNoiseCleanPreset)
     }
-    val activeAudioSpec = remember(firstClipEnhancement, noiseCleanEnabled, noisePreset) {
-        firstClipEnhancement ?: AudioEnhancementSpec(
+    LaunchedEffect(
+        project.id,
+        selectedOrFirstClip?.id,
+        selectedClipEnhancement?.noiseCleanEnabled,
+        selectedClipEnhancement?.preset
+    ) {
+        if (selectedClipEnhancement != null) {
+            noiseCleanEnabled = selectedClipEnhancement.noiseCleanEnabled
+            noisePreset = selectedClipEnhancement.preset
+        }
+    }
+    val activeAudioSpec = remember(selectedClipEnhancement, noiseCleanEnabled, noisePreset) {
+        selectedClipEnhancement ?: AudioEnhancementSpec(
             noiseCleanEnabled = noiseCleanEnabled,
             preset = noisePreset,
             suppressionStrength = noisePreset.suppressionStrength,
@@ -643,10 +660,42 @@ internal fun rememberStudioPlaybackController(
                 .build()
         }.getOrNull()
     }
-    val voiceoverAudioPlayer = remember(project.id, secondaryVoiceoverSlices.isNotEmpty(), deviceAudioTier) {
+    var voiceoverAudioUseStockFallback by remember(project.id, secondaryVoiceoverSignature) { mutableStateOf(false) }
+    val voiceoverSpeechProcessor = remember(
+        project.id,
+        secondaryVoiceoverSlices.isNotEmpty(),
+        deviceAudioTier,
+        voiceoverAudioUseStockFallback
+    ) {
+        KimoSpeechAudioProcessor(
+            spec = activeAudioSpec,
+            duckingGain = 1.0f,
+            bypassNoiseClean = false,
+            alwaysActivateFormat = true
+        )
+    }
+    val voiceoverAudioPlayer = remember(
+        project.id,
+        secondaryVoiceoverSlices.isNotEmpty(),
+        deviceAudioTier,
+        voiceoverAudioUseStockFallback
+    ) {
         if (secondaryVoiceoverSlices.isEmpty()) return@remember null
         runCatching {
-            ExoPlayer.Builder(context)
+            val rf = if (voiceoverAudioUseStockFallback) {
+                DefaultRenderersFactory(context).setEnableDecoderFallback(true)
+            } else {
+                object : DefaultRenderersFactory(context) {
+                    override fun buildAudioSink(
+                        context: Context,
+                        enableFloatOutput: Boolean,
+                        enableAudioTrackPlaybackParams: Boolean
+                    ): AudioSink = DefaultAudioSink.Builder(context)
+                        .setAudioProcessors(arrayOf(voiceoverSpeechProcessor))
+                        .build()
+                }.setEnableDecoderFallback(true)
+            }
+            ExoPlayer.Builder(context, rf)
                 .setLoadControl(DeviceAudioTierDetector.recommendedLoadControl(deviceAudioTier))
                 .build()
         }.getOrNull()
@@ -665,6 +714,7 @@ internal fun rememberStudioPlaybackController(
     val isLiveVoiceRecording = voiceoverRecordingState.status == VoiceoverRecordStatus.RECORDING
     LaunchedEffect(
         player,
+        useStockPlayerFallback,
         baseVideoMuted,
         activeVideoMutedForLinkedAudio,
         activeVideoClipMuted,
@@ -675,6 +725,8 @@ internal fun rememberStudioPlaybackController(
     ) {
         val targetVolume = when {
             baseVideoMuted || activeVideoMutedForLinkedAudio || activeVideoClipMuted || isLiveVoiceRecording -> 0f
+            // When primarySpeechProcessor is attached, DSP handles exact volume (up to 150%), fades & keyframes without double attenuation.
+            !useStockPlayerFallback -> 1f
             activePlayheadClip != null -> {
                 val durUs = StudioCompositionFactory.clipDurationUs(activePlayheadClip)
                 val localUs = (playheadUs - activePlayheadClip.timelineStartUs).coerceIn(0L, durUs)
@@ -705,7 +757,16 @@ internal fun rememberStudioPlaybackController(
                 }
             }
         }
+        val voiceoverListener = object : Player.Listener {
+            override fun onPlayerError(error: PlaybackException) {
+                if (!voiceoverAudioUseStockFallback) {
+                    Log.d("KimoStudioPlayer", "Switching voiceover audio to stock decoder: ${error.errorCodeName}")
+                    voiceoverAudioUseStockFallback = true
+                }
+            }
+        }
         secondaryAudioPlayer?.addListener(secondaryListener)
+        voiceoverAudioPlayer?.addListener(voiceoverListener)
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
                 runCatching { secondaryAudioPlayer?.pause() }
@@ -716,6 +777,7 @@ internal fun rememberStudioPlaybackController(
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
             secondaryAudioPlayer?.removeListener(secondaryListener)
+            voiceoverAudioPlayer?.removeListener(voiceoverListener)
             runCatching { secondaryAudioPlayer?.release() }
             runCatching { voiceoverAudioPlayer?.release() }
         }
@@ -782,88 +844,152 @@ internal fun rememberStudioPlaybackController(
             (clip?.speed ?: 1.0f).coerceIn(0.25f, 4.0f)
         }
     }
-    val liveVoicePitch = activeAudioSpec.pitchFactor.coerceIn(0.65f, 1.45f)
-
-    LaunchedEffect(
-        primarySpeechProcessor,
-        secondarySpeechProcessor,
-        deepFilterAudioProcessor,
-        activeAudioSpec,
-        audioCompareBypass
-    ) {
-        primarySpeechProcessor.updateConfig(
-            spec = activeAudioSpec,
-            duckingGain = 1.0f,
-            bypassNoiseClean = audioCompareBypass
-        )
-        secondarySpeechProcessor.updateConfig(
-            spec = activeAudioSpec,
-            duckingGain = 1.0f,
-            bypassNoiseClean = audioCompareBypass
-        )
-        deepFilterAudioProcessor?.let { df ->
-            val enableNeuralLive = activeAudioSpec.noiseCleanEnabled &&
-                activeAudioSpec.deepFilterEnabled &&
-                activeAudioSpec.forceLiveNeuralPreview &&
-                !audioCompareBypass
-            df.isEnabled = enableNeuralLive
-            df.setStrength(
-                DeepFilterAudioProcessor.attenuationDbFromSpec(activeAudioSpec)
-            )
-        }
-    }
-
-    LaunchedEffect(player, secondaryAudioPlayer, voiceoverAudioPlayer, liveClipSpeed, liveVoicePitch) {
-        runCatching {
-            val params = PlaybackParameters(liveClipSpeed, liveVoicePitch)
-            player?.playbackParameters = params
-            secondaryAudioPlayer?.playbackParameters = params
-        }
-    }
-
-    LaunchedEffect(secondaryAudioPlayer, voiceoverAudioPlayer, project.tracks, playheadUs, isPlaying) {
-        val activeAudioClip = project.tracks
+    val activeSecondaryAudioClip = remember(project.tracks, playheadUs) {
+        project.tracks
             .filter { (it.type == TrackType.AUDIO || it.type == TrackType.MUSIC || it.type == TrackType.SFX) && !it.muted }
             .flatMap { it.clips }
             .firstOrNull { c ->
                 val endUs = c.timelineStartUs + StudioCompositionFactory.clipDurationUs(c)
                 playheadUs in c.timelineStartUs..endUs
             }
-        val audioTrackVolume = when {
-            activeAudioClip?.audioEnhancement?.muted == true -> 0f
-            activeAudioClip != null -> {
-                val durUs = StudioCompositionFactory.clipDurationUs(activeAudioClip)
-                val localUs = (playheadUs - activeAudioClip.timelineStartUs).coerceIn(0L, durUs)
-                MotionCurveEvaluator.evaluateAudioEnvelopeVolumeAt(activeAudioClip, localUs, durUs)
-            }
-            project.tracks.any { (it.type == TrackType.AUDIO || it.type == TrackType.MUSIC || it.type == TrackType.SFX) && !it.muted } -> 1f
-            else -> 0f
-        }
-        val voiceoverActiveNow = secondaryVoiceoverSlices.any { s ->
-            playheadUs >= s.timelineStartUs && playheadUs < s.timelineStartUs + s.durationUs
-        }
-        val shouldDuckNow = voiceoverActiveNow && (activeAudioClip?.audioEnhancement?.autoDuckEnabled ?: true)
-        runCatching {
-            secondaryAudioPlayer?.volume = (audioTrackVolume * if (shouldDuckNow) 0.55f else 1f).coerceIn(0f, 1f)
-        }
-        val activeVoClip = project.tracks
+    }
+    val activeVoiceoverClip = remember(project.tracks, playheadUs) {
+        project.tracks
             .filter { it.type == TrackType.VOICEOVER && !it.muted }
             .flatMap { it.clips }
             .firstOrNull { c ->
                 val endUs = c.timelineStartUs + StudioCompositionFactory.clipDurationUs(c)
                 playheadUs in c.timelineStartUs..endUs
             }
-        val voVol = when {
-            activeVoClip?.audioEnhancement?.muted == true -> 0f
-            activeVoClip != null -> {
-                val durUs = StudioCompositionFactory.clipDurationUs(activeVoClip)
-                val localUs = (playheadUs - activeVoClip.timelineStartUs).coerceIn(0L, durUs)
-                MotionCurveEvaluator.evaluateAudioEnvelopeVolumeAt(activeVoClip, localUs, durUs)
-            }
-            project.tracks.any { it.type == TrackType.VOICEOVER && !it.muted } -> 1f
-            else -> 0f
+    }
+    val voiceoverActiveNow = remember(secondaryVoiceoverSlices, playheadUs) {
+        secondaryVoiceoverSlices.any { s ->
+            playheadUs >= s.timelineStartUs && playheadUs < s.timelineStartUs + s.durationUs
         }
-        runCatching { voiceoverAudioPlayer?.volume = voVol.coerceIn(0f, 1f) }
+    }
+    val shouldDuckSecondaryNow = voiceoverActiveNow && (activeSecondaryAudioClip?.audioEnhancement?.autoDuckEnabled ?: true)
+    val primaryLiveSpec = activePlayheadClip?.audioEnhancement ?: activeAudioSpec
+    val secondaryLiveSpec = activeSecondaryAudioClip?.audioEnhancement ?: activeAudioSpec
+    val voiceoverLiveSpec = activeVoiceoverClip?.audioEnhancement ?: activeAudioSpec
+    val liveVoicePitch = primaryLiveSpec.pitchFactor.coerceIn(0.65f, 1.45f)
+    val secondaryVoicePitch = secondaryLiveSpec.pitchFactor.coerceIn(0.65f, 1.45f)
+    val voiceoverVoicePitch = voiceoverLiveSpec.pitchFactor.coerceIn(0.65f, 1.45f)
+
+    LaunchedEffect(
+        primarySpeechProcessor,
+        secondarySpeechProcessor,
+        voiceoverSpeechProcessor,
+        deepFilterAudioProcessor,
+        primaryLiveSpec,
+        secondaryLiveSpec,
+        voiceoverLiveSpec,
+        activePlayheadClip?.id,
+        activePlayheadClip?.keyframes,
+        activeSecondaryAudioClip?.id,
+        activeSecondaryAudioClip?.keyframes,
+        activeVoiceoverClip?.id,
+        activeVoiceoverClip?.keyframes,
+        shouldDuckSecondaryNow,
+        audioCompareBypass
+    ) {
+        primarySpeechProcessor.updateConfig(
+            spec = primaryLiveSpec,
+            duckingGain = 1.0f,
+            bypassNoiseClean = audioCompareBypass,
+            clipDurationUs = activePlayheadClip?.let(StudioCompositionFactory::clipDurationUs) ?: 0L,
+            clipKeyframes = activePlayheadClip?.keyframes.orEmpty()
+        )
+        secondarySpeechProcessor.updateConfig(
+            spec = secondaryLiveSpec,
+            duckingGain = if (shouldDuckSecondaryNow) 0.55f else 1.0f,
+            bypassNoiseClean = audioCompareBypass,
+            clipDurationUs = activeSecondaryAudioClip?.let(StudioCompositionFactory::clipDurationUs) ?: 0L,
+            clipKeyframes = activeSecondaryAudioClip?.keyframes.orEmpty()
+        )
+        voiceoverSpeechProcessor.updateConfig(
+            spec = voiceoverLiveSpec,
+            duckingGain = 1.0f,
+            bypassNoiseClean = audioCompareBypass,
+            clipDurationUs = activeVoiceoverClip?.let(StudioCompositionFactory::clipDurationUs) ?: 0L,
+            clipKeyframes = activeVoiceoverClip?.keyframes.orEmpty()
+        )
+        deepFilterAudioProcessor?.let { df ->
+            val enableNeuralLive = primaryLiveSpec.noiseCleanEnabled &&
+                primaryLiveSpec.deepFilterEnabled &&
+                primaryLiveSpec.forceLiveNeuralPreview &&
+                !audioCompareBypass
+            df.isEnabled = enableNeuralLive
+            df.setStrength(
+                DeepFilterAudioProcessor.attenuationDbFromSpec(primaryLiveSpec)
+            )
+        }
+    }
+
+    LaunchedEffect(
+        player,
+        secondaryAudioPlayer,
+        voiceoverAudioPlayer,
+        liveClipSpeed,
+        liveVoicePitch,
+        activeSecondaryAudioClip?.speed,
+        secondaryVoicePitch,
+        activeVoiceoverClip?.speed,
+        voiceoverVoicePitch
+    ) {
+        runCatching {
+            player?.playbackParameters = PlaybackParameters(liveClipSpeed, liveVoicePitch)
+            secondaryAudioPlayer?.playbackParameters = PlaybackParameters(
+                (activeSecondaryAudioClip?.speed ?: 1f).coerceIn(0.25f, 4f),
+                secondaryVoicePitch
+            )
+            voiceoverAudioPlayer?.playbackParameters = PlaybackParameters(
+                (activeVoiceoverClip?.speed ?: 1f).coerceIn(0.25f, 4f),
+                voiceoverVoicePitch
+            )
+        }
+    }
+
+    LaunchedEffect(
+        secondaryAudioPlayer,
+        secondaryAudioUseStockFallback,
+        voiceoverAudioPlayer,
+        voiceoverAudioUseStockFallback,
+        project.tracks,
+        activeSecondaryAudioClip,
+        activeVoiceoverClip,
+        shouldDuckSecondaryNow,
+        playheadUs,
+        isPlaying
+    ) {
+        val hasUnmutedAudioTrack = project.tracks.any {
+            (it.type == TrackType.AUDIO || it.type == TrackType.MUSIC || it.type == TrackType.SFX) && !it.muted
+        }
+        val secondaryPlayerVol = when {
+            !hasUnmutedAudioTrack || activeSecondaryAudioClip?.audioEnhancement?.muted == true -> 0f
+            !secondaryAudioUseStockFallback -> 1f
+            activeSecondaryAudioClip != null -> {
+                val durUs = StudioCompositionFactory.clipDurationUs(activeSecondaryAudioClip)
+                val localUs = (playheadUs - activeSecondaryAudioClip.timelineStartUs).coerceIn(0L, durUs)
+                (MotionCurveEvaluator.evaluateAudioEnvelopeVolumeAt(activeSecondaryAudioClip, localUs, durUs) *
+                    if (shouldDuckSecondaryNow) 0.55f else 1f).coerceIn(0f, 1f)
+            }
+            else -> if (shouldDuckSecondaryNow) 0.55f else 1f
+        }
+        runCatching { secondaryAudioPlayer?.volume = secondaryPlayerVol }
+
+        val hasUnmutedVoTrack = project.tracks.any { it.type == TrackType.VOICEOVER && !it.muted }
+        val voPlayerVol = when {
+            !hasUnmutedVoTrack || activeVoiceoverClip?.audioEnhancement?.muted == true -> 0f
+            !voiceoverAudioUseStockFallback -> 1f
+            activeVoiceoverClip != null -> {
+                val durUs = StudioCompositionFactory.clipDurationUs(activeVoiceoverClip)
+                val localUs = (playheadUs - activeVoiceoverClip.timelineStartUs).coerceIn(0L, durUs)
+                MotionCurveEvaluator.evaluateAudioEnvelopeVolumeAt(activeVoiceoverClip, localUs, durUs)
+                    .coerceIn(0f, 1f)
+            }
+            else -> 1f
+        }
+        runCatching { voiceoverAudioPlayer?.volume = voPlayerVol }
     }
 
     LaunchedEffect(

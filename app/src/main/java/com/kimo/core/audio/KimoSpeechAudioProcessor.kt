@@ -32,11 +32,19 @@ class KimoSpeechAudioProcessor(
     private data class LiveProcessorConfig(
         val spec: AudioEnhancementSpec,
         val duckingGain: Float,
-        val bypassNoiseClean: Boolean
+        val bypassNoiseClean: Boolean,
+        val clipDurationUs: Long = 0L,
+        val volumeKeyframes: List<com.kimo.core.model.Keyframe> = emptyList()
     )
 
     @Volatile
-    private var liveConfig = LiveProcessorConfig(spec, duckingGain, bypassNoiseClean)
+    private var liveConfig = LiveProcessorConfig(
+        spec = spec,
+        duckingGain = duckingGain,
+        bypassNoiseClean = bypassNoiseClean,
+        clipDurationUs = clipDurationUs,
+        volumeKeyframes = clipKeyframes.filter { it.enabled && it.property == com.kimo.core.model.KeyframeProperty.VOLUME }
+    )
 
     @Volatile
     private var appliedConfig = liveConfig
@@ -49,9 +57,17 @@ class KimoSpeechAudioProcessor(
     fun updateConfig(
         spec: AudioEnhancementSpec,
         duckingGain: Float = 1.0f,
-        bypassNoiseClean: Boolean = false
+        bypassNoiseClean: Boolean = false,
+        clipDurationUs: Long = this.liveConfig.clipDurationUs,
+        clipKeyframes: List<com.kimo.core.model.Keyframe> = this.liveConfig.volumeKeyframes
     ) {
-        liveConfig = LiveProcessorConfig(spec, duckingGain, bypassNoiseClean)
+        liveConfig = LiveProcessorConfig(
+            spec = spec,
+            duckingGain = duckingGain,
+            bypassNoiseClean = bypassNoiseClean,
+            clipDurationUs = clipDurationUs,
+            volumeKeyframes = clipKeyframes.filter { it.enabled && it.property == com.kimo.core.model.KeyframeProperty.VOLUME }
+        )
     }
 
     override fun onConfigure(inputAudioFormat: AudioFormat): AudioFormat = synchronized(processorLock) {
@@ -80,8 +96,8 @@ class KimoSpeechAudioProcessor(
             spec = cfg.spec,
             duckingMultiplier = cfg.duckingGain,
             bypassNoiseClean = cfg.bypassNoiseClean,
-            clipDurationUs = clipDurationUs,
-            volumeKeyframes = clipKeyframes.filter { it.enabled && it.property == com.kimo.core.model.KeyframeProperty.VOLUME }
+            clipDurationUs = cfg.clipDurationUs,
+            volumeKeyframes = cfg.volumeKeyframes
         )
         return inputAudioFormat
     }
@@ -105,7 +121,9 @@ class KimoSpeechAudioProcessor(
             activeDsp.updateSpec(
                 newSpec = cfg.spec,
                 duckingGain = cfg.duckingGain,
-                bypass = cfg.bypassNoiseClean
+                bypass = cfg.bypassNoiseClean,
+                newClipDurationUs = cfg.clipDurationUs,
+                newVolumeKeyframes = cfg.volumeKeyframes
             )
         }
 
@@ -177,24 +195,32 @@ class KimoSpeechAudioProcessor(
         }
     }
 
+    internal fun shouldProcessForTest(): Boolean = shouldProcess(liveConfig)
+
     private fun shouldProcess(cfg: LiveProcessorConfig): Boolean {
         val spec = cfg.spec
-        val hasVoiceEq = !cfg.bypassNoiseClean && (
+        val hasDspToneOrDynamics = !cfg.bypassNoiseClean && (
             spec.voiceProfile != VoiceCharacterPreset.NATURAL ||
                 abs(spec.eqLowDb) > 0.1f ||
                 abs(spec.eqMidDb) > 0.1f ||
                 abs(spec.eqHighDb) > 0.1f ||
-                spec.reverbWetMix > 0.01f
+                spec.reverbWetMix > 0.01f ||
+                spec.compressionAmount > 0.02f ||
+                spec.normalizeEnabled ||
+                spec.voiceClarityBoost > 0.02f ||
+                spec.humReduction > 0.05f ||
+                spec.hissReduction > 0.05f ||
+                spec.windReduction > 0.05f
             )
         return (spec.noiseCleanEnabled && !cfg.bypassNoiseClean) ||
-            hasVoiceEq ||
+            hasDspToneOrDynamics ||
             spec.muted ||
             abs(spec.volume - 1.0f) > 0.01f ||
             abs(spec.pan) > 0.02f ||
             spec.channelMode != com.kimo.core.model.AudioChannelMode.STEREO ||
             spec.fadeInUs > 10_000L ||
             spec.fadeOutUs > 10_000L ||
-            clipKeyframes.any { it.enabled && it.property == com.kimo.core.model.KeyframeProperty.VOLUME } ||
+            cfg.volumeKeyframes.isNotEmpty() ||
             abs(cfg.duckingGain - 1.0f) > 0.01f
     }
 }

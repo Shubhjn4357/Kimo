@@ -177,11 +177,25 @@ class CameraCaptureSettingsController {
                     captureMode = mode,
                     activeTool = sanitizedActiveTool,
                     teleprompter = current.teleprompter.copy(visible = false),
+                    showDepthMapOverlay = false,
                     quality = restoredBaseQuality.copy(fps = restoredStandardFps),
                     zoomRatio = restoredBaseZoom,
                     preActionQualitySnapshot = clearedActionSnapshotQuality,
                     preActionZoomSnapshot = clearedActionSnapshotZoom,
-                    statusBanner = "Portrait • ${current.studioPortraitMode.label}"
+                    statusBanner = if (caps.supportsBokehExtension) "Portrait • Hardware Bokeh DSLR" else "Portrait • DSLR"
+                ),
+                hardwareZoomToApply = zoomToRestore
+            )
+            CameraCaptureMode.STUDIO -> CaptureModeResult(
+                nextState = current.copy(
+                    captureMode = mode,
+                    activeTool = sanitizedActiveTool,
+                    teleprompter = current.teleprompter.copy(visible = false),
+                    quality = restoredBaseQuality.copy(fps = restoredStandardFps),
+                    zoomRatio = restoredBaseZoom,
+                    preActionQualitySnapshot = clearedActionSnapshotQuality,
+                    preActionZoomSnapshot = clearedActionSnapshotZoom,
+                    statusBanner = "Studio • ${current.studioPortraitMode.label}"
                 ),
                 hardwareZoomToApply = zoomToRestore
             )

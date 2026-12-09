@@ -17,17 +17,27 @@ enum class CameraCaptureMode(val label: String) {
     VIDEO("Video"),
     PHOTO("Photo"),
     PORTRAIT("Portrait"),
+    STUDIO("Studio"),
     DUAL("Dual"),
     PRO("Pro");
 
+    /** True for the AI Depth & Studio Relighting mode (3D lighting cube, aperture blur, depth map). */
+    val isStudioMode: Boolean
+        get() = this == STUDIO
+
+    /** Legacy alias mapped to STUDIO so existing GPU relighting / depth mask pipelines stay isolated to Studio mode. */
     val isPortraitOrStudio: Boolean
-        get() = this == PORTRAIT
+        get() = this == STUDIO
 
     val isStillCaptureMode: Boolean
-        get() = this == PHOTO || this == PORTRAIT
+        get() = this == PHOTO || this == PORTRAIT || this == STUDIO
 
     val isProMode: Boolean
         get() = this == PRO
+
+    /** True for modes exposing Camera2 manual DSLR controls (ISO, Shutter, Manual Focus, Kelvin WB). */
+    val supportsManualDslrControls: Boolean
+        get() = this == PRO || this == PORTRAIT
 
     val isDualPanelMode: Boolean
         get() = this == DUAL

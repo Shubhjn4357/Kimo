@@ -318,6 +318,61 @@ object HardwarePreviewBuffer {
                 "soft_blur" -> {
                     totalBlurDp = (totalBlurDp + (1.5f + 5.5f * intensity)).coerceAtMost(14f)
                 }
+                "golden_hour" -> {
+                    val mat = AndroidColorMatrix(
+                        floatArrayOf(
+                            1f + 0.18f * intensity, 0f, 0f, 0f, 12f * intensity,
+                            0f, 1f + 0.08f * intensity, 0f, 0f, 5f * intensity,
+                            0f, 0f, (1f - 0.18f * intensity).coerceAtLeast(0.55f), 0f, -12f * intensity,
+                            0f, 0f, 0f, 1f, 0f
+                        )
+                    )
+                    combined.postConcat(mat)
+                    hasColorMatrix = true
+                    fallbackTint = Color(0xFFFFB74D).copy(alpha = 0.14f * intensity)
+                }
+                "teal_orange" -> {
+                    val c = 1f + 0.18f * intensity
+                    val mat = AndroidColorMatrix(
+                        floatArrayOf(
+                            (1f + 0.14f * intensity) * c, 0f, 0f, 0f, -6f * intensity,
+                            0f, (1f + 0.03f * intensity) * c, 0f, 0f, -4f * intensity,
+                            0f, 0f, (1f + 0.16f * intensity) * c, 0f, 6f * intensity,
+                            0f, 0f, 0f, 1f, 0f
+                        )
+                    )
+                    combined.postConcat(mat)
+                    hasColorMatrix = true
+                    fallbackTint = Color(0xFF00ACC1).copy(alpha = 0.14f * intensity)
+                }
+                "clean_studio" -> {
+                    val c = 1f + 0.10f * intensity
+                    val o = 10f * intensity
+                    val mat = AndroidColorMatrix(
+                        floatArrayOf(
+                            c, 0f, 0f, 0f, o,
+                            0f, c, 0f, 0f, o,
+                            0f, 0f, c, 0f, o,
+                            0f, 0f, 0f, 1f, 0f
+                        )
+                    )
+                    combined.postConcat(mat)
+                    hasColorMatrix = true
+                }
+                "ken_burns_auto" -> {
+                    val c = 1f + 0.08f * intensity
+                    val o = -4f * intensity
+                    val mat = AndroidColorMatrix(
+                        floatArrayOf(
+                            c, 0f, 0f, 0f, o,
+                            0f, c, 0f, 0f, o,
+                            0f, 0f, c, 0f, o,
+                            0f, 0f, 0f, 1f, 0f
+                        )
+                    )
+                    combined.postConcat(mat)
+                    hasColorMatrix = true
+                }
             }
         }
 

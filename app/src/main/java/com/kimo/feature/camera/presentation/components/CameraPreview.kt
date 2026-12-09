@@ -631,12 +631,14 @@ fun CameraPreview(
     val wantsDualHardwareConcurrent = state.isDualOrMultiPanelActive &&
         state.capabilities.supportsConcurrentDualCamera &&
         !dualHardwareBindFailed
+    val isPortraitHardwareBokeh = state.captureMode == CameraCaptureMode.PORTRAIT && !hasCustomGpuLook
     LaunchedEffect(
         state.cameraPermissionGranted,
         state.cameraAvailable,
         state.lensFacing,
         wantsDualHardwareConcurrent,
         hardwareSessionGroup,
+        isPortraitHardwareBokeh,
         state.quality.resolution,
         state.quality.fps,
         state.quality.colorMode,
@@ -734,7 +736,7 @@ fun CameraPreview(
         }
     }
 
-    // Dedicated PRO Mode: apply Camera2 manual ISO / Shutter / Focus / White Balance live without rebinding
+    // Dedicated PRO & Hardware Portrait DSLR Mode: apply Camera2 manual ISO / Shutter / Focus / White Balance live without rebinding
     LaunchedEffect(
         state.manualPro,
         state.captureMode,
@@ -745,7 +747,7 @@ fun CameraPreview(
         if (state.cameraPermissionGranted && state.cameraAvailable) {
             controller.applyManualProControls(
                 config = state.manualPro,
-                isProMode = state.captureMode == CameraCaptureMode.PRO
+                isProMode = state.captureMode.supportsManualDslrControls
             )
         }
     }

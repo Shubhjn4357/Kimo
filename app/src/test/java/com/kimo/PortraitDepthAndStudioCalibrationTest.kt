@@ -178,7 +178,7 @@ class PortraitDepthAndStudioCalibrationTest {
         val signatures = mutableSetOf<String>()
         StudioPortraitMode.entries.forEach { mode ->
             val uiState = CameraUiState(
-                captureMode = CameraCaptureMode.PORTRAIT,
+                captureMode = CameraCaptureMode.STUDIO,
                 photographicStyle = PhotographicStylePadConfig(),
                 studioPortraitMode = mode,
                 studioBlurIntensity = 0.62f,

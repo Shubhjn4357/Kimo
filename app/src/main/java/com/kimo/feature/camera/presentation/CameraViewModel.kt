@@ -100,10 +100,12 @@ class CameraViewModel(
 ) : ViewModel() {
 
     val cameraController = CameraXController(appContext)
-    private val soundEngine = CameraSoundEngine()
-    private val audioLevelMonitor = LiveAudioLevelMonitor(appContext)
-    private val locationProvider = com.kimo.feature.camera.sensors.CameraLocationProvider(appContext)
+    private val soundEngine by lazy { CameraSoundEngine() }
+    private val audioLevelMonitor by lazy { LiveAudioLevelMonitor(appContext) }
+    private val locationProvider by lazy { com.kimo.feature.camera.sensors.CameraLocationProvider(appContext) }
     private var stampClockJob: Job? = null
+    private var audioMonitorCollectorStarted = false
+    private var locationCollectorStarted = false
 
     private val _uiState = MutableStateFlow(CameraUiState())
     val uiState: StateFlow<CameraUiState> = _uiState.asStateFlow()
@@ -183,11 +185,11 @@ class CameraViewModel(
 
     init {
         observePersistedData()
-        observeAudioLevelMonitor()
-        observeLocationStampData()
     }
 
-    private fun observeLocationStampData() {
+    private fun ensureLocationStampObserverStarted() {
+        if (locationCollectorStarted) return
+        locationCollectorStarted = true
         viewModelScope.launch {
             locationProvider.stampData.collect { data ->
                 _uiState.update { cur ->
@@ -205,6 +207,7 @@ class CameraViewModel(
         val needsLiveTick = activeOnScreen &&
             (state.activeFrame.isActive || state.activeTool == CameraTool.FRAMES)
         if (needsLiveTick) {
+            ensureLocationStampObserverStarted()
             locationProvider.startEnvironmentalSensors()
             if (stampClockJob?.isActive != true) {
                 stampClockJob = viewModelScope.launch {
@@ -220,12 +223,16 @@ class CameraViewModel(
         } else {
             stampClockJob?.cancel()
             stampClockJob = null
-            locationProvider.stopLocationUpdates()
-            locationProvider.stopEnvironmentalSensors()
+            if (locationCollectorStarted) {
+                locationProvider.stopLocationUpdates()
+                locationProvider.stopEnvironmentalSensors()
+            }
         }
     }
 
-    private fun observeAudioLevelMonitor() {
+    private fun ensureAudioMonitorObserverStarted() {
+        if (audioMonitorCollectorStarted) return
+        audioMonitorCollectorStarted = true
         viewModelScope.launch {
             audioLevelMonitor.reading.collect { reading ->
                 val cur = _liveAudioTelemetry.value
@@ -253,9 +260,10 @@ class CameraViewModel(
             !state.isEffectiveStillCaptureMode &&
             state.recordingPhase == RecordingPhase.IDLE
         if (shouldSampleIdleMic) {
+            ensureAudioMonitorObserverStarted()
             val useIsolation = state.quality.voiceIsolationEnabled || state.quality.micSource == CameraMicSource.VOICE_ISOLATION
             audioLevelMonitor.start(voiceIsolationEnabled = useIsolation)
-        } else if (state.recordingPhase == RecordingPhase.IDLE) {
+        } else if (state.recordingPhase == RecordingPhase.IDLE && audioMonitorCollectorStarted) {
             audioLevelMonitor.stop()
         }
     }
@@ -1734,7 +1742,7 @@ class CameraViewModel(
         _uiState.update {
             it.copy(
                 studioPortraitMode = mode,
-                statusBanner = "Portrait • ${mode.label}"
+                statusBanner = "Studio • ${mode.label}"
             )
         }
     }
@@ -1753,11 +1761,11 @@ class CameraViewModel(
 
     /**
      * Toggles the live optical Depth Map visualization (preview-only false-color depth heatmap
-     * with crisp white focus-plane contour) inside Portrait mode.
+     * with crisp white focus-plane contour) inside Studio mode.
      */
     fun toggleDepthMapOverlay() {
         _uiState.update { cur ->
-            if (!cur.captureMode.isPortraitOrStudio) return@update cur
+            if (!cur.captureMode.isStudioMode) return@update cur
             val next = !cur.showDepthMapOverlay
             cur.copy(
                 showDepthMapOverlay = next,
@@ -2594,7 +2602,7 @@ class CameraViewModel(
         }
         val stamp = "${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}"
         val photoFile = File(recordingProcessor.recordingsDirectory(), "photo_$stamp.jpg")
-        val rawDngFile = if (state.quality.rawCaptureEnabled && (state.captureMode == CameraCaptureMode.PHOTO || state.captureMode == CameraCaptureMode.PRO)) {
+        val rawDngFile = if (state.quality.rawCaptureEnabled && (state.captureMode == CameraCaptureMode.PHOTO || state.captureMode == CameraCaptureMode.PORTRAIT || state.captureMode == CameraCaptureMode.PRO)) {
             File(recordingProcessor.recordingsDirectory(), "raw_$stamp.dng")
         } else null
 
@@ -2620,7 +2628,7 @@ class CameraViewModel(
                                 photographicStyle = state.photographicStyle,
                                 proLogEnabled = state.quality.colorMode == CameraColorMode.LOG,
                                 anamorphicFactor = state.quality.anamorphicDeSqueeze.factor,
-                                manualWbKelvin = if (state.captureMode == CameraCaptureMode.PRO) state.manualPro.whiteBalanceKelvin else null,
+                                manualWbKelvin = if (state.captureMode.supportsManualDslrControls) state.manualPro.whiteBalanceKelvin else null,
                                 cineMistIntensity = if (state.captureMode == CameraCaptureMode.PRO) state.manualPro.cineMistStrength.intensity else 0f,
                                 focusNormX = if (state.lensFacing == CameraLensFacing.FRONT) {
                                     1f - (focusPt?.xFraction ?: 0.5f)
@@ -2909,7 +2917,7 @@ class CameraViewModel(
         val effectiveBakeSpeed = when (snapshot.captureMode) {
             CameraCaptureMode.SLOW_MO -> if (snapshot.slowMoTargetFps >= 120) CameraSpeedMode.SLOW_0_25X else CameraSpeedMode.SLOW_0_5X
             CameraCaptureMode.VIDEO -> snapshot.speedMode
-            CameraCaptureMode.ACTION, CameraCaptureMode.PHOTO, CameraCaptureMode.PORTRAIT, CameraCaptureMode.DUAL, CameraCaptureMode.PRO -> CameraSpeedMode.NORMAL_1X
+            CameraCaptureMode.ACTION, CameraCaptureMode.PHOTO, CameraCaptureMode.PORTRAIT, CameraCaptureMode.STUDIO, CameraCaptureMode.DUAL, CameraCaptureMode.PRO -> CameraSpeedMode.NORMAL_1X
         }
         viewModelScope.launch {
             val tel = cameraController.dslrTelemetry.value

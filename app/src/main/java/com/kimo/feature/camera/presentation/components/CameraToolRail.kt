@@ -79,6 +79,11 @@ fun visibleRailToolsForMode(mode: CameraCaptureMode): List<CameraTool> = when (m
     CameraCaptureMode.PORTRAIT -> listOf(
         CameraTool.FRAMES,
         CameraTool.FILTERS,
+        CameraTool.RETOUCH
+    )
+    CameraCaptureMode.STUDIO -> listOf(
+        CameraTool.FRAMES,
+        CameraTool.FILTERS,
         CameraTool.EFFECTS,
         CameraTool.RETOUCH,
         CameraTool.GREEN_SCREEN

@@ -1,6 +1,7 @@
 package com.kimo.features.studio
 
 import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -33,6 +34,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -640,6 +642,10 @@ internal fun StudioFloatingToolPanelBody(
         }
 
         StudioToolOption.CUT -> {
+            var showAdvancedCutTools by rememberSaveable { mutableStateOf(false) }
+            var showSpeedCurve by rememberSaveable(selectedClip?.id) {
+                mutableStateOf(selectedClip?.speedRampPoints?.isNotEmpty() == true)
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -691,18 +697,7 @@ internal fun StudioFloatingToolPanelBody(
                     )
                 }
                 StudioBorderlessButton(
-                    text = "Smart Cuts",
-                    leadingIcon = AppIcons.Sparkle,
-                    onClick = {
-                        onPausePlayback()
-                        onDismissTool()
-                        onOpenAiAnalyzeDrawer()
-                    },
-                    hapticsEnabled = hapticsEnabled,
-                    testTag = "cut_open_ai_analyze_button"
-                )
-                StudioBorderlessButton(
-                    text = "-1 Frame",
+                    text = "-1F",
                     leadingIcon = AppIcons.ChevronLeft,
                     onClick = {
                         onPausePlayback()
@@ -712,7 +707,7 @@ internal fun StudioFloatingToolPanelBody(
                     testTag = "studio_step_back_button"
                 )
                 StudioBorderlessButton(
-                    text = "+1 Frame",
+                    text = "+1F",
                     leadingIcon = AppIcons.ChevronRight,
                     onClick = {
                         onPausePlayback()
@@ -722,83 +717,115 @@ internal fun StudioFloatingToolPanelBody(
                     testTag = "studio_step_forward_button"
                 )
                 StudioBorderlessButton(
-                    text = "Nudge -0.5s",
-                    leadingIcon = EditorIcons.Rewind,
-                    enabled = selectedClip != null && selectedTrackId != null,
-                    onClick = {
-                        val clip = selectedClip ?: return@StudioBorderlessButton
-                        val trackId = selectedTrackId ?: return@StudioBorderlessButton
-                        onMoveClip(trackId, clip.id, (clip.timelineStartUs - 500_000L).coerceAtLeast(0L), playheadUs)
-                    },
+                    text = if (showAdvancedCutTools) "Less" else "More",
+                    leadingIcon = if (showAdvancedCutTools) AppIcons.ExpandLess else AppIcons.More,
+                    selected = showAdvancedCutTools,
+                    onClick = { showAdvancedCutTools = !showAdvancedCutTools },
                     hapticsEnabled = hapticsEnabled,
-                    testTag = "studio_action_nudge_back"
-                )
-                StudioBorderlessButton(
-                    text = "Nudge +0.5s",
-                    leadingIcon = EditorIcons.FastForward,
-                    enabled = selectedClip != null && selectedTrackId != null,
-                    onClick = {
-                        val clip = selectedClip ?: return@StudioBorderlessButton
-                        val trackId = selectedTrackId ?: return@StudioBorderlessButton
-                        onMoveClip(trackId, clip.id, clip.timelineStartUs + 500_000L, playheadUs)
-                    },
-                    hapticsEnabled = hapticsEnabled,
-                    testTag = "studio_action_nudge_forward"
-                )
-                StudioBorderlessButton(
-                    text = "Slip -0.25s",
-                    leadingIcon = EditorIcons.Rewind,
-                    enabled = selectedClip != null,
-                    onClick = { onSlipSelectedClipSourceWindow(-250_000L) },
-                    hapticsEnabled = hapticsEnabled,
-                    testTag = "studio_action_slip_back"
-                )
-                StudioBorderlessButton(
-                    text = "Slip +0.25s",
-                    leadingIcon = EditorIcons.FastForward,
-                    enabled = selectedClip != null,
-                    onClick = { onSlipSelectedClipSourceWindow(250_000L) },
-                    hapticsEnabled = hapticsEnabled,
-                    testTag = "studio_action_slip_forward"
-                )
-                StudioBorderlessButton(
-                    text = "Mirror H",
-                    leadingIcon = EditorIcons.Flip,
-                    selected = selectedClip?.transform?.flipHorizontal == true,
-                    enabled = effectiveVisualClip != null,
-                    onClick = { onToggleSelectedClipMirror(true) },
-                    hapticsEnabled = hapticsEnabled,
-                    testTag = "studio_action_mirror_h"
-                )
-                StudioBorderlessButton(
-                    text = "Mirror V",
-                    leadingIcon = EditorIcons.Flip,
-                    selected = selectedClip?.transform?.flipVertical == true,
-                    enabled = effectiveVisualClip != null,
-                    onClick = { onToggleSelectedClipMirror(false) },
-                    hapticsEnabled = hapticsEnabled,
-                    testTag = "studio_action_mirror_v"
-                )
-                StudioBorderlessButton(
-                    text = "Detect Beats",
-                    leadingIcon = AudioIcons.Waveform,
-                    enabled = selectedClip != null || totalDurationUs > 0L,
-                    onClick = { onDetectBeatsForSelectedClip(0.55f) },
-                    hapticsEnabled = hapticsEnabled,
-                    testTag = "studio_action_detect_beats"
-                )
-                StudioBorderlessButton(
-                    text = "Split Beat",
-                    leadingIcon = EditorIcons.Split,
-                    enabled = totalDurationUs > 0L,
-                    onClick = {
-                        onPausePlayback()
-                        onSplitClipAtNextBeat(playheadUs)
-                    },
-                    hapticsEnabled = hapticsEnabled,
-                    testTag = "studio_action_split_next_beat"
+                    testTag = "studio_cut_more_toggle"
                 )
             }
+
+            AnimatedVisibility(visible = showAdvancedCutTools) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    StudioBorderlessButton(
+                        text = "Smart Cuts",
+                        leadingIcon = AppIcons.Sparkle,
+                        onClick = {
+                            onPausePlayback()
+                            onDismissTool()
+                            onOpenAiAnalyzeDrawer()
+                        },
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "cut_open_ai_analyze_button"
+                    )
+                    StudioBorderlessButton(
+                        text = "Mirror H",
+                        leadingIcon = EditorIcons.Flip,
+                        selected = selectedClip?.transform?.flipHorizontal == true,
+                        enabled = effectiveVisualClip != null,
+                        onClick = { onToggleSelectedClipMirror(true) },
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "studio_action_mirror_h"
+                    )
+                    StudioBorderlessButton(
+                        text = "Mirror V",
+                        leadingIcon = EditorIcons.Flip,
+                        selected = selectedClip?.transform?.flipVertical == true,
+                        enabled = effectiveVisualClip != null,
+                        onClick = { onToggleSelectedClipMirror(false) },
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "studio_action_mirror_v"
+                    )
+                    StudioBorderlessButton(
+                        text = "Nudge -0.5s",
+                        leadingIcon = EditorIcons.Rewind,
+                        enabled = selectedClip != null && selectedTrackId != null,
+                        onClick = {
+                            val clip = selectedClip ?: return@StudioBorderlessButton
+                            val trackId = selectedTrackId ?: return@StudioBorderlessButton
+                            onMoveClip(trackId, clip.id, (clip.timelineStartUs - 500_000L).coerceAtLeast(0L), playheadUs)
+                        },
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "studio_action_nudge_back"
+                    )
+                    StudioBorderlessButton(
+                        text = "Nudge +0.5s",
+                        leadingIcon = EditorIcons.FastForward,
+                        enabled = selectedClip != null && selectedTrackId != null,
+                        onClick = {
+                            val clip = selectedClip ?: return@StudioBorderlessButton
+                            val trackId = selectedTrackId ?: return@StudioBorderlessButton
+                            onMoveClip(trackId, clip.id, clip.timelineStartUs + 500_000L, playheadUs)
+                        },
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "studio_action_nudge_forward"
+                    )
+                    StudioBorderlessButton(
+                        text = "Slip -0.25s",
+                        leadingIcon = EditorIcons.Rewind,
+                        enabled = selectedClip != null,
+                        onClick = { onSlipSelectedClipSourceWindow(-250_000L) },
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "studio_action_slip_back"
+                    )
+                    StudioBorderlessButton(
+                        text = "Slip +0.25s",
+                        leadingIcon = EditorIcons.FastForward,
+                        enabled = selectedClip != null,
+                        onClick = { onSlipSelectedClipSourceWindow(250_000L) },
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "studio_action_slip_forward"
+                    )
+                    StudioBorderlessButton(
+                        text = "Detect Beats",
+                        leadingIcon = AudioIcons.Waveform,
+                        enabled = selectedClip != null || totalDurationUs > 0L,
+                        onClick = { onDetectBeatsForSelectedClip(0.55f) },
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "studio_action_detect_beats"
+                    )
+                    StudioBorderlessButton(
+                        text = "Split Beat",
+                        leadingIcon = EditorIcons.Split,
+                        enabled = totalDurationUs > 0L,
+                        onClick = {
+                            onPausePlayback()
+                            onSplitClipAtNextBeat(playheadUs)
+                        },
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "studio_action_split_next_beat"
+                    )
+                }
+            }
+
             if (selectedClip != null) {
                 Spacer(modifier = Modifier.height(8.dp))
                 val speedOptions = listOf(0.5f, 1.0f, 1.5f, 2.0f)
@@ -820,130 +847,140 @@ internal fun StudioFloatingToolPanelBody(
                         hapticsEnabled = hapticsEnabled,
                         testTagPrefix = "studio_clip_speed"
                     )
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-                val rampPresets = remember {
-                    listOf(
-                        "Normal" to emptyList(),
-                        "Hero Slow-Mo" to listOf(
-                            SpeedRampPoint(0f, 2.4f),
-                            SpeedRampPoint(0.32f, 0.4f),
-                            SpeedRampPoint(0.68f, 0.4f),
-                            SpeedRampPoint(1f, 2.2f)
-                        ),
-                        "Fast Flash" to listOf(
-                            SpeedRampPoint(0f, 1.0f),
-                            SpeedRampPoint(0.5f, 3.5f),
-                            SpeedRampPoint(1f, 1.0f)
-                        ),
-                        "Beat Drop" to listOf(
-                            SpeedRampPoint(0f, 0.5f),
-                            SpeedRampPoint(0.45f, 3.0f),
-                            SpeedRampPoint(0.72f, 0.45f),
-                            SpeedRampPoint(1f, 1.4f)
-                        ),
-                        "Jump Cut" to listOf(
-                            SpeedRampPoint(0f, 3.6f),
-                            SpeedRampPoint(0.4f, 0.5f),
-                            SpeedRampPoint(0.6f, 0.5f),
-                            SpeedRampPoint(1f, 3.6f)
-                        )
+                    Spacer(modifier = Modifier.weight(1f))
+                    StudioSelectableChip(
+                        label = "Curve",
+                        selected = showSpeedCurve || selectedClip.speedRampPoints.isNotEmpty(),
+                        onClick = { showSpeedCurve = !showSpeedCurve },
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "studio_speed_curve_toggle"
                     )
                 }
-                val activeRampName = selectedClip.speedRampPresetName ?: "Normal"
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("studio_speed_ramp_card")
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Speed Curve",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        StudioSelectableChip(
-                            label = if (selectedClip.speedRampOpticalBlend) "Smooth Blend: ON" else "Smooth Blend: OFF",
-                            selected = selectedClip.speedRampOpticalBlend,
-                            onClick = {
-                                onUpdateSelectedClipSpeedRamp(
-                                    selectedClip.speedRampPresetName,
-                                    selectedClip.speedRampPoints,
-                                    !selectedClip.speedRampOpticalBlend
-                                )
-                            },
-                            hapticsEnabled = hapticsEnabled,
-                            testTag = "studio_speed_ramp_blend_toggle"
+
+                AnimatedVisibility(visible = showSpeedCurve) {
+                    val rampPresets = remember {
+                        listOf(
+                            "Normal" to emptyList(),
+                            "Hero Slow-Mo" to listOf(
+                                SpeedRampPoint(0f, 2.4f),
+                                SpeedRampPoint(0.32f, 0.4f),
+                                SpeedRampPoint(0.68f, 0.4f),
+                                SpeedRampPoint(1f, 2.2f)
+                            ),
+                            "Fast Flash" to listOf(
+                                SpeedRampPoint(0f, 1.0f),
+                                SpeedRampPoint(0.5f, 3.5f),
+                                SpeedRampPoint(1f, 1.0f)
+                            ),
+                            "Beat Drop" to listOf(
+                                SpeedRampPoint(0f, 0.5f),
+                                SpeedRampPoint(0.45f, 3.0f),
+                                SpeedRampPoint(0.72f, 0.45f),
+                                SpeedRampPoint(1f, 1.4f)
+                            ),
+                            "Jump Cut" to listOf(
+                                SpeedRampPoint(0f, 3.6f),
+                                SpeedRampPoint(0.4f, 0.5f),
+                                SpeedRampPoint(0.6f, 0.5f),
+                                SpeedRampPoint(1f, 3.6f)
+                            )
                         )
                     }
-                    Row(
+                    val activeRampName = selectedClip.speedRampPresetName ?: "Normal"
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            .padding(top = 8.dp)
+                            .testTag("studio_speed_ramp_card")
                     ) {
-                        rampPresets.forEachIndexed { idx, (label, pts) ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Speed Curve",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
                             StudioSelectableChip(
-                                label = label,
-                                selected = activeRampName == label,
+                                label = if (selectedClip.speedRampOpticalBlend) "Smooth Blend: ON" else "Smooth Blend: OFF",
+                                selected = selectedClip.speedRampOpticalBlend,
                                 onClick = {
                                     onUpdateSelectedClipSpeedRamp(
-                                        if (pts.isEmpty()) null else label,
-                                        pts,
-                                        selectedClip.speedRampOpticalBlend
+                                        selectedClip.speedRampPresetName,
+                                        selectedClip.speedRampPoints,
+                                        !selectedClip.speedRampOpticalBlend
                                     )
                                 },
                                 hapticsEnabled = hapticsEnabled,
-                                testTag = "studio_speed_ramp_preset_$idx"
+                                testTag = "studio_speed_ramp_blend_toggle"
                             )
                         }
-                    }
-                    val drawPoints = selectedClip.speedRampPoints.ifEmpty {
-                        listOf(
-                            SpeedRampPoint(0f, selectedClip.speed),
-                            SpeedRampPoint(1f, selectedClip.speed)
-                        )
-                    }
-                    val curveTint = MaterialTheme.colorScheme.primary
-                    Canvas(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(54.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(Color(0xFF14171F))
-                            .padding(horizontal = 10.dp, vertical = 8.dp)
-                    ) {
-                        val midY = size.height * (1f - (1f - 0.25f) / 3.75f)
-                        drawLine(
-                            color = Color.White.copy(alpha = 0.16f),
-                            start = Offset(0f, midY),
-                            end = Offset(size.width, midY),
-                            strokeWidth = 1.dp.toPx()
-                        )
-                        val path = Path()
-                        drawPoints.forEachIndexed { i, pt ->
-                            val x = pt.positionFraction.coerceIn(0f, 1f) * size.width
-                            val normY = ((pt.speedMultiplier - 0.25f) / 3.75f).coerceIn(0f, 1f)
-                            val y = size.height * (1f - normY)
-                            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            rampPresets.forEachIndexed { idx, (label, pts) ->
+                                StudioSelectableChip(
+                                    label = label,
+                                    selected = activeRampName == label,
+                                    onClick = {
+                                        onUpdateSelectedClipSpeedRamp(
+                                            if (pts.isEmpty()) null else label,
+                                            pts,
+                                            selectedClip.speedRampOpticalBlend
+                                        )
+                                    },
+                                    hapticsEnabled = hapticsEnabled,
+                                    testTag = "studio_speed_ramp_preset_$idx"
+                                )
+                            }
                         }
-                        drawPath(
-                            path = path,
-                            color = curveTint,
-                            style = Stroke(width = 2.2.dp.toPx())
-                        )
-                        drawPoints.forEach { pt ->
-                            val x = pt.positionFraction.coerceIn(0f, 1f) * size.width
-                            val normY = ((pt.speedMultiplier - 0.25f) / 3.75f).coerceIn(0f, 1f)
-                            val y = size.height * (1f - normY)
-                            drawCircle(color = Color.White, radius = 4.dp.toPx(), center = Offset(x, y))
+                        val drawPoints = selectedClip.speedRampPoints.ifEmpty {
+                            listOf(
+                                SpeedRampPoint(0f, selectedClip.speed),
+                                SpeedRampPoint(1f, selectedClip.speed)
+                            )
+                        }
+                        val curveTint = MaterialTheme.colorScheme.primary
+                        Canvas(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(46.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                                .padding(horizontal = 10.dp, vertical = 8.dp)
+                        ) {
+                            val midY = size.height * (1f - (1f - 0.25f) / 3.75f)
+                            drawLine(
+                                color = curveTint.copy(alpha = 0.22f),
+                                start = Offset(0f, midY),
+                                end = Offset(size.width, midY),
+                                strokeWidth = 1.dp.toPx()
+                            )
+                            val path = Path()
+                            drawPoints.forEachIndexed { i, pt ->
+                                val x = pt.positionFraction.coerceIn(0f, 1f) * size.width
+                                val normY = ((pt.speedMultiplier - 0.25f) / 3.75f).coerceIn(0f, 1f)
+                                val y = size.height * (1f - normY)
+                                if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                            }
+                            drawPath(
+                                path = path,
+                                color = curveTint,
+                                style = Stroke(width = 2.2.dp.toPx())
+                            )
+                            drawPoints.forEach { pt ->
+                                val x = pt.positionFraction.coerceIn(0f, 1f) * size.width
+                                val normY = ((pt.speedMultiplier - 0.25f) / 3.75f).coerceIn(0f, 1f)
+                                val y = size.height * (1f - normY)
+                                drawCircle(color = curveTint, radius = 3.5.dp.toPx(), center = Offset(x, y))
+                            }
                         }
                     }
                 }
@@ -1067,7 +1104,8 @@ internal fun StudioFloatingToolPanelBody(
                     testTagPrefix = "studio_noise_preset"
                 )
             }
-            Spacer(modifier = Modifier.height(8.dp))
+            var showMoreAudioTools by rememberSaveable { mutableStateOf(false) }
+            Spacer(modifier = Modifier.height(6.dp))
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1075,7 +1113,7 @@ internal fun StudioFloatingToolPanelBody(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 StudioBorderlessButton(
-                    text = "Denoise & Mixer",
+                    text = "Mixer & AI",
                     leadingIcon = AudioIcons.Waveform,
                     selected = true,
                     onClick = {
@@ -1087,7 +1125,7 @@ internal fun StudioFloatingToolPanelBody(
                     testTag = "audio_open_mixer_voiceover_button"
                 )
                 StudioBorderlessButton(
-                    text = "Record Voiceover",
+                    text = "Record Mic",
                     leadingIcon = AudioIcons.Voiceover,
                     onClick = {
                         onPausePlayback()
@@ -1098,11 +1136,18 @@ internal fun StudioFloatingToolPanelBody(
                     testTag = "audio_open_record_voiceover_button"
                 )
                 StudioBorderlessButton(
-                    text = if (project.subtitles.isEmpty()) {
-                        stringResource(R.string.studio_subtitles_generate)
-                    } else {
-                        "Subtitles (${project.subtitles.size})"
+                    text = "Music & SFX",
+                    leadingIcon = AudioIcons.MusicNote,
+                    onClick = {
+                        onPausePlayback()
+                        onDismissTool()
+                        onOpenSoundLibrary(null)
                     },
+                    hapticsEnabled = hapticsEnabled,
+                    testTag = "audio_open_sound_library_button"
+                )
+                StudioBorderlessButton(
+                    text = if (project.subtitles.isEmpty()) "Captions" else "Captions (${project.subtitles.size})",
                     leadingIcon = EditorIcons.Subtitles,
                     selected = project.subtitles.isNotEmpty(),
                     onClick = {
@@ -1114,73 +1159,80 @@ internal fun StudioFloatingToolPanelBody(
                     testTag = "audio_open_subtitles_button"
                 )
                 StudioBorderlessButton(
-                    text = "Remove Fillers",
-                    leadingIcon = EditorIcons.Effects,
-                    onClick = {
-                        onPausePlayback()
-                        onDismissTool()
-                        onOpenFillerRemovalDrawer()
-                    },
+                    text = if (showMoreAudioTools) "Less" else "More",
+                    leadingIcon = if (showMoreAudioTools) AppIcons.ExpandLess else AppIcons.More,
+                    selected = showMoreAudioTools,
+                    onClick = { showMoreAudioTools = !showMoreAudioTools },
                     hapticsEnabled = hapticsEnabled,
-                    testTag = "audio_open_filler_removal_button"
+                    testTag = "audio_more_tools_toggle"
                 )
-                StudioBorderlessButton(
-                    text = "Sound & SFX",
-                    leadingIcon = AudioIcons.MusicNote,
-                    onClick = {
-                        onPausePlayback()
-                        onDismissTool()
-                        onOpenSoundLibrary(null)
-                    },
-                    hapticsEnabled = hapticsEnabled,
-                    testTag = "audio_open_sound_library_button"
-                )
-                if (project.tracks.any { it.type == TrackType.VIDEO && it.clips.isNotEmpty() }) {
-                    StudioBorderlessButton(
-                        text = "Extract Audio",
-                        leadingIcon = AudioIcons.Waveform,
-                        selected = selectedTrackType == TrackType.VIDEO,
-                        onClick = {
-                            onPausePlayback()
-                            onExtractAudioFromVideo()
-                        },
-                        hapticsEnabled = hapticsEnabled,
-                        testTag = "audio_extract_from_video_button"
-                    )
-                }
-                val isLinkedNow = selectedClip != null &&
-                    ((!selectedClip.audioDetached && selectedClip.linkedAudioClipId != null) ||
-                        selectedClip.sourceVideoClipId != null)
-                if (selectedClip != null &&
-                    (selectedTrackType == TrackType.VIDEO || selectedTrackType == TrackType.AUDIO)
+            }
+            AnimatedVisibility(visible = showMoreAudioTools) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     StudioBorderlessButton(
-                        text = if (isLinkedNow) "Unlink Audio" else "Link Audio",
-                        leadingIcon = if (isLinkedNow) AppIcons.LinkOff else AppIcons.Link,
-                        selected = isLinkedNow,
-                        onClick = onRelinkOrDetachAudio,
+                        text = "Remove Fillers",
+                        leadingIcon = EditorIcons.Effects,
+                        onClick = {
+                            onPausePlayback()
+                            onDismissTool()
+                            onOpenFillerRemovalDrawer()
+                        },
                         hapticsEnabled = hapticsEnabled,
-                        testTag = "audio_toggle_link_button"
+                        testTag = "audio_open_filler_removal_button"
+                    )
+                    if (project.tracks.any { it.type == TrackType.VIDEO && it.clips.isNotEmpty() }) {
+                        StudioBorderlessButton(
+                            text = "Extract Audio",
+                            leadingIcon = AudioIcons.Waveform,
+                            selected = selectedTrackType == TrackType.VIDEO,
+                            onClick = {
+                                onPausePlayback()
+                                onExtractAudioFromVideo()
+                            },
+                            hapticsEnabled = hapticsEnabled,
+                            testTag = "audio_extract_from_video_button"
+                        )
+                    }
+                    val isLinkedNow = selectedClip != null &&
+                        ((!selectedClip.audioDetached && selectedClip.linkedAudioClipId != null) ||
+                            selectedClip.sourceVideoClipId != null)
+                    if (selectedClip != null &&
+                        (selectedTrackType == TrackType.VIDEO || selectedTrackType == TrackType.AUDIO)
+                    ) {
+                        StudioBorderlessButton(
+                            text = if (isLinkedNow) "Unlink Audio" else "Link Audio",
+                            leadingIcon = if (isLinkedNow) AppIcons.LinkOff else AppIcons.Link,
+                            selected = isLinkedNow,
+                            onClick = onRelinkOrDetachAudio,
+                            hapticsEnabled = hapticsEnabled,
+                            testTag = "audio_toggle_link_button"
+                        )
+                    }
+                    StudioBorderlessButton(
+                        text = "Detect Beats",
+                        leadingIcon = AudioIcons.Waveform,
+                        selected = selectedClip?.beatMarkersUs?.isNotEmpty() == true,
+                        onClick = { onDetectBeatsForSelectedClip(0.55f) },
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "audio_detect_beats_button"
+                    )
+                    StudioBorderlessButton(
+                        text = "Split Beat",
+                        leadingIcon = EditorIcons.Split,
+                        onClick = {
+                            onPausePlayback()
+                            onSplitClipAtNextBeat(playheadUs)
+                        },
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "audio_split_beat_button"
                     )
                 }
-                StudioBorderlessButton(
-                    text = "Detect Beats",
-                    leadingIcon = AudioIcons.Waveform,
-                    selected = selectedClip?.beatMarkersUs?.isNotEmpty() == true,
-                    onClick = { onDetectBeatsForSelectedClip(0.55f) },
-                    hapticsEnabled = hapticsEnabled,
-                    testTag = "audio_detect_beats_button"
-                )
-                StudioBorderlessButton(
-                    text = "Split Beat",
-                    leadingIcon = EditorIcons.Split,
-                    onClick = {
-                        onPausePlayback()
-                        onSplitClipAtNextBeat(playheadUs)
-                    },
-                    hapticsEnabled = hapticsEnabled,
-                    testTag = "audio_split_beat_button"
-                )
             }
             if (selectedClip != null &&
                 (selectedTrackType?.isAudioTrack == true || selectedTrackType == TrackType.VIDEO)

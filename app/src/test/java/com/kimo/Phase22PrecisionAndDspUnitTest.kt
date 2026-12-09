@@ -52,11 +52,16 @@ class Phase22PrecisionAndDspUnitTest {
 
     @Test
     fun `unified portrait mode combines studio cutout bokeh and lighting modes`() {
-        assertEquals(7, CameraCaptureMode.entries.size)
+        assertEquals(8, CameraCaptureMode.entries.size)
         assertTrue(CameraCaptureMode.DUAL in CameraCaptureMode.entries)
         assertTrue(CameraCaptureMode.PRO in CameraCaptureMode.entries)
-        assertTrue(CameraCaptureMode.PORTRAIT.isPortraitOrStudio)
+        assertTrue(CameraCaptureMode.STUDIO in CameraCaptureMode.entries)
+        assertTrue(CameraCaptureMode.STUDIO.isStudioMode)
+        assertTrue(CameraCaptureMode.STUDIO.isPortraitOrStudio)
+        assertTrue(CameraCaptureMode.STUDIO.isStillCaptureMode)
+        assertFalse(CameraCaptureMode.PORTRAIT.isStudioMode)
         assertTrue(CameraCaptureMode.PORTRAIT.isStillCaptureMode)
+        assertTrue(CameraCaptureMode.PORTRAIT.supportsManualDslrControls)
         assertFalse(CameraCaptureMode.VIDEO.isPortraitOrStudio)
         assertFalse(CameraCaptureMode.VIDEO.isStillCaptureMode)
 

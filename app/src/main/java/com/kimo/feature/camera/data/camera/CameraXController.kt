@@ -253,7 +253,7 @@ class CameraXController(
     internal fun hardwareSessionGroup(captureMode: CameraCaptureMode): String = when (captureMode) {
         CameraCaptureMode.SLOW_MO -> "SLOW_MO"
         CameraCaptureMode.ACTION -> "ACTION"
-        CameraCaptureMode.VIDEO, CameraCaptureMode.PHOTO, CameraCaptureMode.PORTRAIT, CameraCaptureMode.PRO, CameraCaptureMode.DUAL -> "STANDARD"
+        CameraCaptureMode.VIDEO, CameraCaptureMode.PHOTO, CameraCaptureMode.PORTRAIT, CameraCaptureMode.STUDIO, CameraCaptureMode.PRO, CameraCaptureMode.DUAL -> "STANDARD"
     }
 
     @Volatile
@@ -316,8 +316,9 @@ class CameraXController(
         val analysisFlag = if (enableFrameAnalysis) "AN1" else "AN0"
         val sessionGroup = hardwareSessionGroup(captureMode)
         val nightExtTag = if (nightBoostEnabled && captureMode == CameraCaptureMode.PHOTO && !hasCustomGpuLook) "N1" else "N0"
+        val bokehExtTag = if (captureMode == CameraCaptureMode.PORTRAIT && !hasCustomGpuLook) "B1" else "B0"
         val proFmtTag = "${if (qualityConfig.ultraHdrEnabled) "UH1" else "UH0"}_${if (qualityConfig.rawCaptureEnabled) "R1" else "R0"}"
-        val signature = "$previewIdentity|${lensFacing.name}|$uwFlag|$analysisFlag|$sessionGroup|${qualityConfig.resolution.name}|${qualityConfig.fps}|${qualityConfig.colorMode.name}|${qualityConfig.videoStabilizationEnabled}|$nightExtTag|$proFmtTag"
+        val signature = "$previewIdentity|${lensFacing.name}|$uwFlag|$analysisFlag|$sessionGroup|${qualityConfig.resolution.name}|${qualityConfig.fps}|${qualityConfig.colorMode.name}|${qualityConfig.videoStabilizationEnabled}|$nightExtTag|$bokehExtTag|$proFmtTag"
         if (cameraProvider != null && lastBindSignature == signature && camera != null) {
             applyFlashMode(flashMode, lensFacing)
             syncCaptureModeHardwareProfile(captureMode)
@@ -1547,9 +1548,10 @@ class CameraXController(
                     config.focusDistanceDiopters.coerceIn(0f, minFocusDist)
                 )
             } else {
+                val useVideoAf = config.proSubModeVideo && lastBindRequest?.captureMode != CameraCaptureMode.PORTRAIT
                 opts.setCaptureRequestOption(
                     CaptureRequest.CONTROL_AF_MODE,
-                    if (config.proSubModeVideo) CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO else CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE
+                    if (useVideoAf) CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO else CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE
                 )
             }
 
@@ -2585,7 +2587,9 @@ class CameraXController(
             apiLevel: Int = Build.VERSION.SDK_INT
         ): Int {
             if (extensionMode != ExtensionMode.NONE) return ImageCapture.OUTPUT_FORMAT_JPEG
-            val allowRaw = captureMode == CameraCaptureMode.PHOTO || captureMode == CameraCaptureMode.PRO
+            val allowRaw = captureMode == CameraCaptureMode.PHOTO ||
+                captureMode == CameraCaptureMode.PORTRAIT ||
+                captureMode == CameraCaptureMode.PRO
             if (rawRequested && allowRaw) {
                 if (supportsRawJpeg) return ImageCapture.OUTPUT_FORMAT_RAW_JPEG
                 if (supportsRaw) return ImageCapture.OUTPUT_FORMAT_RAW

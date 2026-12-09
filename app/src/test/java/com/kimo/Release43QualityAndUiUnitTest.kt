@@ -316,7 +316,7 @@ class Release43QualityAndUiUnitTest {
     @Test
     fun truePortraitDepthMap_propagatesToRenderParamsAndResetsOutsidePortrait() {
         val portraitWithDepth = CameraUiState(
-            captureMode = CameraCaptureMode.PORTRAIT,
+            captureMode = CameraCaptureMode.STUDIO,
             studioPortraitMode = StudioPortraitMode.NATURAL,
             studioBlurIntensity = 0.65f,
             showDepthMapOverlay = true

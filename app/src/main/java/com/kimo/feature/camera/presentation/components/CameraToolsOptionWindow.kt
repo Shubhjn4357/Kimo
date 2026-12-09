@@ -329,7 +329,7 @@ fun CameraToolsOptionWindow(
                 add(gridCell)
                 add(levelCell)
             }
-            CameraCaptureMode.PHOTO, CameraCaptureMode.PORTRAIT -> buildList {
+            CameraCaptureMode.PHOTO, CameraCaptureMode.PORTRAIT, CameraCaptureMode.STUDIO -> buildList {
                 add(flashCell)
                 add(nightBoostCell)
                 add(timerCell)

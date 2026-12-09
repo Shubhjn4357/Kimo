@@ -165,11 +165,15 @@ class SpeechNoiseCleanDsp(
     fun updateSpec(
         newSpec: AudioEnhancementSpec,
         duckingGain: Float = duckingMultiplier,
-        bypass: Boolean = bypassNoiseClean
+        bypass: Boolean = bypassNoiseClean,
+        newClipDurationUs: Long = clipDurationUs,
+        newVolumeKeyframes: List<com.kimo.core.model.Keyframe> = volumeKeyframes
     ) {
         spec = newSpec
         duckingMultiplier = duckingGain.coerceIn(0.15f, 1.0f)
         bypassNoiseClean = bypass
+        clipDurationUs = newClipDurationUs.coerceAtLeast(0L)
+        volumeKeyframes = newVolumeKeyframes
         newSpec.capturedNoiseFloorRms?.let { captured ->
             noiseFloorRms = captured.coerceIn(0.001f, 0.14f)
             noiseFloorInitialized = true
@@ -314,10 +318,14 @@ class SpeechNoiseCleanDsp(
         val muted = spec.muted
         val outputVolume = spec.volume.coerceIn(0f, 2f) * duckingMultiplier
         val runClean = spec.noiseCleanEnabled && !bypassNoiseClean
-        val hasUserEq = abs(spec.eqLowDb) > 0.1f || abs(spec.eqMidDb) > 0.1f || abs(spec.eqHighDb) > 0.1f
+        val runWindHpf = !bypassNoiseClean && (runClean || spec.windReduction > 0.05f)
+        val runHumNotch = !bypassNoiseClean && ((runClean && spec.humReduction > 0.02f) || spec.humReduction > 0.05f)
+        val runHissLpf = !bypassNoiseClean && ((runClean && hissAlpha < 0.999f) || (spec.hissReduction > 0.05f && hissAlpha < 0.999f))
+        val hasUserEq = abs(spec.eqLowDb) > 0.1f || abs(spec.eqMidDb) > 0.1f || abs(spec.eqHighDb) > 0.1f || spec.voiceClarityBoost > 0.02f
         val applyVoiceEq = !bypassNoiseClean && (runClean || hasUserEq || spec.voiceProfile != VoiceCharacterPreset.NATURAL)
+        val runNormalize = !bypassNoiseClean && spec.normalizeEnabled
         val wetReverb = if (bypassNoiseClean) 0f else spec.reverbWetMix.coerceIn(0f, 0.75f)
-        val compAmt = spec.compressionAmount.coerceIn(0f, 1f)
+        val compAmt = if (bypassNoiseClean) 0f else spec.compressionAmount.coerceIn(0f, 1f)
 
         if (muted || outputVolume <= 0.0001f) {
             for (i in 0 until count) buffer[i] = 0f
@@ -369,20 +377,19 @@ class SpeechNoiseCleanDsp(
             var monoAbsSum = 0f
             for (ch in 0 until safeChannels) {
                 var raw = sanitize(buffer[baseIdx + ch])
-                if (runClean) {
+                if (runWindHpf) {
                     // Stage 1: 2nd-order Butterworth De-Reverb / Wind & Room-Boom HPF
                     val hOut = hpfB0 * raw + hpfZ1[ch]
                     hpfZ1[ch] = hpfB1 * raw - hpfA1 * hOut + hpfZ2[ch]
                     hpfZ2[ch] = hpfB2 * raw - hpfA2 * hOut
                     raw = hOut
-
+                }
+                if (runHumNotch) {
                     // Stage 1b: Hum Notch
-                    if (spec.humReduction > 0.02f) {
-                        val nOut = notchB0 * raw + notchZ1[ch]
-                        notchZ1[ch] = notchB1 * raw - notchA1 * nOut + notchZ2[ch]
-                        notchZ2[ch] = notchB2 * raw - notchA2 * nOut
-                        raw = nOut
-                    }
+                    val nOut = notchB0 * raw + notchZ1[ch]
+                    notchZ1[ch] = notchB1 * raw - notchA1 * nOut + notchZ2[ch]
+                    notchZ2[ch] = notchB2 * raw - notchA2 * nOut
+                    raw = nOut
                 }
                 buffer[baseIdx + ch] = raw
                 monoAbsSum += abs(raw)
@@ -390,7 +397,7 @@ class SpeechNoiseCleanDsp(
 
             val monoLevel = monoAbsSum / safeChannels
 
-            if (runClean) {
+            if (runClean || runNormalize) {
                 if (!noiseFloorInitialized) {
                     speechEnvelope = monoLevel.coerceAtLeast(0.002f)
                     noiseFloorRms = spec.capturedNoiseFloorRms ?: speechEnvelope.coerceIn(0.002f, 0.10f)
@@ -398,7 +405,9 @@ class SpeechNoiseCleanDsp(
                 } else {
                     speechEnvelope += envAlpha * (monoLevel - speechEnvelope)
                 }
+            }
 
+            if (runClean) {
                 if (!manualFloorLocked) {
                     val floorCoeff = when {
                         speechEnvelope < noiseFloorRms -> (envAlpha * 1.4f).coerceAtMost(0.06f)
@@ -423,15 +432,20 @@ class SpeechNoiseCleanDsp(
                 val gateSpeed = if (targetGate > gateGain) gateAttackAlpha else gateReleaseAlpha
                 gateGain += gateSpeed * (targetGate - gateGain)
 
-                if (spec.normalizeEnabled && targetGate > 0.78f && speechEnvelope > 0.015f) {
+                if (runNormalize && targetGate > 0.78f && speechEnvelope > 0.015f) {
                     val desired = (targetRms / speechEnvelope.coerceAtLeast(0.015f)).coerceIn(0.85f, 2.2f)
                     loudnessGain += 0.0004f * (desired - loudnessGain)
-                } else if (!spec.normalizeEnabled) {
+                } else if (!runNormalize) {
                     loudnessGain = 1.0f
                 }
             } else {
                 gateGain = 1.0f
-                loudnessGain = 1.0f
+                if (runNormalize && speechEnvelope > 0.015f) {
+                    val desired = (targetRms / speechEnvelope.coerceAtLeast(0.015f)).coerceIn(0.85f, 2.2f)
+                    loudnessGain += 0.0004f * (desired - loudnessGain)
+                } else if (!runNormalize) {
+                    loudnessGain = 1.0f
+                }
             }
 
             for (ch in 0 until safeChannels) {
@@ -455,23 +469,27 @@ class SpeechNoiseCleanDsp(
                     s = hOut
                 }
 
-                if (runClean && hissAlpha < 0.999f) {
+                if (runHissLpf) {
                     val lp = hissPrevOut[ch] + hissAlpha * (s - hissPrevOut[ch])
                     hissPrevOut[ch] = lp
                     s = lp
                 }
 
-                if (runClean || compAmt > 0.05f) {
+                if (runClean || runNormalize || compAmt > 0.02f) {
                     val compIn = s * loudnessGain
-                    val absIn = abs(compIn)
-                    val thresholdComp = (0.72f - compAmt * 0.32f).coerceIn(0.32f, 0.75f)
-                    val slope = 1.0f + compAmt * 3.0f
-                    s = if (absIn > thresholdComp) {
-                        val excess = absIn - thresholdComp
-                        val shaped = thresholdComp + (excess / (1f + excess * slope))
-                        if (compIn >= 0f) shaped else -shaped
+                    if (runClean || compAmt > 0.02f) {
+                        val absIn = abs(compIn)
+                        val thresholdComp = (0.72f - compAmt * 0.32f).coerceIn(0.32f, 0.75f)
+                        val slope = 1.0f + compAmt * 3.0f
+                        s = if (absIn > thresholdComp) {
+                            val excess = absIn - thresholdComp
+                            val shaped = thresholdComp + (excess / (1f + excess * slope))
+                            if (compIn >= 0f) shaped else -shaped
+                        } else {
+                            compIn
+                        }
                     } else {
-                        compIn
+                        s = compIn
                     }
                 }
 

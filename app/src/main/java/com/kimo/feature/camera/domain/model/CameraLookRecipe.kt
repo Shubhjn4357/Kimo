@@ -143,7 +143,7 @@ data class CameraLookRecipe(
             nightBoostEnabled = state.nightBoostEnabled,
             proLogEnabled = state.quality.colorMode == CameraColorMode.LOG,
             anamorphicFactor = state.quality.anamorphicDeSqueeze.factor,
-            manualWbKelvin = if (state.captureMode == CameraCaptureMode.PRO) state.manualPro.whiteBalanceKelvin else null,
+            manualWbKelvin = if (state.captureMode.supportsManualDslrControls) state.manualPro.whiteBalanceKelvin else null,
             focusPeakingEnabled = state.captureMode == CameraCaptureMode.PRO && state.manualPro.focusPeakingEnabled,
             zebraThreshold = if (state.captureMode == CameraCaptureMode.PRO && state.manualPro.zebraStripesEnabled) {
                 state.manualPro.zebraThreshold

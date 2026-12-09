@@ -1099,7 +1099,7 @@ fun CameraScreen(
                                 }
                             }
 
-                            if (state.captureMode.isPortraitOrStudio) {
+                            if (state.captureMode.isStudioMode) {
                                 CameraStudioDialSelector(
                                     selectedMode = state.studioPortraitMode,
                                     blurIntensity = state.studioBlurIntensity,
@@ -1116,6 +1116,34 @@ fun CameraScreen(
                                     onSelectCutoutBackdropHex = viewModel::setStudioCutoutBackdropHex,
                                     onSelectStageWhiteBackdrop = viewModel::setStudioStageWhiteBackdrop
                                 )
+                            } else if (state.captureMode == CameraCaptureMode.PORTRAIT && !isCapturing) {
+                                val dslrTelemetry by viewModel.cameraController.dslrTelemetry.collectAsStateWithLifecycle()
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    com.kimo.feature.camera.presentation.components.CameraPortraitDslrStrip(
+                                        config = state.manualPro,
+                                        capabilities = state.capabilities,
+                                        telemetry = dslrTelemetry,
+                                        hapticsEnabled = hapticsEnabled,
+                                        onSelectParameter = viewModel::selectProParameter,
+                                        onSetIso = viewModel::setManualIso,
+                                        onSetShutterNs = viewModel::setManualShutterNs,
+                                        onSetFocusDiopters = viewModel::setManualFocusDiopters,
+                                        onSetWhiteBalanceKelvin = viewModel::setManualWhiteBalanceKelvin,
+                                        onResetSelectedToAuto = viewModel::resetSelectedProParameterToAuto
+                                    )
+                                    CameraZoomSelector(
+                                        stops = state.capabilities.zoomStops,
+                                        currentZoom = state.zoomRatio,
+                                        minZoom = state.capabilities.minZoomRatio,
+                                        maxZoom = state.capabilities.maxZoomRatio,
+                                        hapticsEnabled = hapticsEnabled,
+                                        onSelectZoom = viewModel::setZoomRatio,
+                                        onAnimateZoomTo = viewModel::animateZoomTo
+                                    )
+                                }
                             } else if (state.captureMode == CameraCaptureMode.DUAL && !isCapturing) {
                                 val frozenSlotsNow by viewModel.frozenPanelBitmaps.collectAsStateWithLifecycle()
                                 com.kimo.feature.camera.presentation.components.CameraMultiPanelHudBar(
