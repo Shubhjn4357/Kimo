@@ -301,7 +301,7 @@ fun CameraZoomSelector(
             }
             .testTag("camera_zoom_selector")
     ) {
-        // Layer 1: Precision Optical Ghost Zoom Capsule with circular stop medallions
+        // Layer 1: Concentric Curved Crescent Zoom Pill & Curved Number Line hugging the circular capture button
         if (expandProgress < 0.98f) {
             val closestStop = stops.minByOrNull { abs(it.ratio - displayedZoom) }
             val textShadow = Shadow(
@@ -322,74 +322,151 @@ fun CameraZoomSelector(
                 shadow = textShadow
             )
 
-            Surface(
-                shape = CircleShape,
-                color = Color.Black.copy(alpha = 0.42f),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
+            val pillWidthDp = (stops.size * 44 + 24).coerceIn(148, 260).dp
+            BoxWithConstraints(
+                contentAlignment = Alignment.TopCenter,
                 modifier = Modifier
-                    .padding(bottom = 2.dp)
+                    .width(pillWidthDp)
+                    .height(44.dp)
                     .graphicsLayer {
                         val inv = 1f - expandProgress
                         alpha = inv
                         scaleX = 0.90f + 0.10f * inv
                         scaleY = 0.90f + 0.10f * inv
                     }
+                    .testTag("camera_zoom_curved_pill")
             ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally),
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 3.dp)
-                ) {
-                    stops.forEach { stop ->
-                        val isSelected = stop == closestStop
-                        val isFractional = isSelected && abs(displayedZoom - stop.ratio) >= 0.12f
-                        val displayLabel = if (isFractional) {
-                            String.format(Locale.US, "%.1fx", displayedZoom)
-                        } else {
-                            stop.label
-                        }
+                val density = LocalDensity.current
+                val wPx = with(density) { maxWidth.toPx() }
+                // Concentric arc centered directly over the circular shutter button below
+                val arcRadiusPx = with(density) { 142.dp.toPx() }
+                val crestYPx = with(density) { 21.dp.toPx() }
+                val centerX = wPx / 2f
+                val centerY = crestYPx + arcRadiusPx
+                val stepDeg = when {
+                    stops.size <= 2 -> 16f
+                    stops.size == 3 -> 14.5f
+                    stops.size == 4 -> 12.5f
+                    else -> 10.5f
+                }
+                val midIdx = (stops.size - 1) / 2f
+                val totalSweepDeg = ((stops.size - 1).coerceAtLeast(1) * stepDeg) + 22f
+                val startAngleDeg = 270f - totalSweepDeg / 2f
 
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .height(32.dp)
-                                .defaultMinSize(minWidth = if (isFractional) 44.dp else 34.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (isSelected) Color.White.copy(alpha = 0.22f)
-                                    else Color.Transparent
-                                )
-                                .then(
-                                    if (isSelected) {
-                                        Modifier.border(
-                                            width = 1.dp,
-                                            color = KimoPalette.FocusGold.copy(alpha = 0.94f),
-                                            shape = CircleShape
-                                        )
-                                    } else {
-                                        Modifier
-                                    }
-                                )
-                                .clickable(enabled = !dialExpanded) {
-                                    KimoHaptics.performSnapTick(view, latestHaptics)
-                                    activeZoom = stop.ratio
-                                    latestOnAnimateZoom(stop.ratio)
-                                }
-                                .padding(horizontal = if (isFractional) 9.dp else 7.dp)
-                                .testTag("camera_zoom_stop_${stop.label}")
-                        ) {
-                            Text(
-                                text = displayLabel,
-                                style = pillTextStyle.copy(
-                                    fontSize = if (isSelected) 11.sp else 10.5.sp,
-                                    fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold
-                                ),
-                                textAlign = TextAlign.Center,
-                                color = if (isSelected) KimoPalette.FocusGold else Color.White.copy(alpha = 0.88f),
-                                maxLines = 1,
-                                softWrap = false
+                // Curved crescent pill track + curved number-line micro-ticks
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val bandStrokePx = 31.dp.toPx()
+                    val topLeft = Offset(centerX - arcRadiusPx, centerY - arcRadiusPx)
+                    val arcSize = Size(arcRadiusPx * 2f, arcRadiusPx * 2f)
+
+                    drawArc(
+                        color = Color.Black.copy(alpha = 0.44f),
+                        startAngle = startAngleDeg,
+                        sweepAngle = totalSweepDeg,
+                        useCenter = false,
+                        topLeft = topLeft,
+                        size = arcSize,
+                        style = Stroke(width = bandStrokePx, cap = StrokeCap.Round)
+                    )
+                    drawArc(
+                        color = Color.White.copy(alpha = 0.26f),
+                        startAngle = startAngleDeg,
+                        sweepAngle = totalSweepDeg,
+                        useCenter = false,
+                        topLeft = topLeft,
+                        size = arcSize,
+                        style = Stroke(width = bandStrokePx, cap = StrokeCap.Round)
+                    )
+                    drawArc(
+                        color = Color.Black.copy(alpha = 0.56f),
+                        startAngle = startAngleDeg + 0.6f,
+                        sweepAngle = (totalSweepDeg - 1.2f).coerceAtLeast(8f),
+                        useCenter = false,
+                        topLeft = topLeft,
+                        size = arcSize,
+                        style = Stroke(width = (bandStrokePx - 2.dp.toPx()).coerceAtLeast(2f), cap = StrokeCap.Round)
+                    )
+
+                    // Subtle curved number-line tick dots along the inner rim hugging the shutter button
+                    val tickCount = ((stops.size - 1).coerceAtLeast(1) * 4)
+                    val innerTickR = arcRadiusPx + 11.5.dp.toPx()
+                    for (t in 0..tickCount) {
+                        val frac = t.toFloat() / tickCount.coerceAtLeast(1).toFloat()
+                        val aDeg = (startAngleDeg + 11f) + frac * (totalSweepDeg - 22f)
+                        val aRad = aDeg * (PI / 180.0)
+                        val isMajor = t % 4 == 0
+                        val tx = centerX + (cos(aRad) * innerTickR).toFloat()
+                        val ty = centerY + (sin(aRad) * innerTickR).toFloat()
+                        drawCircle(
+                            color = if (isMajor) KimoPalette.FocusGold.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.32f),
+                            radius = if (isMajor) 1.5.dp.toPx() else 0.95.dp.toPx(),
+                            center = Offset(tx, ty)
+                        )
+                    }
+                }
+
+                // Curved stop medallions positioned and tangentially rotated along the arc around the capture button
+                stops.forEachIndexed { idx, stop ->
+                    val isSelected = stop == closestStop
+                    val isFractional = isSelected && abs(displayedZoom - stop.ratio) >= 0.12f
+                    val displayLabel = if (isFractional) {
+                        String.format(Locale.US, "%.1fx", displayedZoom)
+                    } else {
+                        stop.label
+                    }
+                    val angleOffsetDeg = (idx - midIdx) * stepDeg
+                    val angleRad = (angleOffsetDeg - 90f) * (PI / 180.0)
+                    val sx = centerX + (cos(angleRad) * arcRadiusPx).toFloat()
+                    val sy = centerY + (sin(angleRad) * arcRadiusPx).toFloat()
+                    val pillW = if (isFractional) 44.dp else 34.dp
+                    val pillH = 28.dp
+                    val halfWPx = with(density) { (pillW / 2).toPx() }
+                    val halfHPx = with(density) { (pillH / 2).toPx() }
+
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .offset {
+                                IntOffset((sx - halfWPx).roundToInt(), (sy - halfHPx).roundToInt())
+                            }
+                            .width(pillW)
+                            .height(pillH)
+                            .graphicsLayer { rotationZ = angleOffsetDeg }
+                            .clip(CircleShape)
+                            .background(
+                                if (isSelected) Color.White.copy(alpha = 0.22f)
+                                else Color.Transparent
                             )
-                        }
+                            .then(
+                                if (isSelected) {
+                                    Modifier.border(
+                                        width = 1.dp,
+                                        color = KimoPalette.FocusGold.copy(alpha = 0.94f),
+                                        shape = CircleShape
+                                    )
+                                } else {
+                                    Modifier
+                                }
+                            )
+                            .clickable(enabled = !dialExpanded) {
+                                KimoHaptics.performSnapTick(view, latestHaptics)
+                                activeZoom = stop.ratio
+                                latestOnAnimateZoom(stop.ratio)
+                            }
+                            .testTag("camera_zoom_stop_${stop.label}")
+                    ) {
+                        Text(
+                            text = displayLabel,
+                            style = pillTextStyle.copy(
+                                fontSize = if (isSelected) 11.sp else 10.5.sp,
+                                fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold
+                            ),
+                            textAlign = TextAlign.Center,
+                            color = if (isSelected) KimoPalette.FocusGold else Color.White.copy(alpha = 0.88f),
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
                 }
             }

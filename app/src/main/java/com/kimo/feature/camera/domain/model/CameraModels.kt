@@ -29,15 +29,19 @@ enum class CameraCaptureMode(val label: String) {
     val isPortraitOrStudio: Boolean
         get() = this == STUDIO
 
+    /** True for modes featuring the real-time DSLR aperture depth-blur pipeline (Portrait & Studio). */
+    val usesDslrApertureBlur: Boolean
+        get() = this == PORTRAIT || this == STUDIO
+
     val isStillCaptureMode: Boolean
         get() = this == PHOTO || this == PORTRAIT || this == STUDIO
 
     val isProMode: Boolean
         get() = this == PRO
 
-    /** True for modes exposing Camera2 manual DSLR controls (ISO, Shutter, Manual Focus, Kelvin WB). */
+    /** True for modes exposing Camera2 manual DSLR controls (ISO, Shutter, Manual Focus, Kelvin WB) — strictly Pro mode. */
     val supportsManualDslrControls: Boolean
-        get() = this == PRO || this == PORTRAIT
+        get() = this == PRO
 
     val isDualPanelMode: Boolean
         get() = this == DUAL

@@ -234,7 +234,7 @@ data class LiveCameraRenderParams(
             val (blurNorm, radialBlur) = when {
                 effectActive && activeEffect.kind == CameraEffectKind.BG_BLUR ->
                     activeEffect.intensity.coerceIn(0.18f, 1f) to true
-                isStudio && studioBlurIntensity > 0.01f ->
+                captureMode.usesDslrApertureBlur && studioBlurIntensity > 0.01f ->
                     studioBlurIntensity.coerceIn(0f, 1.0f) to true
                 else -> 0f to false
             }

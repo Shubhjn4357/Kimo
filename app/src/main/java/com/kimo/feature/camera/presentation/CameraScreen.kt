@@ -1117,22 +1117,18 @@ fun CameraScreen(
                                     onSelectStageWhiteBackdrop = viewModel::setStudioStageWhiteBackdrop
                                 )
                             } else if (state.captureMode == CameraCaptureMode.PORTRAIT && !isCapturing) {
-                                val dslrTelemetry by viewModel.cameraController.dslrTelemetry.collectAsStateWithLifecycle()
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(2.dp)
                                 ) {
-                                    com.kimo.feature.camera.presentation.components.CameraPortraitDslrStrip(
-                                        config = state.manualPro,
-                                        capabilities = state.capabilities,
-                                        telemetry = dslrTelemetry,
+                                    com.kimo.feature.camera.presentation.components.CameraPortraitBlurBar(
+                                        blurIntensity = state.studioBlurIntensity,
+                                        supportsHardwareBokeh = state.capabilities.supportsBokehExtension,
                                         hapticsEnabled = hapticsEnabled,
-                                        onSelectParameter = viewModel::selectProParameter,
-                                        onSetIso = viewModel::setManualIso,
-                                        onSetShutterNs = viewModel::setManualShutterNs,
-                                        onSetFocusDiopters = viewModel::setManualFocusDiopters,
-                                        onSetWhiteBalanceKelvin = viewModel::setManualWhiteBalanceKelvin,
-                                        onResetSelectedToAuto = viewModel::resetSelectedProParameterToAuto
+                                        onChangeBlur = viewModel::setStudioBlurIntensity,
+                                        onLiveDragBlur = { liveBlur ->
+                                            viewModel.cameraController.liveGlProcessor.updateStudioBlurUniform(liveBlur)
+                                        }
                                     )
                                     CameraZoomSelector(
                                         stops = state.capabilities.zoomStops,

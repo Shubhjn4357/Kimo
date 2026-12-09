@@ -508,7 +508,7 @@ fun CameraPreview(
     // Dynamic ML Subject Segmentation: instantiated strictly when Portrait / Blur / Green Screen Smart Cutout is active,
     // and immediately closed & deloaded on mode switches so standard Video/Photo modes carry zero ML overhead.
     val wantsSubjectCutout = (state.greenScreen.enabled && state.greenScreen.useOfflinePersonSegmentation) ||
-        state.captureMode.isPortraitOrStudio ||
+        state.captureMode.usesDslrApertureBlur ||
         (state.activeEffect.enabled && state.activeEffect.kind == CameraEffectKind.BG_BLUR)
     val selfieSegmenterFile = remember(wantsSubjectCutout, neuralVisionRuntime, hasSelfieSegmenterModel) {
         if (wantsSubjectCutout) neuralVisionRuntime?.resolveSelfieSegmenterFile() else null
@@ -587,7 +587,7 @@ fun CameraPreview(
             val isFront = state.lensFacing == CameraLensFacing.FRONT
             analyzer.isFrontCamera = isFront
             analyzer.allowNonHumanDepth = !state.greenScreen.enabled &&
-                (state.captureMode.isPortraitOrStudio || (state.activeEffect.enabled && state.activeEffect.kind == CameraEffectKind.BG_BLUR))
+                (state.captureMode.usesDslrApertureBlur || (state.activeEffect.enabled && state.activeEffect.kind == CameraEffectKind.BG_BLUR))
             analyzer.enableSegmentation = useAiGpuMaskFeed
             analyzer.isEnabled = useAiGpuMaskFeed
             controller.setDirectImageAnalyzer(if (useAiGpuMaskFeed) analyzer else null)
@@ -607,8 +607,8 @@ fun CameraPreview(
         }
     }
 
-    // Reset Portrait focus plane back to auto subject tracking on lens switch or leaving Portrait mode
-    LaunchedEffect(state.lensFacing, state.captureMode.isPortraitOrStudio, stageLightMaskAnalyzer, controller) {
+    // Reset Portrait focus plane back to auto subject tracking on lens switch or leaving Portrait/Studio mode
+    LaunchedEffect(state.lensFacing, state.captureMode.usesDslrApertureBlur, stageLightMaskAnalyzer, controller) {
         controller.liveGlProcessor.clearUserFocusOverride()
         stageLightMaskAnalyzer?.focusPointNormX = 0.5f
         stageLightMaskAnalyzer?.focusPointNormY = 0.46f
@@ -1036,7 +1036,7 @@ fun CameraPreview(
         when {
             state.activeEffect.enabled && state.activeEffect.kind == CameraEffectKind.BG_BLUR ->
                 (state.activeEffect.intensity * 10f).coerceIn(1.5f, 12f)
-            state.captureMode.isPortraitOrStudio && state.studioBlurIntensity > 0.04f ->
+            state.captureMode.usesDslrApertureBlur && state.studioBlurIntensity > 0.04f ->
                 (state.studioBlurIntensity * 9f).coerceIn(0.8f, 10f)
             state.activeEffect.enabled && state.activeEffect.kind == CameraEffectKind.GLOW_HALATION ->
                 (state.activeEffect.intensity * 2.2f).coerceIn(0f, 2.5f)
@@ -1678,8 +1678,8 @@ fun CameraPreview(
                 }
             }
 
-            // Live Camera2 Hardware DSLR Telemetry Pill in Portrait mode (ISO, Shutter, Aperture, Face AF Lock)
-            if (state.captureMode.isPortraitOrStudio && state.activeTool != CameraTool.FILTERS) {
+            // Live Camera2 Hardware DSLR Telemetry Pill in Portrait & Studio modes (ISO, Shutter, Aperture, Face AF Lock)
+            if (state.captureMode.usesDslrApertureBlur && state.activeTool != CameraTool.FILTERS) {
                 val dslr by controller.dslrTelemetry.collectAsStateWithLifecycle()
                 if (dslr.hasLiveReadings) {
                     val fStopText = if (dslr.physicalAperture > 0f) {

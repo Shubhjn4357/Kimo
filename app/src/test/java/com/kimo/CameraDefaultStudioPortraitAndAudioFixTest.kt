@@ -60,10 +60,12 @@ class CameraDefaultStudioPortraitAndAudioFixTest {
 
     @Test
     fun hardwareDslrPortraitAndAiStudioModesAreCleanlySeparated() {
-        // Hardware DSLR Portrait mode: still capture, supports manual DSLR controls, uses ExtensionMode.BOKEH, no AI Studio relighting
+        // Portrait mode: still capture, uses real-time DSLR aperture blur + hardware BOKEH, no Pro manual controls, no AI Studio relighting
         assertFalse(CameraCaptureMode.PORTRAIT.isStudioMode)
         assertTrue(CameraCaptureMode.PORTRAIT.isStillCaptureMode)
-        assertTrue(CameraCaptureMode.PORTRAIT.supportsManualDslrControls)
+        assertTrue(CameraCaptureMode.PORTRAIT.usesDslrApertureBlur)
+        assertFalse("Portrait mode must not duplicate Pro manual controls", CameraCaptureMode.PORTRAIT.supportsManualDslrControls)
+        assertTrue("Pro mode owns manual DSLR controls", CameraCaptureMode.PRO.supportsManualDslrControls)
 
         val portraitState = CameraUiState(
             captureMode = CameraCaptureMode.PORTRAIT,
@@ -71,7 +73,10 @@ class CameraDefaultStudioPortraitAndAudioFixTest {
             studioBlurIntensity = 0.8f
         )
         val portraitParams = CameraLookRecipe.fromUiState(portraitState).toLiveRenderParams(useNeuralPersonCutout = false)
-        assertFalse("Hardware DSLR Portrait must not force AI Studio spotlight", portraitParams.studioSpotlightActive)
+        assertFalse("Portrait mode must not force AI Studio spotlight", portraitParams.studioSpotlightActive)
+        assertTrue("Portrait mode must apply real DSLR radial depth blur", portraitParams.radialDepthBlur)
+        assertTrue("Portrait mode must activate subject matte for true DSLR background blur", portraitParams.needsSubjectMatte)
+        assertEquals(0.8f, portraitParams.blurRadius, 0.001f)
         assertEquals(
             ExtensionMode.BOKEH,
             CameraXController.selectVendorExtensionMode(
@@ -95,36 +100,69 @@ class CameraDefaultStudioPortraitAndAudioFixTest {
     }
 
     @Test
-    fun hardwarePortraitDslrStripRendersAndTogglesPrecisionSlider() {
+    fun portraitBlurBarAndProDslrStripAndCurvedZoomPillRenderCleanly() {
+        var blurValue by mutableStateOf(0.625f)
         var selectedParam by mutableStateOf(ProControlParameter.ISO)
         var resetCalled = false
+        var selectedZoom by mutableStateOf(1.0f)
 
         composeRule.setContent {
             KimoTheme {
-                CameraPortraitDslrStrip(
-                    config = ManualProConfig(selectedParameter = selectedParam, iso = 400),
-                    capabilities = CameraCapabilities(supportsBokehExtension = true),
-                    telemetry = HardwareDslrTelemetry(iso = 400),
-                    hapticsEnabled = false,
-                    onSelectParameter = { selectedParam = it },
-                    onSetIso = {},
-                    onSetShutterNs = {},
-                    onSetFocusDiopters = {},
-                    onSetWhiteBalanceKelvin = {},
-                    onResetSelectedToAuto = { resetCalled = true }
-                )
+                androidx.compose.foundation.layout.Column {
+                    com.kimo.feature.camera.presentation.components.CameraPortraitBlurBar(
+                        blurIntensity = blurValue,
+                        supportsHardwareBokeh = true,
+                        hapticsEnabled = false,
+                        onChangeBlur = { blurValue = it }
+                    )
+                    CameraPortraitDslrStrip(
+                        config = ManualProConfig(selectedParameter = selectedParam, iso = 400),
+                        capabilities = CameraCapabilities(supportsBokehExtension = true),
+                        telemetry = HardwareDslrTelemetry(iso = 400),
+                        hapticsEnabled = false,
+                        onSelectParameter = { selectedParam = it },
+                        onSetIso = {},
+                        onSetShutterNs = {},
+                        onSetFocusDiopters = {},
+                        onSetWhiteBalanceKelvin = {},
+                        onResetSelectedToAuto = { resetCalled = true }
+                    )
+                    com.kimo.feature.camera.presentation.components.CameraZoomSelector(
+                        stops = listOf(
+                            com.kimo.feature.camera.domain.model.CameraZoomStop("0.5x", 0.5f, true),
+                            com.kimo.feature.camera.domain.model.CameraZoomStop("1x", 1.0f, true),
+                            com.kimo.feature.camera.domain.model.CameraZoomStop("2x", 2.0f, true)
+                        ),
+                        currentZoom = selectedZoom,
+                        hapticsEnabled = false,
+                        onSelectZoom = { selectedZoom = it }
+                    )
+                }
             }
         }
         composeRule.waitForIdle()
 
+        // 1. Portrait DSLR Blur Bar
+        composeRule.onNodeWithTag("camera_portrait_blur_bar").assertIsDisplayed()
+        composeRule.onNodeWithTag("camera_portrait_blur_ruler").assertIsDisplayed()
+        composeRule.onNodeWithTag("camera_portrait_aperture_pill").performClick()
+        composeRule.waitForIdle()
+        assertEquals(0.50f, blurValue, 0.01f)
+
+        // 2. Pro DSLR Strip (collapsible precision slider)
         composeRule.onNodeWithTag("camera_portrait_dslr_strip").assertIsDisplayed()
-        composeRule.onNodeWithText("PORTRAIT · HW BOKEH DSLR").assertIsDisplayed()
         composeRule.onNodeWithTag("portrait_dslr_param_iso").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("portrait_dslr_slider").assertIsDisplayed()
         composeRule.onNodeWithTag("portrait_dslr_auto_btn").performClick()
         composeRule.waitForIdle()
         assertTrue(resetCalled)
+
+        // 3. Curved Zoom Pill & Curved Number Line around capture button
+        composeRule.onNodeWithTag("camera_zoom_curved_pill").assertIsDisplayed()
+        composeRule.onNodeWithTag("camera_zoom_stop_2x").performClick()
+        composeRule.waitForIdle()
+        assertEquals(2.0f, selectedZoom, 0.01f)
     }
 
     @Test

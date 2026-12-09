@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,6 +33,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.platform.LocalView
@@ -39,6 +41,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kimo.design.components.StudioOdometerText
 import com.kimo.design.tokens.JetBrainsMonoFontFamily
 import com.kimo.design.tokens.KimoHaptics
 import com.kimo.design.tokens.KimoPalette
@@ -46,15 +49,125 @@ import com.kimo.feature.camera.data.camera.HardwareDslrTelemetry
 import com.kimo.feature.camera.domain.model.CameraCapabilities
 import com.kimo.feature.camera.domain.model.ManualProConfig
 import com.kimo.feature.camera.domain.model.ProControlParameter
+import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.roundToInt
 
 /**
- * Ultra-clean, borderless Hardware DSLR Portrait control strip.
- * Keeps Portrait mode focused on effortless hardware bokeh capture with instant
- * one-tap access to Camera2 DSLR controls (ISO, Shutter, Manual Focus, Kelvin WB)
- * and a collapsible precision slider that stays hidden until tapped.
+ * Simple, clean DSLR Aperture Blur controller for **Portrait** mode:
+ * - Dedicated strictly to optical DSLR background blur (`ƒ/1.4` .. `ƒ/16`) with zero Pro manual exposure clutter.
+ * - Includes an instant odometer f-stop stepper badge + mechanical vernier DSLR aperture ring.
+ */
+@Composable
+fun CameraPortraitBlurBar(
+    blurIntensity: Float,
+    supportsHardwareBokeh: Boolean = false,
+    hapticsEnabled: Boolean,
+    onChangeBlur: (Float) -> Unit,
+    onLiveDragBlur: (Float) -> Unit = onChangeBlur,
+    modifier: Modifier = Modifier
+) {
+    val view = LocalView.current
+    val tickCoord = StudioApertureMath.blurToTickCoord(blurIntensity)
+    val fStop = StudioApertureMath.tickCoordToFStop(tickCoord)
+    val opticalShadow = Shadow(
+        color = Color.Black.copy(alpha = 0.78f),
+        offset = Offset(0f, 1.5f),
+        blurRadius = 5f
+    )
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp)
+            .testTag("camera_portrait_blur_bar"),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(KimoPalette.FocusGold)
+                )
+                Text(
+                    text = if (supportsHardwareBokeh) "DSLR BLUR · OPTICAL BOKEH" else "DSLR BLUR · APERTURE",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 0.9.sp,
+                        fontSize = 10.sp,
+                        shadow = opticalShadow
+                    ),
+                    color = KimoPalette.FocusGold,
+                    modifier = Modifier.testTag("portrait_dslr_blur_badge")
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .height(12.dp)
+                    .background(Color.White.copy(alpha = 0.30f))
+            )
+
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.24f))
+                    .border(0.75.dp, KimoPalette.FocusGold.copy(alpha = 0.72f), CircleShape)
+                    .clickable {
+                        val quickBlurSteps = floatArrayOf(1.0f, 0.75f, 0.625f, 0.50f, 0.25f, 0.0f)
+                        val nearestIdx = quickBlurSteps.indices.minByOrNull { abs(quickBlurSteps[it] - blurIntensity) } ?: 0
+                        val nextBlur = quickBlurSteps[(nearestIdx + 1) % quickBlurSteps.size]
+                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                        onLiveDragBlur(nextBlur)
+                        onChangeBlur(nextBlur)
+                    }
+                    .padding(horizontal = 10.dp, vertical = 3.dp)
+                    .testTag("camera_portrait_aperture_pill")
+            ) {
+                StudioOdometerText(
+                    text = StudioApertureMath.formatFStop(fStop),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = 11.5.sp,
+                        shadow = opticalShadow
+                    ),
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White
+                )
+            }
+        }
+
+        StudioApertureTickRuler(
+            blurIntensity = blurIntensity,
+            onLiveDragBlur = onLiveDragBlur,
+            onBlurChange = onChangeBlur,
+            hapticsEnabled = hapticsEnabled,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp)
+                .testTag("camera_portrait_blur_ruler")
+        )
+    }
+}
+
+/**
+ * Ultra-clean, borderless Hardware DSLR control strip for **Pro** mode
+ * (also aliased as [CameraPortraitDslrStrip] for backward compatibility):
+ * - Instant one-tap access to Camera2 DSLR controls (`ISO · S · MF · WB`)
+ * - Collapsible precision slider + `AUTO` reset button that stays hidden until a parameter is tapped.
  */
 @Composable
 fun CameraPortraitDslrStrip(
@@ -142,10 +255,18 @@ fun CameraPortraitDslrStrip(
                 }
             }
 
+            val sliderTag = when (selectedParam) {
+                ProControlParameter.ISO -> "pro_slider_iso"
+                ProControlParameter.SHUTTER -> "pro_slider_shutter"
+                ProControlParameter.FOCUS -> "pro_slider_focus"
+                ProControlParameter.WHITE_BALANCE -> "pro_slider_wb"
+            }
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                    .testTag("portrait_dslr_slider"),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
@@ -190,7 +311,7 @@ fun CameraPortraitDslrStrip(
                     modifier = Modifier
                         .weight(1f)
                         .height(34.dp)
-                        .testTag("portrait_dslr_slider")
+                        .testTag(sliderTag)
                 )
                 Spacer(Modifier.width(6.dp))
                 Text(
@@ -215,7 +336,7 @@ fun CameraPortraitDslrStrip(
             }
         }
 
-        // Clean borderless DSLR readout & selector bar (ISO · S · MF · WB)
+        // Clean borderless DSLR readout & selector bar (ISO · S · MF · WB · AUTO)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceEvenly,
@@ -247,44 +368,85 @@ fun CameraPortraitDslrStrip(
             )
             items.forEach { (param, valueText, isManual) ->
                 val isSelected = sliderExpanded && selectedParam == param
-                Column(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable {
-                            KimoHaptics.performSnapTick(view, hapticsEnabled)
-                            if (sliderExpanded && selectedParam == param) {
-                                sliderExpanded = false
-                            } else {
-                                onSelectParameter(param)
-                                sliderExpanded = true
-                            }
-                        }
-                        .minimumInteractiveComponentSize()
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                        .testTag("portrait_dslr_param_${param.name.lowercase()}"),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        text = param.shortLabel,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            shadow = hudShadow
-                        ),
-                        color = if (isSelected || isManual) KimoPalette.FocusGold else Color.White.copy(alpha = 0.68f)
-                    )
-                    Text(
-                        text = valueText,
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            shadow = hudShadow
-                        ),
-                        color = if (isSelected) KimoPalette.FocusGold else Color.White
-                    )
+                val proTag = when (param) {
+                    ProControlParameter.ISO -> "pro_param_iso"
+                    ProControlParameter.SHUTTER -> "pro_param_shutter"
+                    ProControlParameter.FOCUS -> "pro_param_focus"
+                    ProControlParameter.WHITE_BALANCE -> "pro_param_wb"
                 }
+                Box(
+                    modifier = Modifier.testTag(proTag)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                if (sliderExpanded && selectedParam == param) {
+                                    sliderExpanded = false
+                                } else {
+                                    onSelectParameter(param)
+                                    sliderExpanded = true
+                                }
+                            }
+                            .minimumInteractiveComponentSize()
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                            .testTag("portrait_dslr_param_${param.name.lowercase()}"),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = param.shortLabel,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                shadow = hudShadow
+                            ),
+                            color = if (isSelected || isManual) KimoPalette.FocusGold else Color.White.copy(alpha = 0.68f)
+                        )
+                        Text(
+                            text = valueText,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                shadow = hudShadow
+                            ),
+                            color = if (isSelected) KimoPalette.FocusGold else Color.White
+                        )
+                    }
+                }
+            }
+
+            val selectedIsManual = when (selectedParam) {
+                ProControlParameter.ISO -> config.iso != null
+                ProControlParameter.SHUTTER -> config.shutterSpeedNs != null
+                ProControlParameter.FOCUS -> config.focusDistanceDiopters != null
+                ProControlParameter.WHITE_BALANCE -> config.whiteBalanceKelvin != null
+            }
+            Column(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable {
+                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                        onResetSelectedToAuto()
+                        sliderExpanded = false
+                    }
+                    .minimumInteractiveComponentSize()
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                    .testTag("pro_param_auto_reset"),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = "AUTO",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        shadow = hudShadow
+                    ),
+                    color = if (selectedIsManual) KimoPalette.FocusGold else Color.White.copy(alpha = 0.56f)
+                )
             }
         }
     }

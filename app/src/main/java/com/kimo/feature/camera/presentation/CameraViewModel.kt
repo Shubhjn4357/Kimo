@@ -1873,10 +1873,10 @@ class CameraViewModel(
     }
 
     private fun trimUnusedGlPipelinesForState(state: CameraUiState) {
-        val keepMatte = state.captureMode.isPortraitOrStudio ||
+        val keepMatte = state.captureMode.usesDslrApertureBlur ||
             (state.greenScreen.enabled && state.greenScreen.useOfflinePersonSegmentation) ||
             (state.activeEffect.enabled && state.activeEffect.kind == CameraEffectKind.BG_BLUR)
-        val keepBokeh = state.captureMode.isPortraitOrStudio ||
+        val keepBokeh = state.captureMode.usesDslrApertureBlur ||
             (state.activeEffect.enabled && state.activeEffect.kind == CameraEffectKind.BG_BLUR)
         val keepTemporal = state.nightBoostEnabled
         val keepTileFbo = state.activeTool == CameraTool.FILTERS ||

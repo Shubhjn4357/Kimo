@@ -1052,7 +1052,7 @@ private fun DrawScope.drawPortraitLightingOrb(mode: StudioPortraitMode) {
  *   direct tap-to-jump on quick f-stop presets, and critically damped snap-to-notch on release.
  */
 @Composable
-private fun StudioApertureTickRuler(
+internal fun StudioApertureTickRuler(
     blurIntensity: Float,
     onLiveDragBlur: (Float) -> Unit,
     onBlurChange: (Float) -> Unit,

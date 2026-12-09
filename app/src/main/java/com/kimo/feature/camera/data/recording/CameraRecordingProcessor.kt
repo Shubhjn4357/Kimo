@@ -222,7 +222,8 @@ class CameraRecordingProcessor(
         liveGlProcessor: com.kimo.feature.camera.effects.CameraLiveGlSurfaceProcessor? = null
     ) = withContext(Dispatchers.IO) {
         val hasFilter = filter.id != CameraFilterCatalog.NONE.id && filterIntensity > 0.02f
-        val hasStudio = captureMode.isPortraitOrStudio
+        val hasStudio = captureMode.isPortraitOrStudio ||
+            (captureMode.usesDslrApertureBlur && studioBlurIntensity > 0.01f)
         val hasStyle = photographicStyle.isActive
         val hasActiveLut = liveGlProcessor?.hasActive3dLutForPhotoCapture() == true
         val hasAnamorphic = anamorphicFactor > 1.01f
