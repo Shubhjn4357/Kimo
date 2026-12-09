@@ -54,7 +54,10 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -167,6 +170,9 @@ fun ProjectsScreen(
     var folderInputText by rememberSaveable { mutableStateOf("") }
     var deleteTarget by remember { mutableStateOf<ProjectEntity?>(null) }
     var pendingBackupProjectId by remember { mutableStateOf<String?>(null) }
+    var batchMoreMenuExpanded by remember { mutableStateOf(false) }
+    var ctxMoreMenuExpanded by remember { mutableStateOf(false) }
+    var headerMoreMenuExpanded by remember { mutableStateOf(false) }
 
     BackHandler(enabled = fabMenuExpanded || selectedProjectForActions != null || multiSelectMode) {
         when {
@@ -268,19 +274,20 @@ fun ProjectsScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                             modifier = Modifier.weight(1f)
                         ) {
                             StudioIconButton(
                                 icon = AppIcons.Close,
                                 contentDescription = "Exit batch select",
                                 onClick = {
+                                    batchMoreMenuExpanded = false
                                     multiSelectMode = false
                                     selectedProjectIds = emptySet()
                                 },
@@ -294,10 +301,14 @@ fun ProjectsScreen(
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                maxLines = 1
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             StudioBorderlessButton(
                                 text = if (selectedProjectIds.size == filtered.size && filtered.isNotEmpty()) "None" else "All",
                                 onClick = {
@@ -311,43 +322,74 @@ fun ProjectsScreen(
                                 testTag = "projects_batch_select_all"
                             )
                             StudioIconButton(
-                                icon = AppIcons.StarFilled,
-                                contentDescription = "Batch favorite",
-                                onClick = {
-                                    selectedProjectIds.forEach { onToggleFavorite(it) }
-                                    multiSelectMode = false
-                                    selectedProjectIds = emptySet()
-                                },
-                                containerColor = Color.Transparent,
-                                tint = KimoDesign.colors.warning,
-                                hapticsEnabled = hapticsEnabled,
-                                testTag = "projects_batch_fav"
-                            )
-                            StudioIconButton(
-                                icon = MediaIcons.Folder,
-                                contentDescription = "Batch move to folder",
-                                onClick = {
-                                    if (selectedProjectIds.isNotEmpty()) {
-                                        folderInputText = ""
-                                        showBatchFolderDialog = true
-                                    }
-                                },
-                                containerColor = Color.Transparent,
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                hapticsEnabled = hapticsEnabled,
-                                testTag = "projects_batch_folder"
-                            )
-                            StudioIconButton(
                                 icon = AppIcons.Delete,
                                 contentDescription = "Batch delete",
                                 onClick = {
                                     if (selectedProjectIds.isNotEmpty()) showBatchDeleteDialog = true
                                 },
                                 containerColor = Color.Transparent,
-                                tint = MaterialTheme.colorScheme.error,
+                                tint = if (selectedProjectIds.isNotEmpty()) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.38f)
+                                },
                                 hapticsEnabled = hapticsEnabled,
                                 testTag = "projects_batch_delete"
                             )
+                            Box {
+                                StudioIconButton(
+                                    icon = AppIcons.More,
+                                    contentDescription = "More batch actions",
+                                    onClick = { batchMoreMenuExpanded = true },
+                                    containerColor = Color.Transparent,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    hapticsEnabled = hapticsEnabled,
+                                    testTag = "projects_batch_more_menu"
+                                )
+                                DropdownMenu(
+                                    expanded = batchMoreMenuExpanded,
+                                    onDismissRequest = { batchMoreMenuExpanded = false },
+                                    shape = RoundedCornerShape(16.dp),
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("Favorite selected") },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = AppIcons.StarFilled,
+                                                contentDescription = null,
+                                                tint = KimoDesign.colors.warning,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        },
+                                        enabled = selectedProjectIds.isNotEmpty(),
+                                        onClick = {
+                                            batchMoreMenuExpanded = false
+                                            selectedProjectIds.forEach { onToggleFavorite(it) }
+                                            multiSelectMode = false
+                                            selectedProjectIds = emptySet()
+                                        },
+                                        modifier = Modifier.testTag("projects_batch_fav")
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Move to folder") },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = MediaIcons.Folder,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        },
+                                        enabled = selectedProjectIds.isNotEmpty(),
+                                        onClick = {
+                                            batchMoreMenuExpanded = false
+                                            folderInputText = ""
+                                            showBatchFolderDialog = true
+                                        },
+                                        modifier = Modifier.testTag("projects_batch_folder")
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -362,19 +404,22 @@ fun ProjectsScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                             modifier = Modifier.weight(1f)
                         ) {
                             StudioIconButton(
                                 icon = AppIcons.Close,
                                 contentDescription = "Clear selection",
-                                onClick = { selectedProjectForActions = null },
+                                onClick = {
+                                    ctxMoreMenuExpanded = false
+                                    selectedProjectForActions = null
+                                },
                                 containerColor = Color.Transparent,
                                 tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                 hapticsEnabled = hapticsEnabled,
@@ -389,7 +434,10 @@ fun ProjectsScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             StudioIconButton(
                                 icon = if (contextProject.isFavorite) AppIcons.StarFilled else AppIcons.Star,
                                 contentDescription = "Toggle favorite",
@@ -403,58 +451,6 @@ fun ProjectsScreen(
                                 testTag = "projects_ctx_fav"
                             )
                             StudioIconButton(
-                                icon = AppIcons.Edit,
-                                contentDescription = "Rename project",
-                                onClick = {
-                                    renameTarget = contextProject
-                                    renameText = contextProject.name
-                                    selectedProjectForActions = null
-                                },
-                                containerColor = Color.Transparent,
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                hapticsEnabled = hapticsEnabled,
-                                testTag = "projects_ctx_rename"
-                            )
-                            StudioIconButton(
-                                icon = AppIcons.Copy,
-                                contentDescription = "Duplicate project",
-                                onClick = {
-                                    onDuplicateProject(contextProject.id)
-                                    selectedProjectForActions = null
-                                },
-                                containerColor = Color.Transparent,
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                hapticsEnabled = hapticsEnabled,
-                                testTag = "projects_ctx_duplicate"
-                            )
-                            StudioIconButton(
-                                icon = MediaIcons.Folder,
-                                contentDescription = "Move to folder",
-                                onClick = {
-                                    folderTarget = contextProject
-                                    folderInputText = contextProject.folderName
-                                    selectedProjectForActions = null
-                                },
-                                containerColor = Color.Transparent,
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                hapticsEnabled = hapticsEnabled,
-                                testTag = "projects_ctx_folder"
-                            )
-                            StudioIconButton(
-                                icon = MediaIcons.Download,
-                                contentDescription = "Backup project JSON",
-                                onClick = {
-                                    pendingBackupProjectId = contextProject.id
-                                    val safe = contextProject.name.replace(Regex("[^A-Za-z0-9_-]"), "_").ifBlank { "project" }
-                                    backupExportLauncher.launch("${safe}.kimo.json")
-                                    selectedProjectForActions = null
-                                },
-                                containerColor = Color.Transparent,
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                hapticsEnabled = hapticsEnabled,
-                                testTag = "projects_ctx_backup"
-                            )
-                            StudioIconButton(
                                 icon = AppIcons.Delete,
                                 contentDescription = "Delete project",
                                 onClick = {
@@ -466,13 +462,107 @@ fun ProjectsScreen(
                                 hapticsEnabled = hapticsEnabled,
                                 testTag = "projects_ctx_delete"
                             )
+                            Box {
+                                StudioIconButton(
+                                    icon = AppIcons.More,
+                                    contentDescription = "More project actions",
+                                    onClick = { ctxMoreMenuExpanded = true },
+                                    containerColor = Color.Transparent,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    hapticsEnabled = hapticsEnabled,
+                                    testTag = "projects_ctx_more_menu"
+                                )
+                                DropdownMenu(
+                                    expanded = ctxMoreMenuExpanded,
+                                    onDismissRequest = { ctxMoreMenuExpanded = false },
+                                    shape = RoundedCornerShape(16.dp),
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.projects_action_rename)) },
+                                        leadingIcon = {
+                                            Icon(AppIcons.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        },
+                                        onClick = {
+                                            ctxMoreMenuExpanded = false
+                                            renameTarget = contextProject
+                                            renameText = contextProject.name
+                                            selectedProjectForActions = null
+                                        },
+                                        modifier = Modifier.testTag("projects_ctx_rename")
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Move to folder") },
+                                        leadingIcon = {
+                                            Icon(MediaIcons.Folder, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        },
+                                        onClick = {
+                                            ctxMoreMenuExpanded = false
+                                            folderTarget = contextProject
+                                            folderInputText = contextProject.folderName
+                                            selectedProjectForActions = null
+                                        },
+                                        modifier = Modifier.testTag("projects_ctx_folder")
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.projects_action_duplicate)) },
+                                        leadingIcon = {
+                                            Icon(AppIcons.Copy, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        },
+                                        onClick = {
+                                            ctxMoreMenuExpanded = false
+                                            onDuplicateProject(contextProject.id)
+                                            selectedProjectForActions = null
+                                        },
+                                        modifier = Modifier.testTag("projects_ctx_duplicate")
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Branch Cut B") },
+                                        leadingIcon = {
+                                            Icon(EditorIcons.Split, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        },
+                                        onClick = {
+                                            ctxMoreMenuExpanded = false
+                                            onBranchProjectCutB(contextProject.id)
+                                            selectedProjectForActions = null
+                                        },
+                                        modifier = Modifier.testTag("projects_ctx_branch_cut_b")
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Thumbnail cover") },
+                                        leadingIcon = {
+                                            Icon(MediaIcons.Image, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        },
+                                        onClick = {
+                                            ctxMoreMenuExpanded = false
+                                            onOpenThumbnailStudio(contextProject.id)
+                                            selectedProjectForActions = null
+                                        },
+                                        modifier = Modifier.testTag("projects_ctx_cover")
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Backup JSON") },
+                                        leadingIcon = {
+                                            Icon(MediaIcons.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        },
+                                        onClick = {
+                                            ctxMoreMenuExpanded = false
+                                            pendingBackupProjectId = contextProject.id
+                                            val safe = contextProject.name.replace(Regex("[^A-Za-z0-9_-]"), "_").ifBlank { "project" }
+                                            backupExportLauncher.launch("${safe}.kimo.json")
+                                            selectedProjectForActions = null
+                                        },
+                                        modifier = Modifier.testTag("projects_ctx_backup")
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             } else {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
@@ -486,20 +576,8 @@ fun ProjectsScreen(
                     )
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        if (cameraTakes.isNotEmpty()) {
-                            StudioBorderlessButton(
-                                text = "Takes",
-                                leadingIcon = CameraIcons.VideoCamera,
-                                onClick = {
-                                    selectedTakeIds = cameraTakes.take(3).map { it.id }.toSet()
-                                    showTakesPickerDialog = true
-                                },
-                                hapticsEnabled = hapticsEnabled,
-                                testTag = "projects_from_takes_header_btn"
-                            )
-                        }
                         if (filtered.isNotEmpty()) {
                             StudioBorderlessButton(
                                 text = "Select",
@@ -512,16 +590,60 @@ fun ProjectsScreen(
                                 testTag = "projects_batch_select_toggle"
                             )
                         }
-                        StudioBorderlessButton(
-                            text = "Import",
-                            leadingIcon = MediaIcons.Upload,
-                            onClick = {
-                                backupImportLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
-                            },
-                            hapticsEnabled = hapticsEnabled,
-                            modifier = Modifier.defaultMinSize(minWidth = 76.dp, minHeight = 44.dp),
-                            testTag = "projects_import_backup_button"
-                        )
+                        if (cameraTakes.isEmpty()) {
+                            StudioBorderlessButton(
+                                text = "Import",
+                                leadingIcon = MediaIcons.Upload,
+                                onClick = {
+                                    backupImportLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                },
+                                hapticsEnabled = hapticsEnabled,
+                                modifier = Modifier.defaultMinSize(minWidth = 76.dp, minHeight = 44.dp),
+                                testTag = "projects_import_backup_button"
+                            )
+                        } else {
+                            Box {
+                                StudioIconButton(
+                                    icon = AppIcons.More,
+                                    contentDescription = "Project options",
+                                    onClick = { headerMoreMenuExpanded = true },
+                                    containerColor = Color.Transparent,
+                                    tint = MaterialTheme.colorScheme.onBackground,
+                                    hapticsEnabled = hapticsEnabled,
+                                    testTag = "projects_header_more_menu"
+                                )
+                                DropdownMenu(
+                                    expanded = headerMoreMenuExpanded,
+                                    onDismissRequest = { headerMoreMenuExpanded = false },
+                                    shape = RoundedCornerShape(16.dp),
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("From Camera Takes (${cameraTakes.size})") },
+                                        leadingIcon = {
+                                            Icon(CameraIcons.VideoCamera, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        },
+                                        onClick = {
+                                            headerMoreMenuExpanded = false
+                                            selectedTakeIds = cameraTakes.take(3).map { it.id }.toSet()
+                                            showTakesPickerDialog = true
+                                        },
+                                        modifier = Modifier.testTag("projects_from_takes_header_btn")
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Import Backup") },
+                                        leadingIcon = {
+                                            Icon(MediaIcons.Upload, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        },
+                                        onClick = {
+                                            headerMoreMenuExpanded = false
+                                            backupImportLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                        },
+                                        modifier = Modifier.testTag("projects_import_backup_button")
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1212,13 +1334,14 @@ private fun ProjectListCard(
         }
     }
     var thumbFailed by remember(project.thumbnailUri) { mutableStateOf(false) }
+    var cardMenuExpanded by remember(project.id) { mutableStateOf(false) }
 
     Surface(
         shape = MaterialTheme.shapes.large,
         color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f) else MaterialTheme.colorScheme.surface,
         border = BorderStroke(
-            width = if (selected) 2.dp else 1.dp,
-            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.24f)
+            width = if (selected) 1.8.dp else 1.dp,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.20f)
         ),
         modifier = Modifier
             .fillMaxWidth()
@@ -1232,17 +1355,18 @@ private fun ProjectListCard(
             )
             .testTag("project_card_${project.id}")
     ) {
-        Column(modifier = Modifier.padding(KimoSpacing.md)) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 11.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             // Project Thumbnail Stage
             Box(
                 modifier = Modifier
-                    .size(width = 82.dp, height = 62.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .size(width = 88.dp, height = 66.dp)
+                    .clip(RoundedCornerShape(14.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant),
                 contentAlignment = Alignment.Center
             ) {
@@ -1267,9 +1391,31 @@ private fun ProjectListCard(
                         modifier = Modifier.size(26.dp)
                     )
                 }
+                if (multiSelectMode) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(5.dp)
+                            .size(20.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (selected) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = 0.45f)
+                            )
+                    ) {
+                        if (selected) {
+                            Icon(
+                                imageVector = AppIcons.Check,
+                                contentDescription = "Selected",
+                                tint = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
+                    }
+                }
                 Surface(
                     shape = RoundedCornerShape(6.dp),
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(4.dp)
@@ -1278,16 +1424,18 @@ private fun ProjectListCard(
                         text = durationLabel,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                     )
                 }
             }
 
-            Column(modifier = Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Text(
                         text = project.name,
@@ -1296,15 +1444,16 @@ private fun ProjectListCard(
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f, fill = false)
                     )
-                    StudioIconButton(
-                        icon = if (project.isFavorite) AppIcons.StarFilled else AppIcons.Star,
-                        contentDescription = if (project.isFavorite) "Remove favorite" else "Favorite project",
-                        tint = if (project.isFavorite) KimoDesign.colors.warning else MaterialTheme.colorScheme.onSurfaceVariant,
-                        onClick = onToggleFavorite,
-                        testTag = "project_favorite_${project.id}"
-                    )
+                    if (project.isFavorite) {
+                        Icon(
+                            imageVector = AppIcons.StarFilled,
+                            contentDescription = "Favorite",
+                            tint = KimoDesign.colors.warning,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
                 }
                 Text(
                     text = "${project.resolutionLabel} • ${project.frameRate}fps • ${project.aspectRatioLabel}",
@@ -1316,171 +1465,237 @@ private fun ProjectListCard(
                 Text(
                     text = "${project.assetCount} clips • $storageLabel • $dateLabel",
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Surface(
-                shape = CircleShape,
-                color = when (statusEnum) {
-                    ProjectStatus.EXPORTED -> KimoDesign.colors.success.copy(alpha = 0.16f)
-                    ProjectStatus.IN_PROGRESS -> MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-                    ProjectStatus.DRAFT -> MaterialTheme.colorScheme.surfaceVariant
-                },
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
-            ) {
-                Text(
-                    text = statusEnum.label,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = when (statusEnum) {
-                        ProjectStatus.EXPORTED -> KimoDesign.colors.success
-                        ProjectStatus.IN_PROGRESS -> MaterialTheme.colorScheme.primary
-                        ProjectStatus.DRAFT -> MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                )
-            }
-            if (project.folderName.isNotBlank()) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 2.dp)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    Surface(
+                        shape = CircleShape,
+                        color = when (statusEnum) {
+                            ProjectStatus.EXPORTED -> KimoDesign.colors.success.copy(alpha = 0.14f)
+                            ProjectStatus.IN_PROGRESS -> MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                            ProjectStatus.DRAFT -> MaterialTheme.colorScheme.surfaceVariant
+                        }
                     ) {
-                        Icon(
-                            imageVector = MediaIcons.Folder,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.size(12.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = project.folderName,
+                            text = statusEnum.label,
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                            color = when (statusEnum) {
+                                ProjectStatus.EXPORTED -> KimoDesign.colors.success
+                                ProjectStatus.IN_PROGRESS -> MaterialTheme.colorScheme.primary
+                                ProjectStatus.DRAFT -> MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                         )
+                    }
+                    if (project.folderName.isNotBlank()) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = MediaIcons.Folder,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(11.dp)
+                                )
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Text(
+                                    text = project.folderName,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                        }
+                    }
+                    if (project.noiseCleanEnabled) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = AudioIcons.Waveform,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.secondary,
+                                    modifier = Modifier.size(11.dp)
+                                )
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Text(
+                                    text = "Denoise",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.secondary
+                                )
+                            }
+                        }
+                    }
+                    if (!project.exportThumbnailPath.isNullOrBlank()) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.tertiaryContainer
+                        ) {
+                            Text(
+                                text = "Cover",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
                     }
                 }
             }
-            if (project.noiseCleanEnabled) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = AudioIcons.Waveform,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.size(12.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = "Denoise",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.secondary
-                        )
-                    }
-                }
-            }
-            if (!project.exportThumbnailPath.isNullOrBlank()) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.tertiaryContainer
-                ) {
-                    Text(
-                        text = "Cover Set",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onTertiaryContainer,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+
+            if (!multiSelectMode) {
+                Box {
+                    StudioIconButton(
+                        icon = AppIcons.More,
+                        contentDescription = "Project menu",
+                        onClick = { cardMenuExpanded = true },
+                        containerColor = Color.Transparent,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "project_menu_${project.id}"
                     )
+                    DropdownMenu(
+                        expanded = cardMenuExpanded,
+                        onDismissRequest = { cardMenuExpanded = false },
+                        shape = RoundedCornerShape(16.dp),
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier.testTag("project_card_menu_${project.id}")
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Open in editor") },
+                            leadingIcon = {
+                                Icon(EditorIcons.Play, contentDescription = null, modifier = Modifier.size(18.dp))
+                            },
+                            onClick = {
+                                cardMenuExpanded = false
+                                onOpen()
+                            },
+                            modifier = Modifier.testTag("project_resume_${project.id}")
+                        )
+                        DropdownMenuItem(
+                            text = { Text(if (project.isFavorite) "Remove favorite" else "Favorite") },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = if (project.isFavorite) AppIcons.StarFilled else AppIcons.Star,
+                                    contentDescription = null,
+                                    tint = if (project.isFavorite) KimoDesign.colors.warning else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
+                            onClick = {
+                                cardMenuExpanded = false
+                                onToggleFavorite()
+                            },
+                            modifier = Modifier.testTag("project_favorite_${project.id}")
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.projects_action_rename)) },
+                            leadingIcon = {
+                                Icon(AppIcons.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                            },
+                            onClick = {
+                                cardMenuExpanded = false
+                                onRename()
+                            },
+                            modifier = Modifier.testTag("project_rename_${project.id}")
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Move to folder") },
+                            leadingIcon = {
+                                Icon(MediaIcons.Folder, contentDescription = null, modifier = Modifier.size(18.dp))
+                            },
+                            onClick = {
+                                cardMenuExpanded = false
+                                onMoveToFolder()
+                            },
+                            modifier = Modifier.testTag("project_folder_${project.id}")
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.projects_action_duplicate)) },
+                            leadingIcon = {
+                                Icon(AppIcons.Copy, contentDescription = null, modifier = Modifier.size(18.dp))
+                            },
+                            onClick = {
+                                cardMenuExpanded = false
+                                onDuplicate()
+                            },
+                            modifier = Modifier.testTag("project_duplicate_${project.id}")
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Branch Cut B") },
+                            leadingIcon = {
+                                Icon(EditorIcons.Split, contentDescription = null, modifier = Modifier.size(18.dp))
+                            },
+                            onClick = {
+                                cardMenuExpanded = false
+                                onBranchCutB()
+                            },
+                            modifier = Modifier.testTag("project_branch_cut_b_${project.id}")
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Thumbnail cover") },
+                            leadingIcon = {
+                                Icon(MediaIcons.Image, contentDescription = null, modifier = Modifier.size(18.dp))
+                            },
+                            onClick = {
+                                cardMenuExpanded = false
+                                onOpenThumbnailStudio()
+                            },
+                            modifier = Modifier.testTag("project_cover_${project.id}")
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Backup JSON") },
+                            leadingIcon = {
+                                Icon(MediaIcons.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                            },
+                            onClick = {
+                                cardMenuExpanded = false
+                                onBackup()
+                            },
+                            modifier = Modifier.testTag("project_backup_${project.id}")
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = stringResource(R.string.projects_action_delete),
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = AppIcons.Delete,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
+                            onClick = {
+                                cardMenuExpanded = false
+                                onDelete()
+                            },
+                            modifier = Modifier.testTag("project_delete_${project.id}")
+                        )
+                    }
                 }
             }
-        }
-
-        Spacer(modifier = Modifier.height(6.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                StudioBorderlessButton(
-                    text = if (multiSelectMode) (if (selected) "Selected" else "Pick") else "Resume",
-                    leadingIcon = if (multiSelectMode) AppIcons.Check else EditorIcons.Play,
-                    selected = true,
-                    onClick = onOpen,
-                    hapticsEnabled = hapticsEnabled,
-                    testTag = "project_resume_${project.id}"
-                )
-                StudioBorderlessButton(
-                    text = "Cut B",
-                    leadingIcon = AppIcons.Copy,
-                    onClick = onBranchCutB,
-                    hapticsEnabled = hapticsEnabled,
-                    testTag = "project_branch_cut_b_${project.id}"
-                )
-                StudioBorderlessButton(
-                    text = "Cover",
-                    leadingIcon = MediaIcons.Image,
-                    onClick = onOpenThumbnailStudio,
-                    hapticsEnabled = hapticsEnabled,
-                    testTag = "project_cover_${project.id}"
-                )
-            }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                StudioIconButton(
-                    icon = MediaIcons.Folder,
-                    contentDescription = "Move to folder",
-                    onClick = onMoveToFolder,
-                    testTag = "project_folder_${project.id}"
-                )
-                StudioIconButton(
-                    icon = MediaIcons.Download,
-                    contentDescription = "Backup project",
-                    onClick = onBackup,
-                    testTag = "project_backup_${project.id}"
-                )
-                StudioIconButton(
-                    icon = AppIcons.Edit,
-                    contentDescription = stringResource(R.string.projects_action_rename),
-                    onClick = onRename,
-                    testTag = "project_rename_${project.id}"
-                )
-                StudioIconButton(
-                    icon = AppIcons.Copy,
-                    contentDescription = stringResource(R.string.projects_action_duplicate),
-                    onClick = onDuplicate,
-                    testTag = "project_duplicate_${project.id}"
-                )
-                StudioIconButton(
-                    icon = AppIcons.Delete,
-                    contentDescription = stringResource(R.string.projects_action_delete),
-                    onClick = onDelete,
-                    tint = MaterialTheme.colorScheme.error,
-                    testTag = "project_delete_${project.id}"
-                )
-            }
-        }
         }
     }
 }

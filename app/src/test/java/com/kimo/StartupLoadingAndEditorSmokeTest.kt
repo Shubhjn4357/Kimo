@@ -3,9 +3,22 @@ package com.kimo
 import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import com.kimo.application.KimoContainer
+import com.kimo.core.database.ProjectEntity
+import com.kimo.core.model.ProjectStatus
+import com.kimo.feature.camera.domain.model.AnamorphicDeSqueeze
+import com.kimo.feature.camera.domain.model.CameraCapabilities
+import com.kimo.feature.camera.domain.model.CinemaFrameGuide
+import com.kimo.feature.camera.data.camera.HardwareDslrTelemetry
+import com.kimo.feature.camera.domain.model.DualCameraMode
+import com.kimo.feature.camera.domain.model.ManualProConfig
+import com.kimo.feature.camera.presentation.components.CameraProModeHud
+import com.kimo.features.projects.ProjectsScreen
 import com.kimo.core.ai.AiAnalysisMode
 import com.kimo.core.ai.AiAnalysisUiState
 import com.kimo.core.asr.AsrEngineMode
@@ -265,5 +278,116 @@ class StartupLoadingAndEditorSmokeTest {
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Smoke Cut").assertIsDisplayed()
+    }
+
+    @Test
+    fun proModeHud_omitsTopProToolsButton_andDynamicRightHandleTogglesDrawer() {
+        composeRule.setContent {
+            KimoTheme {
+                CameraProModeHud(
+                    config = ManualProConfig(),
+                    capabilities = CameraCapabilities(),
+                    telemetry = HardwareDslrTelemetry(),
+                    anamorphic = AnamorphicDeSqueeze.OFF,
+                    frameGuide = CinemaFrameGuide.OFF,
+                    dualCameraMode = DualCameraMode.OFF,
+                    hapticsEnabled = false,
+                    onSetSubModeVideo = {},
+                    onSelectParameter = {},
+                    onSetIso = {},
+                    onSetShutterNs = {},
+                    onSetFocusDiopters = {},
+                    onSetWhiteBalanceKelvin = {},
+                    onToggleFocusPeaking = {},
+                    onToggleZebraStripes = {},
+                    onToggleHistogram = {},
+                    onCycleAnamorphic = {},
+                    onCycleFrameGuide = {},
+                    onCycleDualCamera = {},
+                    onResetSelectedToAuto = {},
+                    renderRightDrawerInOverlay = true,
+                    drawerExpanded = false
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("camera_pro_mode_hud").assertIsDisplayed()
+        assertEquals(
+            "Top PRO TOOLS button must be removed because right-side handle owns drawer access",
+            0,
+            composeRule.onAllNodesWithTag("pro_tools_expand_toggle").fetchSemanticsNodes().size
+        )
+        assertEquals(
+            0,
+            composeRule.onAllNodesWithTag("pro_preview_card_carousel").fetchSemanticsNodes().size
+        )
+        composeRule.onNodeWithTag("pro_right_drawer_handle").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("pro_preview_card_carousel").assertIsDisplayed()
+    }
+
+    @Test
+    fun projectsScreen_usesCleanCardOverflowMenu_andCompactMultiSelectHeader() {
+        val sampleProjects = listOf(
+            ProjectEntity(
+                id = "p_clean_1",
+                name = "Studio Reel Alpha",
+                creationMode = CreationMode.VIDEO_EDIT.name,
+                status = ProjectStatus.IN_PROGRESS.name,
+                aspectRatioLabel = "9:16",
+                resolutionLabel = "1080p",
+                frameRate = 30,
+                durationUs = 12_000_000L,
+                thumbnailUri = null,
+                assetCount = 3,
+                noiseCleanEnabled = false,
+                projectFilePath = "/tmp/p_clean_1.json",
+                schemaVersion = 1,
+                createdAt = 1_700_000_000_000L,
+                updatedAt = 1_700_000_000_000L
+            )
+        )
+        var duplicatedId: String? = null
+
+        composeRule.setContent {
+            KimoTheme {
+                ProjectsScreen(
+                    projects = sampleProjects,
+                    hapticsEnabled = false,
+                    onOpenProject = {},
+                    onRenameProject = { _, _ -> },
+                    onDuplicateProject = { duplicatedId = it },
+                    onDeleteProject = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Card should stay clean: single overflow menu button instead of exposed action buttons
+        composeRule.onNodeWithTag("project_card_p_clean_1").assertIsDisplayed()
+        assertEquals(
+            0,
+            composeRule.onAllNodesWithTag("project_rename_p_clean_1").fetchSemanticsNodes().size
+        )
+        composeRule.onNodeWithTag("project_menu_p_clean_1").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("project_duplicate_p_clean_1").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals("p_clean_1", duplicatedId)
+
+        // Multi-select header shows max 2 direct actions (All/None + Delete) and places remaining in overflow menu
+        composeRule.onNodeWithTag("projects_batch_select_toggle").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("projects_batch_action_bar").assertIsDisplayed()
+        composeRule.onNodeWithTag("projects_batch_select_all").assertIsDisplayed()
+        composeRule.onNodeWithTag("projects_batch_delete").assertIsDisplayed()
+        assertEquals(
+            0,
+            composeRule.onAllNodesWithTag("projects_batch_folder").fetchSemanticsNodes().size
+        )
+        composeRule.onNodeWithTag("projects_batch_more_menu").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("projects_batch_fav").assertIsDisplayed()
+        composeRule.onNodeWithTag("projects_batch_folder").assertIsDisplayed()
     }
 }
