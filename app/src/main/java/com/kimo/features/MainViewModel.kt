@@ -101,6 +101,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
@@ -211,6 +212,7 @@ class MainViewModel(
     private var audioExtractionJob: Job? = null
     private var thumbnailRefreshJob: Job? = null
     private var proxyGenerationJob: Job? = null
+    private var loadProjectJob: Job? = null
 
     private val _fillerRemovalUiState = MutableStateFlow(com.kimo.features.studio.FillerRemovalUiState())
     val fillerRemovalUiState: StateFlow<com.kimo.features.studio.FillerRemovalUiState> =
@@ -475,11 +477,19 @@ class MainViewModel(
 
     init {
         viewModelScope.launch(container.dispatchers.io) {
-            container.modelRegistryRepository.ensureSeeded()
-            refreshModelStorageStats()
+            runCatching { container.modelRegistryRepository.ensureSeeded() }
+            runCatching { refreshModelStorageStats() }
         }
         viewModelScope.launch {
-            container.settingsRepository.settingsFlow.collect {
+            container.settingsRepository.settingsFlow
+                .catch { _settingsLoaded.value = true }
+                .collect {
+                    _settingsLoaded.value = true
+                }
+        }
+        viewModelScope.launch {
+            delay(900L)
+            if (!_settingsLoaded.value) {
                 _settingsLoaded.value = true
             }
         }
@@ -537,25 +547,48 @@ class MainViewModel(
         pendingDraftProject = null
         debouncedSaveJob?.cancel()
         debouncedSaveJob = null
-        viewModelScope.launch {
-            if (toFlush != null) {
-                container.projectRepository.saveProject(toFlush)
+        loadProjectJob?.cancel()
+        _activeProjectState.value = ProjectLoadState.Loading
+
+        if (toFlush != null && toFlush.id != projectId) {
+            viewModelScope.launch(container.dispatchers.io) {
+                runCatching { container.projectRepository.saveProject(toFlush) }
             }
-            _activeProjectState.value = ProjectLoadState.Loading
-            val loaded = container.projectRepository.loadProject(projectId)
-            if (loaded != null) {
-                resetEditorSession(loaded)
-                val recoveryDraft = container.projectRecoveryManager.hasNewerRecoveryDraft(
-                    projectId = loaded.id,
-                    committedUpdatedAtMs = loaded.updatedAt
+        }
+
+        loadProjectJob = viewModelScope.launch {
+            try {
+                if (toFlush != null && toFlush.id == projectId) {
+                    runCatching { container.projectRepository.saveProject(toFlush) }
+                }
+                val loaded = withContext(container.dispatchers.io) {
+                    container.projectRepository.loadProject(projectId)
+                }
+                if (loaded != null) {
+                    resetEditorSession(loaded)
+                    val recoveryDraft = runCatching {
+                        container.projectRecoveryManager.hasNewerRecoveryDraft(
+                            projectId = loaded.id,
+                            committedUpdatedAtMs = loaded.updatedAt
+                        )
+                    }.getOrNull()
+                    _pendingRecoveryDraft.value = recoveryDraft
+                    _projectCheckpoints.value = runCatching {
+                        container.projectRecoveryManager.listCheckpoints(loaded.id)
+                    }.getOrDefault(emptyList())
+                    refreshAssetsAndThumbnails(loaded)
+                    scheduleAudioExtractionAndWaveforms(loaded.id)
+                    enqueueProxyGenerationForProject(loaded.id)
+                } else {
+                    _activeProjectState.value = ProjectLoadState.Error("Project file could not be opened.")
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                container.logger.error("MainViewModel", "Failed to load project $projectId", t)
+                _activeProjectState.value = ProjectLoadState.Error(
+                    t.message?.takeIf { it.isNotBlank() } ?: "Project file could not be opened."
                 )
-                _pendingRecoveryDraft.value = recoveryDraft
-                _projectCheckpoints.value = container.projectRecoveryManager.listCheckpoints(loaded.id)
-                refreshAssetsAndThumbnails(loaded)
-                scheduleAudioExtractionAndWaveforms(loaded.id)
-                enqueueProxyGenerationForProject(loaded.id)
-            } else {
-                _activeProjectState.value = ProjectLoadState.Error("Project file could not be opened.")
             }
         }
     }

@@ -109,6 +109,7 @@ import com.kimo.feature.camera.presentation.components.CameraMusicBottomDrawer
 import com.kimo.feature.camera.presentation.components.CameraOpenerEditDrawer
 import com.kimo.feature.camera.presentation.components.CameraPreview
 import com.kimo.feature.camera.presentation.components.CameraProModeHud
+import com.kimo.feature.camera.presentation.components.CameraProRightDrawer
 import com.kimo.feature.camera.presentation.components.CameraRetouchBottomDock
 import com.kimo.feature.camera.presentation.components.CameraRetouchParam
 import com.kimo.feature.camera.presentation.components.CameraRetouchParamSelector
@@ -160,8 +161,11 @@ fun CameraScreen(
     val nothingLutPresets by viewModel.nothingLutPresets.collectAsStateWithLifecycle()
     val activeNothingLutSlot by viewModel.activeNothingLutSlot.collectAsStateWithLifecycle()
     val nothingLutIntensity by viewModel.nothingLutIntensity.collectAsStateWithLifecycle()
+    val liveHistogramBins by viewModel.liveHistogramBins.collectAsStateWithLifecycle()
+    val liveAudioTelemetry by viewModel.liveAudioTelemetry.collectAsStateWithLifecycle()
 
     var showNothingLutStrip by remember { mutableStateOf(false) }
+    var proRightDrawerExpanded by remember { mutableStateOf(false) }
     var railExpanded by remember { mutableStateOf(true) }
     var holdBaseZoomRatio by remember { mutableFloatStateOf(1f) }
     var railInteractionToken by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -195,6 +199,15 @@ fun CameraScreen(
     LaunchedEffect(state.teleprompter.visible, state.activeTool, state.showSettingsSheet) {
         if (state.teleprompter.visible || state.activeTool != null) {
             railExpanded = false
+        }
+        if (state.showSettingsSheet || state.activeTool != null) {
+            proRightDrawerExpanded = false
+        }
+    }
+
+    LaunchedEffect(state.captureMode, state.recordingPhase) {
+        if (state.captureMode != CameraCaptureMode.PRO || state.recordingPhase != RecordingPhase.IDLE) {
+            proRightDrawerExpanded = false
         }
     }
 
@@ -400,6 +413,10 @@ fun CameraScreen(
                 onSwapDualCamera = viewModel::swapDualCamera,
                 onCloseDualCamera = { viewModel.setDualCameraMode(DualCameraMode.OFF) },
                 liveTileBitmapProvider = { liveTileBitmapState.value },
+                liveHistogramBins = liveHistogramBins,
+                liveAudioLevelDb = liveAudioTelemetry.levelDb,
+                liveAudioPeakHoldDb = liveAudioTelemetry.peakHoldDb,
+                liveAudioClipping = liveAudioTelemetry.isClipping,
                 frozenSlotBitmaps = frozenPanelImageBitmaps,
                 onDualHardwareStateChanged = viewModel::setDualHardwareConcurrentActive,
                 onSelectMultiPanelSlot = viewModel::selectMultiPanelSlot,
@@ -656,12 +673,13 @@ fun CameraScreen(
                 }
             }
 
-            // Translucent tap-outside dismiss backdrop behind ALL open camera windows, tool sheets & filter/effect docks
+            // Translucent tap-outside dismiss backdrop behind ALL open camera windows, tool sheets, Pro drawer & filter/effect docks
             val hasDismissibleOverlay = hudMode is CameraHudMode.ToolsWindow ||
                 hudMode.activeSheetToolOrNull != null ||
                 isIphoneFilterHud ||
                 isEffectsSwipeHud ||
-                isRetouchHud
+                isRetouchHud ||
+                proRightDrawerExpanded
             AnimatedVisibility(
                 visible = hasDismissibleOverlay,
                 enter = fadeIn(tween(150)),
@@ -677,6 +695,7 @@ fun CameraScreen(
                             indication = null
                         ) {
                             KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            proRightDrawerExpanded = false
                             if (hudMode is CameraHudMode.ToolsWindow) {
                                 viewModel.setShowSettingsSheet(false)
                             } else {
@@ -984,7 +1003,7 @@ fun CameraScreen(
                                     frameGuide = state.quality.cinemaFrameGuide,
                                     dualCameraMode = state.dualCameraMode,
                                     hapticsEnabled = hapticsEnabled,
-                                    liveHistogramBins = state.liveHistogramBins,
+                                    liveHistogramBins = liveHistogramBins,
                                     savedPresets = state.savedProPresets,
                                     pinnedQuickRecipes = state.savedFramePresets.filter { it.isPinnedQuickRecipe }.take(2),
                                     onSetSubModeVideo = viewModel::setProSubModeVideo,
@@ -1016,6 +1035,9 @@ fun CameraScreen(
                                     onCycleMicGain = viewModel::cycleMicGainPreset,
                                     onToggleHeadphoneMonitor = viewModel::toggleHeadphoneMonitor,
                                     onResetSelectedToAuto = viewModel::resetSelectedProParameterToAuto,
+                                    renderRightDrawerInOverlay = false,
+                                    drawerExpanded = proRightDrawerExpanded,
+                                    onDrawerExpandedChange = { proRightDrawerExpanded = it },
                                     modifier = Modifier.fillMaxWidth()
                                 )
                             } else if (isCapturing) {
@@ -1333,6 +1355,51 @@ fun CameraScreen(
                         }
                     }
                 }
+            }
+
+            // Right-side Interactive Drag Drawer for Pro Mode Visual Previews & Switches
+            val showProRightDrawer = state.captureMode == CameraCaptureMode.PRO &&
+                !isCapturing &&
+                !isFramesDeckHud &&
+                hudMode.activeSheetToolOrNull == null &&
+                !isIphoneFilterHud &&
+                !isEffectsSwipeHud &&
+                !isRetouchHud &&
+                hudMode !is CameraHudMode.ToolsWindow
+            if (showProRightDrawer) {
+                CameraProRightDrawer(
+                    expanded = proRightDrawerExpanded,
+                    onExpandedChange = { proRightDrawerExpanded = it },
+                    config = state.manualPro,
+                    anamorphic = state.quality.anamorphicDeSqueeze,
+                    frameGuide = state.quality.cinemaFrameGuide,
+                    dualCameraMode = state.dualCameraMode,
+                    hapticsEnabled = hapticsEnabled,
+                    liveHistogramBins = liveHistogramBins,
+                    savedPresets = state.savedProPresets,
+                    pinnedQuickRecipes = state.savedFramePresets.filter { it.isPinnedQuickRecipe }.take(2),
+                    onToggleFocusPeaking = viewModel::toggleFocusPeaking,
+                    onToggleZebraStripes = viewModel::toggleZebraStripes,
+                    onToggleFalseColor = viewModel::toggleFalseColor,
+                    onCycleCineMist = viewModel::cycleCineMist,
+                    onToggleShutter180Lock = viewModel::toggleShutterAngle180Lock,
+                    onToggleHistogram = viewModel::toggleExposureHistogram,
+                    onCycleAnamorphic = viewModel::cycleAnamorphicDeSqueeze,
+                    onCycleFrameGuide = viewModel::cycleCinemaFrameGuide,
+                    onCycleDualCamera = viewModel::cycleDualCameraMode,
+                    onTapPreset = viewModel::onProPresetTapped,
+                    onLongPressSavePreset = viewModel::saveProPreset,
+                    onTapPinnedRecipe = viewModel::applySavedFramePreset,
+                    onToggleSplitScreen = viewModel::toggleSplitScreen,
+                    onToggleLightTrails = viewModel::toggleLightTrails,
+                    onCycleIntervalometer = viewModel::cycleIntervalometerMode,
+                    onToggleIntervalometerRun = viewModel::toggleIntervalometerCapture,
+                    onCycleMicGain = viewModel::cycleMicGainPreset,
+                    onToggleHeadphoneMonitor = viewModel::toggleHeadphoneMonitor,
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .zIndex(30f)
+                )
             }
 
             // Full-Screen Nothing OS Presets-style Frame Card Picker overlay

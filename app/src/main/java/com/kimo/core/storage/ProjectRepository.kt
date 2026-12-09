@@ -123,7 +123,7 @@ class ProjectRepository(
             ?.takeIf { File(it).exists() }
             ?.let { android.net.Uri.fromFile(File(it)).toString() }
             ?: existing?.thumbnailUri?.takeIf { it.isNotBlank() }
-            ?: extractOrResolveRepresentativeThumbnail(updated)
+            ?: runCatching { extractOrResolveRepresentativeThumbnail(updated) }.getOrNull()
 
         val computedStatus = when {
             updated.status == com.kimo.core.model.ProjectStatus.EXPORTED -> com.kimo.core.model.ProjectStatus.EXPORTED

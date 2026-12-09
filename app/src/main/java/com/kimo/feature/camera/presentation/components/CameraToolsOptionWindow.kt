@@ -11,16 +11,12 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -69,9 +65,9 @@ import com.kimo.feature.camera.domain.model.CameraResolution
 import com.kimo.feature.camera.domain.model.CameraTool
 import com.kimo.feature.camera.domain.model.TimerCountdownMode
 
-private val TOOLS_GRID_BG = Color.Black.copy(alpha = 0.72f)
-private val TOOLS_GRID_DIVIDER = Color.White.copy(alpha = 0.14f)
-private val TOOLS_GRID_ACTIVE_ACCENT = Color(0xFFFF3B30)
+private val TOOLS_PANEL_BG = Color(0xFF0A0B0E).copy(alpha = 0.88f)
+private val TOOLS_HAIRLINE = Color.White.copy(alpha = 0.10f)
+private val TOOLS_ACTIVE_ACCENT = Color(0xFFFF3B30)
 
 private val CAMERA_CANVAS_PRESETS = listOf(
     AspectRatioPreset.PORTRAIT_9_16,
@@ -86,6 +82,7 @@ private data class CameraToolGridCell(
     val icon: ImageVector,
     val label: String,
     val active: Boolean,
+    val accentColor: Color = TOOLS_ACTIVE_ACCENT,
     val enabled: Boolean = true,
     val testTag: String,
     val onClick: () -> Unit
@@ -104,11 +101,11 @@ private fun creatorToolIcon(tool: CameraTool, active: Boolean): ImageVector = wh
 }
 
 /**
- * Unified Bottom-Right Camera Tools & Creator Studio Drawer:
- * - Houses ALL creator tools (moved cleanly from the left side rail so the viewfinder stays 100% open),
- *   the live Canvas / Aspect Ratio selector (`9:16`, `3:4`, `4:3`, `1:1`, `4:5`, `16:9`),
- *   and all camera controls (Flash, Night, Timer, H-Lock, Res, FPS, HDR, Mic, VU Meter, Voice Iso, Grid, Level, More, Close).
- * - Triggered by tapping the bottom-right Tools icon OR long-pressing the active mode pill.
+ * Clean Nothing-Camera-inspired More Options panel:
+ * - Slim header with mode label, borderless Settings icon, and borderless Close icon.
+ * - Borderless inline aspect-ratio / canvas size strip with subtle gold active dot.
+ * - Unified borderless 4-column icon + label toggle grid integrating Creator Tools & Camera Controls
+ *   with zero inner cell borders or card clutter.
  */
 @Composable
 fun CameraToolsOptionWindow(
@@ -157,14 +154,14 @@ fun CameraToolsOptionWindow(
         enter = fadeIn() +
             slideInVertically(spring(dampingRatio = 0.74f, stiffness = 480f)) { it / 5 } +
             scaleIn(
-                initialScale = 0.88f,
+                initialScale = 0.90f,
                 transformOrigin = TransformOrigin(0.84f, 1.0f),
                 animationSpec = spring(dampingRatio = 0.74f, stiffness = 480f)
             ),
         exit = fadeOut() +
             slideOutVertically(spring(dampingRatio = 0.88f, stiffness = 540f)) { it / 5 } +
             scaleOut(
-                targetScale = 0.90f,
+                targetScale = 0.92f,
                 transformOrigin = TransformOrigin(0.84f, 1.0f),
                 animationSpec = spring(dampingRatio = 0.88f, stiffness = 540f)
             ),
@@ -186,6 +183,7 @@ fun CameraToolsOptionWindow(
             },
             label = if (flashMode == CameraFlashMode.OFF) "Flash" else flashMode.label,
             active = flashMode != CameraFlashMode.OFF,
+            accentColor = KimoPalette.FocusGold,
             testTag = "camera_flash_button",
             onClick = {
                 KimoHaptics.performSnapTick(view, hapticsEnabled)
@@ -196,6 +194,7 @@ fun CameraToolsOptionWindow(
             icon = if (timerMode != TimerCountdownMode.OFF) CameraIcons.TimerActive else CameraIcons.Timer,
             label = if (timerMode == TimerCountdownMode.OFF) "Timer" else timerMode.label,
             active = timerMode != TimerCountdownMode.OFF,
+            accentColor = KimoPalette.FocusGold,
             testTag = "camera_hold_opt_timer",
             onClick = {
                 KimoHaptics.performSnapTick(view, hapticsEnabled)
@@ -216,6 +215,7 @@ fun CameraToolsOptionWindow(
             icon = CameraIcons.Grid,
             label = "Grid",
             active = quality.showGrid,
+            accentColor = KimoPalette.FocusGold,
             testTag = "camera_tools_opt_grid",
             onClick = {
                 KimoHaptics.performSnapTick(view, hapticsEnabled)
@@ -226,6 +226,7 @@ fun CameraToolsOptionWindow(
             icon = CameraIcons.Level,
             label = "Level",
             active = quality.showLevelIndicator,
+            accentColor = KimoPalette.FocusGold,
             testTag = "camera_tools_opt_level",
             onClick = {
                 KimoHaptics.performSnapTick(view, hapticsEnabled)
@@ -236,6 +237,7 @@ fun CameraToolsOptionWindow(
             icon = EditorIcons.AspectRatio,
             label = resShort,
             active = quality.resolution >= CameraResolution.UHD_4K,
+            accentColor = KimoPalette.FocusGold,
             enabled = supportedResolutions.size > 1,
             testTag = "camera_hold_opt_resolution",
             onClick = {
@@ -247,6 +249,7 @@ fun CameraToolsOptionWindow(
             icon = CameraIcons.Speed,
             label = "${quality.fps} FPS",
             active = quality.fps >= 60,
+            accentColor = KimoPalette.FocusGold,
             enabled = supportedFps.size > 1,
             testTag = "camera_hold_opt_fps",
             onClick = {
@@ -258,6 +261,7 @@ fun CameraToolsOptionWindow(
             icon = AppIcons.Sparkle,
             label = "HDR",
             active = quality.colorMode == CameraColorMode.HDR,
+            accentColor = KimoPalette.FocusGold,
             testTag = "camera_tools_opt_hdr",
             onClick = {
                 KimoHaptics.performSnapTick(view, hapticsEnabled)
@@ -268,6 +272,7 @@ fun CameraToolsOptionWindow(
             icon = if (quality.recordAudio) AudioIcons.Microphone else AudioIcons.VolumeMute,
             label = if (quality.recordAudio) "Mic" else "Muted",
             active = !quality.recordAudio,
+            accentColor = TOOLS_ACTIVE_ACCENT,
             testTag = "camera_tools_opt_mic",
             onClick = {
                 KimoHaptics.performSnapTick(view, hapticsEnabled)
@@ -278,6 +283,7 @@ fun CameraToolsOptionWindow(
             icon = AudioIcons.Waveform,
             label = "VU Meter",
             active = quality.audioMeterEnabled,
+            accentColor = KimoPalette.FocusGold,
             enabled = quality.recordAudio,
             testTag = "camera_tools_opt_vu_meter",
             onClick = {
@@ -289,6 +295,7 @@ fun CameraToolsOptionWindow(
             icon = AudioIcons.Voiceover,
             label = "Voice Iso",
             active = quality.voiceIsolationEnabled,
+            accentColor = KimoPalette.FocusGold,
             enabled = quality.recordAudio,
             testTag = "camera_tools_opt_voice_iso",
             onClick = {
@@ -300,34 +307,15 @@ fun CameraToolsOptionWindow(
             icon = if (nightBoostEnabled) AppIcons.SparkleFilled else AppIcons.Sparkle,
             label = "Night",
             active = nightBoostEnabled,
+            accentColor = KimoPalette.FocusGold,
             testTag = "camera_night_boost_button",
             onClick = {
                 KimoHaptics.performSnapTick(view, hapticsEnabled)
                 onToggleNightBoost()
             }
         )
-        val settingsCell = CameraToolGridCell(
-            icon = AppIcons.Settings,
-            label = "Settings",
-            active = false,
-            testTag = "camera_open_full_settings_btn",
-            onClick = {
-                KimoHaptics.performSnapTick(view, hapticsEnabled)
-                onOpenFullSettings()
-            }
-        )
-        val closeCell = CameraToolGridCell(
-            icon = AppIcons.Close,
-            label = "Close",
-            active = false,
-            testTag = "camera_tools_close_button",
-            onClick = {
-                KimoHaptics.performSnapTick(view, hapticsEnabled)
-                onDismiss()
-            }
-        )
 
-        val cells: List<CameraToolGridCell> = when (captureMode) {
+        val hardwareCells: List<CameraToolGridCell> = when (captureMode) {
             CameraCaptureMode.ACTION -> buildList {
                 add(flashCell)
                 add(nightBoostCell)
@@ -340,8 +328,6 @@ fun CameraToolsOptionWindow(
                 add(voiceIsoCell)
                 add(gridCell)
                 add(levelCell)
-                add(settingsCell)
-                add(closeCell)
             }
             CameraCaptureMode.PHOTO, CameraCaptureMode.PORTRAIT -> buildList {
                 add(flashCell)
@@ -350,8 +336,6 @@ fun CameraToolsOptionWindow(
                 if (supportsHdr) add(hdrCell)
                 add(gridCell)
                 add(levelCell)
-                add(settingsCell)
-                add(closeCell)
             }
             CameraCaptureMode.PRO, CameraCaptureMode.DUAL -> buildList {
                 add(flashCell)
@@ -363,8 +347,6 @@ fun CameraToolsOptionWindow(
                 add(voiceIsoCell)
                 add(gridCell)
                 add(levelCell)
-                add(settingsCell)
-                add(closeCell)
             }
             CameraCaptureMode.SLOW_MO -> listOf(
                 flashCell,
@@ -372,9 +354,7 @@ fun CameraToolsOptionWindow(
                 timerCell,
                 resCell,
                 gridCell,
-                levelCell,
-                settingsCell,
-                closeCell
+                levelCell
             )
             CameraCaptureMode.VIDEO -> buildList {
                 add(flashCell)
@@ -389,19 +369,36 @@ fun CameraToolsOptionWindow(
                 add(voiceIsoCell)
                 add(gridCell)
                 add(levelCell)
-                add(settingsCell)
-                add(closeCell)
             }
         }
 
-        val rows = cells.chunked(4)
+        val creatorCells: List<CameraToolGridCell> = availableCreatorTools.map { tool ->
+            val isOpen = activeCreatorTool == tool
+            val isConfigured = isCreatorToolActive(tool)
+            val label = if (tool == CameraTool.SPEED && !speedLabel.isNullOrBlank()) {
+                speedLabel
+            } else {
+                tool.label
+            }
+            CameraToolGridCell(
+                icon = creatorToolIcon(tool, isOpen || isConfigured),
+                label = label,
+                active = isOpen || isConfigured,
+                accentColor = if (isOpen) KimoPalette.FocusGold else TOOLS_ACTIVE_ACCENT,
+                testTag = "camera_rail_${tool.name.lowercase()}",
+                onClick = {
+                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                    onSelectCreatorTool(tool)
+                }
+            )
+        }
 
         Surface(
-            shape = RoundedCornerShape(22.dp),
-            color = TOOLS_GRID_BG,
-            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
+            shape = RoundedCornerShape(24.dp),
+            color = TOOLS_PANEL_BG,
+            border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.16f)),
             modifier = Modifier
-                .widthIn(max = 396.dp)
+                .widthIn(max = 388.dp)
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp)
                 .testTag("camera_mode_hold_options")
@@ -411,231 +408,209 @@ fun CameraToolsOptionWindow(
                     .fillMaxWidth()
                     .heightIn(max = 430.dp)
                     .verticalScroll(rememberScrollState())
+                    .padding(top = 6.dp, bottom = 10.dp)
             ) {
-                // Section 1: Integrated Canvas / Aspect Ratio Selector
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                // Top Header Bar: Mode indicator + Borderless Settings & Close actions (Nothing style)
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp)
-                        .testTag("camera_tools_canvas_section")
+                        .padding(start = 16.dp, end = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "CANVAS SIZE",
+                            text = captureMode.label.uppercase(),
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontFamily = JetBrainsMonoFontFamily,
-                                fontSize = 9.5.sp,
+                                fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
-                                letterSpacing = 0.9.sp
+                                letterSpacing = 1.0.sp
                             ),
-                            color = Color.White.copy(alpha = 0.68f)
+                            color = Color.White.copy(alpha = 0.62f)
+                        )
+                        Text(
+                            text = "•",
+                            fontSize = 10.sp,
+                            color = Color.White.copy(alpha = 0.35f)
                         )
                         Text(
                             text = quality.aspectRatio.label,
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontFamily = JetBrainsMonoFontFamily,
                                 fontSize = 10.sp,
-                                fontWeight = FontWeight.ExtraBold
+                                fontWeight = FontWeight.SemiBold
                             ),
                             color = KimoPalette.FocusGold
                         )
                     }
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        CAMERA_CANVAS_PRESETS.forEach { preset ->
-                            val selected = quality.aspectRatio == preset
-                            Box(
-                                contentAlignment = Alignment.Center,
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .clickable {
+                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                    onOpenFullSettings()
+                                }
+                                .testTag("camera_open_full_settings_btn")
+                        ) {
+                            Icon(
+                                imageVector = AppIcons.Settings,
+                                contentDescription = "Camera settings",
+                                tint = Color.White.copy(alpha = 0.88f),
                                 modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .height(34.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(
-                                        if (selected) KimoPalette.FocusGold else Color.White.copy(alpha = 0.10f)
-                                    )
-                                    .border(
-                                        width = 0.85.dp,
-                                        color = if (selected) KimoPalette.FocusGold else Color.White.copy(alpha = 0.24f),
-                                        shape = RoundedCornerShape(10.dp)
-                                    )
-                                    .clickable {
-                                        KimoHaptics.performSegmentSelect(view, hapticsEnabled)
-                                        onSelectAspectRatio(preset)
-                                    }
-                                    .padding(horizontal = 11.dp)
-                                    .testTag("camera_canvas_ratio_${preset.name.lowercase()}")
-                            ) {
-                                Text(
-                                    text = if (preset == AspectRatioPreset.PORTRAIT_9_16) "9:16 Full" else preset.label,
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontFamily = JetBrainsMonoFontFamily,
-                                        fontSize = 10.5.sp,
-                                        fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold
-                                    ),
-                                    color = if (selected) Color.Black else Color.White.copy(alpha = 0.92f),
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
+                                    .size(19.dp)
+                                    .graphicsLayer { rotationZ = optionRot }
+                            )
+                        }
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .clickable {
+                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                    onDismiss()
+                                }
+                                .testTag("camera_tools_close_button")
+                        ) {
+                            Icon(
+                                imageVector = AppIcons.Close,
+                                contentDescription = "Close options",
+                                tint = Color.White.copy(alpha = 0.78f),
+                                modifier = Modifier.size(19.dp)
+                            )
                         }
                     }
                 }
 
-                // Section 2: All Creator Studio Tools (moved from floating left side rail into More menu)
-                if (availableCreatorTools.isNotEmpty()) {
-                    HorizontalDivider(thickness = 0.5.dp, color = TOOLS_GRID_DIVIDER)
+                // Integrated Borderless Aspect Ratio / Canvas Size Strip
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 2.dp)
+                        .testTag("camera_tools_canvas_section"),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CAMERA_CANVAS_PRESETS.forEach { preset ->
+                        val selected = quality.aspectRatio == preset
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    KimoHaptics.performSegmentSelect(view, hapticsEnabled)
+                                    onSelectAspectRatio(preset)
+                                }
+                                .testTag("camera_canvas_ratio_${preset.name.lowercase()}")
+                        ) {
+                            Text(
+                                text = preset.label,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium
+                                ),
+                                color = if (selected) KimoPalette.FocusGold else Color.White.copy(alpha = 0.72f),
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Box(
+                                modifier = Modifier
+                                    .width(if (selected) 14.dp else 0.dp)
+                                    .height(2.dp)
+                                    .clip(CircleShape)
+                                    .background(if (selected) KimoPalette.FocusGold else Color.Transparent)
+                            )
+                        }
+                    }
+                }
+
+                HorizontalDivider(
+                    thickness = 0.5.dp,
+                    color = TOOLS_HAIRLINE,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+                )
+
+                // Borderless 4-column Creator Tools Grid (integrated directly in same style)
+                if (creatorCells.isNotEmpty()) {
                     Column(
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                            .padding(horizontal = 8.dp)
                             .testTag("camera_tools_creator_section")
                     ) {
-                        Text(
-                            text = "CREATOR TOOLS",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontSize = 9.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 0.9.sp
-                            ),
-                            color = Color.White.copy(alpha = 0.68f)
+                        BorderlessToolsGridRows(
+                            cells = creatorCells,
+                            optionRotationDeg = optionRot
                         )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            availableCreatorTools.forEach { tool ->
-                                val isOpen = activeCreatorTool == tool
-                                val isConfigured = isCreatorToolActive(tool)
-                                val label = if (tool == CameraTool.SPEED && !speedLabel.isNullOrBlank()) {
-                                    speedLabel
-                                } else {
-                                    tool.label
-                                }
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .widthIn(min = 56.dp)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(
-                                            when {
-                                                isOpen -> KimoPalette.FocusGold.copy(alpha = 0.24f)
-                                                isConfigured -> TOOLS_GRID_ACTIVE_ACCENT.copy(alpha = 0.22f)
-                                                else -> Color.White.copy(alpha = 0.08f)
-                                            }
-                                        )
-                                        .border(
-                                            width = 0.9.dp,
-                                            color = when {
-                                                isOpen -> KimoPalette.FocusGold
-                                                isConfigured -> TOOLS_GRID_ACTIVE_ACCENT.copy(alpha = 0.85f)
-                                                else -> Color.White.copy(alpha = 0.22f)
-                                            },
-                                            shape = RoundedCornerShape(14.dp)
-                                        )
-                                        .clickable {
-                                            KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                            onSelectCreatorTool(tool)
-                                        }
-                                        .padding(horizontal = 10.dp, vertical = 8.dp)
-                                        .testTag("camera_rail_${tool.name.lowercase()}")
-                                ) {
-                                    Box {
-                                        Icon(
-                                            imageVector = creatorToolIcon(tool, isOpen || isConfigured),
-                                            contentDescription = tool.label,
-                                            tint = when {
-                                                isOpen -> KimoPalette.FocusGold
-                                                isConfigured -> TOOLS_GRID_ACTIVE_ACCENT
-                                                else -> Color.White.copy(alpha = 0.94f)
-                                            },
-                                            modifier = Modifier
-                                                .size(20.dp)
-                                                .graphicsLayer { rotationZ = optionRot }
-                                        )
-                                        if (isConfigured && !isOpen) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .align(Alignment.TopEnd)
-                                                    .size(5.dp)
-                                                    .clip(CircleShape)
-                                                    .background(TOOLS_GRID_ACTIVE_ACCENT)
-                                            )
-                                        }
-                                    }
-                                    Text(
-                                        text = label,
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontSize = 10.sp,
-                                            fontWeight = if (isOpen || isConfigured) FontWeight.Bold else FontWeight.Medium
-                                        ),
-                                        color = when {
-                                            isOpen -> KimoPalette.FocusGold
-                                            isConfigured -> Color.White
-                                            else -> Color.White.copy(alpha = 0.88f)
-                                        },
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        }
                     }
+                    HorizontalDivider(
+                        thickness = 0.5.dp,
+                        color = TOOLS_HAIRLINE,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+                    )
                 }
 
-                HorizontalDivider(thickness = 0.5.dp, color = TOOLS_GRID_DIVIDER)
+                // Borderless 4-column Camera Hardware Controls Grid
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp)
+                ) {
+                    BorderlessToolsGridRows(
+                        cells = hardwareCells,
+                        optionRotationDeg = optionRot
+                    )
+                }
+            }
+        }
+    }
+}
 
-                // Section 3: 4-Column Camera Hardware Controls Grid
-                rows.forEachIndexed { rowIdx, rowCells ->
-                    if (rowIdx > 0) {
-                        HorizontalDivider(thickness = 0.5.dp, color = TOOLS_GRID_DIVIDER)
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(IntrinsicSize.Min)
-                    ) {
-                        for (colIdx in 0 until 4) {
-                            if (colIdx > 0) {
-                                Box(
-                                    modifier = Modifier
-                                        .width(0.5.dp)
-                                        .fillMaxHeight()
-                                        .background(TOOLS_GRID_DIVIDER)
-                                )
-                            }
-                            val cell = rowCells.getOrNull(colIdx)
-                            if (cell != null) {
-                                ToolsGridTile(
-                                    cell = cell,
-                                    optionRotationDeg = optionRot,
-                                    modifier = Modifier.weight(1f)
-                                )
-                            } else {
-                                Spacer(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(68.dp)
-                                )
-                            }
-                        }
+@Composable
+private fun BorderlessToolsGridRows(
+    cells: List<CameraToolGridCell>,
+    optionRotationDeg: Float
+) {
+    val rows = cells.chunked(4)
+    Column(
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        rows.forEach { rowCells ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Start,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                for (colIdx in 0 until 4) {
+                    val cell = rowCells.getOrNull(colIdx)
+                    if (cell != null) {
+                        BorderlessToolsTile(
+                            cell = cell,
+                            optionRotationDeg = optionRotationDeg,
+                            modifier = Modifier.weight(1f)
+                        )
+                    } else {
+                        Spacer(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(62.dp)
+                        )
                     }
                 }
             }
@@ -644,24 +619,30 @@ fun CameraToolsOptionWindow(
 }
 
 @Composable
-private fun ToolsGridTile(
+private fun BorderlessToolsTile(
     cell: CameraToolGridCell,
     optionRotationDeg: Float = 0f,
     modifier: Modifier = Modifier
 ) {
-    val contentColor = when {
-        !cell.enabled -> Color.White.copy(alpha = 0.34f)
-        cell.active -> TOOLS_GRID_ACTIVE_ACCENT
-        else -> Color.White.copy(alpha = 0.92f)
+    val iconTint = when {
+        !cell.enabled -> Color.White.copy(alpha = 0.30f)
+        cell.active -> cell.accentColor
+        else -> Color.White.copy(alpha = 0.90f)
+    }
+    val textTint = when {
+        !cell.enabled -> Color.White.copy(alpha = 0.30f)
+        cell.active -> Color.White
+        else -> Color.White.copy(alpha = 0.78f)
     }
 
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
-            .height(68.dp)
+            .height(62.dp)
             .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(14.dp))
             .clickable(enabled = cell.enabled, onClick = cell.onClick)
-            .padding(horizontal = 4.dp, vertical = 6.dp)
+            .padding(horizontal = 4.dp, vertical = 4.dp)
             .testTag(cell.testTag)
     ) {
         Column(
@@ -671,21 +652,33 @@ private fun ToolsGridTile(
                 rotationZ = optionRotationDeg
             }
         ) {
-            Icon(
-                imageVector = cell.icon,
-                contentDescription = cell.label,
-                tint = contentColor,
-                modifier = Modifier.size(21.dp)
-            )
+            Box(contentAlignment = Alignment.TopEnd) {
+                Icon(
+                    imageVector = cell.icon,
+                    contentDescription = cell.label,
+                    tint = iconTint,
+                    modifier = Modifier
+                        .padding(horizontal = 4.dp, vertical = 1.dp)
+                        .size(21.dp)
+                )
+                if (cell.active && cell.enabled) {
+                    Box(
+                        modifier = Modifier
+                            .size(5.dp)
+                            .clip(CircleShape)
+                            .background(cell.accentColor)
+                    )
+                }
+            }
             Spacer(modifier = Modifier.height(5.dp))
             Text(
                 text = cell.label,
                 style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 11.sp,
+                    fontSize = 10.5.sp,
                     letterSpacing = 0.1.sp
                 ),
                 fontWeight = if (cell.active) FontWeight.SemiBold else FontWeight.Normal,
-                color = contentColor,
+                color = textTint,
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis

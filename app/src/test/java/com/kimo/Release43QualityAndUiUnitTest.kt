@@ -26,6 +26,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.kimo.feature.camera.domain.model.CameraFrameCatalog
+import com.kimo.feature.camera.domain.model.CameraFrameCategory
 import com.kimo.feature.camera.domain.model.CameraFrameCustomization
 import com.kimo.feature.camera.domain.model.CameraFrameStyleId
 import com.kimo.feature.camera.domain.model.CameraLookRecipe
@@ -347,9 +349,10 @@ class Release43QualityAndUiUnitTest {
                         modifier = Modifier.align(Alignment.TopEnd)
                     )
                     CameraFrameChevronPill(
-                        frameName = "Polaroid",
+                        customization = CameraFrameCustomization(frameId = CameraFrameStyleId.POLAROID_CLASSIC),
                         hapticsEnabled = false,
-                        onClick = { openedPicker = true },
+                        onOpenPicker = { openedPicker = true },
+                        onClearFrame = {},
                         modifier = Modifier.align(Alignment.TopCenter)
                     )
                 }
@@ -357,7 +360,7 @@ class Release43QualityAndUiUnitTest {
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("live_audio_level_meter").assertIsDisplayed().performClick()
-        composeRule.onNodeWithTag("camera_frame_picker_chevron_button").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("camera_frames_chevron_button").assertIsDisplayed().performClick()
         assertTrue(voiceIsoToggled)
         assertTrue(openedPicker)
     }
@@ -370,25 +373,37 @@ class Release43QualityAndUiUnitTest {
         composeRule.setContent {
             KimoTheme {
                 CameraFramesFullScreenCardPicker(
-                    activeCustomization = CameraFrameCustomization(frameId = CameraFrameStyleId.POLAROID_CLASSIC),
+                    frames = CameraFrameCatalog.frames,
+                    selectedCategory = CameraFrameCategory.ALL,
+                    customization = CameraFrameCustomization(frameId = CameraFrameStyleId.POLAROID_CLASSIC),
                     stampData = CameraLiveStampData(),
-                    liveTileBitmapProvider = { null },
+                    exifSummary = "",
                     locationPermissionGranted = false,
+                    sensorUiRotationDeg = 0f,
                     hapticsEnabled = false,
-                    onSelectFrameAndClose = { selectedFrame = it },
+                    mirrorPreview = false,
+                    liveTileBitmapProvider = { null },
+                    onSelectCategory = {},
+                    onPreviewFrame = { selectedFrame = it },
+                    onConfirmFrame = { selectedFrame = it },
+                    onRequestLocationPermission = {},
                     onSetBorderColor = {},
                     onSetThickness = {},
                     onSetCornerRadius = {},
                     onToggleClock = {},
                     onToggleDate = {},
                     onToggleLocation = {},
+                    onToggle24Hour = {},
+                    onToggleExif = {},
+                    onSetCaption = {},
+                    onResetFrame = {},
                     onDismiss = { dismissedPicker = true }
                 )
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("frames_fullscreen_picker").assertIsDisplayed()
-        composeRule.onNodeWithTag("frames_picker_card_polaroid_classic").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("camera_frames_fullscreen_picker").assertIsDisplayed()
+        composeRule.onNodeWithTag("frame_card_polaroid_classic").assertIsDisplayed().performClick()
         assertEquals(CameraFrameStyleId.POLAROID_CLASSIC, selectedFrame)
         composeRule.onNodeWithTag("frames_picker_close_button").assertIsDisplayed().performClick()
         assertTrue(dismissedPicker)
@@ -415,6 +430,12 @@ class Release43QualityAndUiUnitTest {
                     supportedFps = listOf(30, 60),
                     supportsHdr = true,
                     hapticsEnabled = false,
+                    availableCreatorTools = listOf(com.kimo.feature.camera.domain.model.CameraTool.FRAMES),
+                    onSelectCreatorTool = { tool ->
+                        if (tool == com.kimo.feature.camera.domain.model.CameraTool.FRAMES) {
+                            framesOpened = true
+                        }
+                    },
                     onCycleFlash = {},
                     onToggleHorizontalLock = {},
                     onCycleTimer = {},
@@ -426,21 +447,20 @@ class Release43QualityAndUiUnitTest {
                     onToggleAudio = {},
                     onSelectAspectRatio = { selectedAspect = it },
                     onToggleAudioMeter = { meterToggled = true },
-                    onOpenFramesPicker = { framesOpened = true },
                     onOpenFullSettings = {},
                     onDismiss = {}
                 )
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("camera_tools_aspect_ratio_strip").assertIsDisplayed()
-        composeRule.onNodeWithTag("camera_aspect_landscape_4_3").performClick()
+        composeRule.onNodeWithTag("camera_tools_canvas_section").assertIsDisplayed()
+        composeRule.onNodeWithTag("camera_canvas_ratio_landscape_4_3").performClick()
         assertEquals(com.kimo.core.model.AspectRatioPreset.LANDSCAPE_4_3, selectedAspect)
-        composeRule.onNodeWithTag("camera_aspect_square_1_1").performClick()
+        composeRule.onNodeWithTag("camera_canvas_ratio_square_1_1").performClick()
         assertEquals(com.kimo.core.model.AspectRatioPreset.SQUARE_1_1, selectedAspect)
-        composeRule.onNodeWithTag("camera_tools_opt_audio_meter").performClick()
+        composeRule.onNodeWithTag("camera_tools_opt_vu_meter").performClick()
         assertTrue(meterToggled)
-        composeRule.onNodeWithTag("camera_tools_opt_frames").performClick()
+        composeRule.onNodeWithTag("camera_rail_frames").performClick()
         assertTrue(framesOpened)
     }
 

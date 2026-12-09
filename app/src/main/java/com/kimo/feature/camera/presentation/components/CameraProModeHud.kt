@@ -1,16 +1,23 @@
 package com.kimo.feature.camera.presentation.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,12 +25,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -34,21 +45,33 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kimo.core.ui.icons.AppIcons
@@ -67,9 +90,11 @@ import com.kimo.feature.camera.domain.model.ProControlParameter
 import com.kimo.feature.camera.domain.model.ProPresetSlot
 import com.kimo.feature.camera.domain.model.SavedFramePreset
 import com.kimo.feature.camera.domain.model.SavedProPreset
+import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 private val CINEMA_SHUTTER_STOPS_NS = longArrayOf(
     250_000L,       // 1/4000
@@ -97,11 +122,30 @@ internal fun formatProShutterNs(ns: Long): String {
     }
 }
 
+private enum class ProPreviewKind {
+    FALSE_COLOR_IRE,
+    HISTOGRAM,
+    PRESET_DIAL,
+    PINNED_RECIPE,
+    FOCUS_PEAKING,
+    ZEBRA_STRIPES,
+    CINE_MIST,
+    SHUTTER_180,
+    SPLIT_SCREEN,
+    LIGHT_TRAILS,
+    INTERVALOMETER,
+    ANAMORPHIC,
+    FRAME_GUIDE,
+    DUAL_CAMERA,
+    MIC_GAIN
+}
+
 /**
- * Streamlined, integrated Pro Camera HUD:
- * - Single clean frosted deck over the bottom gradient scrim (uncluttered, easy one-hand reach).
- * - Compact, collapsible Cinema Assists & Presets pill strip (one sleek row instead of bulky graphic boxes).
- * - Segmented tabular `ISO · S · MF · WB · AUTO` controls with an integrated smooth scrub slider directly below.
+ * Clean, uncluttered Pro Camera Bottom HUD paired with [CameraProRightDrawer]:
+ * - Bottom bar focuses on `ISO · S · MF · WB · AUTO`, active tool summary strip + drawer toggle (`PRO·N`),
+ *   optional Rack Focus A/B strip, and the tactile precision scrub slider.
+ * - Full visual preview cards + interactive ON/OFF switches live cleanly in the right-side draggable drawer.
+ * - When `renderRightDrawerInOverlay = true` (standalone rendering), the preview drawer is embedded cleanly above the HUD.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -145,109 +189,709 @@ fun CameraProModeHud(
     onCycleMicGain: () -> Unit = {},
     onToggleHeadphoneMonitor: () -> Unit = {},
     onResetSelectedToAuto: () -> Unit,
+    renderRightDrawerInOverlay: Boolean = true,
+    drawerExpanded: Boolean = true,
+    onDrawerExpandedChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
     val activeAccent = Color(0xFF00E5FF)
-    var assistsExpanded by rememberSaveable { mutableStateOf(true) }
+    var localDrawerExpanded by rememberSaveable { mutableStateOf(drawerExpanded) }
+    val effectiveExpanded = if (renderRightDrawerInOverlay) localDrawerExpanded else drawerExpanded
 
-    val activeAssistCount = listOf(
-        config.falseColorEnabled,
-        config.histogramEnabled,
-        config.focusPeakingEnabled,
-        config.zebraStripesEnabled,
-        config.cineMistStrength != CineMistStrength.OFF,
-        config.shutterAngle180Locked,
-        config.splitScreenEnabled,
-        config.lightTrailsEnabled,
-        config.intervalometerMode != IntervalometerMode.OFF || config.intervalRunning,
-        anamorphic != AnamorphicDeSqueeze.OFF,
-        frameGuide != CinemaFrameGuide.OFF,
-        dualCameraMode != DualCameraMode.OFF,
-        config.micGainPreset.boostDb > 0f || config.headphoneMonitorEnabled
-    ).count { it }
+    val activeAssistTags = remember(config, anamorphic, frameGuide, dualCameraMode) {
+        buildList {
+            if (config.falseColorEnabled) add("IRE")
+            if (config.histogramEnabled) add("HIST")
+            if (config.focusPeakingEnabled) add("PEAK")
+            if (config.zebraStripesEnabled) add("ZEBRA")
+            if (config.cineMistStrength != CineMistStrength.OFF) add("MIST ${config.cineMistStrength.label}")
+            if (config.shutterAngle180Locked) add("180°")
+            if (config.splitScreenEnabled) add("SPLIT")
+            if (config.lightTrailsEnabled) add("TRAILS")
+            if (config.intervalRunning) add("INTVL ${config.intervalShotsCaptured}●")
+            else if (config.intervalometerMode != IntervalometerMode.OFF) add("INTVL ${config.intervalometerMode.label}")
+            if (anamorphic != AnamorphicDeSqueeze.OFF) add(anamorphic.label)
+            if (frameGuide != CinemaFrameGuide.OFF) add(frameGuide.label)
+            if (dualCameraMode != DualCameraMode.OFF) add(dualCameraMode.label)
+            if (config.micGainPreset.boostDb > 0f || config.headphoneMonitorEnabled) add("MIC")
+        }
+    }
 
-    Surface(
-        shape = RoundedCornerShape(22.dp),
-        color = Color.Black.copy(alpha = 0.56f),
-        border = BorderStroke(0.85.dp, Color.White.copy(alpha = 0.16f)),
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp)
-            .testTag("camera_pro_mode_hud")
-    ) {
-        Column(
+    val hudCardContent: @Composable () -> Unit = {
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = Color(0xFF0A0B0E).copy(alpha = 0.68f),
+            border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.16f)),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 8.dp, bottom = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .padding(horizontal = 12.dp)
+                .testTag("camera_pro_mode_hud")
         ) {
-            // Row 1: Compact Cinema Assists strip with collapse toggle
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    .padding(top = 8.dp, bottom = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
+                // Row 1: Ultra-clean PRO Tools Trigger Pill + active mode tags (zero visual clutter)
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier
-                        .height(30.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (activeAssistCount > 0) KimoPalette.FocusGold.copy(alpha = 0.16f)
-                            else Color.White.copy(alpha = 0.08f)
-                        )
-                        .border(
-                            width = 0.8.dp,
-                            color = if (activeAssistCount > 0) KimoPalette.FocusGold.copy(alpha = 0.55f)
-                            else Color.White.copy(alpha = 0.16f),
-                            shape = CircleShape
-                        )
-                        .clickable {
-                            KimoHaptics.performSnapTick(view, hapticsEnabled)
-                            assistsExpanded = !assistsExpanded
-                        }
-                        .padding(horizontal = 9.dp)
-                        .testTag("pro_tools_expand_toggle")
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(
-                        text = if (activeAssistCount > 0) "PRO·$activeAssistCount" else "PRO",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontSize = 9.5.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = 0.5.sp,
-                            platformStyle = PlatformTextStyle(includeFontPadding = false)
-                        ),
-                        color = if (activeAssistCount > 0) KimoPalette.FocusGold else Color.White.copy(alpha = 0.88f)
-                    )
-                    Icon(
-                        imageVector = if (assistsExpanded) AppIcons.ExpandLess else AppIcons.ExpandMore,
-                        contentDescription = if (assistsExpanded) "Collapse pro tools" else "Expand pro tools",
-                        tint = Color.White.copy(alpha = 0.78f),
-                        modifier = Modifier.size(14.dp)
-                    )
-                }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier
+                            .height(30.dp)
+                            .clip(CircleShape)
+                            .background(
+                                when {
+                                    effectiveExpanded -> KimoPalette.FocusGold.copy(alpha = 0.22f)
+                                    activeAssistTags.isNotEmpty() -> KimoPalette.FocusGold.copy(alpha = 0.14f)
+                                    else -> Color.White.copy(alpha = 0.08f)
+                                }
+                            )
+                            .border(
+                                width = 0.8.dp,
+                                color = if (effectiveExpanded || activeAssistTags.isNotEmpty()) {
+                                    KimoPalette.FocusGold.copy(alpha = 0.60f)
+                                } else {
+                                    Color.White.copy(alpha = 0.18f)
+                                },
+                                shape = CircleShape
+                            )
+                            .clickable {
+                                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                if (renderRightDrawerInOverlay) {
+                                    localDrawerExpanded = !localDrawerExpanded
+                                } else {
+                                    onDrawerExpandedChange(!drawerExpanded)
+                                }
+                            }
+                            .padding(horizontal = 10.dp)
+                            .testTag("pro_tools_expand_toggle")
+                    ) {
+                        Text(
+                            text = if (activeAssistTags.isNotEmpty()) {
+                                "PRO TOOLS · ${activeAssistTags.size}"
+                            } else {
+                                "PRO TOOLS"
+                            },
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 0.5.sp,
+                                platformStyle = PlatformTextStyle(includeFontPadding = false)
+                            ),
+                            color = if (effectiveExpanded || activeAssistTags.isNotEmpty()) {
+                                KimoPalette.FocusGold
+                            } else {
+                                Color.White.copy(alpha = 0.90f)
+                            }
+                        )
+                        Icon(
+                            imageVector = if (effectiveExpanded) AppIcons.ExpandMore else AppIcons.ChevronRight,
+                            contentDescription = if (effectiveExpanded) "Close Pro drawer" else "Open Pro drawer",
+                            tint = KimoPalette.FocusGold.copy(alpha = 0.90f),
+                            modifier = Modifier.size(13.dp)
+                        )
+                    }
 
-                if (assistsExpanded) {
-                    LazyRow(
+                    Row(
                         modifier = Modifier
                             .weight(1f)
-                            .testTag("pro_preview_card_carousel"),
-                        contentPadding = PaddingValues(end = 4.dp),
+                            .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        item(key = "ire") {
+                        if (activeAssistTags.isEmpty()) {
+                            Text(
+                                text = if (effectiveExpanded) {
+                                    "Previews & switches open"
+                                } else {
+                                    "Swipe left from edge for previews"
+                                },
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                color = Color.White.copy(alpha = 0.58f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        } else {
+                            activeAssistTags.forEach { tag ->
+                                Text(
+                                    text = tag,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = activeAccent,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(activeAccent.copy(alpha = 0.14f))
+                                        .padding(horizontal = 7.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider(
+                    color = Color.White.copy(alpha = 0.10f),
+                    thickness = 0.5.dp,
+                    modifier = Modifier.padding(horizontal = 10.dp)
+                )
+
+                // Inline Rack Focus strip (only visible when MF is selected or A/B stored)
+                AnimatedVisibility(
+                    visible = config.selectedParameter == ProControlParameter.FOCUS ||
+                        config.canRackFocusPull ||
+                        config.rackFocusPointA != null ||
+                        config.rackFocusPointB != null,
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        ProCompactAssistChip(
+                            label = if (config.rackFocusPointA != null) "A ✓" else "SET A",
+                            active = config.rackFocusPointA != null,
+                            accent = activeAccent,
+                            testTag = "pro_rack_set_a",
+                            onClick = {
+                                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                onSetRackPointA()
+                            }
+                        )
+                        ProCompactAssistChip(
+                            label = if (config.rackFocusPointB != null) "B ✓" else "SET B",
+                            active = config.rackFocusPointB != null,
+                            accent = activeAccent,
+                            testTag = "pro_rack_set_b",
+                            onClick = {
+                                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                onSetRackPointB()
+                            }
+                        )
+                        ProCompactAssistChip(
+                            label = config.rackFocusSpeed.label,
+                            active = false,
+                            accent = Color.White,
+                            testTag = "pro_rack_speed",
+                            onClick = {
+                                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                onCycleRackSpeed()
+                            }
+                        )
+                        if (config.canRackFocusPull) {
                             ProCompactAssistChip(
-                                label = "IRE",
-                                detail = if (config.falseColorEnabled) "ON" else null,
+                                label = when {
+                                    config.rackFocusPulling -> "PULLING…"
+                                    config.rackFocusAtB -> "PULL B→A"
+                                    else -> "PULL A→B"
+                                },
+                                active = true,
+                                accent = if (config.rackFocusPulling) KimoPalette.FocusGold else activeAccent,
+                                testTag = "pro_rack_pull",
+                                onClick = {
+                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                    onTriggerRackPull()
+                                }
+                            )
+                        }
+                    }
+                }
+
+                // Row 2: Clean segmented ISO / S / MF / WB / AUTO controls
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val isoText = config.iso?.toString() ?: telemetry.iso.takeIf { it > 0 }?.toString() ?: "AUTO"
+                    val shutterText = config.shutterSpeedNs?.let(::formatProShutterNs)
+                        ?: telemetry.exposureTimeNs.takeIf { it > 0L }?.let(::formatProShutterNs)
+                        ?: "AUTO"
+                    val focusText = config.focusDistanceDiopters?.let { d ->
+                        if (d <= 0.1f) "∞" else String.format(java.util.Locale.US, "%.1fD", d)
+                    } ?: "AF"
+                    val wbText = config.whiteBalanceKelvin?.let { "${it}K" } ?: "AWB"
+
+                    ProParamSegment(
+                        title = "ISO",
+                        value = isoText,
+                        selected = config.selectedParameter == ProControlParameter.ISO,
+                        isManual = config.iso != null,
+                        testTag = "pro_param_iso",
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            onSelectParameter(ProControlParameter.ISO)
+                        }
+                    )
+                    ProParamSegment(
+                        title = "S",
+                        value = shutterText,
+                        selected = config.selectedParameter == ProControlParameter.SHUTTER,
+                        isManual = config.shutterSpeedNs != null,
+                        testTag = "pro_param_shutter",
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            onSelectParameter(ProControlParameter.SHUTTER)
+                        }
+                    )
+                    ProParamSegment(
+                        title = "MF",
+                        value = focusText,
+                        selected = config.selectedParameter == ProControlParameter.FOCUS,
+                        isManual = config.focusDistanceDiopters != null,
+                        testTag = "pro_param_focus",
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            onSelectParameter(ProControlParameter.FOCUS)
+                        }
+                    )
+                    ProParamSegment(
+                        title = "WB",
+                        value = wbText,
+                        selected = config.selectedParameter == ProControlParameter.WHITE_BALANCE,
+                        isManual = config.whiteBalanceKelvin != null,
+                        testTag = "pro_param_wb",
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            onSelectParameter(ProControlParameter.WHITE_BALANCE)
+                        }
+                    )
+
+                    val selectedIsManual = when (config.selectedParameter) {
+                        ProControlParameter.ISO -> config.iso != null
+                        ProControlParameter.SHUTTER -> config.shutterSpeedNs != null
+                        ProControlParameter.FOCUS -> config.focusDistanceDiopters != null
+                        ProControlParameter.WHITE_BALANCE -> config.whiteBalanceKelvin != null
+                    }
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .testTag("pro_param_auto_reset")
+                            .height(38.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(
+                                if (selectedIsManual) KimoPalette.FocusGold.copy(alpha = 0.16f)
+                                else Color.White.copy(alpha = 0.06f)
+                            )
+                            .border(
+                                0.8.dp,
+                                if (selectedIsManual) KimoPalette.FocusGold.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.14f),
+                                RoundedCornerShape(12.dp)
+                            )
+                            .clickable {
+                                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                onResetSelectedToAuto()
+                            }
+                            .padding(horizontal = 10.dp)
+                    ) {
+                        Text(
+                            text = "AUTO",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 0.6.sp,
+                                platformStyle = PlatformTextStyle(includeFontPadding = false)
+                            ),
+                            color = if (selectedIsManual) KimoPalette.FocusGold else Color.White.copy(alpha = 0.62f)
+                        )
+                    }
+                }
+
+                // Row 3: Integrated precision scrub slider
+                Box(modifier = Modifier.padding(horizontal = 12.dp)) {
+                    when (config.selectedParameter) {
+                        ProControlParameter.ISO -> {
+                            val minIso = capabilities.isoRangeMin.coerceAtLeast(50).toFloat()
+                            val maxIso = capabilities.isoRangeMax.coerceAtLeast(minIso.toInt() + 100).toFloat()
+                            val curIso = (config.iso ?: telemetry.iso.takeIf { it > 0 } ?: 200).toFloat().coerceIn(minIso, maxIso)
+                            val logMin = ln(minIso.toDouble())
+                            val logMax = ln(maxIso.toDouble())
+                            val norm = ((ln(curIso.toDouble()) - logMin) / (logMax - logMin).coerceAtLeast(0.01)).toFloat().coerceIn(0f, 1f)
+                            ProPrecisionSliderRow(
+                                leftLabel = "${minIso.toInt()}",
+                                rightLabel = "${maxIso.toInt()}",
+                                value = norm,
+                                testTag = "pro_slider_iso",
+                                onValueChange = { t ->
+                                    val nextIso = exp(logMin + t.coerceIn(0f, 1f) * (logMax - logMin)).roundToInt()
+                                        .coerceIn(minIso.toInt(), maxIso.toInt())
+                                    onSetIso(nextIso)
+                                }
+                            )
+                        }
+                        ProControlParameter.SHUTTER -> {
+                            val validStops = CINEMA_SHUTTER_STOPS_NS.filter {
+                                it in capabilities.shutterRangeMinNs..capabilities.shutterRangeMaxNs
+                            }.ifEmpty { CINEMA_SHUTTER_STOPS_NS.toList() }
+                            val curNs = config.shutterSpeedNs ?: telemetry.exposureTimeNs.takeIf { it > 0L } ?: 16_666_666L
+                            val nearestIdx = validStops.indices.minByOrNull { kotlin.math.abs(validStops[it] - curNs) } ?: 0
+                            val norm = if (validStops.size > 1) nearestIdx.toFloat() / (validStops.size - 1).toFloat() else 0.5f
+                            ProPrecisionSliderRow(
+                                leftLabel = formatProShutterNs(validStops.first()),
+                                rightLabel = formatProShutterNs(validStops.last()),
+                                value = norm,
+                                testTag = "pro_slider_shutter",
+                                onValueChange = { t ->
+                                    val idx = (t.coerceIn(0f, 1f) * (validStops.size - 1)).roundToInt()
+                                        .coerceIn(0, validStops.lastIndex)
+                                    onSetShutterNs(validStops[idx])
+                                }
+                            )
+                        }
+                        ProControlParameter.FOCUS -> {
+                            val maxDiopters = capabilities.minFocusDistanceDiopters.takeIf { it > 0.2f } ?: 10f
+                            val curDiopters = (config.focusDistanceDiopters ?: telemetry.focusDistanceDiopters).coerceIn(0f, maxDiopters)
+                            val norm = (curDiopters / maxDiopters).coerceIn(0f, 1f)
+                            ProPrecisionSliderRow(
+                                leftLabel = "∞",
+                                rightLabel = "MACRO",
+                                value = norm,
+                                testTag = "pro_slider_focus",
+                                onValueChange = { t ->
+                                    onSetFocusDiopters(t.coerceIn(0f, 1f) * maxDiopters)
+                                }
+                            )
+                        }
+                        ProControlParameter.WHITE_BALANCE -> {
+                            val minK = 2500f
+                            val maxK = 8000f
+                            val curK = (config.whiteBalanceKelvin ?: 5500).toFloat().coerceIn(minK, maxK)
+                            val norm = ((curK - minK) / (maxK - minK)).coerceIn(0f, 1f)
+                            ProPrecisionSliderRow(
+                                leftLabel = "2500K",
+                                rightLabel = "8000K",
+                                value = norm,
+                                testTag = "pro_slider_wb",
+                                onValueChange = { t ->
+                                    val snapped = ((minK + t.coerceIn(0f, 1f) * (maxK - minK)) / 100f).roundToInt() * 100
+                                    onSetWhiteBalanceKelvin(snapped.coerceIn(2500, 8000))
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (renderRightDrawerInOverlay) {
+        Box(modifier = modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 10.dp)
+            ) {
+                hudCardContent()
+            }
+            CameraProRightDrawer(
+                expanded = localDrawerExpanded,
+                onExpandedChange = { localDrawerExpanded = it },
+                config = config,
+                anamorphic = anamorphic,
+                frameGuide = frameGuide,
+                dualCameraMode = dualCameraMode,
+                hapticsEnabled = hapticsEnabled,
+                liveHistogramBins = liveHistogramBins,
+                savedPresets = savedPresets,
+                pinnedQuickRecipes = pinnedQuickRecipes,
+                onToggleFocusPeaking = onToggleFocusPeaking,
+                onToggleZebraStripes = onToggleZebraStripes,
+                onToggleFalseColor = onToggleFalseColor,
+                onCycleCineMist = onCycleCineMist,
+                onToggleShutter180Lock = onToggleShutter180Lock,
+                onToggleHistogram = onToggleHistogram,
+                onCycleAnamorphic = onCycleAnamorphic,
+                onCycleFrameGuide = onCycleFrameGuide,
+                onCycleDualCamera = onCycleDualCamera,
+                onTapPreset = onTapPreset,
+                onLongPressSavePreset = onLongPressSavePreset,
+                onTapPinnedRecipe = onTapPinnedRecipe,
+                onToggleSplitScreen = onToggleSplitScreen,
+                onToggleLightTrails = onToggleLightTrails,
+                onCycleIntervalometer = onCycleIntervalometer,
+                onToggleIntervalometerRun = onToggleIntervalometerRun,
+                onCycleMicGain = onCycleMicGain,
+                onToggleHeadphoneMonitor = onToggleHeadphoneMonitor,
+                maxPanelHeight = 58.dp,
+                modifier = Modifier.align(Alignment.TopEnd)
+            )
+        }
+    } else {
+        Column(
+            modifier = modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalAlignment = Alignment.End
+        ) {
+            hudCardContent()
+        }
+    }
+}
+
+/**
+ * Interactive Right-Side Draggable Drawer for Pro Mode:
+ * - Anchored cleanly on the right edge of the viewfinder with a 48dp accessible drag handle.
+ * - Swipe LEFT (or tap handle) to slide out the drawer; swipe RIGHT (or tap handle/backdrop) to close.
+ * - Houses visual preview thumbnail cards + interactive ON/OFF pill switches for all Pro assists,
+ *   cinema optics, custom presets (`C1-C3`), and pinned dual/frame recipes.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun CameraProRightDrawer(
+    expanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
+    config: ManualProConfig,
+    anamorphic: AnamorphicDeSqueeze,
+    frameGuide: CinemaFrameGuide,
+    dualCameraMode: DualCameraMode,
+    hapticsEnabled: Boolean,
+    liveHistogramBins: List<Float> = emptyList(),
+    savedPresets: Map<ProPresetSlot, SavedProPreset> = emptyMap(),
+    pinnedQuickRecipes: List<SavedFramePreset> = emptyList(),
+    onToggleFocusPeaking: () -> Unit,
+    onToggleZebraStripes: () -> Unit,
+    onToggleFalseColor: () -> Unit = {},
+    onCycleCineMist: () -> Unit = {},
+    onToggleShutter180Lock: () -> Unit = {},
+    onToggleHistogram: () -> Unit,
+    onCycleAnamorphic: () -> Unit,
+    onCycleFrameGuide: () -> Unit,
+    onCycleDualCamera: () -> Unit,
+    onTapPreset: (ProPresetSlot) -> Unit = {},
+    onLongPressSavePreset: (ProPresetSlot) -> Unit = {},
+    onTapPinnedRecipe: (SavedFramePreset) -> Unit = {},
+    onToggleSplitScreen: () -> Unit = {},
+    onToggleLightTrails: () -> Unit = {},
+    onCycleIntervalometer: () -> Unit = {},
+    onToggleIntervalometerRun: () -> Unit = {},
+    onCycleMicGain: () -> Unit = {},
+    onToggleHeadphoneMonitor: () -> Unit = {},
+    maxPanelHeight: Dp = 396.dp,
+    modifier: Modifier = Modifier
+) {
+    val view = LocalView.current
+    val activeAccent = Color(0xFF00E5FF)
+    var cumulativeDragX by remember { mutableFloatStateOf(0f) }
+
+    val activeCount = remember(config, anamorphic, frameGuide, dualCameraMode) {
+        listOf(
+            config.falseColorEnabled,
+            config.histogramEnabled,
+            config.focusPeakingEnabled,
+            config.zebraStripesEnabled,
+            config.cineMistStrength != CineMistStrength.OFF,
+            config.shutterAngle180Locked,
+            config.splitScreenEnabled,
+            config.lightTrailsEnabled,
+            config.intervalometerMode != IntervalometerMode.OFF || config.intervalRunning,
+            anamorphic != AnamorphicDeSqueeze.OFF,
+            frameGuide != CinemaFrameGuide.OFF,
+            dualCameraMode != DualCameraMode.OFF,
+            config.micGainPreset.boostDb > 0f || config.headphoneMonitorEnabled
+        ).count { it }
+    }
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.End,
+        modifier = modifier
+    ) {
+        // Right-edge Draggable Handle Tab (always interactive, 48dp accessible width)
+        Surface(
+            shape = RoundedCornerShape(topStart = 18.dp, bottomStart = 18.dp),
+            color = if (expanded) Color(0xFF14171E).copy(alpha = 0.90f) else Color.Black.copy(alpha = 0.62f),
+            border = BorderStroke(
+                width = 0.85.dp,
+                color = if (activeCount > 0 || expanded) {
+                    KimoPalette.FocusGold.copy(alpha = 0.65f)
+                } else {
+                    Color.White.copy(alpha = 0.24f)
+                }
+            ),
+            modifier = Modifier
+                .width(34.dp)
+                .height(minOf(92.dp, maxPanelHeight))
+                .minimumInteractiveComponentSize()
+                .pointerInput(expanded) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { cumulativeDragX = 0f },
+                        onHorizontalDrag = { _, dragAmount ->
+                            cumulativeDragX += dragAmount
+                            if (!expanded && cumulativeDragX < -24f) {
+                                KimoHaptics.performSegmentSelect(view, hapticsEnabled)
+                                onExpandedChange(true)
+                                cumulativeDragX = 0f
+                            } else if (expanded && cumulativeDragX > 24f) {
+                                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                onExpandedChange(false)
+                                cumulativeDragX = 0f
+                            }
+                        }
+                    )
+                }
+                .clickable {
+                    KimoHaptics.performSegmentSelect(view, hapticsEnabled)
+                    onExpandedChange(!expanded)
+                }
+                .testTag("pro_right_drawer_handle")
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+                modifier = Modifier.fillMaxSize()
+            ) {
+                Icon(
+                    imageVector = if (expanded) AppIcons.ChevronRight else AppIcons.ChevronLeft,
+                    contentDescription = if (expanded) "Collapse Pro drawer" else "Open Pro drawer",
+                    tint = if (activeCount > 0 || expanded) KimoPalette.FocusGold else Color.White.copy(alpha = 0.86f),
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Box(
+                    modifier = Modifier
+                        .width(3.dp)
+                        .height(26.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (activeCount > 0 || expanded) KimoPalette.FocusGold else Color.White.copy(alpha = 0.55f)
+                        )
+                )
+                if (activeCount > 0) {
+                    Spacer(modifier = Modifier.height(5.dp))
+                    Text(
+                        text = "$activeCount",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        ),
+                        color = KimoPalette.FocusGold
+                    )
+                }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = expanded,
+            enter = slideInHorizontally(spring(dampingRatio = 0.78f, stiffness = 420f)) { it } + fadeIn(),
+            exit = slideOutHorizontally(spring(dampingRatio = 0.88f, stiffness = 500f)) { it } + fadeOut()
+        ) {
+            Surface(
+                shape = RoundedCornerShape(topStart = 22.dp, bottomStart = 22.dp),
+                color = Color(0xFF0B0D12).copy(alpha = 0.88f),
+                border = BorderStroke(0.85.dp, Color.White.copy(alpha = 0.16f)),
+                modifier = Modifier
+                    .width(246.dp)
+                    .heightIn(min = minOf(140.dp, maxPanelHeight), max = maxPanelHeight)
+                    .pointerInput(Unit) {
+                        var closeDragX = 0f
+                        detectHorizontalDragGestures(
+                            onDragStart = { closeDragX = 0f },
+                            onHorizontalDrag = { _, dragAmount ->
+                                closeDragX += dragAmount
+                                if (closeDragX > 36f) {
+                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                    onExpandedChange(false)
+                                    closeDragX = 0f
+                                }
+                            }
+                        )
+                    }
+                    .testTag("pro_right_drawer_panel")
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    if (maxPanelHeight > 140.dp) {
+                        // Drawer header
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column {
+                                Text(
+                                    text = "PRO ASSISTS",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        letterSpacing = 0.9.sp
+                                    ),
+                                    color = Color.White.copy(alpha = 0.90f)
+                                )
+                                Text(
+                                    text = "Drag right or tap outside to close",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                                    color = Color.White.copy(alpha = 0.50f)
+                                )
+                            }
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                        onExpandedChange(false)
+                                    }
+                            ) {
+                                Icon(
+                                    imageVector = AppIcons.Close,
+                                    contentDescription = "Close Pro drawer",
+                                    tint = Color.White.copy(alpha = 0.72f),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+
+                        HorizontalDivider(
+                            thickness = 0.5.dp,
+                            color = Color.White.copy(alpha = 0.10f)
+                        )
+                    }
+
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("pro_preview_card_carousel"),
+                        contentPadding = PaddingValues(
+                            horizontal = 8.dp,
+                            vertical = if (maxPanelHeight <= 140.dp) 3.dp else 8.dp
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        item(key = "ire") {
+                            ProPreviewDrawerCard(
+                                kind = ProPreviewKind.FALSE_COLOR_IRE,
+                                title = "False Color",
+                                subtitle = if (config.falseColorEnabled) "IRE Exposure Active" else "Exposure Heatmap",
                                 active = config.falseColorEnabled,
                                 accent = Color(0xFFFF66B2),
+                                isBooleanSwitch = true,
                                 testTag = "pro_toggle_false_color",
                                 onClick = {
                                     KimoHaptics.performSnapTick(view, hapticsEnabled)
@@ -256,11 +900,14 @@ fun CameraProModeHud(
                             )
                         }
                         item(key = "hist") {
-                            ProCompactAssistChip(
-                                label = "HIST",
-                                detail = if (config.histogramEnabled) "LIVE" else null,
+                            ProPreviewDrawerCard(
+                                kind = ProPreviewKind.HISTOGRAM,
+                                title = "Histogram",
+                                subtitle = if (config.histogramEnabled) "Live Waveform" else "RGB Luma Graph",
                                 active = config.histogramEnabled,
                                 accent = Color.White,
+                                isBooleanSwitch = true,
+                                histogramBins = liveHistogramBins,
                                 testTag = "pro_toggle_histogram",
                                 onClick = {
                                     KimoHaptics.performSnapTick(view, hapticsEnabled)
@@ -273,16 +920,19 @@ fun CameraProModeHud(
                                 val saved = savedPresets[slot]
                                 val isSelected = config.activePresetSlot == slot
                                 val detail = when {
-                                    saved?.iso != null -> "${saved.iso}"
-                                    saved?.whiteBalanceKelvin != null -> "${saved.whiteBalanceKelvin / 100}K"
-                                    saved != null -> "SAVED"
-                                    else -> null
+                                    saved?.iso != null -> "ISO ${saved.iso} · Tap load / Hold save"
+                                    saved?.whiteBalanceKelvin != null -> "${saved.whiteBalanceKelvin}K · Hold save"
+                                    saved != null -> "Saved look · Hold overwrite"
+                                    else -> "Hold to save rig"
                                 }
-                                ProCompactAssistChip(
-                                    label = slot.label,
-                                    detail = detail,
+                                ProPreviewDrawerCard(
+                                    kind = ProPreviewKind.PRESET_DIAL,
+                                    title = "Preset ${slot.label}",
+                                    subtitle = detail,
                                     active = isSelected,
                                     accent = KimoPalette.FocusGold,
+                                    isBooleanSwitch = false,
+                                    cycleBadge = if (saved != null) slot.label else "SAVE",
                                     testTag = "pro_preset_${slot.name.lowercase()}",
                                     onClick = {
                                         KimoHaptics.performSnapTick(view, hapticsEnabled)
@@ -303,11 +953,14 @@ fun CameraProModeHud(
                                 } else {
                                     activeAccent
                                 }
-                                ProCompactAssistChip(
-                                    label = recipe.name.uppercase().take(6),
-                                    detail = split?.layout?.shortLabel ?: recipe.customization.spec.shortTag,
+                                ProPreviewDrawerCard(
+                                    kind = ProPreviewKind.PINNED_RECIPE,
+                                    title = recipe.name,
+                                    subtitle = split?.layout?.shortLabel ?: recipe.customization.spec.shortTag,
                                     active = split != null && dualCameraMode != DualCameraMode.OFF,
                                     accent = frameAccent,
+                                    isBooleanSwitch = false,
+                                    cycleBadge = "APPLY",
                                     testTag = "pro_pinned_dual_recipe_$idx",
                                     onClick = {
                                         KimoHaptics.performSnapTick(view, hapticsEnabled)
@@ -317,11 +970,13 @@ fun CameraProModeHud(
                             }
                         }
                         item(key = "peak") {
-                            ProCompactAssistChip(
-                                label = "PEAK",
-                                detail = if (config.focusPeakingEnabled) "ON" else null,
+                            ProPreviewDrawerCard(
+                                kind = ProPreviewKind.FOCUS_PEAKING,
+                                title = "Focus Peaking",
+                                subtitle = if (config.focusPeakingEnabled) "Cyan Edge Assist" else "Manual Edge Highlight",
                                 active = config.focusPeakingEnabled,
                                 accent = activeAccent,
+                                isBooleanSwitch = true,
                                 testTag = "pro_toggle_peaking",
                                 onClick = {
                                     KimoHaptics.performSnapTick(view, hapticsEnabled)
@@ -330,11 +985,13 @@ fun CameraProModeHud(
                             )
                         }
                         item(key = "zebra") {
-                            ProCompactAssistChip(
-                                label = "ZEBRA",
-                                detail = if (config.zebraStripesEnabled) "95%" else null,
+                            ProPreviewDrawerCard(
+                                kind = ProPreviewKind.ZEBRA_STRIPES,
+                                title = "Zebra 95%",
+                                subtitle = if (config.zebraStripesEnabled) "Clipping Warning" else "Overexposure Stripes",
                                 active = config.zebraStripesEnabled,
                                 accent = Color(0xFFFF5252),
+                                isBooleanSwitch = true,
                                 testTag = "pro_toggle_zebra",
                                 onClick = {
                                     KimoHaptics.performSnapTick(view, hapticsEnabled)
@@ -344,11 +1001,14 @@ fun CameraProModeHud(
                         }
                         item(key = "mist") {
                             val active = config.cineMistStrength != CineMistStrength.OFF
-                            ProCompactAssistChip(
-                                label = "MIST",
-                                detail = if (active) config.cineMistStrength.label else null,
+                            ProPreviewDrawerCard(
+                                kind = ProPreviewKind.CINE_MIST,
+                                title = "Cine Mist",
+                                subtitle = if (active) "Halation ${config.cineMistStrength.label}" else "Optical Bloom Filter",
                                 active = active,
                                 accent = Color(0xFFFFE0B2),
+                                isBooleanSwitch = false,
+                                cycleBadge = if (active) config.cineMistStrength.label else "OFF",
                                 testTag = "pro_cycle_cine_mist",
                                 onClick = {
                                     KimoHaptics.performSnapTick(view, hapticsEnabled)
@@ -357,11 +1017,13 @@ fun CameraProModeHud(
                             )
                         }
                         item(key = "shutter180") {
-                            ProCompactAssistChip(
-                                label = "180°",
-                                detail = if (config.shutterAngle180Locked) "LOCK" else null,
+                            ProPreviewDrawerCard(
+                                kind = ProPreviewKind.SHUTTER_180,
+                                title = "180° Shutter",
+                                subtitle = if (config.shutterAngle180Locked) "Cinema Motion Lock" else "Auto Motion Blur",
                                 active = config.shutterAngle180Locked,
                                 accent = KimoPalette.FocusGold,
+                                isBooleanSwitch = true,
                                 testTag = "pro_toggle_shutter_180",
                                 onClick = {
                                     KimoHaptics.performSnapTick(view, hapticsEnabled)
@@ -370,11 +1032,13 @@ fun CameraProModeHud(
                             )
                         }
                         item(key = "split") {
-                            ProCompactAssistChip(
-                                label = "SPLIT",
-                                detail = if (config.splitScreenEnabled) "A|B" else null,
+                            ProPreviewDrawerCard(
+                                kind = ProPreviewKind.SPLIT_SCREEN,
+                                title = "Split A | B",
+                                subtitle = if (config.splitScreenEnabled) "Live Look Compare" else "Before/After Wipe",
                                 active = config.splitScreenEnabled,
                                 accent = KimoPalette.FocusGold,
+                                isBooleanSwitch = true,
                                 testTag = "pro_toggle_split_screen",
                                 onClick = {
                                     KimoHaptics.performSnapTick(view, hapticsEnabled)
@@ -383,11 +1047,13 @@ fun CameraProModeHud(
                             )
                         }
                         item(key = "trails") {
-                            ProCompactAssistChip(
-                                label = "TRAILS",
-                                detail = if (config.lightTrailsEnabled) "ON" else null,
+                            ProPreviewDrawerCard(
+                                kind = ProPreviewKind.LIGHT_TRAILS,
+                                title = "Light Trails",
+                                subtitle = if (config.lightTrailsEnabled) "Long Exposure Active" else "Star & Traffic Streaks",
                                 active = config.lightTrailsEnabled,
                                 accent = Color(0xFFFFB74D),
+                                isBooleanSwitch = true,
                                 testTag = "pro_toggle_light_trails",
                                 onClick = {
                                     KimoHaptics.performSnapTick(view, hapticsEnabled)
@@ -397,16 +1063,19 @@ fun CameraProModeHud(
                         }
                         item(key = "interval") {
                             val active = config.intervalometerMode != IntervalometerMode.OFF
-                            val detail = when {
+                            val badge = when {
                                 config.intervalRunning -> "${config.intervalShotsCaptured}●"
                                 active -> config.intervalometerMode.label
-                                else -> null
+                                else -> "OFF"
                             }
-                            ProCompactAssistChip(
-                                label = "INTVL",
-                                detail = detail,
+                            ProPreviewDrawerCard(
+                                kind = ProPreviewKind.INTERVALOMETER,
+                                title = "Intervalometer",
+                                subtitle = if (config.intervalRunning) "Capturing Timelapse" else "Hold to Start/Stop",
                                 active = active || config.intervalRunning,
                                 accent = if (config.intervalRunning) KimoPalette.RecordingCrimson else activeAccent,
+                                isBooleanSwitch = false,
+                                cycleBadge = badge,
                                 testTag = "pro_cycle_intervalometer",
                                 onClick = {
                                     KimoHaptics.performSnapTick(view, hapticsEnabled)
@@ -420,11 +1089,14 @@ fun CameraProModeHud(
                         }
                         item(key = "anam") {
                             val active = anamorphic != AnamorphicDeSqueeze.OFF
-                            ProCompactAssistChip(
-                                label = "ANAM",
-                                detail = if (active) anamorphic.label else null,
+                            ProPreviewDrawerCard(
+                                kind = ProPreviewKind.ANAMORPHIC,
+                                title = "Anamorphic",
+                                subtitle = if (active) "De-Squeeze ${anamorphic.label}" else "2.39:1 / 1.33x Squeeze",
                                 active = active,
                                 accent = KimoPalette.FocusGold,
+                                isBooleanSwitch = false,
+                                cycleBadge = if (active) anamorphic.label else "OFF",
                                 testTag = "pro_toggle_anamorphic",
                                 onClick = {
                                     KimoHaptics.performSnapTick(view, hapticsEnabled)
@@ -434,11 +1106,14 @@ fun CameraProModeHud(
                         }
                         item(key = "guide") {
                             val active = frameGuide != CinemaFrameGuide.OFF
-                            ProCompactAssistChip(
-                                label = "GUIDE",
-                                detail = if (active) frameGuide.label else null,
+                            ProPreviewDrawerCard(
+                                kind = ProPreviewKind.FRAME_GUIDE,
+                                title = "Frame Guide",
+                                subtitle = if (active) frameGuide.label else "Cinema Safe Lines",
                                 active = active,
                                 accent = KimoPalette.FocusGold,
+                                isBooleanSwitch = false,
+                                cycleBadge = if (active) frameGuide.label else "OFF",
                                 testTag = "pro_toggle_guide",
                                 onClick = {
                                     KimoHaptics.performSnapTick(view, hapticsEnabled)
@@ -448,11 +1123,14 @@ fun CameraProModeHud(
                         }
                         item(key = "dual") {
                             val active = dualCameraMode != DualCameraMode.OFF
-                            ProCompactAssistChip(
-                                label = "DUAL",
-                                detail = if (active) dualCameraMode.label else null,
+                            ProPreviewDrawerCard(
+                                kind = ProPreviewKind.DUAL_CAMERA,
+                                title = "Dual Lens",
+                                subtitle = if (active) dualCameraMode.label else "Front + Back Feed",
                                 active = active,
                                 accent = activeAccent,
+                                isBooleanSwitch = false,
+                                cycleBadge = if (active) dualCameraMode.label else "OFF",
                                 testTag = "pro_toggle_dual_cam",
                                 onClick = {
                                     KimoHaptics.performSnapTick(view, hapticsEnabled)
@@ -462,11 +1140,14 @@ fun CameraProModeHud(
                         }
                         item(key = "mic") {
                             val active = config.micGainPreset.boostDb > 0f || config.headphoneMonitorEnabled
-                            ProCompactAssistChip(
-                                label = "MIC",
-                                detail = if (config.headphoneMonitorEnabled) "${config.micGainPreset.label}·MON" else config.micGainPreset.label,
+                            ProPreviewDrawerCard(
+                                kind = ProPreviewKind.MIC_GAIN,
+                                title = "Mic Gain",
+                                subtitle = if (config.headphoneMonitorEnabled) "Headphone Monitor ON" else "Hold to Toggle Monitor",
                                 active = active,
                                 accent = Color(0xFF4CAF50),
+                                isBooleanSwitch = false,
+                                cycleBadge = config.micGainPreset.label,
                                 testTag = "pro_cycle_mic_gain",
                                 onClick = {
                                     KimoHaptics.performSnapTick(view, hapticsEnabled)
@@ -479,270 +1160,341 @@ fun CameraProModeHud(
                             )
                         }
                     }
-                } else {
-                    Text(
-                        text = "Tap PRO to show assists & presets",
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                        color = Color.White.copy(alpha = 0.56f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
                 }
             }
+        }
+    }
+}
 
-            HorizontalDivider(
-                color = Color.White.copy(alpha = 0.10f),
-                thickness = 0.6.dp,
-                modifier = Modifier.padding(horizontal = 10.dp)
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ProPreviewDrawerCard(
+    kind: ProPreviewKind,
+    title: String,
+    subtitle: String,
+    active: Boolean,
+    accent: Color,
+    isBooleanSwitch: Boolean,
+    cycleBadge: String? = null,
+    histogramBins: List<Float> = emptyList(),
+    testTag: String,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier
+            .testTag(testTag)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(
+                if (active) accent.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.05f)
             )
+            .border(
+                width = 0.75.dp,
+                color = if (active) accent.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.10f),
+                shape = RoundedCornerShape(14.dp)
+            )
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
+            .padding(horizontal = 8.dp, vertical = 7.dp)
+    ) {
+        // Left: Visual Preview Card Thumbnail Canvas
+        ProVisualPreviewThumbnail(
+            kind = kind,
+            active = active,
+            accent = accent,
+            histogramBins = histogramBins
+        )
 
-            // Inline Rack Focus strip (only visible when MF is active or A/B points are stored)
-            AnimatedVisibility(
-                visible = config.selectedParameter == ProControlParameter.FOCUS ||
-                    config.canRackFocusPull ||
-                    config.rackFocusPointA != null ||
-                    config.rackFocusPointB != null,
-                enter = fadeIn() + expandVertically(),
-                exit = fadeOut() + shrinkVertically()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    ProCompactAssistChip(
-                        label = if (config.rackFocusPointA != null) "A ✓" else "SET A",
-                        detail = null,
-                        active = config.rackFocusPointA != null,
-                        accent = activeAccent,
-                        testTag = "pro_rack_set_a",
-                        onClick = {
-                            KimoHaptics.performSnapTick(view, hapticsEnabled)
-                            onSetRackPointA()
-                        }
-                    )
-                    ProCompactAssistChip(
-                        label = if (config.rackFocusPointB != null) "B ✓" else "SET B",
-                        detail = null,
-                        active = config.rackFocusPointB != null,
-                        accent = activeAccent,
-                        testTag = "pro_rack_set_b",
-                        onClick = {
-                            KimoHaptics.performSnapTick(view, hapticsEnabled)
-                            onSetRackPointB()
-                        }
-                    )
-                    ProCompactAssistChip(
-                        label = config.rackFocusSpeed.label,
-                        detail = null,
-                        active = false,
-                        accent = Color.White,
-                        testTag = "pro_rack_speed",
-                        onClick = {
-                            KimoHaptics.performSnapTick(view, hapticsEnabled)
-                            onCycleRackSpeed()
-                        }
-                    )
-                    if (config.canRackFocusPull) {
-                        ProCompactAssistChip(
-                            label = when {
-                                config.rackFocusPulling -> "PULLING…"
-                                config.rackFocusAtB -> "PULL B→A"
-                                else -> "PULL A→B"
-                            },
-                            detail = null,
-                            active = true,
-                            accent = if (config.rackFocusPulling) KimoPalette.FocusGold else activeAccent,
-                            testTag = "pro_rack_pull",
-                            onClick = {
-                                KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                onTriggerRackPull()
-                            }
-                        )
-                    }
-                }
-            }
+        // Middle: Title + Sublabel
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(1.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 11.sp,
+                    fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                ),
+                color = if (active) Color.White else Color.White.copy(alpha = 0.88f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 9.sp,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                ),
+                color = if (active) accent.copy(alpha = 0.90f) else Color.White.copy(alpha = 0.52f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
 
-            // Row 2: Clean segmented ISO / S / MF / WB / AUTO controls
-            Row(
+        // Right: Interactive ON/OFF switch or Cycle Mode Pill
+        if (isBooleanSwitch) {
+            ProInteractiveSwitchPill(active = active, accent = accent)
+        } else if (!cycleBadge.isNullOrBlank()) {
+            Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .height(22.dp)
+                    .clip(CircleShape)
+                    .background(if (active) accent.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.10f))
+                    .border(
+                        0.7.dp,
+                        if (active) accent.copy(alpha = 0.80f) else Color.White.copy(alpha = 0.18f),
+                        CircleShape
+                    )
+                    .padding(horizontal = 7.dp)
             ) {
-                val isoText = config.iso?.toString() ?: telemetry.iso.takeIf { it > 0 }?.toString() ?: "AUTO"
-                val shutterText = config.shutterSpeedNs?.let(::formatProShutterNs)
-                    ?: telemetry.exposureTimeNs.takeIf { it > 0L }?.let(::formatProShutterNs)
-                    ?: "AUTO"
-                val focusText = config.focusDistanceDiopters?.let { d ->
-                    if (d <= 0.1f) "∞" else String.format(java.util.Locale.US, "%.1fD", d)
-                } ?: "AF"
-                val wbText = config.whiteBalanceKelvin?.let { "${it}K" } ?: "AWB"
+                Text(
+                    text = cycleBadge,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = 8.5.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    ),
+                    color = if (active) accent else Color.White.copy(alpha = 0.72f),
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        }
+    }
+}
 
-                ProParamSegment(
-                    title = "ISO",
-                    value = isoText,
-                    selected = config.selectedParameter == ProControlParameter.ISO,
-                    isManual = config.iso != null,
-                    testTag = "pro_param_iso",
-                    modifier = Modifier.weight(1f),
-                    onClick = {
-                        KimoHaptics.performSnapTick(view, hapticsEnabled)
-                        onSelectParameter(ProControlParameter.ISO)
-                    }
-                )
-                ProParamSegment(
-                    title = "S",
-                    value = shutterText,
-                    selected = config.selectedParameter == ProControlParameter.SHUTTER,
-                    isManual = config.shutterSpeedNs != null,
-                    testTag = "pro_param_shutter",
-                    modifier = Modifier.weight(1f),
-                    onClick = {
-                        KimoHaptics.performSnapTick(view, hapticsEnabled)
-                        onSelectParameter(ProControlParameter.SHUTTER)
-                    }
-                )
-                ProParamSegment(
-                    title = "MF",
-                    value = focusText,
-                    selected = config.selectedParameter == ProControlParameter.FOCUS,
-                    isManual = config.focusDistanceDiopters != null,
-                    testTag = "pro_param_focus",
-                    modifier = Modifier.weight(1f),
-                    onClick = {
-                        KimoHaptics.performSnapTick(view, hapticsEnabled)
-                        onSelectParameter(ProControlParameter.FOCUS)
-                    }
-                )
-                ProParamSegment(
-                    title = "WB",
-                    value = wbText,
-                    selected = config.selectedParameter == ProControlParameter.WHITE_BALANCE,
-                    isManual = config.whiteBalanceKelvin != null,
-                    testTag = "pro_param_wb",
-                    modifier = Modifier.weight(1f),
-                    onClick = {
-                        KimoHaptics.performSnapTick(view, hapticsEnabled)
-                        onSelectParameter(ProControlParameter.WHITE_BALANCE)
-                    }
-                )
+@Composable
+private fun ProInteractiveSwitchPill(
+    active: Boolean,
+    accent: Color
+) {
+    val trackColor by animateColorAsState(
+        targetValue = if (active) accent.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.18f),
+        label = "pro_switch_track"
+    )
+    val thumbOffset by animateDpAsState(
+        targetValue = if (active) 14.dp else 2.dp,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 500f),
+        label = "pro_switch_thumb"
+    )
+    Box(
+        contentAlignment = Alignment.CenterStart,
+        modifier = Modifier
+            .width(32.dp)
+            .height(18.dp)
+            .clip(CircleShape)
+            .background(trackColor)
+    ) {
+        Box(
+            modifier = Modifier
+                .offset(x = thumbOffset)
+                .size(14.dp)
+                .clip(CircleShape)
+                .background(if (active) Color(0xFF0A0B0E) else Color.White.copy(alpha = 0.88f))
+        )
+    }
+}
 
-                val selectedIsManual = when (config.selectedParameter) {
-                    ProControlParameter.ISO -> config.iso != null
-                    ProControlParameter.SHUTTER -> config.shutterSpeedNs != null
-                    ProControlParameter.FOCUS -> config.focusDistanceDiopters != null
-                    ProControlParameter.WHITE_BALANCE -> config.whiteBalanceKelvin != null
+@Composable
+private fun ProVisualPreviewThumbnail(
+    kind: ProPreviewKind,
+    active: Boolean,
+    accent: Color,
+    histogramBins: List<Float>
+) {
+    Box(
+        modifier = Modifier
+            .width(36.dp)
+            .height(28.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(Color(0xFF141820))
+            .border(
+                0.75.dp,
+                if (active) accent.copy(alpha = 0.70f) else Color.White.copy(alpha = 0.14f),
+                RoundedCornerShape(8.dp)
+            )
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize().padding(3.dp)) {
+            val w = size.width
+            val h = size.height
+            when (kind) {
+                ProPreviewKind.FALSE_COLOR_IRE -> {
+                    val bands = listOf(
+                        Color(0xFF6A1B9A),
+                        Color(0xFF1976D2),
+                        Color(0xFF00ACC1),
+                        Color(0xFF43A047),
+                        Color(0xFFF48FB1),
+                        Color(0xFFFFA000),
+                        Color(0xFFE53935)
+                    )
+                    val bw = w / bands.size
+                    bands.forEachIndexed { i, c ->
+                        drawRect(
+                            color = c.copy(alpha = if (active) 1f else 0.72f),
+                            topLeft = Offset(i * bw, 0f),
+                            size = Size(bw + 0.5f, h)
+                        )
+                    }
                 }
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .height(38.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(
-                            if (selectedIsManual) KimoPalette.FocusGold.copy(alpha = 0.16f)
-                            else Color.White.copy(alpha = 0.06f)
+                ProPreviewKind.HISTOGRAM -> {
+                    val bins = if (histogramBins.size >= 8) histogramBins else listOf(0.2f, 0.45f, 0.8f, 0.95f, 0.7f, 0.5f, 0.35f, 0.15f)
+                    val step = w / bins.size.coerceAtLeast(1)
+                    bins.forEachIndexed { idx, v ->
+                        val barH = (v.coerceIn(0.08f, 1f) * h)
+                        drawRect(
+                            color = if (active) Color.White else Color.White.copy(alpha = 0.65f),
+                            topLeft = Offset(idx * step + 0.5f, h - barH),
+                            size = Size((step - 1f).coerceAtLeast(1f), barH)
                         )
-                        .border(
-                            0.8.dp,
-                            if (selectedIsManual) KimoPalette.FocusGold.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.14f),
-                            RoundedCornerShape(12.dp)
-                        )
-                        .clickable {
-                            KimoHaptics.performSnapTick(view, hapticsEnabled)
-                            onResetSelectedToAuto()
-                        }
-                        .padding(horizontal = 10.dp)
-                        .testTag("pro_param_auto_reset")
-                ) {
-                    Text(
-                        text = "AUTO",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontSize = 9.5.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = 0.6.sp,
-                            platformStyle = PlatformTextStyle(includeFontPadding = false)
-                        ),
-                        color = if (selectedIsManual) KimoPalette.FocusGold else Color.White.copy(alpha = 0.62f)
+                    }
+                }
+                ProPreviewKind.PRESET_DIAL -> {
+                    drawCircle(
+                        color = accent.copy(alpha = if (active) 0.95f else 0.55f),
+                        style = Stroke(width = 2f)
+                    )
+                    drawCircle(
+                        color = accent.copy(alpha = if (active) 0.45f else 0.2f),
+                        radius = w * 0.20f
                     )
                 }
-            }
-
-            // Row 3: Integrated precision scrub slider
-            Box(modifier = Modifier.padding(horizontal = 12.dp)) {
-                when (config.selectedParameter) {
-                    ProControlParameter.ISO -> {
-                        val minIso = capabilities.isoRangeMin.coerceAtLeast(50).toFloat()
-                        val maxIso = capabilities.isoRangeMax.coerceAtLeast(minIso.toInt() + 100).toFloat()
-                        val curIso = (config.iso ?: telemetry.iso.takeIf { it > 0 } ?: 200).toFloat().coerceIn(minIso, maxIso)
-                        val logMin = ln(minIso.toDouble())
-                        val logMax = ln(maxIso.toDouble())
-                        val norm = ((ln(curIso.toDouble()) - logMin) / (logMax - logMin).coerceAtLeast(0.01)).toFloat().coerceIn(0f, 1f)
-                        ProPrecisionSliderRow(
-                            leftLabel = "${minIso.toInt()}",
-                            rightLabel = "${maxIso.toInt()}",
-                            value = norm,
-                            testTag = "pro_slider_iso",
-                            onValueChange = { t ->
-                                val nextIso = exp(logMin + t.coerceIn(0f, 1f) * (logMax - logMin)).roundToInt()
-                                    .coerceIn(minIso.toInt(), maxIso.toInt())
-                                onSetIso(nextIso)
-                            }
+                ProPreviewKind.PINNED_RECIPE -> {
+                    drawRoundRect(
+                        brush = Brush.linearGradient(listOf(accent, KimoPalette.FocusGold)),
+                        cornerRadius = CornerRadius(4f, 4f)
+                    )
+                }
+                ProPreviewKind.FOCUS_PEAKING -> {
+                    val path = Path().apply {
+                        moveTo(w * 0.15f, h * 0.8f)
+                        lineTo(w * 0.42f, h * 0.22f)
+                        lineTo(w * 0.62f, h * 0.58f)
+                        lineTo(w * 0.85f, h * 0.28f)
+                    }
+                    drawPath(
+                        path = path,
+                        color = if (active) accent else accent.copy(alpha = 0.6f),
+                        style = Stroke(width = 2.5f, cap = StrokeCap.Round)
+                    )
+                }
+                ProPreviewKind.ZEBRA_STRIPES -> {
+                    for (i in -2..5) {
+                        val sx = i * (w * 0.26f)
+                        drawLine(
+                            color = Color(0xFFFF5252).copy(alpha = if (active) 0.95f else 0.62f),
+                            start = Offset(sx, h),
+                            end = Offset(sx + h * 0.7f, 0f),
+                            strokeWidth = 2.2f
                         )
                     }
-                    ProControlParameter.SHUTTER -> {
-                        val validStops = CINEMA_SHUTTER_STOPS_NS.filter {
-                            it in capabilities.shutterRangeMinNs..capabilities.shutterRangeMaxNs
-                        }.ifEmpty { CINEMA_SHUTTER_STOPS_NS.toList() }
-                        val curNs = config.shutterSpeedNs ?: telemetry.exposureTimeNs.takeIf { it > 0L } ?: 16_666_666L
-                        val nearestIdx = validStops.indices.minByOrNull { kotlin.math.abs(validStops[it] - curNs) } ?: 0
-                        val norm = if (validStops.size > 1) nearestIdx.toFloat() / (validStops.size - 1).toFloat() else 0.5f
-                        ProPrecisionSliderRow(
-                            leftLabel = formatProShutterNs(validStops.first()),
-                            rightLabel = formatProShutterNs(validStops.last()),
-                            value = norm,
-                            testTag = "pro_slider_shutter",
-                            onValueChange = { t ->
-                                val idx = (t.coerceIn(0f, 1f) * (validStops.size - 1)).roundToInt()
-                                    .coerceIn(0, validStops.lastIndex)
-                                onSetShutterNs(validStops[idx])
-                            }
+                }
+                ProPreviewKind.CINE_MIST -> {
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(Color(0xFFFFE0B2), Color(0xFFFFE0B2).copy(alpha = 0f)),
+                            center = Offset(w * 0.5f, h * 0.5f),
+                            radius = w * 0.55f
+                        )
+                    )
+                }
+                ProPreviewKind.SHUTTER_180 -> {
+                    drawArc(
+                        color = if (active) KimoPalette.FocusGold else Color.White.copy(alpha = 0.65f),
+                        startAngle = -90f,
+                        sweepAngle = 180f,
+                        useCenter = true
+                    )
+                    drawCircle(
+                        color = Color.White.copy(alpha = 0.3f),
+                        style = Stroke(width = 1.4f)
+                    )
+                }
+                ProPreviewKind.SPLIT_SCREEN -> {
+                    drawRect(color = Color.White.copy(alpha = 0.18f), size = Size(w * 0.5f, h))
+                    drawRect(color = accent.copy(alpha = 0.45f), topLeft = Offset(w * 0.5f, 0f), size = Size(w * 0.5f, h))
+                    drawLine(
+                        color = Color.White,
+                        start = Offset(w * 0.5f, 0f),
+                        end = Offset(w * 0.5f, h),
+                        strokeWidth = 2f
+                    )
+                }
+                ProPreviewKind.LIGHT_TRAILS -> {
+                    val p = Path().apply {
+                        moveTo(0f, h * 0.8f)
+                        cubicTo(w * 0.35f, h * 0.1f, w * 0.65f, h * 0.9f, w, h * 0.2f)
+                    }
+                    drawPath(
+                        path = p,
+                        color = if (active) Color(0xFFFFB74D) else Color(0xFFFFB74D).copy(alpha = 0.55f),
+                        style = Stroke(width = 2.4f, cap = StrokeCap.Round)
+                    )
+                }
+                ProPreviewKind.INTERVALOMETER -> {
+                    val r = (minOf(w, h) * 0.42f)
+                    val cx = w / 2f
+                    val cy = h / 2f
+                    drawCircle(color = accent.copy(alpha = 0.6f), radius = r, style = Stroke(1.6f))
+                    for (deg in listOf(0, 60, 120, 180, 240, 300)) {
+                        val rad = Math.toRadians(deg.toDouble())
+                        drawLine(
+                            color = accent,
+                            start = Offset(cx + (cos(rad) * r * 0.65f).toFloat(), cy + (sin(rad) * r * 0.65f).toFloat()),
+                            end = Offset(cx + (cos(rad) * r * 0.9f).toFloat(), cy + (sin(rad) * r * 0.9f).toFloat()),
+                            strokeWidth = 1.6f
                         )
                     }
-                    ProControlParameter.FOCUS -> {
-                        val maxDiopters = capabilities.minFocusDistanceDiopters.takeIf { it > 0.2f } ?: 10f
-                        val curDiopters = (config.focusDistanceDiopters ?: telemetry.focusDistanceDiopters).coerceIn(0f, maxDiopters)
-                        val norm = (curDiopters / maxDiopters).coerceIn(0f, 1f)
-                        ProPrecisionSliderRow(
-                            leftLabel = "∞",
-                            rightLabel = "MACRO",
-                            value = norm,
-                            testTag = "pro_slider_focus",
-                            onValueChange = { t ->
-                                onSetFocusDiopters(t.coerceIn(0f, 1f) * maxDiopters)
-                            }
-                        )
-                    }
-                    ProControlParameter.WHITE_BALANCE -> {
-                        val minK = 2500f
-                        val maxK = 8000f
-                        val curK = (config.whiteBalanceKelvin ?: 5500).toFloat().coerceIn(minK, maxK)
-                        val norm = ((curK - minK) / (maxK - minK)).coerceIn(0f, 1f)
-                        ProPrecisionSliderRow(
-                            leftLabel = "2500K",
-                            rightLabel = "8000K",
-                            value = norm,
-                            testTag = "pro_slider_wb",
-                            onValueChange = { t ->
-                                val snapped = ((minK + t.coerceIn(0f, 1f) * (maxK - minK)) / 100f).roundToInt() * 100
-                                onSetWhiteBalanceKelvin(snapped.coerceIn(2500, 8000))
-                            }
+                }
+                ProPreviewKind.ANAMORPHIC -> {
+                    drawRect(
+                        color = Color.Black,
+                        size = Size(w, h * 0.22f)
+                    )
+                    drawRect(
+                        color = Color.Black,
+                        topLeft = Offset(0f, h * 0.78f),
+                        size = Size(w, h * 0.22f)
+                    )
+                    drawRect(
+                        color = accent.copy(alpha = 0.45f),
+                        topLeft = Offset(0f, h * 0.24f),
+                        size = Size(w, h * 0.52f)
+                    )
+                }
+                ProPreviewKind.FRAME_GUIDE -> {
+                    drawRect(color = accent.copy(alpha = 0.85f), style = Stroke(width = 1.5f))
+                    drawLine(color = accent.copy(alpha = 0.4f), start = Offset(w / 3f, 0f), end = Offset(w / 3f, h), strokeWidth = 1f)
+                    drawLine(color = accent.copy(alpha = 0.4f), start = Offset(2f * w / 3f, 0f), end = Offset(2f * w / 3f, h), strokeWidth = 1f)
+                }
+                ProPreviewKind.DUAL_CAMERA -> {
+                    drawRect(color = Color.White.copy(alpha = 0.22f), style = Stroke(1.3f))
+                    drawRoundRect(
+                        color = accent,
+                        topLeft = Offset(w * 0.54f, h * 0.14f),
+                        size = Size(w * 0.36f, h * 0.50f),
+                        cornerRadius = CornerRadius(3f, 3f)
+                    )
+                }
+                ProPreviewKind.MIC_GAIN -> {
+                    val heights = listOf(0.35f, 0.75f, 0.95f, 0.60f, 0.40f)
+                    val bw = w / heights.size
+                    heights.forEachIndexed { idx, frac ->
+                        val bh = h * frac
+                        drawLine(
+                            color = if (active) Color(0xFF4CAF50) else Color.White.copy(alpha = 0.6f),
+                            start = Offset(idx * bw + bw / 2f, h - (h - bh) / 2f),
+                            end = Offset(idx * bw + bw / 2f, (h - bh) / 2f),
+                            strokeWidth = 2.4f,
+                            cap = StrokeCap.Round
                         )
                     }
                 }
@@ -755,7 +1507,6 @@ fun CameraProModeHud(
 @Composable
 private fun ProCompactAssistChip(
     label: String,
-    detail: String?,
     active: Boolean,
     accent: Color,
     testTag: String,
@@ -766,7 +1517,8 @@ private fun ProCompactAssistChip(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         modifier = Modifier
-            .height(30.dp)
+            .testTag(testTag)
+            .height(28.dp)
             .clip(CircleShape)
             .background(
                 if (active) accent.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.07f)
@@ -781,18 +1533,9 @@ private fun ProCompactAssistChip(
                 onLongClick = onLongClick
             )
             .padding(horizontal = 10.dp)
-            .testTag(testTag)
     ) {
-        if (active) {
-            Box(
-                modifier = Modifier
-                    .size(5.dp)
-                    .clip(CircleShape)
-                    .background(accent)
-            )
-        }
         Text(
-            text = if (detail != null) "$label $detail" else label,
+            text = label,
             style = MaterialTheme.typography.labelSmall.copy(
                 fontFamily = JetBrainsMonoFontFamily,
                 fontSize = 9.5.sp,
@@ -826,6 +1569,7 @@ private fun ProParamSegment(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
         modifier = modifier
+            .testTag(testTag)
             .height(38.dp)
             .clip(shape)
             .background(
@@ -838,7 +1582,6 @@ private fun ProParamSegment(
             )
             .clickable(onClick = onClick)
             .padding(horizontal = 4.dp)
-            .testTag(testTag)
     ) {
         Text(
             text = title,

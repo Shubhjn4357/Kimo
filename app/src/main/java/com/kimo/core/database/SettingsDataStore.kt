@@ -3,9 +3,11 @@ package com.kimo.core.database
 import android.content.Context
 import android.os.Build
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
@@ -15,9 +17,13 @@ import com.kimo.core.model.AspectRatioPreset
 import com.kimo.core.model.ExportResolution
 import com.kimo.core.model.NoiseCleanPreset
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 
-private val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore(name = "kimo_settings")
+private val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "kimo_settings",
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() }
+)
 
 enum class ThemeMode(val label: String) {
     DARK("Dark"),
@@ -99,7 +105,9 @@ class SettingsRepository(private val context: Context) {
         val SELECTED_VISION_MODEL_ID = stringPreferencesKey("selected_vision_model_id")
     }
 
-    val settingsFlow: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
+    val settingsFlow: Flow<AppSettings> = context.settingsDataStore.data
+        .catch { emit(emptyPreferences()) }
+        .map { prefs ->
         AppSettings(
             onboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false,
             themeMode = prefs[Keys.THEME_MODE]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() } ?: ThemeMode.SYSTEM,

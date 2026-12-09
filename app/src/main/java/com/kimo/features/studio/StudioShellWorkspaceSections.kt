@@ -1,0 +1,1827 @@
+package com.kimo.features.studio
+
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.OptIn
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import com.kimo.R
+import com.kimo.core.ai.AiAnalysisMode
+import com.kimo.core.ai.AiAnalysisUiState
+import com.kimo.core.ai.MediaAnalysisResult
+import com.kimo.core.ai.SmartClipSuggestion
+import com.kimo.core.asr.AsrEngineMode
+import com.kimo.core.asr.AsrLanguage
+import com.kimo.core.asr.AsrUiState
+import com.kimo.core.asr.CaptionGenerationConfig
+import com.kimo.core.asr.CaptionSourceTarget
+import com.kimo.core.asr.FillerRemovalMode
+import com.kimo.core.audio.SoundLibraryItem
+import com.kimo.core.audio.VoiceoverLanguage
+import com.kimo.core.audio.VoiceoverRecordingSnapshot
+import com.kimo.core.audio.VoiceoverRecordStatus
+import com.kimo.core.audio.VoiceoverUiState
+import com.kimo.core.export.DeviceCodecProfile
+import com.kimo.core.export.ExportRenderProfile
+import com.kimo.core.export.ExportState
+import com.kimo.core.model.AspectRatioPreset
+import com.kimo.core.model.AudioEnhancementSpec
+import com.kimo.core.model.BrandKitSpec
+import com.kimo.core.model.ClipTransitionSpec
+import com.kimo.core.model.DoodleAnimationType
+import com.kimo.core.model.DoodleBrushStyle
+import com.kimo.core.model.DoodleLayerSpec
+import com.kimo.core.model.DoodlePoint
+import com.kimo.core.model.DoodleStrokeSpec
+import com.kimo.core.model.EasingSpec
+import com.kimo.core.model.EditorClip
+import com.kimo.core.model.EditorProject
+import com.kimo.core.model.EditorTrack
+import com.kimo.core.model.ExportResolution
+import com.kimo.core.model.KeyframeButtonState
+import com.kimo.core.model.KeyframeProperty
+import com.kimo.core.model.MediaAsset
+import com.kimo.core.model.NoiseCleanPreset
+import com.kimo.core.model.SubtitleCue
+import com.kimo.core.model.SubtitleStyleSpec
+import com.kimo.core.model.TrackType
+import com.kimo.core.model.TransformSpec
+import com.kimo.core.model.VoiceCharacterPreset
+import com.kimo.core.motion.MotionCurveEvaluator
+import com.kimo.core.playback.TimelinePlaybackSnapshot
+import com.kimo.core.storage.ProjectCheckpoint
+import com.kimo.core.storage.ProjectRecoveryDraft
+import com.kimo.core.subtitles.SubtitleTemplatePreset
+import com.kimo.core.timeline.EditHistoryEntry
+import com.kimo.core.translation.SubtitleDisplayMode
+import com.kimo.core.translation.TranslationEngineMode
+import com.kimo.core.translation.TranslationLanguage
+import com.kimo.core.translation.TranslationUiState
+import com.kimo.core.ui.icons.AppIcons
+import com.kimo.core.ui.icons.EditorIcons
+import com.kimo.core.ui.icons.MediaIcons
+import com.kimo.design.components.EditsPreviewTileCard
+import com.kimo.design.components.StudioAlertDialog
+import com.kimo.design.components.StudioBorderlessButton
+import com.kimo.design.components.StudioIconButton
+import com.kimo.design.components.StudioNotificationBanner
+import com.kimo.design.components.StudioNotificationType
+import com.kimo.design.components.StudioSelectableChip
+import com.kimo.design.components.StudioSurfaceCard
+import com.kimo.design.tokens.KimoDesign
+import com.kimo.features.MediaLibraryState
+import com.kimo.features.PreviewSelectionState
+import com.kimo.features.SelectedMediaState
+import com.kimo.features.StudioNotificationMessage
+import java.io.File
+import kotlin.math.abs
+
+@Composable
+internal fun StudioTopHeaderRow(
+    project: EditorProject,
+    deviceCodecProfile: DeviceCodecProfile,
+    optimizeForFasterEditing: Boolean,
+    onToggleOptimizeForFasterEditing: ((Boolean) -> Unit)?,
+    notification: StudioNotificationMessage?,
+    missingAssetIds: Set<String>,
+    showProjectDropdown: Boolean,
+    showFormatPopover: Boolean,
+    hapticsEnabled: Boolean,
+    onBack: () -> Unit,
+    onShowProjectDropdownChange: (Boolean) -> Unit,
+    onShowFormatPopoverChange: (Boolean) -> Unit,
+    onOpenRenameDialog: () -> Unit,
+    onOpenBrandKitDrawer: () -> Unit,
+    onOpenEditHistoryDialog: () -> Unit,
+    onOpenCoverOptionsSheet: () -> Unit,
+    onOpenSearchSheet: () -> Unit,
+    onUpdateProjectVideoFormat: (ExportResolution?, Int?) -> Unit,
+    onUpdateAspect: (AspectRatioPreset) -> Unit,
+    onOpenExportDrawer: () -> Unit,
+    onDismissNotification: () -> Unit,
+    onRelinkAssetClick: (String) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(46.dp)
+            .padding(horizontal = 6.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            modifier = Modifier.weight(1f)
+        ) {
+            StudioIconButton(
+                icon = AppIcons.Close,
+                contentDescription = stringResource(R.string.cd_back),
+                onClick = onBack,
+                containerColor = Color.Transparent,
+                hapticsEnabled = hapticsEnabled,
+                testTag = "studio_back_button"
+            )
+            Box(modifier = Modifier.weight(1f, fill = false)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { onShowProjectDropdownChange(true) }
+                        .padding(horizontal = 6.dp, vertical = 6.dp)
+                        .testTag("studio_rename_title_trigger")
+                ) {
+                    Text(
+                        text = project.name,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    Icon(
+                        imageVector = AppIcons.ExpandMore,
+                        contentDescription = "Project menu",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+                DropdownMenu(
+                    expanded = showProjectDropdown,
+                    onDismissRequest = { onShowProjectDropdownChange(false) },
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("Rename project") },
+                        leadingIcon = { Icon(AppIcons.Edit, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                        onClick = {
+                            onShowProjectDropdownChange(false)
+                            onOpenRenameDialog()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Brand Kit") },
+                        leadingIcon = { Icon(EditorIcons.ColorPalette, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                        onClick = {
+                            onShowProjectDropdownChange(false)
+                            onOpenBrandKitDrawer()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Edit history") },
+                        leadingIcon = { Icon(AppIcons.History, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                        onClick = {
+                            onShowProjectDropdownChange(false)
+                            onOpenEditHistoryDialog()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Cover frame") },
+                        leadingIcon = { Icon(MediaIcons.Gallery, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                        onClick = {
+                            onShowProjectDropdownChange(false)
+                            onOpenCoverOptionsSheet()
+                        }
+                    )
+                }
+            }
+        }
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            StudioIconButton(
+                icon = AppIcons.Search,
+                contentDescription = "Search timeline",
+                onClick = onOpenSearchSheet,
+                containerColor = Color.Transparent,
+                hapticsEnabled = hapticsEnabled,
+                testTag = "studio_search_button"
+            )
+            Box {
+                val resShortLabel = when (project.targetResolution) {
+                    ExportResolution.HD_720P -> "HD"
+                    ExportResolution.FHD_1080P -> "FHD"
+                    ExportResolution.QHD_2K -> "2K"
+                    ExportResolution.UHD_4K -> "4K"
+                    ExportResolution.UHD_8K -> "8K"
+                }
+                Surface(
+                    onClick = { onShowFormatPopoverChange(true) },
+                    shape = RoundedCornerShape(8.dp),
+                    color = Color.Transparent,
+                    modifier = Modifier.testTag("studio_format_popover_trigger")
+                ) {
+                    Text(
+                        text = resShortLabel,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                        maxLines = 1
+                    )
+                }
+
+                DropdownMenu(
+                    expanded = showFormatPopover,
+                    onDismissRequest = { onShowFormatPopoverChange(false) },
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier.width(284.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "Resolution",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                listOf(
+                                    ExportResolution.HD_720P to "HD",
+                                    ExportResolution.FHD_1080P to "FHD",
+                                    ExportResolution.QHD_2K to "2K",
+                                    ExportResolution.UHD_4K to "4K",
+                                    ExportResolution.UHD_8K to "8K"
+                                ).filter { (res, _) ->
+                                    res == ExportResolution.HD_720P ||
+                                        res == ExportResolution.FHD_1080P ||
+                                        res == project.targetResolution ||
+                                        deviceCodecProfile.supportsResolutionAnyCodec(res)
+                                }.forEach { (res, badge) ->
+                                    val sel = project.targetResolution == res
+                                    Surface(
+                                        onClick = { onUpdateProjectVideoFormat(res, null) },
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (sel) Color.White else MaterialTheme.colorScheme.surfaceVariant,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier.padding(vertical = 8.dp)
+                                        ) {
+                                            Text(
+                                                text = badge,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (sel) Color(0xFF101318) else MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "Frame rate",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                val popoverFps = buildList {
+                                    add(24)
+                                    add(30)
+                                    add(60)
+                                    if (deviceCodecProfile.supports120fps || project.frameRateNumerator >= 120) {
+                                        add(120)
+                                    }
+                                }
+                                popoverFps.forEach { fps ->
+                                    val sel = project.frameRateNumerator == fps
+                                    Surface(
+                                        onClick = { onUpdateProjectVideoFormat(null, fps) },
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (sel) Color.White else MaterialTheme.colorScheme.surfaceVariant,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier.padding(vertical = 8.dp)
+                                        ) {
+                                            Text(
+                                                text = "$fps",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (sel) Color(0xFF101318) else MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "Aspect ratio",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                listOf(
+                                    AspectRatioPreset.PORTRAIT_9_16,
+                                    AspectRatioPreset.PORTRAIT_3_4,
+                                    AspectRatioPreset.SQUARE_1_1,
+                                    AspectRatioPreset.LANDSCAPE_16_9
+                                ).forEach { ratio ->
+                                    val sel = project.aspectRatio == ratio
+                                    EditsPreviewTileCard(
+                                        selected = sel,
+                                        onClick = { onUpdateAspect(ratio) },
+                                        cornerRadius = 10.dp,
+                                        hapticsEnabled = hapticsEnabled,
+                                        testTag = "popover_aspect_${ratio.name.lowercase()}",
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(50.dp)
+                                    ) {
+                                        Text(
+                                            text = ratio.label,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
+                            }
+                            if (onToggleOptimizeForFasterEditing != null) {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                StudioSelectableChip(
+                                    label = if (optimizeForFasterEditing) "Proxy Editing (Fast Scrub): ON" else "Proxy Editing (Fast Scrub): OFF",
+                                    selected = optimizeForFasterEditing,
+                                    onClick = { onToggleOptimizeForFasterEditing(!optimizeForFasterEditing) },
+                                    hapticsEnabled = hapticsEnabled,
+                                    testTag = "studio_proxy_scrub_toggle"
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Surface(
+                onClick = onOpenExportDrawer,
+                shape = CircleShape,
+                color = Color.White,
+                modifier = Modifier
+                    .defaultMinSize(minHeight = 36.dp)
+                    .testTag("studio_export_button")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.studio_export),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF101318),
+                        maxLines = 1
+                    )
+                    Icon(
+                        imageVector = AppIcons.ChevronRight,
+                        contentDescription = null,
+                        tint = Color(0xFF101318),
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        }
+    }
+
+    StudioNotificationBanner(
+        visible = notification != null,
+        message = notification?.message.orEmpty(),
+        type = notification?.type ?: StudioNotificationType.INFO,
+        onDismiss = onDismissNotification
+    )
+
+    if (missingAssetIds.isNotEmpty()) {
+        val missingAssets = project.assets.filter { it.id in missingAssetIds }
+        StudioSurfaceCard(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = AppIcons.Warning,
+                    contentDescription = null,
+                    tint = KimoDesign.colors.warning,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = "${missingAssets.size} file(s) need relinking",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = KimoDesign.colors.warning,
+                    modifier = Modifier.weight(1f)
+                )
+                missingAssets.firstOrNull()?.let { asset ->
+                    StudioBorderlessButton(
+                        text = stringResource(R.string.studio_relink),
+                        onClick = { onRelinkAssetClick(asset.id) },
+                        testTag = "relink_asset_${asset.id}"
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(UnstableApi::class)
+@Composable
+internal fun StudioMainWorkspacePane(
+    modifier: Modifier,
+    project: EditorProject,
+    player: ExoPlayer?,
+    hardwarePlayerActive: Boolean,
+    playheadUs: Long,
+    timelineSnapshot: TimelinePlaybackSnapshot,
+    selectedTrack: EditorTrack?,
+    selectedTrackId: String?,
+    selectedClipId: String?,
+    selectedClip: EditorClip?,
+    selectedTrackType: TrackType?,
+    activeSubtitleCue: SubtitleCue?,
+    subtitleDisplayMode: SubtitleDisplayMode,
+    thumbnailsByAssetId: Map<String, List<String>>,
+    waveformsByKey: Map<String, List<Float>>,
+    showTimelineWaveforms: Boolean,
+    coverPreviewModel: Any?,
+    timelineZoom: Float,
+    timelineHeightFraction: Float,
+    isPlaying: Boolean,
+    canUndo: Boolean,
+    canRedo: Boolean,
+    isFullscreenPreview: Boolean,
+    showMoreMenu: Boolean,
+    showSafeZoneOverlay: Boolean,
+    snapEnabled: Boolean,
+    rippleEnabled: Boolean,
+    colorCompareBefore: Boolean,
+    activeTool: StudioToolOption?,
+    doodleDraftStrokes: List<DoodleStrokeSpec>,
+    doodleActivePoints: List<DoodlePoint>,
+    doodleColorHex: Long,
+    doodleStrokeWidthNorm: Float,
+    doodleBrushStyle: DoodleBrushStyle,
+    doodleOpacity: Float,
+    doodleAnimation: DoodleAnimationType,
+    doodleAnimationSpeed: Float,
+    doodleLoopAnimation: Boolean,
+    doodleReplayEpoch: Int,
+    splitPulseNonce: Int,
+    lastSplitCutUs: Long,
+    isTimelineClipDragging: Boolean,
+    isCanvasAssetDragging: Boolean,
+    isDistractionFreeDrag: Boolean,
+    hapticsEnabled: Boolean,
+    onTimelineHeightFractionChange: (Float) -> Unit,
+    onCommitTimelineHeightFraction: (Float) -> Unit,
+    onPausePlayback: () -> Unit,
+    onPauseForScrub: () -> Unit,
+    onSeekToUs: (Long, Boolean) -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onTimelineZoomChange: (Float) -> Unit,
+    onSelectClip: (String?, String?) -> Unit,
+    onBeginTransformEdit: () -> Unit,
+    onUpdateSelectedTransform: (TransformSpec, Boolean) -> Unit,
+    onResetSelectedTransform: () -> Unit,
+    onDeleteClipById: (String, String) -> Unit,
+    onDuplicateSelectedClip: () -> Unit,
+    onToggleTrackLock: (String) -> Unit,
+    onToggleTrackVisibility: (String) -> Unit,
+    onToggleTrackMute: (String) -> Unit,
+    onShiftClipLayerOrder: (Boolean) -> Unit,
+    onUndo: () -> Unit,
+    onRedo: () -> Unit,
+    onToggleFullscreen: () -> Unit,
+    onSetShowMoreMenu: (Boolean) -> Unit,
+    onToggleSafeZoneOverlay: () -> Unit,
+    onActiveToolChange: (StudioToolOption?) -> Unit,
+    onDoodleDragStart: (Float, Float) -> Unit,
+    onDoodleDragMove: (Float, Float) -> Unit,
+    onDoodleDragEnd: () -> Unit,
+    onCanvasAssetDragActiveChanged: (Boolean) -> Unit,
+    onTimelineClipDragActiveChanged: (Boolean) -> Unit,
+    onMoveClipAcrossTracks: (String, String, String, Long, Boolean, Long) -> Boolean,
+    onReorderClipInTrack: (String, Int, Int) -> Unit,
+    onTrimClipStart: (String, String, Long, Long) -> Unit,
+    onTrimClipEnd: (String, String, Long, Long) -> Unit,
+    onAddKeyframeAtPlayhead: (Long, KeyframeProperty, Float, EasingSpec) -> Unit,
+    onRemoveKeyframesNearPlayhead: (Long) -> Unit,
+    onToggleKeyframeAtPlayhead: (Long) -> Unit,
+    onToggleSnap: (Boolean) -> Unit,
+    onToggleRipple: (Boolean) -> Unit,
+    onOpenBulkUploadInline: (String?) -> Unit,
+    onOpenBulkUploadStack: (Long) -> Unit,
+    onOpenAiAnalyzeDrawer: () -> Unit,
+    onOpenSubtitlesDrawer: () -> Unit,
+    onOpenFillerRemovalDrawer: () -> Unit,
+    onOpenSoundLibraryDrawer: (String?) -> Unit,
+    onOpenBrandKitDrawer: () -> Unit,
+    onOpenThumbnailStudio: (Long) -> Unit,
+    onOpenEditHistoryDialog: () -> Unit,
+    onOpenCoverOptionsSheet: () -> Unit,
+    onOpenTransitionsDrawer: (String, String) -> Unit,
+    onOpenMediaLibraryDrawer: () -> Unit,
+    onOpenAudioDrawer: (AudioStudioTab) -> Unit,
+    onRequestDeleteClipConfirm: () -> Unit,
+    onOpenAddTextDialog: () -> Unit
+) {
+    val isTimelineHidden = timelineHeightFraction <= 0.01f
+    val timelineWeight = timelineHeightFraction.coerceIn(0.14f, TIMELINE_MAX_FRACTION)
+    val previewWeight = (1f - timelineWeight).coerceIn(1f - TIMELINE_MAX_FRACTION, 0.86f)
+
+    BoxWithConstraints(modifier = modifier) {
+        val isWideWorkspace = maxWidth >= 760.dp
+        val workspaceHeightPx = with(LocalDensity.current) { maxHeight.toPx() }.coerceAtLeast(360f)
+
+        @Composable
+        fun CanvasBlock(canvasModifier: Modifier) {
+            StudioInteractiveCanvas(
+                project = project,
+                player = player,
+                hasPlayableComposition = hardwarePlayerActive,
+                playheadUs = playheadUs,
+                activeAsset = timelineSnapshot.activeAsset,
+                selectedTrackId = selectedTrackId,
+                selectedClipId = selectedClipId,
+                activeSubtitleCue = activeSubtitleCue,
+                subtitleDisplayMode = subtitleDisplayMode,
+                thumbnailsByAssetId = thumbnailsByAssetId,
+                hapticsEnabled = hapticsEnabled,
+                onSelectClip = onSelectClip,
+                onBeginTransformEdit = onBeginTransformEdit,
+                onUpdateTransform = onUpdateSelectedTransform,
+                onResetTransform = onResetSelectedTransform,
+                onDeleteAsset = { trackId, clipId ->
+                    onActiveToolChange(null)
+                    onDeleteClipById(trackId, clipId)
+                },
+                isFullscreen = isFullscreenPreview,
+                onFloatingKeyframe = { onToggleKeyframeAtPlayhead(playheadUs) },
+                onFloatingReplace = {
+                    onPausePlayback()
+                    onOpenMediaLibraryDrawer()
+                },
+                onFloatingDuplicate = onDuplicateSelectedClip,
+                onFloatingToggleLock = onToggleTrackLock,
+                onFloatingMore = { onActiveToolChange(StudioToolOption.TRANSFORM) },
+                onFloatingEditText = {
+                    if (selectedTrackType == TrackType.SUBTITLE) {
+                        onActiveToolChange(null)
+                        onPausePlayback()
+                        onOpenSubtitlesDrawer()
+                    } else {
+                        onActiveToolChange(StudioToolOption.EDIT_TEXT)
+                    }
+                },
+                onFloatingStyleText = {
+                    onActiveToolChange(
+                        if (selectedTrackType == TrackType.SUBTITLE) StudioToolOption.SUBTITLES else StudioToolOption.LOOKS
+                    )
+                },
+                onFloatingAnimateLayer = { onActiveToolChange(StudioToolOption.MOTION) },
+                onFloatingPositionLayer = { onActiveToolChange(StudioToolOption.TRANSFORM) },
+                colorCompareBefore = colorCompareBefore,
+                isPlaying = isPlaying,
+                isDoodleDrawMode = activeTool == StudioToolOption.DOODLES,
+                draftDoodleSpec = if (activeTool == StudioToolOption.DOODLES && doodleDraftStrokes.isNotEmpty()) {
+                    DoodleLayerSpec(
+                        strokes = doodleDraftStrokes,
+                        animation = doodleAnimation,
+                        animationSpeed = doodleAnimationSpeed,
+                        loopAnimation = doodleLoopAnimation
+                    )
+                } else null,
+                activeDraftStroke = if (activeTool == StudioToolOption.DOODLES && doodleActivePoints.size >= 2) {
+                    DoodleStrokeSpec(
+                        id = "draft_live",
+                        points = doodleActivePoints,
+                        colorHex = doodleColorHex,
+                        strokeWidthNorm = doodleStrokeWidthNorm,
+                        brushStyle = doodleBrushStyle,
+                        opacity = doodleOpacity
+                    )
+                } else null,
+                onDoodleDragStart = onDoodleDragStart,
+                onDoodleDragMove = onDoodleDragMove,
+                onDoodleDragEnd = onDoodleDragEnd,
+                doodleReplayEpoch = doodleReplayEpoch,
+                showSafeZoneOverlay = showSafeZoneOverlay,
+                onAssetDragActiveChanged = onCanvasAssetDragActiveChanged,
+                modifier = canvasModifier
+            )
+        }
+
+        @Composable
+        fun TransportBlock() {
+            val transportKfState = selectedClip?.let { clip ->
+                MotionCurveEvaluator.evaluateKeyframeButtonState(clip = clip, playheadUs = playheadUs)
+            } ?: KeyframeButtonState.NO_KEYFRAME
+            val transportKfCount = selectedClip?.let { clip ->
+                MotionCurveEvaluator.distinctKeyframeTimesUs(clip).size
+            } ?: 0
+            StudioTransportBar(
+                isPlaying = isPlaying,
+                canUndo = canUndo,
+                canRedo = canRedo,
+                isFullscreenPreview = isFullscreenPreview,
+                showMoreMenu = showMoreMenu,
+                hapticsEnabled = hapticsEnabled,
+                playheadUs = playheadUs,
+                totalDurationUs = timelineSnapshot.totalDurationUs,
+                onUndo = onUndo,
+                onRedo = onRedo,
+                onPrevClip = {
+                    val clips = timelineSnapshot.orderedVisualClips
+                    val prevIdx = (timelineSnapshot.activeClipIndex - 1).coerceAtLeast(0)
+                    onSeekToUs(clips.getOrNull(prevIdx)?.timelineStartUs ?: 0L, true)
+                },
+                onTogglePlayPause = onTogglePlayPause,
+                onNextClip = {
+                    val clips = timelineSnapshot.orderedVisualClips
+                    val nextIdx = (timelineSnapshot.activeClipIndex + 1).coerceAtMost(clips.lastIndex.coerceAtLeast(0))
+                    onSeekToUs(clips.getOrNull(nextIdx)?.timelineStartUs ?: 0L, true)
+                },
+                onToggleFullscreen = onToggleFullscreen,
+                onSetShowMoreMenu = onSetShowMoreMenu,
+                onAddMediaInline = { onOpenBulkUploadInline(selectedTrackId) },
+                onStackMediaLayer = { onOpenBulkUploadStack(playheadUs) },
+                onOpenAiAnalyze = {
+                    onPauseForScrub()
+                    onOpenAiAnalyzeDrawer()
+                },
+                onOpenSubtitles = {
+                    onPauseForScrub()
+                    onOpenSubtitlesDrawer()
+                },
+                onOpenFillerRemoval = {
+                    onPauseForScrub()
+                    onOpenFillerRemovalDrawer()
+                },
+                onOpenSoundLibrary = {
+                    onPauseForScrub()
+                    onOpenSoundLibraryDrawer(null)
+                },
+                onOpenBrandKit = onOpenBrandKitDrawer,
+                onOpenThumbnailStudio = {
+                    onPauseForScrub()
+                    onOpenThumbnailStudio(playheadUs)
+                },
+                onOpenEditHistory = {
+                    onPauseForScrub()
+                    onOpenEditHistoryDialog()
+                },
+                showSafeZoneOverlay = showSafeZoneOverlay,
+                onToggleSafeZoneOverlay = onToggleSafeZoneOverlay,
+                showKeyframeButton = selectedClip != null,
+                keyframeButtonState = transportKfState,
+                keyframeCount = transportKfCount,
+                onToggleKeyframe = {
+                    onPauseForScrub()
+                    if (transportKfState == KeyframeButtonState.KEYFRAME_AT_CURRENT_TIME) {
+                        onRemoveKeyframesNearPlayhead(playheadUs)
+                    } else {
+                        onToggleKeyframeAtPlayhead(playheadUs)
+                    }
+                },
+                onOpenKeyframeCurves = {
+                    onPauseForScrub()
+                    onActiveToolChange(StudioToolOption.MOTION)
+                }
+            )
+        }
+
+        @Composable
+        fun SelectedClipToolbarBlock() {
+            val clip = selectedClip ?: return
+            val trackType = selectedTrackType ?: return
+            val kfState = MotionCurveEvaluator.evaluateKeyframeButtonState(clip = clip, playheadUs = playheadUs)
+            StudioCanvasFloatingToolbar(
+                trackType = trackType,
+                isTrackLocked = selectedTrack?.locked == true,
+                hasKeyframeAtPlayhead = kfState == KeyframeButtonState.KEYFRAME_AT_CURRENT_TIME,
+                keyframeButtonState = kfState,
+                selectedLabel = clip.label.ifBlank { StudioContextualTools.contextBadgeLabel(trackType) },
+                onDismissSelection = { onSelectClip(null, null) },
+                hapticsEnabled = hapticsEnabled,
+                onActionKeyframe = { onToggleKeyframeAtPlayhead(playheadUs) },
+                onActionReplace = {
+                    onPausePlayback()
+                    if (trackType.isAudioTrack) {
+                        onOpenSoundLibraryDrawer(clip.id)
+                    } else {
+                        onOpenMediaLibraryDrawer()
+                    }
+                },
+                onActionDuplicate = onDuplicateSelectedClip,
+                onActionToggleLock = { selectedTrackId?.let(onToggleTrackLock) },
+                onActionDelete = {
+                    if (trackType.isAudioTrack) {
+                        onRequestDeleteClipConfirm()
+                    } else {
+                        selectedTrackId?.let { tid ->
+                            onActiveToolChange(null)
+                            onDeleteClipById(tid, clip.id)
+                        }
+                    }
+                },
+                onActionMore = {
+                    onActiveToolChange(if (trackType.isAudioTrack) StudioToolOption.AUDIO else StudioToolOption.TRANSFORM)
+                },
+                onActionEditText = {
+                    if (trackType == TrackType.SUBTITLE) {
+                        onActiveToolChange(null)
+                        onPausePlayback()
+                        onOpenSubtitlesDrawer()
+                    } else {
+                        onActiveToolChange(StudioToolOption.EDIT_TEXT)
+                    }
+                },
+                onActionStyleText = {
+                    onActiveToolChange(
+                        if (trackType == TrackType.SUBTITLE) StudioToolOption.SUBTITLES else StudioToolOption.LOOKS
+                    )
+                },
+                onActionAnimateLayer = { onActiveToolChange(StudioToolOption.MOTION) },
+                onActionPositionLayer = { onActiveToolChange(StudioToolOption.TRANSFORM) },
+                onActionAudioVolume = { onActiveToolChange(StudioToolOption.AUDIO) },
+                onActionAudioFade = { onActiveToolChange(StudioToolOption.AUDIO) },
+                onActionAudioDenoise = {
+                    onPausePlayback()
+                    onOpenAudioDrawer(AudioStudioTab.DENOISE)
+                },
+                onActionAudioSpeed = { onActiveToolChange(StudioToolOption.AUDIO) },
+                onActionBringForward = { onShiftClipLayerOrder(true) },
+                onActionSendBack = { onShiftClipLayerOrder(false) },
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
+        @Composable
+        fun TimelineBlock(timelineModifier: Modifier) {
+            StudioTimelineSection(
+                project = project,
+                playheadUs = playheadUs,
+                totalDurationUs = timelineSnapshot.totalDurationUs,
+                selectedTrackId = selectedTrackId,
+                selectedClipId = selectedClipId,
+                timelineZoom = timelineZoom,
+                thumbnailsByAssetId = thumbnailsByAssetId,
+                isPlaying = isPlaying,
+                waveformsByKey = if (showTimelineWaveforms) waveformsByKey else emptyMap(),
+                coverPreviewModel = coverPreviewModel,
+                onOpenCoverOptions = {
+                    onPausePlayback()
+                    onOpenCoverOptionsSheet()
+                },
+                onOpenTransitionForClip = { trackId, clipId ->
+                    onPausePlayback()
+                    onActiveToolChange(null)
+                    onSelectClip(trackId, clipId)
+                    onOpenTransitionsDrawer(trackId, clipId)
+                },
+                hapticsEnabled = hapticsEnabled,
+                onZoomChange = onTimelineZoomChange,
+                onSeekToUs = { targetUs -> onSeekToUs(targetUs, true) },
+                onPauseForScrub = onPauseForScrub,
+                onClipDragActiveChanged = onTimelineClipDragActiveChanged,
+                onSelectClip = { trackId, clipId, seekTargetUs ->
+                    onSelectClip(trackId, clipId)
+                    if (seekTargetUs != null) {
+                        onSeekToUs(seekTargetUs, true)
+                    }
+                },
+                onClearSelection = { onSelectClip(null, null) },
+                selectionActionBar = { SelectedClipToolbarBlock() },
+                splitPulseNonce = splitPulseNonce,
+                splitCutUs = lastSplitCutUs,
+                onMoveClipAcrossTracks = { srcTrackId, clipId, dstTrackId, newStartUs, createStack ->
+                    onMoveClipAcrossTracks(srcTrackId, clipId, dstTrackId, newStartUs, createStack, playheadUs)
+                },
+                onReorderClipInTrack = onReorderClipInTrack,
+                onTrimClipStart = { trackId, clipId, deltaUs ->
+                    onPauseForScrub()
+                    onTrimClipStart(trackId, clipId, deltaUs, playheadUs)
+                },
+                onTrimClipEnd = { trackId, clipId, deltaUs ->
+                    onPauseForScrub()
+                    onTrimClipEnd(trackId, clipId, deltaUs, playheadUs)
+                },
+                onAddKeyframeAtPlayhead = { prop, value, easing ->
+                    onAddKeyframeAtPlayhead(playheadUs, prop, value, easing)
+                },
+                onRemoveKeyframesNearPlayhead = { onRemoveKeyframesNearPlayhead(playheadUs) },
+                onToggleKeyframeAtPlayhead = { onToggleKeyframeAtPlayhead(playheadUs) },
+                onToggleTrackVisibility = onToggleTrackVisibility,
+                onToggleTrackMute = onToggleTrackMute,
+                onToggleTrackLock = onToggleTrackLock,
+                onAddInlineMediaToTrack = { trackId ->
+                    onPauseForScrub()
+                    onOpenBulkUploadInline(trackId)
+                },
+                onStackMediaOnNewLayer = {
+                    onPauseForScrub()
+                    onOpenBulkUploadStack(playheadUs)
+                },
+                onAddTextClick = onOpenAddTextDialog,
+                onOpenAudioDrawer = {
+                    onPauseForScrub()
+                    onOpenAudioDrawer(AudioStudioTab.DENOISE)
+                },
+                snapEnabled = snapEnabled,
+                onToggleSnap = onToggleSnap,
+                rippleEnabled = rippleEnabled,
+                onToggleRipple = onToggleRipple,
+                modifier = timelineModifier
+            )
+        }
+
+        if (isWideWorkspace) {
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                if (!isTimelineClipDragging) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(if (isTimelineHidden || isCanvasAssetDragging) 1f else previewWeight),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        CanvasBlock(
+                            canvasModifier = Modifier
+                                .weight(1.3f)
+                                .fillMaxSize()
+                        )
+                        if (!isCanvasAssetDragging) {
+                            StudioSurfaceCard(
+                                modifier = Modifier
+                                    .weight(0.7f)
+                                    .fillMaxSize()
+                            ) {
+                                Text(
+                                    text = selectedClip?.label?.ifBlank { "Selected Clip" } ?: "Studio Inspector",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = selectedTrackType?.let {
+                                        "Track: ${StudioContextualTools.contextBadgeLabel(it)} • ${project.tracks.count { t -> t.clips.isNotEmpty() }} active layers"
+                                    } ?: "${project.assets.size} media files • Tap a clip to select, hold to drag ↑↓←→.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+                if (!isDistractionFreeDrag) {
+                    StudioTimelineResizeHandle(
+                        workspaceHeightPx = workspaceHeightPx,
+                        currentFraction = timelineHeightFraction,
+                        hapticsEnabled = hapticsEnabled,
+                        onFractionChange = onTimelineHeightFractionChange,
+                        onCommitFraction = onCommitTimelineHeightFraction
+                    )
+                    TransportBlock()
+                }
+                if (!isTimelineHidden && !isCanvasAssetDragging) {
+                    TimelineBlock(
+                        timelineModifier = Modifier
+                            .fillMaxWidth()
+                            .weight(if (isTimelineClipDragging) 1f else timelineWeight)
+                    )
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                if (!isTimelineClipDragging) {
+                    CanvasBlock(
+                        canvasModifier = Modifier
+                            .fillMaxWidth()
+                            .weight(if (isTimelineHidden || isCanvasAssetDragging) 1f else previewWeight)
+                            .padding(horizontal = if (isCanvasAssetDragging) 2.dp else 10.dp)
+                            .heightIn(min = 112.dp)
+                    )
+                }
+                if (!isDistractionFreeDrag) {
+                    StudioTimelineResizeHandle(
+                        workspaceHeightPx = workspaceHeightPx,
+                        currentFraction = timelineHeightFraction,
+                        hapticsEnabled = hapticsEnabled,
+                        onFractionChange = onTimelineHeightFractionChange,
+                        onCommitFraction = onCommitTimelineHeightFraction
+                    )
+                    TransportBlock()
+                }
+                if (!isTimelineHidden && !isCanvasAssetDragging) {
+                    TimelineBlock(
+                        timelineModifier = Modifier
+                            .fillMaxWidth()
+                            .weight(if (isTimelineClipDragging) 1f else timelineWeight)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(UnstableApi::class)
+@Composable
+internal fun BoxScope.StudioBottomDockAndOverlays(
+    project: EditorProject,
+    player: ExoPlayer?,
+    hardwarePlayerActive: Boolean,
+    playheadUs: Long,
+    timelineSnapshot: TimelinePlaybackSnapshot,
+    selectedClip: EditorClip?,
+    effectiveVisualClip: EditorClip?,
+    selectedTrackType: TrackType?,
+    contextualTools: List<StudioToolOption>,
+    activeTool: StudioToolOption?,
+    forceGlobalTools: Boolean,
+    activeAudioSpec: AudioEnhancementSpec,
+    subtitleDisplayMode: SubtitleDisplayMode,
+    thumbnailsByAssetId: Map<String, List<String>>,
+    activeSubtitleCue: SubtitleCue?,
+    voiceoverRecordingState: VoiceoverRecordingSnapshot,
+    isPlaying: Boolean,
+    isLiveVoiceRecording: Boolean,
+    isFullscreenPreview: Boolean,
+    isDistractionFreeDrag: Boolean,
+    showVoiceoverRecordBar: Boolean,
+    showEditorTeleprompter: Boolean,
+    monitorVideoWhileRecording: Boolean,
+    hapticsEnabled: Boolean,
+    onPausePlayback: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onSeekToUs: (Long) -> Unit,
+    onToggleGlobalTools: () -> Unit,
+    onSelectTool: (StudioToolOption) -> Unit,
+    onToggleTeleprompter: () -> Unit,
+    onToggleMonitorVideo: () -> Unit,
+    onStartRecording: () -> Unit,
+    onPauseRecording: () -> Unit,
+    onResumeRecording: () -> Unit,
+    onStopRecording: () -> Unit,
+    onToggleRecordPreview: () -> Unit,
+    onDiscardRecording: () -> Unit,
+    onSaveRecordingToTimeline: (Boolean, AudioEnhancementSpec) -> Unit,
+    onOpenFullAudioMixer: () -> Unit,
+    onDismissVoiceoverRecordBar: () -> Unit,
+    onDismissTeleprompter: () -> Unit,
+    onOpenRenderExport: () -> Unit,
+    onExitFullscreen: () -> Unit
+) {
+    if (!showVoiceoverRecordBar && !isDistractionFreeDrag) {
+        val modifiedTools = remember(
+            effectiveVisualClip,
+            activeAudioSpec,
+            project.appliedPresetId,
+            project.links,
+            project.subtitles,
+            project.tracks,
+            project.aspectRatio,
+            project.activeFrame,
+            project.splitCollage
+        ) {
+            buildSet {
+                val grade = effectiveVisualClip?.colorGrade
+                if (grade != null && grade.enabled && (
+                        grade.exposure != 0f || grade.brightness != 0f || grade.contrast != 0f ||
+                            grade.saturation != 0f || grade.temperature != 0f || grade.tint != 0f ||
+                            grade.highlights != 0f || grade.shadows != 0f || grade.whites != 0f ||
+                            grade.blacks != 0f || grade.vibrance != 0f || grade.sharpness > 0f ||
+                            grade.vignette > 0f || grade.fade > 0f
+                        )
+                ) {
+                    add(StudioToolOption.COLOR)
+                }
+                if ((grade != null && grade.enabled && (grade.presetId != null || !grade.lutPath.isNullOrBlank())) ||
+                    !project.appliedPresetId.isNullOrBlank()
+                ) {
+                    add(StudioToolOption.LOOKS)
+                }
+                if (effectiveVisualClip?.cutout?.enabled == true) add(StudioToolOption.CUTOUTS)
+                if (!effectiveVisualClip?.restylePresetId.isNullOrBlank()) add(StudioToolOption.RESTYLE)
+                if (activeAudioSpec.noiseCleanEnabled ||
+                    activeAudioSpec.muted ||
+                    abs(activeAudioSpec.volume - 1.0f) > 0.02f ||
+                    abs(activeAudioSpec.pan) > 0.02f ||
+                    abs(activeAudioSpec.eqLowDb) > 0.1f ||
+                    abs(activeAudioSpec.eqMidDb) > 0.1f ||
+                    abs(activeAudioSpec.eqHighDb) > 0.1f ||
+                    activeAudioSpec.reverbWetMix > 0.01f
+                ) {
+                    add(StudioToolOption.AUDIO)
+                }
+                if (effectiveVisualClip != null && effectiveVisualClip.transform != TransformSpec()) {
+                    add(StudioToolOption.TRANSFORM)
+                }
+                if (effectiveVisualClip != null && (
+                        effectiveVisualClip.keyframes.isNotEmpty() ||
+                            !effectiveVisualClip.motionRecipeId.isNullOrBlank() ||
+                            abs(effectiveVisualClip.speed - 1.0f) > 0.02f
+                        )
+                ) {
+                    add(StudioToolOption.MOTION)
+                }
+                if (project.links.isNotEmpty()) add(StudioToolOption.LINKS)
+                if (project.subtitles.isNotEmpty()) add(StudioToolOption.SUBTITLES)
+                if (project.tracks.any { t -> t.clips.any { it.doodleSpec?.strokes?.isNotEmpty() == true } }) {
+                    add(StudioToolOption.DOODLES)
+                }
+                if (project.aspectRatio != AspectRatioPreset.PORTRAIT_9_16) add(StudioToolOption.FORMAT)
+                if (project.activeFrame?.isActive == true || project.splitCollage != null) add(StudioToolOption.FRAMES)
+            }
+        }
+        StudioContextualBottomBar(
+            tools = contextualTools,
+            activeTool = activeTool,
+            selectedTrackType = selectedTrackType,
+            forceGlobalTools = forceGlobalTools,
+            hapticsEnabled = hapticsEnabled,
+            modifiedTools = modifiedTools,
+            onToggleGlobalTools = onToggleGlobalTools,
+            onSelectTool = onSelectTool,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .widthIn(max = 820.dp)
+        )
+    }
+
+    StudioVoiceoverRecordBar(
+        visible = showVoiceoverRecordBar,
+        recordingState = voiceoverRecordingState,
+        audioSpec = activeAudioSpec,
+        teleprompterVisible = showEditorTeleprompter,
+        monitorVideoWhileRecording = monitorVideoWhileRecording,
+        hapticsEnabled = hapticsEnabled,
+        onToggleTeleprompter = onToggleTeleprompter,
+        onToggleMonitorVideo = onToggleMonitorVideo,
+        onStartRecording = onStartRecording,
+        onPauseRecording = onPauseRecording,
+        onResumeRecording = onResumeRecording,
+        onStopRecording = onStopRecording,
+        onTogglePreview = onToggleRecordPreview,
+        onDiscardRecording = onDiscardRecording,
+        onSaveToTimeline = onSaveRecordingToTimeline,
+        onOpenFullAudioMixer = onOpenFullAudioMixer,
+        onDismiss = onDismissVoiceoverRecordBar,
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .widthIn(max = 820.dp)
+    )
+
+    val editorTeleprompterSeed = remember(project.notes, project.subtitles) {
+        project.notes.ifBlank {
+            project.subtitles.sortedBy { it.startUs }.joinToString("\n") { it.originalText }
+        }
+    }
+    StudioEditorTeleprompterOverlay(
+        visible = showEditorTeleprompter,
+        initialScript = editorTeleprompterSeed,
+        isRecording = isLiveVoiceRecording,
+        hapticsEnabled = hapticsEnabled,
+        onDismiss = onDismissTeleprompter,
+        modifier = Modifier
+            .align(Alignment.TopCenter)
+            .padding(top = 64.dp)
+    )
+
+    AnimatedVisibility(
+        visible = isFullscreenPreview,
+        enter = fadeIn(),
+        exit = fadeOut(),
+        modifier = Modifier.fillMaxSize()
+    ) {
+        StudioFullscreenPreviewOverlay(
+            project = project,
+            player = player,
+            hasPlayableComposition = hardwarePlayerActive,
+            playheadUs = playheadUs,
+            totalDurationUs = timelineSnapshot.totalDurationUs.coerceAtLeast(1_000_000L),
+            isPlaying = isPlaying,
+            activeAsset = timelineSnapshot.activeAsset,
+            activeSubtitleCue = activeSubtitleCue,
+            subtitleDisplayMode = subtitleDisplayMode,
+            thumbnailsByAssetId = thumbnailsByAssetId,
+            hapticsEnabled = hapticsEnabled,
+            onTogglePlayPause = onTogglePlayPause,
+            onPrevClip = {
+                val clips = timelineSnapshot.orderedVisualClips
+                val prevIdx = (timelineSnapshot.activeClipIndex - 1).coerceAtLeast(0)
+                onSeekToUs(clips.getOrNull(prevIdx)?.timelineStartUs ?: 0L)
+            },
+            onNextClip = {
+                val clips = timelineSnapshot.orderedVisualClips
+                val nextIdx = (timelineSnapshot.activeClipIndex + 1).coerceAtMost(clips.lastIndex.coerceAtLeast(0))
+                onSeekToUs(clips.getOrNull(nextIdx)?.timelineStartUs ?: 0L)
+            },
+            onSeekToUs = { targetUs ->
+                onPausePlayback()
+                onSeekToUs(targetUs)
+            },
+            onOpenRenderExport = onOpenRenderExport,
+            onExitFullscreen = onExitFullscreen
+        )
+    }
+}
+
+@Composable
+internal fun StudioDialogsAndDrawersHost(
+    project: EditorProject,
+    assetMap: Map<String, MediaAsset>,
+    thumbnailsByAssetId: Map<String, List<String>>,
+    missingAssetIds: Set<String>,
+    selectedClip: EditorClip?,
+    playheadUs: Long,
+    timelineSnapshot: TimelinePlaybackSnapshot,
+    timelineUiState: MultiTrackTimelineUiState,
+    leadPreviewModel: Any?,
+    coverPreviewModel: Any?,
+    activeAudioSpec: AudioEnhancementSpec,
+    defaultBrandKit: BrandKitSpec,
+    exportState: ExportState,
+    deviceCodecProfile: DeviceCodecProfile,
+    aiAnalysisMode: AiAnalysisMode,
+    aiAnalysisState: AiAnalysisUiState,
+    asrMode: AsrEngineMode,
+    asrLanguage: AsrLanguage,
+    asrState: AsrUiState,
+    translationMode: TranslationEngineMode,
+    targetTranslationLanguage: TranslationLanguage,
+    subtitleDisplayMode: SubtitleDisplayMode,
+    translationState: TranslationUiState,
+    captionConfig: CaptionGenerationConfig,
+    voiceoverState: VoiceoverUiState,
+    voiceoverRecordingState: VoiceoverRecordingSnapshot,
+    fillerRemovalUiState: FillerRemovalUiState,
+    mediaLibraryState: MediaLibraryState,
+    selectedMediaState: SelectedMediaState,
+    previewSelectionState: PreviewSelectionState,
+    editHistoryEntries: List<EditHistoryEntry>,
+    projectCheckpoints: List<ProjectCheckpoint>,
+    pendingRecoveryDraft: ProjectRecoveryDraft?,
+    shrutiModelInstalled: Boolean,
+    selectedAsrModelName: String?,
+    translationModelInstalled: Boolean,
+    hapticsEnabled: Boolean,
+    showRenameDialog: Boolean,
+    renameInput: String,
+    showAddTextDialog: Boolean,
+    addTextInput: String,
+    showCustomAspectDialog: Boolean,
+    customWidthInput: String,
+    customHeightInput: String,
+    showDeleteClipConfirm: Boolean,
+    showEditHistoryDialog: Boolean,
+    showExportDrawer: Boolean,
+    showBrandKitDrawer: Boolean,
+    showAiAnalyzeDrawer: Boolean,
+    showCoverOptionsSheet: Boolean,
+    showSubtitlesDrawer: Boolean,
+    showFillerRemovalDrawer: Boolean,
+    showSoundLibraryDrawer: Boolean,
+    soundReplaceTargetClipId: String?,
+    showMusicLibraryDrawer: Boolean,
+    showTransitionsDrawer: Boolean,
+    showAudioVoiceoverDrawer: Boolean,
+    audioDrawerInitialTab: AudioStudioTab,
+    monitorVideoWhileRecording: Boolean,
+    showMediaLibraryDrawer: Boolean,
+    showAssetsPickerDrawer: Boolean,
+    showProjectSearchSheet: Boolean,
+    onRenameInputChange: (String) -> Unit,
+    onRenameConfirm: () -> Unit,
+    onDismissRenameDialog: () -> Unit,
+    onAddTextInputChange: (String) -> Unit,
+    onAddTextConfirm: () -> Unit,
+    onDismissAddTextDialog: () -> Unit,
+    onCustomWidthChange: (String) -> Unit,
+    onCustomHeightChange: (String) -> Unit,
+    onCustomAspectConfirm: () -> Unit,
+    onDismissCustomAspectDialog: () -> Unit,
+    onDeleteClipConfirm: () -> Unit,
+    onDismissDeleteClipConfirm: () -> Unit,
+    onRestoreHistoryEntry: (Int) -> Unit,
+    onSaveProjectCheckpoint: (String) -> Unit,
+    onRestoreProjectCheckpoint: (String) -> Unit,
+    onForkProjectCheckpoint: (String) -> Unit,
+    onDeleteProjectCheckpoint: (String) -> Unit,
+    onDismissEditHistoryDialog: () -> Unit,
+    onRestoreRecoveryDraft: () -> Unit,
+    onDiscardRecoveryDraft: () -> Unit,
+    onPersistExportSettings: (ExportRenderProfile) -> Unit,
+    onSaveExportCopyToUri: (String, Uri) -> Unit,
+    onStartMp4Export: (ExportRenderProfile) -> Unit,
+    onCancelMp4Export: () -> Unit,
+    onSaveExportToGallery: (String) -> Unit,
+    onBuildShareIntent: (String) -> Intent?,
+    onShowStudioNotification: (String, StudioNotificationType) -> Unit,
+    onDismissExportDrawer: () -> Unit,
+    onImportBrandLogo: (Uri, BrandKitSpec, (BrandKitSpec) -> Unit) -> Unit,
+    onApplyBrandKit: (BrandKitSpec, Boolean, Boolean, Long) -> Unit,
+    onDismissBrandKitDrawer: () -> Unit,
+    onSetAiAnalysisMode: (AiAnalysisMode) -> Unit,
+    onRunAiAnalysis: (Boolean) -> Unit,
+    onApplyAiSmartFraming: (MediaAnalysisResult) -> Unit,
+    onApplyAiSmartCut: (SmartClipSuggestion, (Long) -> Unit) -> Unit,
+    onOpenVisionModelDownload: () -> Unit,
+    onDismissAiAnalyzeDrawer: () -> Unit,
+    onCaptureCoverAtPlayhead: (Long) -> Unit,
+    onLaunchGalleryCoverPicker: () -> Unit,
+    onOpenThumbnailStudio: (Long) -> Unit,
+    onSaveCoverMeta: (String, String, Long, Long) -> Unit,
+    onDismissCoverOptionsSheet: () -> Unit,
+    onSetAsrMode: (AsrEngineMode) -> Unit,
+    onSetAsrLanguage: (AsrLanguage) -> Unit,
+    onGenerateSubtitles: (Boolean) -> Unit,
+    onAddManualSubtitleCue: (Long, Long, String) -> Unit,
+    onUpdateSubtitleCue: (String, String, Long, Long) -> Unit,
+    onDeleteSubtitleCue: (String) -> Unit,
+    onSetTranslationMode: (TranslationEngineMode) -> Unit,
+    onSetTargetTranslationLanguage: (TranslationLanguage) -> Unit,
+    onSetSubtitleDisplayMode: (SubtitleDisplayMode) -> Unit,
+    onTranslateSubtitles: (Boolean) -> Unit,
+    onUpdateSubtitleCueTranslation: (String, String?) -> Unit,
+    onClearSubtitleTranslations: () -> Unit,
+    onUpdateSubtitleStyle: (SubtitleStyleSpec) -> Unit,
+    onApplySubtitlePreset: (SubtitleTemplatePreset) -> Unit,
+    onOpenAsrModelDownload: () -> Unit,
+    onOpenTranslationModelDownload: () -> Unit,
+    onImportSubtitleCues: (List<SubtitleCue>) -> Unit,
+    onCaptionConfigChange: (CaptionGenerationConfig) -> Unit,
+    onDismissSubtitlesDrawer: () -> Unit,
+    onAnalyzeFillers: (CaptionSourceTarget, FillerRemovalMode, String, Long) -> Unit,
+    onToggleFillerCandidateAccepted: (String) -> Unit,
+    onSetAllFillerCandidatesAccepted: (Boolean) -> Unit,
+    onTogglePreserveMusicAndVoiceoverForFillers: (Boolean) -> Unit,
+    onApplyAcceptedFillerCuts: () -> Unit,
+    onUndoAllFillerCuts: () -> Unit,
+    onDismissFillerRemovalDrawer: () -> Unit,
+    onAddSoundLibraryItem: (SoundLibraryItem, Long, String?) -> Unit,
+    onDismissSoundLibraryDrawer: () -> Unit,
+    onDismissMusicLibraryDrawer: () -> Unit,
+    onUpdateSelectedClipTransitions: (ClipTransitionSpec, ClipTransitionSpec) -> Unit,
+    onApplyTransitionToAllCuts: (String, Long) -> Unit,
+    onDismissTransitionsDrawer: () -> Unit,
+    onMonitorVideoWhileRecordingChange: (Boolean) -> Unit,
+    onUpdateAudioSpecAndPreset: (AudioEnhancementSpec) -> Unit,
+    onCaptureNoiseProfile: () -> Unit,
+    onResetAudioDenoise: () -> Unit,
+    onOpenAiModels: () -> Unit,
+    onToggleAbCompareBypass: (Boolean) -> Unit,
+    onToggleTrackMute: (String) -> Unit,
+    onUpdateTrackVolume: (String, Float) -> Unit,
+    onStartVoiceoverRecord: () -> Unit,
+    onPauseVoiceoverRecord: () -> Unit,
+    onResumeVoiceoverRecord: () -> Unit,
+    onStopVoiceoverRecord: () -> Unit,
+    onToggleVoiceoverRecordPreview: () -> Unit,
+    onDiscardVoiceoverRecord: () -> Unit,
+    onSaveVoiceoverRecordingToTimeline: (Long, Boolean, AudioEnhancementSpec) -> Unit,
+    onGenerateVoiceover: (String, VoiceoverLanguage, Float, Float, Long, Boolean, VoiceCharacterPreset) -> Unit,
+    onDismissAudioVoiceoverDrawer: () -> Unit,
+    onImportUrisToLibrary: (List<Uri>) -> Unit,
+    onToggleMediaAssetSelection: (String) -> Unit,
+    onSelectAllMediaAssets: () -> Unit,
+    onClearMediaAssetSelection: () -> Unit,
+    onPreviewLibraryAsset: (String?) -> Unit,
+    onAddSelectedLibraryAssetsToTimeline: (Boolean) -> Unit,
+    onReplaceSelectedClipWithLibraryAsset: (String) -> Unit,
+    onRemoveLibraryAssets: (Set<String>, Boolean) -> Unit,
+    onAddStickerGraphic: (String, Long) -> Unit,
+    onOpenAssetsPickerFromLibrary: () -> Unit,
+    onOpenDoodleStudioFromLibrary: () -> Unit,
+    onDismissMediaLibraryDrawer: () -> Unit,
+    onAddStudioAsset: (com.kimo.core.assets.StudioAssetItem, com.kimo.core.assets.AssetStyleCustomization, Long) -> Unit,
+    onDismissAssetsPickerDrawer: () -> Unit,
+    onJumpToMatch: (Long, String?, String?) -> Unit,
+    onDismissProjectSearchSheet: () -> Unit,
+    onPausePlayback: () -> Unit,
+    onSeekToUs: (Long) -> Unit
+) {
+    val context = LocalContext.current
+
+    if (showRenameDialog) {
+        StudioAlertDialog(
+            title = stringResource(R.string.projects_action_rename),
+            body = "",
+            confirmLabel = stringResource(R.string.action_save),
+            dismissLabel = stringResource(R.string.action_cancel),
+            onConfirm = onRenameConfirm,
+            onDismiss = onDismissRenameDialog,
+            hapticsEnabled = hapticsEnabled
+        ) {
+            OutlinedTextField(
+                value = renameInput,
+                onValueChange = onRenameInputChange,
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("studio_rename_input")
+            )
+        }
+    }
+
+    if (showAddTextDialog) {
+        StudioAlertDialog(
+            title = stringResource(R.string.studio_add_text),
+            body = "Add a title or brand callout at the current playhead.",
+            confirmLabel = "Add to Canvas",
+            dismissLabel = stringResource(R.string.action_cancel),
+            onConfirm = onAddTextConfirm,
+            onDismiss = onDismissAddTextDialog,
+            hapticsEnabled = hapticsEnabled
+        ) {
+            OutlinedTextField(
+                value = addTextInput,
+                onValueChange = onAddTextInputChange,
+                placeholder = { Text("Brand Launch • 2026") },
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("studio_add_text_input")
+            )
+        }
+    }
+
+    if (showCustomAspectDialog) {
+        StudioAlertDialog(
+            title = "Custom Canvas Dimensions",
+            body = "Set custom width and height in pixels (even values 320–3840).",
+            confirmLabel = stringResource(R.string.action_save),
+            dismissLabel = stringResource(R.string.action_cancel),
+            onConfirm = onCustomAspectConfirm,
+            onDismiss = onDismissCustomAspectDialog,
+            hapticsEnabled = hapticsEnabled
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = customWidthInput,
+                    onValueChange = onCustomWidthChange,
+                    label = { Text("Width") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("custom_width_input")
+                )
+                OutlinedTextField(
+                    value = customHeightInput,
+                    onValueChange = onCustomHeightChange,
+                    label = { Text("Height") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("custom_height_input")
+                )
+            }
+        }
+    }
+
+    if (showDeleteClipConfirm) {
+        StudioAlertDialog(
+            title = "Remove selected asset?",
+            body = "Removes the selected asset from the timeline and canvas. You can undo anytime.",
+            confirmLabel = stringResource(R.string.studio_delete),
+            dismissLabel = stringResource(R.string.action_cancel),
+            isDestructive = true,
+            onConfirm = onDeleteClipConfirm,
+            onDismiss = onDismissDeleteClipConfirm,
+            hapticsEnabled = hapticsEnabled
+        )
+    }
+
+    if (showEditHistoryDialog) {
+        StudioEditHistoryDialog(
+            entries = editHistoryEntries,
+            hapticsEnabled = hapticsEnabled,
+            onJumpToIndex = { index ->
+                onRestoreHistoryEntry(index)
+                onDismissEditHistoryDialog()
+            },
+            onDismiss = onDismissEditHistoryDialog,
+            checkpoints = projectCheckpoints,
+            onSaveCheckpoint = onSaveProjectCheckpoint,
+            onRestoreCheckpoint = { checkpointId ->
+                onRestoreProjectCheckpoint(checkpointId)
+                onDismissEditHistoryDialog()
+            },
+            onForkCheckpoint = { checkpointId ->
+                onForkProjectCheckpoint(checkpointId)
+                onDismissEditHistoryDialog()
+            },
+            onDeleteCheckpoint = onDeleteProjectCheckpoint
+        )
+    }
+
+    pendingRecoveryDraft?.let { draft ->
+        if (draft.projectId == project.id) {
+            StudioRecoveryDraftDialog(
+                draft = draft,
+                hapticsEnabled = hapticsEnabled,
+                onRestoreDraft = onRestoreRecoveryDraft,
+                onDiscardDraft = onDiscardRecoveryDraft
+            )
+        }
+    }
+
+    if (showExportDrawer) {
+        StudioExportDrawer(
+            project = project,
+            exportState = exportState,
+            deviceCapabilities = deviceCodecProfile,
+            subtitleDisplayMode = subtitleDisplayMode,
+            leadPreviewModel = leadPreviewModel,
+            hapticsEnabled = hapticsEnabled,
+            missingAssetIds = missingAssetIds,
+            onPersistExportSettings = onPersistExportSettings,
+            onSaveExportCopyToUri = onSaveExportCopyToUri,
+            onToggleSubtitleBurnIn = { enabled ->
+                onUpdateSubtitleStyle(project.subtitleStyle.copy(burnInOnExport = enabled))
+            },
+            onStartExport = onStartMp4Export,
+            onCancelExport = onCancelMp4Export,
+            onSaveToGallery = onSaveExportToGallery,
+            onShareExport = { path ->
+                val intent = onBuildShareIntent(path)
+                if (intent != null) {
+                    context.startActivity(Intent.createChooser(intent, "Share MP4"))
+                }
+            },
+            onShowNotification = onShowStudioNotification,
+            onDismiss = onDismissExportDrawer
+        )
+    }
+
+    if (showBrandKitDrawer) {
+        val activeKit = if (project.brandKit == BrandKitSpec()) defaultBrandKit else project.brandKit
+        StudioBrandKitDrawer(
+            initialBrandKit = activeKit,
+            hapticsEnabled = hapticsEnabled,
+            onImportBrandLogo = onImportBrandLogo,
+            onApplyBrandKit = { kit, saveAsDefault, stampCallout ->
+                onApplyBrandKit(kit, saveAsDefault, stampCallout, playheadUs)
+            },
+            onDismiss = onDismissBrandKitDrawer
+        )
+    }
+
+    if (showAiAnalyzeDrawer) {
+        StudioAiAnalyzeDrawer(
+            mode = aiAnalysisMode,
+            state = aiAnalysisState,
+            hapticsEnabled = hapticsEnabled,
+            onModeChange = onSetAiAnalysisMode,
+            onRunAnalysis = onRunAiAnalysis,
+            onApplySmartFramingAndMotion = { result ->
+                onApplyAiSmartFraming(result)
+                onDismissAiAnalyzeDrawer()
+            },
+            onApplySmartCut = { _, cut ->
+                onApplyAiSmartCut(cut) { seekUs ->
+                    onPausePlayback()
+                    onSeekToUs(seekUs)
+                }
+                onDismissAiAnalyzeDrawer()
+            },
+            onOpenVisionModelDownload = {
+                onDismissAiAnalyzeDrawer()
+                onOpenVisionModelDownload()
+            },
+            onDismiss = onDismissAiAnalyzeDrawer
+        )
+    }
+
+    if (showCoverOptionsSheet) {
+        val allFilmstripThumbs = remember(project.tracks, thumbnailsByAssetId) {
+            project.tracks
+                .filter { it.type == TrackType.VIDEO }
+                .flatMap { it.clips }
+                .flatMap { clip -> thumbnailsByAssetId[clip.assetId].orEmpty() }
+        }
+        StudioCoverStudioDrawer(
+            coverPreviewModel = coverPreviewModel,
+            aspectRatio = project.aspectRatio,
+            totalDurationUs = timelineSnapshot.totalDurationUs,
+            currentPlayheadUs = playheadUs,
+            initialCoverTitle = project.coverTitle,
+            initialCoverStyleId = project.coverStyleId,
+            initialAccentColorHex = project.coverAccentColorHex,
+            initialCoverFrameUs = project.coverFrameUs,
+            filmstripThumbPaths = allFilmstripThumbs,
+            hapticsEnabled = hapticsEnabled,
+            onCaptureFrameAtUs = onCaptureCoverAtPlayhead,
+            onPickGalleryPhoto = {
+                onDismissCoverOptionsSheet()
+                onLaunchGalleryCoverPicker()
+            },
+            onOpenCoverDesigner = {
+                onDismissCoverOptionsSheet()
+                onOpenThumbnailStudio(playheadUs)
+            },
+            onSaveCoverMeta = onSaveCoverMeta,
+            onDismiss = onDismissCoverOptionsSheet
+        )
+    }
+
+    if (showSubtitlesDrawer) {
+        StudioAutoSubtitlesDrawer(
+            projectName = project.name,
+            subtitles = project.subtitles,
+            subtitleStyle = project.subtitleStyle,
+            brandKit = project.brandKit,
+            playheadUs = playheadUs,
+            asrMode = asrMode,
+            asrLanguage = asrLanguage,
+            asrState = asrState,
+            translationMode = translationMode,
+            targetTranslationLanguage = targetTranslationLanguage,
+            subtitleDisplayMode = subtitleDisplayMode,
+            translationState = translationState,
+            hapticsEnabled = hapticsEnabled,
+            onModeChange = onSetAsrMode,
+            onLanguageChange = onSetAsrLanguage,
+            onGenerateSubtitles = onGenerateSubtitles,
+            onAddManualCue = onAddManualSubtitleCue,
+            onUpdateCue = onUpdateSubtitleCue,
+            onDeleteCue = onDeleteSubtitleCue,
+            onTranslationModeChange = onSetTranslationMode,
+            onTargetTranslationLanguageChange = onSetTargetTranslationLanguage,
+            onSubtitleDisplayModeChange = onSetSubtitleDisplayMode,
+            onTranslateSubtitles = onTranslateSubtitles,
+            onUpdateCueTranslation = onUpdateSubtitleCueTranslation,
+            onClearTranslations = onClearSubtitleTranslations,
+            onUpdateSubtitleStyle = onUpdateSubtitleStyle,
+            onApplySubtitlePreset = onApplySubtitlePreset,
+            onSeekToUs = { targetUs ->
+                onPausePlayback()
+                onSeekToUs(targetUs)
+            },
+            onExportFeedback = onShowStudioNotification,
+            shrutiModelInstalled = shrutiModelInstalled,
+            selectedAsrModelName = selectedAsrModelName,
+            translationModelInstalled = translationModelInstalled,
+            onOpenAsrModelDownload = {
+                onDismissSubtitlesDrawer()
+                onOpenAsrModelDownload()
+            },
+            onOpenTranslationModelDownload = {
+                onDismissSubtitlesDrawer()
+                onOpenTranslationModelDownload()
+            },
+            onImportSubtitles = onImportSubtitleCues,
+            captionConfig = captionConfig,
+            onCaptionConfigChange = onCaptionConfigChange,
+            onDismiss = onDismissSubtitlesDrawer
+        )
+    }
+
+    if (showFillerRemovalDrawer) {
+        StudioFillerRemovalDrawer(
+            uiState = fillerRemovalUiState,
+            hapticsEnabled = hapticsEnabled,
+            onAnalyzeFillers = onAnalyzeFillers,
+            onToggleCandidateAccepted = onToggleFillerCandidateAccepted,
+            onSetAllCandidatesAccepted = onSetAllFillerCandidatesAccepted,
+            onPreviewCandidateUs = { targetUs ->
+                onPausePlayback()
+                onSeekToUs(targetUs)
+            },
+            onTogglePreserveIndependentAudio = onTogglePreserveMusicAndVoiceoverForFillers,
+            onApplyAcceptedCuts = onApplyAcceptedFillerCuts,
+            onUndoAllFillerCuts = onUndoAllFillerCuts,
+            onDismiss = onDismissFillerRemovalDrawer
+        )
+    }
+
+    if (showSoundLibraryDrawer) {
+        val replaceClip = soundReplaceTargetClipId?.let { targetId ->
+            project.tracks.flatMap { it.clips }.firstOrNull { it.id == targetId }
+        }
+        StudioSoundLibraryDrawer(
+            playheadUs = playheadUs,
+            replaceTargetLabel = replaceClip?.label,
+            hapticsEnabled = hapticsEnabled,
+            onAddSoundToTimeline = { item, _ ->
+                onAddSoundLibraryItem(item, playheadUs, soundReplaceTargetClipId)
+                onDismissSoundLibraryDrawer()
+            },
+            onDismiss = onDismissSoundLibraryDrawer
+        )
+    }
+
+    if (showMusicLibraryDrawer) {
+        StudioMusicLibraryDrawer(
+            hapticsEnabled = hapticsEnabled,
+            onAddMusicToTimeline = { item, _ ->
+                onAddSoundLibraryItem(item, playheadUs, null)
+                onDismissMusicLibraryDrawer()
+            },
+            onDismiss = onDismissMusicLibraryDrawer
+        )
+    }
+
+    if (showTransitionsDrawer) {
+        val transitionClip = selectedClip
+            ?: project.tracks.firstOrNull { it.type == TrackType.VIDEO }?.clips?.getOrNull(1)
+            ?: project.tracks.firstOrNull { it.type == TrackType.VIDEO }?.clips?.firstOrNull()
+        val previewModelForTransition = transitionClip?.let { tc ->
+            thumbnailsByAssetId[tc.assetId]?.firstOrNull()?.let { File(it) }?.takeIf { it.exists() }
+                ?: assetMap[tc.assetId]?.localPath?.let { File(it) }?.takeIf { it.exists() }
+        }
+        StudioTransitionsDrawer(
+            currentTransition = transitionClip?.inTransition ?: ClipTransitionSpec(),
+            targetClipLabel = transitionClip?.label,
+            liveBitmap = null,
+            previewModel = previewModelForTransition,
+            hapticsEnabled = hapticsEnabled,
+            onSelectTransition = { typeId, durationMs ->
+                val outSpec = transitionClip?.outTransition ?: ClipTransitionSpec()
+                onUpdateSelectedClipTransitions(
+                    ClipTransitionSpec(type = typeId, durationMs = durationMs),
+                    outSpec
+                )
+            },
+            onApplyToAllCuts = onApplyTransitionToAllCuts,
+            onDismiss = onDismissTransitionsDrawer
+        )
+    }
+
+    if (showAudioVoiceoverDrawer) {
+        val subtitleSummary = remember(project.subtitles) {
+            project.subtitles.sortedBy { it.startUs }.joinToString(" ") { it.originalText }
+        }
+        StudioAudioVoiceoverDrawer(
+            audioSpec = activeAudioSpec,
+            timelineState = timelineUiState,
+            projectNotes = project.notes,
+            subtitleScriptSummary = subtitleSummary,
+            voiceoverState = voiceoverState,
+            recordingState = voiceoverRecordingState,
+            initialTab = audioDrawerInitialTab,
+            monitorVideoWhileRecording = monitorVideoWhileRecording,
+            onMonitorVideoWhileRecordingChange = onMonitorVideoWhileRecordingChange,
+            hapticsEnabled = hapticsEnabled,
+            onUpdateAudioSpec = onUpdateAudioSpecAndPreset,
+            onCaptureNoiseProfile = onCaptureNoiseProfile,
+            onResetDenoise = onResetAudioDenoise,
+            onOpenAiModels = {
+                onDismissAudioVoiceoverDrawer()
+                onOpenAiModels()
+            },
+            onToggleAbCompareBypass = onToggleAbCompareBypass,
+            onToggleTrackMute = onToggleTrackMute,
+            onUpdateTrackVolume = onUpdateTrackVolume,
+            onStartRecording = onStartVoiceoverRecord,
+            onPauseRecording = onPauseVoiceoverRecord,
+            onResumeRecording = onResumeVoiceoverRecord,
+            onStopRecording = onStopVoiceoverRecord,
+            onToggleRecordPreview = onToggleVoiceoverRecordPreview,
+            onDiscardRecording = onDiscardVoiceoverRecord,
+            onSaveRecordingToTimeline = { autoDuck, spec ->
+                onSaveVoiceoverRecordingToTimeline(playheadUs, autoDuck, spec)
+            },
+            onGenerateVoiceover = { script, lang, rate, pitch, autoDuck, voiceProfile ->
+                onGenerateVoiceover(script, lang, rate, pitch, playheadUs, autoDuck, voiceProfile)
+            },
+            onDismiss = onDismissAudioVoiceoverDrawer
+        )
+    }
+
+    if (showMediaLibraryDrawer) {
+        val effectiveLibraryState = if (mediaLibraryState.assets.isNotEmpty() || mediaLibraryState.isImporting) {
+            mediaLibraryState
+        } else {
+            MediaLibraryState(assets = project.assets, isImporting = false)
+        }
+        StudioMediaLibraryDrawer(
+            project = project,
+            mediaLibraryState = effectiveLibraryState,
+            selectedMediaState = selectedMediaState,
+            previewSelectionState = previewSelectionState,
+            selectedTimelineClip = selectedClip,
+            thumbnailsByAssetId = thumbnailsByAssetId,
+            hapticsEnabled = hapticsEnabled,
+            onImportUrisToLibrary = onImportUrisToLibrary,
+            onToggleSelectAsset = onToggleMediaAssetSelection,
+            onSelectAll = onSelectAllMediaAssets,
+            onClearSelection = onClearMediaAssetSelection,
+            onPreviewAsset = onPreviewLibraryAsset,
+            onAddSelectedToTimeline = onAddSelectedLibraryAssetsToTimeline,
+            onReplaceSelectedClip = onReplaceSelectedClipWithLibraryAsset,
+            onRemoveAssets = onRemoveLibraryAssets,
+            onAddStickerGraphic = { specId -> onAddStickerGraphic(specId, playheadUs) },
+            onOpenAssetsPicker = onOpenAssetsPickerFromLibrary,
+            onOpenDoodleStudio = onOpenDoodleStudioFromLibrary,
+            onDismiss = {
+                onPreviewLibraryAsset(null)
+                onDismissMediaLibraryDrawer()
+            }
+        )
+    }
+
+    if (showAssetsPickerDrawer) {
+        com.kimo.features.studio.assets.AssetsStickerPickerDrawer(
+            hapticsEnabled = hapticsEnabled,
+            onInsertAsset = { assetItem, customization ->
+                onAddStudioAsset(assetItem, customization, playheadUs)
+            },
+            onDismiss = onDismissAssetsPickerDrawer
+        )
+    }
+
+    if (showProjectSearchSheet) {
+        StudioProjectSearchSheet(
+            project = project,
+            hapticsEnabled = hapticsEnabled,
+            onJumpToMatch = { timestampUs, trackId, clipId ->
+                onPausePlayback()
+                onSeekToUs(timestampUs)
+                onJumpToMatch(timestampUs, trackId, clipId)
+            },
+            onDismiss = onDismissProjectSearchSheet
+        )
+    }
+}

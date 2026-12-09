@@ -256,6 +256,10 @@ fun CameraPreview(
     onSwapDualCamera: () -> Unit = {},
     onCloseDualCamera: () -> Unit = {},
     liveTileBitmapProvider: () -> ImageBitmap? = { null },
+    liveHistogramBins: List<Float> = emptyList(),
+    liveAudioLevelDb: Float = -60f,
+    liveAudioPeakHoldDb: Float = -60f,
+    liveAudioClipping: Boolean = false,
     frozenSlotBitmaps: Map<Int, ImageBitmap> = emptyMap(),
     onDualHardwareStateChanged: (Boolean, String?) -> Unit = { _, _ -> },
     onSelectMultiPanelSlot: (Int) -> Unit = {},
@@ -1515,10 +1519,10 @@ fun CameraPreview(
             // Live GPU Exposure Histogram (Pro Mode ghost-style luminance waveform)
             if (state.captureMode == CameraCaptureMode.PRO &&
                 state.manualPro.histogramEnabled &&
-                state.liveHistogramBins.isNotEmpty()
+                liveHistogramBins.isNotEmpty()
             ) {
                 LiveExposureHistogramOverlay(
-                    bins = state.liveHistogramBins,
+                    bins = liveHistogramBins,
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(top = 60.dp, start = 14.dp)
@@ -1550,9 +1554,9 @@ fun CameraPreview(
                 state.audioPermissionGranted
             ) {
                 LiveAudioLevelMeterOverlay(
-                    levelDb = state.liveAudioLevelDb,
-                    peakHoldDb = state.liveAudioPeakHoldDb,
-                    isClipping = state.liveAudioClipping,
+                    levelDb = liveAudioLevelDb,
+                    peakHoldDb = liveAudioPeakHoldDb,
+                    isClipping = liveAudioClipping,
                     voiceIsolationEnabled = state.quality.voiceIsolationEnabled,
                     onToggleVoiceIsolation = onToggleVoiceIsolation,
                     modifier = Modifier

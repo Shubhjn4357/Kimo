@@ -2,9 +2,11 @@ package com.kimo.core.database
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
@@ -25,12 +27,14 @@ import com.kimo.feature.camera.domain.model.TeleprompterConfig
 import com.kimo.feature.camera.domain.model.TeleprompterScrollDirection
 import com.kimo.feature.camera.domain.model.TeleprompterTextAlign
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 private val Context.cameraPrefsDataStore: DataStore<Preferences> by preferencesDataStore(
-    name = "kimo_camera_studio_prefs"
+    name = "kimo_camera_studio_prefs",
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() }
 )
 
 data class PersistedCameraStudioPrefs(
@@ -93,7 +97,9 @@ class CameraPreferencesDataStore(context: Context) {
 
     private val proPresetJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
-    val prefsFlow: Flow<PersistedCameraStudioPrefs> = dataStore.data.map { p ->
+    val prefsFlow: Flow<PersistedCameraStudioPrefs> = dataStore.data
+        .catch { emit(emptyPreferences()) }
+        .map { p ->
         val resolution = p[Keys.RESOLUTION]?.let { raw ->
             CameraResolution.entries.firstOrNull { it.name == raw }
         } ?: CameraResolution.FHD_1080P

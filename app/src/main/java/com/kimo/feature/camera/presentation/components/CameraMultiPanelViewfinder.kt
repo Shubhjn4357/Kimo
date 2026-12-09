@@ -1042,27 +1042,6 @@ fun CameraMultiPanelHudBar(
                         )
                     }
                 }
-                if (hasFrozenSlots) {
-                    item("clear") {
-                        Surface(
-                            onClick = {
-                                KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                onClearFrozenSlots()
-                            },
-                            shape = RoundedCornerShape(10.dp),
-                            color = Color(0xFFEF4444).copy(alpha = 0.36f),
-                            border = BorderStroke(0.9.dp, Color(0xFFEF4444)),
-                            modifier = Modifier.testTag("dual_panel_clear_frozen_btn")
-                        ) {
-                            Text(
-                                text = "UNFREEZE",
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
-                                color = Color.White,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                            )
-                        }
-                    }
-                }
             }
         }
 
@@ -1145,6 +1124,38 @@ fun CameraMultiPanelHudBar(
                         color = Color.White,
                         maxLines = 1
                     )
+                }
+            }
+
+            if (hasFrozenSlots) {
+                item("primary_unfreeze") {
+                    Surface(
+                        onClick = {
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            onClearFrozenSlots()
+                        },
+                        shape = RoundedCornerShape(19.dp),
+                        color = Color(0xFFEF4444).copy(alpha = 0.36f),
+                        border = BorderStroke(0.9.dp, Color(0xFFEF4444)),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .height(38.dp)
+                            .testTag("dual_panel_clear_frozen_btn")
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 11.dp)
+                        ) {
+                            Text(
+                                text = "UNFREEZE",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = Color.White
+                            )
+                        }
+                    }
                 }
             }
 

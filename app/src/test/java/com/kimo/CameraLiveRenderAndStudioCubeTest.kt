@@ -2614,7 +2614,9 @@ class CameraLiveRenderAndStudioCubeTest {
                     panelState = panelStateUi.value,
                     hapticsEnabled = false,
                     onSelectLayout = { panelStateUi.value = panelStateUi.value.copy(layout = it) },
-                    onResetSplits = { resetClicked = true }
+                    onCycleGutter = {},
+                    onResetSplits = { resetClicked = true },
+                    onOpenFramesDeck = {}
                 )
             }
         }
@@ -2626,6 +2628,8 @@ class CameraLiveRenderAndStudioCubeTest {
         composeRule.onNodeWithTag("dual_layout_four_grid_2x2").performClick()
         composeRule.waitForIdle()
         assertEquals(4, panelStateUi.value.layout.panelCount)
+        composeRule.onNodeWithTag("dual_panel_more_toggle").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("dual_panel_reset_btn").performClick()
         assertTrue(resetClicked)
     }
@@ -2739,7 +2743,10 @@ class CameraLiveRenderAndStudioCubeTest {
                     showAudioMixControl = true,
                     hapticsEnabled = false,
                     onSelectLayout = { state.value = state.value.copy(layout = it) },
-                    onClearFrozenSlots = { clearedFrozen = true }
+                    onCycleGutter = {},
+                    onResetSplits = {},
+                    onClearFrozenSlots = { clearedFrozen = true },
+                    onOpenFramesDeck = {}
                 )
             }
         }
