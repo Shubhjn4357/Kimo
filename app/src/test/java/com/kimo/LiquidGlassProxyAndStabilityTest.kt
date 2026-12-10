@@ -166,12 +166,13 @@ class LiquidGlassProxyAndStabilityTest {
             }
         }
 
-        composeRule.onNodeWithTag("settings_sidebar_panel").assertIsDisplayed()
-        composeRule.onNodeWithTag("settings_sidebar_editor").performScrollTo().performClick()
+        composeRule.onNodeWithTag("settings_sidebar_panel").assertDoesNotExist()
+        composeRule.onNodeWithTag("settings_category_editor").performScrollTo().performClick()
         composeRule.onNodeWithTag("settings_optimize_faster_editing_switch")
             .performScrollTo()
             .assertIsDisplayed()
-        composeRule.onNodeWithTag("settings_sidebar_backup").performScrollTo().performClick()
+        composeRule.onNodeWithTag("settings_stack_back_button").performClick()
+        composeRule.onNodeWithTag("settings_category_backup").performScrollTo().performClick()
         composeRule.onNodeWithTag("settings_help_row")
             .performScrollTo()
             .performClick()

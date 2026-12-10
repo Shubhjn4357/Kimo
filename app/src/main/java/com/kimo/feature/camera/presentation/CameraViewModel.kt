@@ -830,10 +830,145 @@ class CameraViewModel(
         }
     }
 
-    fun clearFrozenPanelBitmaps() {
-        _frozenPanelBitmaps.value = emptyMap()
+    private val multiPanelVideoPositionsMs = java.util.concurrent.ConcurrentHashMap<Int, Long>()
+
+    fun onMultiPanelVideoSlotPositionChanged(slotIndex: Int, positionMs: Long) {
+        multiPanelVideoPositionsMs[slotIndex] = positionMs.coerceAtLeast(0L)
+    }
+
+    fun attachMultiPanelSlotMedia(slotIndex: Int, uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val resolver = appContext.contentResolver
+                val mime = resolver.getType(uri)?.lowercase().orEmpty()
+                val isVideo = mime.startsWith("video/")
+                val ext = when {
+                    isVideo -> "mp4"
+                    mime.contains("png") -> "png"
+                    mime.contains("webp") -> "webp"
+                    else -> "jpg"
+                }
+                val dir = File(appContext.filesDir, "camera_panel_media").apply { mkdirs() }
+                val dest = File(dir, "slot_${slotIndex}_${System.currentTimeMillis()}.$ext")
+                resolver.openInputStream(uri)?.use { input ->
+                    dest.outputStream().use { output -> input.copyTo(output) }
+                } ?: error("Unable to read selected file")
+
+                // Decode preview/composite frame for instant display + still/video capture fallback
+                val decodedBitmap: Bitmap? = if (isVideo) {
+                    val retriever = android.media.MediaMetadataRetriever()
+                    try {
+                        retriever.setDataSource(dest.absolutePath)
+                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O_MR1) {
+                            retriever.getScaledFrameAtTime(0L, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 1440, 1440)
+                        } else {
+                            retriever.getFrameAtTime(0L, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                        }
+                    } finally {
+                        runCatching { retriever.release() }
+                    }
+                } else {
+                    val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    android.graphics.BitmapFactory.decodeFile(dest.absolutePath, bounds)
+                    var sample = 1
+                    while ((bounds.outWidth / sample) > 1920 || (bounds.outHeight / sample) > 1920) {
+                        sample *= 2
+                    }
+                    val raw = android.graphics.BitmapFactory.decodeFile(
+                        dest.absolutePath,
+                        android.graphics.BitmapFactory.Options().apply {
+                            inSampleSize = sample
+                            inPreferredConfig = Bitmap.Config.ARGB_8888
+                        }
+                    )
+                    if (raw != null) {
+                        val orient = runCatching {
+                            androidx.exifinterface.media.ExifInterface(dest.absolutePath).getAttributeInt(
+                                androidx.exifinterface.media.ExifInterface.TAG_ORIENTATION,
+                                androidx.exifinterface.media.ExifInterface.ORIENTATION_NORMAL
+                            )
+                        }.getOrDefault(androidx.exifinterface.media.ExifInterface.ORIENTATION_NORMAL)
+                        val m = android.graphics.Matrix()
+                        when (orient) {
+                            androidx.exifinterface.media.ExifInterface.ORIENTATION_ROTATE_90 -> m.postRotate(90f)
+                            androidx.exifinterface.media.ExifInterface.ORIENTATION_ROTATE_180 -> m.postRotate(180f)
+                            androidx.exifinterface.media.ExifInterface.ORIENTATION_ROTATE_270 -> m.postRotate(270f)
+                            androidx.exifinterface.media.ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> m.postScale(-1f, 1f)
+                        }
+                        if (!m.isIdentity) {
+                            val rotated = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, m, true)
+                            if (rotated !== raw) raw.recycle()
+                            rotated
+                        } else {
+                            raw
+                        }
+                    } else null
+                }
+
+                // Clean up previous file in this slot if present
+                _uiState.value.multiPanel.slotCustomMedia[slotIndex]?.localPath?.let { oldPath ->
+                    if (oldPath != dest.absolutePath) runCatching { File(oldPath).delete() }
+                }
+
+                if (decodedBitmap != null && !decodedBitmap.isRecycled) {
+                    val scaled = scaleBitmapMaxEdge(decodedBitmap, 1600)
+                    if (scaled !== decodedBitmap) decodedBitmap.recycle()
+                    _frozenPanelBitmaps.value = _frozenPanelBitmaps.value + (slotIndex to scaled)
+                }
+                multiPanelVideoPositionsMs[slotIndex] = 0L
+
+                val slotMedia = com.kimo.feature.camera.domain.model.MultiPanelSlotMedia(
+                    localPath = dest.absolutePath,
+                    isVideo = isVideo
+                )
+                _uiState.update { cur ->
+                    cur.copy(
+                        multiPanel = cur.multiPanel.copy(
+                            activeSlotIndex = slotIndex,
+                            slotCustomMedia = cur.multiPanel.slotCustomMedia + (slotIndex to slotMedia)
+                        )
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update { it.copy(errorBanner = err.message ?: "Could not load selected media.") }
+            }
+        }
+    }
+
+    fun clearMultiPanelSlotMedia(slotIndex: Int) {
+        val oldPath = _uiState.value.multiPanel.slotCustomMedia[slotIndex]?.localPath
+        _frozenPanelBitmaps.value = _frozenPanelBitmaps.value - slotIndex
+        multiPanelVideoPositionsMs.remove(slotIndex)
         _uiState.update { cur ->
-            cur.copy(multiPanel = cur.multiPanel.copy(sequentialNextSlotIndex = 0))
+            cur.copy(
+                multiPanel = cur.multiPanel.copy(
+                    slotCustomMedia = cur.multiPanel.slotCustomMedia - slotIndex
+                )
+            )
+        }
+        if (!oldPath.isNullOrBlank()) {
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching { File(oldPath).delete() }
+            }
+        }
+    }
+
+    fun clearFrozenPanelBitmaps() {
+        val oldPaths = _uiState.value.multiPanel.slotCustomMedia.values.map { it.localPath }
+        _frozenPanelBitmaps.value = emptyMap()
+        multiPanelVideoPositionsMs.clear()
+        _uiState.update { cur ->
+            cur.copy(
+                multiPanel = cur.multiPanel.copy(
+                    sequentialNextSlotIndex = 0,
+                    slotCustomMedia = emptyMap()
+                )
+            )
+        }
+        if (oldPaths.isNotEmpty()) {
+            viewModelScope.launch(Dispatchers.IO) {
+                oldPaths.forEach { runCatching { File(it).delete() } }
+            }
         }
     }
 
@@ -2666,10 +2801,32 @@ class CameraViewModel(
                                 runCatching {
                                     var composed = decoded
                                     if (state.isDualOrMultiPanelActive) {
-                                        val effectiveFrozen = if (seqActive) {
-                                            _frozenPanelBitmaps.value + (seqSlot to decoded)
-                                        } else {
-                                            _frozenPanelBitmaps.value
+                                        val liveVideoFrames = mutableMapOf<Int, Bitmap>()
+                                        state.multiPanel.slotCustomMedia.forEach { (slotIdx, media) ->
+                                            if (media.isVideo && File(media.localPath).exists()) {
+                                                val posMs = multiPanelVideoPositionsMs[slotIdx] ?: 0L
+                                                val frame = runCatching {
+                                                    val ret = android.media.MediaMetadataRetriever()
+                                                    try {
+                                                        ret.setDataSource(media.localPath)
+                                                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O_MR1) {
+                                                            ret.getScaledFrameAtTime(posMs * 1_000L, android.media.MediaMetadataRetriever.OPTION_CLOSEST, 1440, 1440)
+                                                        } else {
+                                                            ret.getFrameAtTime(posMs * 1_000L, android.media.MediaMetadataRetriever.OPTION_CLOSEST)
+                                                        }
+                                                    } finally {
+                                                        runCatching { ret.release() }
+                                                    }
+                                                }.getOrNull()
+                                                if (frame != null && !frame.isRecycled) {
+                                                    liveVideoFrames[slotIdx] = frame
+                                                }
+                                            }
+                                        }
+                                        val effectiveFrozen = buildMap {
+                                            putAll(_frozenPanelBitmaps.value)
+                                            putAll(liveVideoFrames)
+                                            if (seqActive) put(seqSlot, decoded)
                                         }
                                         val multi = com.kimo.feature.camera.effects.CameraFrameBitmapRenderer.composeMultiPanelBitmap(
                                             primaryBitmap = composed,
@@ -2677,6 +2834,7 @@ class CameraViewModel(
                                             frozenSlotBitmaps = effectiveFrozen,
                                             panelState = state.multiPanel
                                         )
+                                        liveVideoFrames.values.forEach { if (!it.isRecycled) it.recycle() }
                                         if (multi !== composed) {
                                             composed.recycle()
                                             composed = multi

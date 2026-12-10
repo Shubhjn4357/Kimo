@@ -50,6 +50,15 @@ data class PanelSlotTransform(
 }
 
 /**
+ * User-picked photo or video attached live to a specific Multi-Panel split slot.
+ */
+@Serializable
+data class MultiPanelSlotMedia(
+    val localPath: String,
+    val isVideo: Boolean = false
+)
+
+/**
  * Complete state for Dual / Multi-Panel Split Camera mode.
  * All split ratios are live-adjusted via draggable handles (`0.20f..0.80f`).
  */
@@ -71,7 +80,8 @@ data class MultiPanelState(
     val audioMixBalance: Float = 0.5f,
     val slotTransforms: Map<Int, PanelSlotTransform> = mapOf(
         1 to PanelSlotTransform(useSecondaryLens = true)
-    )
+    ),
+    val slotCustomMedia: Map<Int, MultiPanelSlotMedia> = emptyMap()
 ) {
     fun transformFor(slotIndex: Int): PanelSlotTransform {
         return slotTransforms[slotIndex] ?: PanelSlotTransform(useSecondaryLens = slotIndex == 1)

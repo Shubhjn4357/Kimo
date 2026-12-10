@@ -24,6 +24,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,6 +35,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kimo.core.database.AppSettings
 import com.kimo.core.model.AspectRatioPreset
 import com.kimo.core.ui.icons.AppIcons
+import com.kimo.design.components.LocalStudioBorderless
 import com.kimo.design.components.StudioExpressiveSwitch
 import com.kimo.design.components.StudioIconButton
 import com.kimo.design.components.StudioSelectableChip
@@ -65,11 +67,12 @@ fun CameraSettingsScreen(
 ) {
     val state by cameraViewModel.uiState.collectAsStateWithLifecycle()
 
-    Scaffold(
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        containerColor = MaterialTheme.colorScheme.background,
-        modifier = modifier.testTag("camera_settings_screen")
-    ) { innerPadding ->
+    CompositionLocalProvider(LocalStudioBorderless provides true) {
+        Scaffold(
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            containerColor = MaterialTheme.colorScheme.background,
+            modifier = modifier.testTag("camera_settings_screen")
+        ) { innerPadding ->
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -446,6 +449,7 @@ fun CameraSettingsScreen(
                 Spacer(modifier = Modifier.height(24.dp))
             }
         }
+    }
     }
 }
 

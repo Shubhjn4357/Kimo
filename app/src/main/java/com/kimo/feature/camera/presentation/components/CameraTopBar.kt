@@ -127,13 +127,13 @@ fun CameraTopBar(
             .background(
                 Brush.verticalGradient(
                     colorStops = arrayOf(
-                        0.0f to Color.Black.copy(alpha = 0.60f),
-                        0.68f to Color.Black.copy(alpha = 0.22f),
+                        0.0f to Color.Black.copy(alpha = 0.28f),
+                        0.68f to Color.Black.copy(alpha = 0.08f),
                         1.0f to Color.Transparent
                     )
                 )
             )
-            .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 14.dp)
+            .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 10.dp)
             .testTag("camera_top_bar")
     ) {
         Row(
@@ -183,14 +183,13 @@ fun CameraTopBar(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    Box(
+                        contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .clip(RoundedCornerShape(10.dp))
                             .clickable(onClick = onImportToEditor)
-                            .padding(horizontal = 6.dp, vertical = 8.dp)
+                            .padding(horizontal = 8.dp, vertical = 8.dp)
                             .testTag("camera_import_media_button")
                     ) {
                         Icon(
@@ -200,19 +199,6 @@ fun CameraTopBar(
                             modifier = Modifier
                                 .size(AppIconSize.Sm)
                                 .graphicsLayer { rotationZ = uiRot }
-                        )
-                        Text(
-                            text = "IMPORT",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                letterSpacing = 0.9.sp,
-                                shadow = legibleShadow
-                            ),
-                            color = Color.White.copy(alpha = 0.95f),
-                            maxLines = 1,
-                            softWrap = false
                         )
                     }
 

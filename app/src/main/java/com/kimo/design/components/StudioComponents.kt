@@ -60,6 +60,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -104,6 +105,9 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.sin
+
+/** When true, Studio surfaces/cards/chips/buttons omit outer BorderStroke outlines for flat tonal styling. */
+val LocalStudioBorderless = compositionLocalOf { false }
 
 /**
  * Tactile spring scale micro-interaction shared across buttons, chips, icon pills, and cards.
@@ -251,7 +255,7 @@ fun StudioSecondaryButton(
         shape = RoundedCornerShape(cornerDp),
         color = bgColor,
         contentColor = fgColor,
-        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = if (enabled) 0.58f else 0.22f)),
+        border = if (LocalStudioBorderless.current) null else BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = if (enabled) 0.58f else 0.22f)),
         modifier = modifier
             .kimoPressScale(interactionSource, pressedScale = 0.965f, enabled = enabled)
             .defaultMinSize(minWidth = 84.dp, minHeight = 46.dp)
@@ -348,10 +352,14 @@ fun StudioBorderlessButton(
         shape = RoundedCornerShape(cornerDp),
         color = bgColor,
         contentColor = if (enabled) contentColor else contentColor.copy(alpha = 0.4f),
-        border = BorderStroke(
-            width = if (selected && enabled) 1.3.dp else 1.dp,
-            color = if (selected && enabled) scheme.primary.copy(alpha = 0.58f) else scheme.outlineVariant.copy(alpha = 0.42f)
-        ),
+        border = if (LocalStudioBorderless.current) {
+            null
+        } else {
+            BorderStroke(
+                width = if (selected && enabled) 1.3.dp else 1.dp,
+                color = if (selected && enabled) scheme.primary.copy(alpha = 0.58f) else scheme.outlineVariant.copy(alpha = 0.42f)
+            )
+        },
         modifier = modifier
             .kimoPressScale(interactionSource, pressedScale = 0.965f, enabled = enabled)
             .defaultMinSize(minHeight = 44.dp)
@@ -439,10 +447,10 @@ fun <T> StudioExpressiveButtonGroup(
                 shape = RoundedCornerShape(cornerRadius),
                 color = containerColor,
                 contentColor = contentColor,
-                border = if (selected) {
-                    BorderStroke(1.5.dp, scheme.primary.copy(alpha = 0.9f))
-                } else {
-                    BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.5f))
+                border = when {
+                    LocalStudioBorderless.current -> null
+                    selected -> BorderStroke(1.5.dp, scheme.primary.copy(alpha = 0.9f))
+                    else -> BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.5f))
                 },
                 modifier = Modifier
                     .kimoPressScale(itemInteraction, pressedScale = 0.94f)
@@ -563,6 +571,7 @@ fun StudioSelectableChip(
         else -> scheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else 0.42f)
     }
     val borderStroke = when {
+        LocalStudioBorderless.current -> null
         darkChrome && selected -> BorderStroke(1.5.dp, scheme.primary.copy(alpha = 0.86f))
         darkChrome -> BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
         selected -> BorderStroke(1.5.dp, scheme.primary.copy(alpha = 0.72f))
@@ -636,6 +645,7 @@ fun StudioSurfaceCard(
     val scheme = MaterialTheme.colorScheme
     val interactionSource = remember { MutableInteractionSource() }
     val shape = RoundedCornerShape(16.dp)
+    val cardBorder = if (LocalStudioBorderless.current) null else BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.45f))
     if (onClick != null) {
         Surface(
             onClick = onClick,
@@ -644,7 +654,7 @@ fun StudioSurfaceCard(
             color = scheme.surfaceContainerLow,
             contentColor = scheme.onSurface,
             tonalElevation = 1.dp,
-            border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.45f)),
+            border = cardBorder,
             modifier = modifier.kimoPressScale(interactionSource, pressedScale = 0.975f)
         ) {
             Column(
@@ -658,7 +668,7 @@ fun StudioSurfaceCard(
             color = scheme.surfaceContainerLow,
             contentColor = scheme.onSurface,
             tonalElevation = 1.dp,
-            border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.45f)),
+            border = cardBorder,
             modifier = modifier
         ) {
             Column(
@@ -1350,7 +1360,7 @@ fun StudioSlider(
                     Surface(
                         shape = CircleShape,
                         color = effectiveActiveColor.copy(alpha = 0.18f),
-                        border = BorderStroke(0.9.dp, effectiveActiveColor.copy(alpha = 0.55f))
+                        border = if (LocalStudioBorderless.current) null else BorderStroke(0.9.dp, effectiveActiveColor.copy(alpha = 0.55f))
                     ) {
                         StudioOdometerText(
                             text = valueText,

@@ -24,6 +24,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -40,6 +41,7 @@ import com.kimo.BuildConfig
 import com.kimo.R
 import com.kimo.core.ui.icons.AppIcons
 import com.kimo.core.ui.icons.MediaIcons
+import com.kimo.design.components.LocalStudioBorderless
 import com.kimo.design.components.StudioIconButton
 import com.kimo.design.components.StudioSurfaceCard
 import com.kimo.design.tokens.KimoHaptics
@@ -104,7 +106,6 @@ fun HelpScreen(
                 },
                 shape = RoundedCornerShape(18.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("help_faq_${item.id}")
@@ -346,7 +347,6 @@ private fun AboutNavigationRow(
         },
         shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
         modifier = Modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = 60.dp)
@@ -399,50 +399,52 @@ private fun SettingsSubPageScaffold(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = KimoSpacing.md, vertical = KimoSpacing.sm)
-            .testTag(screenTestTag),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
+    CompositionLocalProvider(LocalStudioBorderless provides true) {
         Column(
-            modifier = Modifier
-                .widthIn(max = 720.dp)
-                .fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            modifier = modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = KimoSpacing.md, vertical = KimoSpacing.sm)
+                .testTag(screenTestTag),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 720.dp)
+                    .fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                StudioIconButton(
-                    icon = AppIcons.Back,
-                    contentDescription = stringResource(R.string.cd_back),
-                    onClick = onBack,
-                    hapticsEnabled = hapticsEnabled,
-                    testTag = backTestTag
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onBackground
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    StudioIconButton(
+                        icon = AppIcons.Back,
+                        contentDescription = stringResource(R.string.cd_back),
+                        onClick = onBack,
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = backTestTag
                     )
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
+                content()
+                Spacer(modifier = Modifier.height(24.dp))
             }
-            content()
-            Spacer(modifier = Modifier.height(24.dp))
         }
     }
 }

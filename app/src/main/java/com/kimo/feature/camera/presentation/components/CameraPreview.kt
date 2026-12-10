@@ -270,6 +270,9 @@ fun CameraPreview(
     onToggleFreezeMultiPanelSlot: (Int, Bitmap?) -> Unit = { _, _ -> },
     onClearFrozenMultiPanelSlots: () -> Unit = {},
     onToggleMultiPanelSlotMirror: (Int) -> Unit = {},
+    onPickMultiPanelSlotMedia: (Int) -> Unit = {},
+    onClearMultiPanelSlotMedia: (Int) -> Unit = {},
+    onMultiPanelVideoPositionChanged: (Int, Long) -> Unit = { _, _ -> },
     onRequestLocationPermission: () -> Unit = {},
     onReady: () -> Unit,
     onError: (String) -> Unit,
@@ -1191,11 +1194,7 @@ fun CameraPreview(
                         previewViewRef = pv
                         lastAppliedEffectSignature = null
                     }
-                    val desiredMode = if (glProcessorActive) {
-                        PreviewView.ImplementationMode.PERFORMANCE
-                    } else {
-                        PreviewView.ImplementationMode.COMPATIBLE
-                    }
+                    val desiredMode = PreviewView.ImplementationMode.PERFORMANCE
                     if (pv.implementationMode != desiredMode) {
                         pv.implementationMode = desiredMode
                     }
@@ -1474,6 +1473,9 @@ fun CameraPreview(
                     },
                     onToggleMirrorSlot = onToggleMultiPanelSlotMirror,
                     onSwapDualLenses = onSwapDualCamera,
+                    onPickMediaForSlot = onPickMultiPanelSlotMedia,
+                    onClearSlotMedia = onClearMultiPanelSlotMedia,
+                    onVideoSlotPositionChanged = onMultiPanelVideoPositionChanged,
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -1662,67 +1664,8 @@ fun CameraPreview(
                                     .height(2.dp)
                                     .background(Color(opener.accentHex).copy(alpha = 0.90f), CircleShape)
                             )
-                            if (state.recordingPhase == com.kimo.feature.camera.domain.model.RecordingPhase.IDLE) {
-                                Text(
-                                    text = "Tap to edit",
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontSize = 9.5.sp,
-                                        shadow = Shadow(Color.Black.copy(alpha = 0.75f), Offset(0f, 1f), 4f)
-                                    ),
-                                    color = Color.White.copy(alpha = 0.58f),
-                                    modifier = Modifier.padding(top = 2.dp)
-                                )
-                            }
                         }
                     }
-                }
-            }
-
-            // Live Camera2 Hardware DSLR Telemetry Pill in Portrait & Studio modes (ISO, Shutter, Aperture, Face AF Lock)
-            if (state.captureMode.usesDslrApertureBlur && state.activeTool != CameraTool.FILTERS) {
-                val dslr by controller.dslrTelemetry.collectAsStateWithLifecycle()
-                if (dslr.hasLiveReadings) {
-                    val fStopText = if (dslr.physicalAperture > 0f) {
-                        String.format(Locale.US, "ƒ/%.1f", dslr.physicalAperture)
-                    } else {
-                        val virtF = StudioApertureMath.tickCoordToFStop(
-                            StudioApertureMath.blurToTickCoord(state.studioBlurIntensity)
-                        )
-                        StudioApertureMath.formatFStop(virtF)
-                    }
-                    val parts = buildList {
-                        add(fStopText)
-                        val shutter = dslr.formattedShutterSpeed()
-                        if (shutter.isNotEmpty()) add(shutter)
-                        if (dslr.iso > 0) add("ISO ${dslr.iso}")
-                        if (dslr.faceCount > 0) {
-                            add("FACE AF")
-                        } else if (dslr.afLocked) {
-                            add("AF")
-                        }
-                    }
-                    // Integrated borderless DSLR hardware telemetry readout (zero floating capsule)
-                    Text(
-                        text = parts.joinToString("  ·  "),
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 10.sp,
-                            letterSpacing = 0.65.sp,
-                            fontFeatureSettings = "tnum",
-                            shadow = Shadow(
-                                color = Color.Black.copy(alpha = 0.82f),
-                                offset = Offset(0f, 1f),
-                                blurRadius = 5f
-                            )
-                        ),
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (dslr.faceCount > 0) KimoPalette.FocusGold else Color.White.copy(alpha = 0.86f),
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .padding(top = 56.dp)
-                            .testTag("camera_portrait_dslr_telemetry")
-                    )
                 }
             }
 
@@ -1807,16 +1750,10 @@ fun CameraPreview(
                                 )
                         )
                         Text(
-                            text = when {
-                                state.greenScreen.useOfflinePersonSegmentation && (stageLightMaskAnalyzer?.isModelReady == true) ->
-                                    "AI Cutout · ${state.greenScreen.backgroundLabel}"
-                                state.greenScreen.useOfflinePersonSegmentation ->
-                                    "Smart Cutout · ${state.greenScreen.backgroundLabel}"
-                                else ->
-                                    "Chroma Key · ${state.greenScreen.backgroundLabel}"
-                            },
+                            text = if (state.greenScreen.useOfflinePersonSegmentation) "CUTOUT" else "CHROMA",
                             style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 10.5.sp,
+                                fontSize = 10.sp,
+                                letterSpacing = 0.7.sp,
                                 shadow = Shadow(Color.Black.copy(alpha = 0.82f), Offset(0f, 1f), 4f)
                             ),
                             color = Color.White,

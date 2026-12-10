@@ -267,6 +267,17 @@ fun CameraScreen(
         if (uri != null) viewModel.attachGreenScreenBackgroundUri(uri, isVideo = true)
     }
 
+    var pendingMultiPanelPickSlot by remember { mutableStateOf<Int?>(null) }
+    val multiPanelSlotMediaPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        val targetSlot = pendingMultiPanelPickSlot
+        pendingMultiPanelPickSlot = null
+        if (uri != null && targetSlot != null) {
+            viewModel.attachMultiPanelSlotMedia(targetSlot, uri)
+        }
+    }
+
     val musicPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -361,12 +372,12 @@ fun CameraScreen(
             .fillMaxSize()
             .background(KimoPalette.CameraTrayBackground)
             .statusBarsPadding()
-            .padding(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 2.dp)
             .testTag("camera_studio_screen")
     ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .padding(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 2.dp)
                 .clip(RoundedCornerShape(30.dp))
                 .background(Color.Black)
                 .onSizeChanged { previewContainerSize = it }
@@ -427,6 +438,16 @@ fun CameraScreen(
                 onToggleFreezeMultiPanelSlot = viewModel::toggleFreezePanelSlot,
                 onClearFrozenMultiPanelSlots = viewModel::clearFrozenPanelBitmaps,
                 onToggleMultiPanelSlotMirror = viewModel::toggleMultiPanelSlotMirror,
+                onPickMultiPanelSlotMedia = { slotIdx ->
+                    pendingMultiPanelPickSlot = slotIdx
+                    runCatching {
+                        multiPanelSlotMediaPicker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                        )
+                    }
+                },
+                onClearMultiPanelSlotMedia = viewModel::clearMultiPanelSlotMedia,
+                onMultiPanelVideoPositionChanged = viewModel::onMultiPanelVideoSlotPositionChanged,
                 onRequestLocationPermission = requestLocationForFrameStamp,
                 onSplitScreenDrag = viewModel::setSplitScreenPosition,
                 onReady = viewModel::onCameraReady,
@@ -434,36 +455,37 @@ fun CameraScreen(
                 modifier = Modifier.fillMaxSize()
             )
 
-            // Top & Bottom Dark Gradient Scrims for crystal-clear legibility of icons, telemetry & controls over bright scenes
+            // Subtle Top & Bottom Scrims (disabled over Pro controls so zero dark gradient shadow sits behind Pro HUD)
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
-                    .height(124.dp)
+                    .height(84.dp)
                     .background(
                         Brush.verticalGradient(
-                            0.0f to Color.Black.copy(alpha = 0.72f),
-                            0.52f to Color.Black.copy(alpha = 0.28f),
+                            0.0f to Color.Black.copy(alpha = 0.34f),
+                            0.58f to Color.Black.copy(alpha = 0.12f),
                             1.0f to Color.Transparent
                         )
                     )
                     .testTag("camera_top_scrim")
             )
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .height(276.dp)
-                    .background(
-                        Brush.verticalGradient(
-                            0.0f to Color.Transparent,
-                            0.30f to Color.Black.copy(alpha = 0.34f),
-                            0.68f to Color.Black.copy(alpha = 0.72f),
-                            1.0f to Color.Black.copy(alpha = 0.88f)
+            if (state.captureMode != CameraCaptureMode.PRO) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(180.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                0.0f to Color.Transparent,
+                                0.45f to Color.Black.copy(alpha = 0.18f),
+                                1.0f to Color.Black.copy(alpha = 0.46f)
+                            )
                         )
-                    )
-                    .testTag("camera_bottom_scrim")
-            )
+                        .testTag("camera_bottom_scrim")
+                )
+            }
 
             // Integrated viewfinder swipe layers for Filter, Effects, & Retouch modes
             if (isIphoneFilterHud && !showNothingLutStrip) {
@@ -600,15 +622,15 @@ fun CameraScreen(
                 }
             }
 
-            // Floating Status / Error / Thermal & Battery Guardrail / Low Storage Safeguard Banners (Ghost Style)
+            // Floating Alert Banners only (keeps viewfinder clean of non-essential text toasts)
             val activeGuardrail = if (state.errorBanner == null) state.guardrailSuggestion else null
             val banner = state.errorBanner
                 ?: activeGuardrail?.title
                 ?: state.thermalWarningBanner
                 ?: if (state.isLowStorage) {
-                    "Low storage (${state.availableStorageMb} MB free)"
+                    "Low storage (${state.availableStorageMb} MB)"
                 } else {
-                    state.statusBanner
+                    null
                 }
             if (banner != null) {
                 val isAlert = state.errorBanner != null ||
@@ -955,8 +977,9 @@ fun CameraScreen(
                                 }
                             } else if (state.captureMode == CameraCaptureMode.ACTION && !isCapturing) {
                                 Text(
-                                    text = "ACTION · STEADY ${state.quality.fps} FPS · H-LOCK",
+                                    text = "ACTION",
                                     style = MaterialTheme.typography.labelSmall.copy(
+                                        letterSpacing = 1.0.sp,
                                         shadow = Shadow(
                                             color = Color.Black.copy(alpha = 0.80f),
                                             offset = Offset(0f, 1.5f),
@@ -1383,51 +1406,6 @@ fun CameraScreen(
                 }
             }
 
-            // Right-side Interactive Drag Drawer for Pro Mode Visual Previews & Switches
-            val showProRightDrawer = state.captureMode == CameraCaptureMode.PRO &&
-                !isCapturing &&
-                !isFramesDeckHud &&
-                hudMode.activeSheetToolOrNull == null &&
-                !isIphoneFilterHud &&
-                !isEffectsSwipeHud &&
-                !isRetouchHud &&
-                hudMode !is CameraHudMode.ToolsWindow
-            if (showProRightDrawer) {
-                CameraProRightDrawer(
-                    expanded = proRightDrawerExpanded,
-                    onExpandedChange = { proRightDrawerExpanded = it },
-                    config = state.manualPro,
-                    anamorphic = state.quality.anamorphicDeSqueeze,
-                    frameGuide = state.quality.cinemaFrameGuide,
-                    dualCameraMode = state.dualCameraMode,
-                    hapticsEnabled = hapticsEnabled,
-                    liveHistogramBins = liveHistogramBins,
-                    savedPresets = state.savedProPresets,
-                    pinnedQuickRecipes = state.savedFramePresets.filter { it.isPinnedQuickRecipe }.take(2),
-                    onToggleFocusPeaking = viewModel::toggleFocusPeaking,
-                    onToggleZebraStripes = viewModel::toggleZebraStripes,
-                    onToggleFalseColor = viewModel::toggleFalseColor,
-                    onCycleCineMist = viewModel::cycleCineMist,
-                    onToggleShutter180Lock = viewModel::toggleShutterAngle180Lock,
-                    onToggleHistogram = viewModel::toggleExposureHistogram,
-                    onCycleAnamorphic = viewModel::cycleAnamorphicDeSqueeze,
-                    onCycleFrameGuide = viewModel::cycleCinemaFrameGuide,
-                    onCycleDualCamera = viewModel::cycleDualCameraMode,
-                    onTapPreset = viewModel::onProPresetTapped,
-                    onLongPressSavePreset = viewModel::saveProPreset,
-                    onTapPinnedRecipe = viewModel::applySavedFramePreset,
-                    onToggleSplitScreen = viewModel::toggleSplitScreen,
-                    onToggleLightTrails = viewModel::toggleLightTrails,
-                    onCycleIntervalometer = viewModel::cycleIntervalometerMode,
-                    onToggleIntervalometerRun = viewModel::toggleIntervalometerCapture,
-                    onCycleMicGain = viewModel::cycleMicGainPreset,
-                    onToggleHeadphoneMonitor = viewModel::toggleHeadphoneMonitor,
-                    modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .zIndex(30f)
-                )
-            }
-
             // Full-Screen Nothing OS Presets-style Frame Card Picker overlay
             if (isFramesDeckHud && !isCapturing) {
                 val tel by viewModel.cameraController.dslrTelemetry.collectAsStateWithLifecycle()
@@ -1490,6 +1468,51 @@ fun CameraScreen(
                         .zIndex(900f)
                 )
             }
+        }
+
+        // Right-side Interactive Drag Drawer anchored directly to the screen right edge (0dp gap)
+        val showProRightDrawer = state.captureMode == CameraCaptureMode.PRO &&
+            !isCapturing &&
+            !isFramesDeckHud &&
+            hudMode.activeSheetToolOrNull == null &&
+            !isIphoneFilterHud &&
+            !isEffectsSwipeHud &&
+            !isRetouchHud &&
+            hudMode !is CameraHudMode.ToolsWindow
+        if (showProRightDrawer) {
+            CameraProRightDrawer(
+                expanded = proRightDrawerExpanded,
+                onExpandedChange = { proRightDrawerExpanded = it },
+                config = state.manualPro,
+                anamorphic = state.quality.anamorphicDeSqueeze,
+                frameGuide = state.quality.cinemaFrameGuide,
+                dualCameraMode = state.dualCameraMode,
+                hapticsEnabled = hapticsEnabled,
+                liveHistogramBins = liveHistogramBins,
+                savedPresets = state.savedProPresets,
+                pinnedQuickRecipes = state.savedFramePresets.filter { it.isPinnedQuickRecipe }.take(2),
+                onToggleFocusPeaking = viewModel::toggleFocusPeaking,
+                onToggleZebraStripes = viewModel::toggleZebraStripes,
+                onToggleFalseColor = viewModel::toggleFalseColor,
+                onCycleCineMist = viewModel::cycleCineMist,
+                onToggleShutter180Lock = viewModel::toggleShutterAngle180Lock,
+                onToggleHistogram = viewModel::toggleExposureHistogram,
+                onCycleAnamorphic = viewModel::cycleAnamorphicDeSqueeze,
+                onCycleFrameGuide = viewModel::cycleCinemaFrameGuide,
+                onCycleDualCamera = viewModel::cycleDualCameraMode,
+                onTapPreset = viewModel::onProPresetTapped,
+                onLongPressSavePreset = viewModel::saveProPreset,
+                onTapPinnedRecipe = viewModel::applySavedFramePreset,
+                onToggleSplitScreen = viewModel::toggleSplitScreen,
+                onToggleLightTrails = viewModel::toggleLightTrails,
+                onCycleIntervalometer = viewModel::cycleIntervalometerMode,
+                onToggleIntervalometerRun = viewModel::toggleIntervalometerCapture,
+                onCycleMicGain = viewModel::cycleMicGainPreset,
+                onToggleHeadphoneMonitor = viewModel::toggleHeadphoneMonitor,
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .zIndex(30f)
+            )
         }
 
         // Topmost Z-Index Floating Teleprompter Overlay — rotates cleanly with sensorUiRotationDeg while screen stays Portrait

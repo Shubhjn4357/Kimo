@@ -145,7 +145,7 @@ class CameraXController(
     private var autoWidenedForHorizonLock: Boolean = false
 
     @Volatile
-    private var glEffectDisabledForSession: Boolean = false
+    private var glEffectDisabledForSession: Boolean = isEmulatorDevice()
 
     fun attachHorizonGyroBuffer(buffer: HorizonGyroBuffer?) {
         horizonGyroBuffer = buffer
@@ -571,21 +571,35 @@ class CameraXController(
                 surfaceProvider = previewView.surfaceProvider
             }
 
-            val targetBitrateBps = computeTargetVideoBitrateBps(resolvedResolution, targetFps, useHdr)
-            val recorder = Recorder.Builder()
-                .setQualitySelector(qualitySelector)
-                .setTargetVideoEncodingBitRate(targetBitrateBps)
-                .build()
+            val c2ForBind = runCatching { cameraInfo?.let { Camera2CameraInfo.from(it) } }.getOrNull()
+            val recorderOutputSizesForBind = runCatching {
+                c2ForBind
+                    ?.getCameraCharacteristic(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+                    ?.getOutputSizes(android.media.MediaRecorder::class.java)
+                    ?.toList()
+                    .orEmpty()
+            }.getOrDefault(emptyList())
+            val hasHardwareVideoEncoderProfiles = hasNativeCamcorderProfiles(c2ForBind, recorderOutputSizesForBind)
 
-            val videoCaptureBuilder = VideoCapture.Builder(recorder)
-                .setTargetFrameRate(bestFpsRange)
-            if (useHdr) {
-                videoCaptureBuilder.setDynamicRange(DynamicRange.HLG_10_BIT)
+            val boundVideoCapture: VideoCapture<Recorder>? = if (hasHardwareVideoEncoderProfiles) {
+                val targetBitrateBps = computeTargetVideoBitrateBps(resolvedResolution, targetFps, useHdr)
+                val recorder = Recorder.Builder()
+                    .setQualitySelector(qualitySelector)
+                    .setTargetVideoEncodingBitRate(targetBitrateBps)
+                    .build()
+
+                val videoCaptureBuilder = VideoCapture.Builder(recorder)
+                    .setTargetFrameRate(bestFpsRange)
+                if (useHdr) {
+                    videoCaptureBuilder.setDynamicRange(DynamicRange.HLG_10_BIT)
+                }
+                if (wantsOemEis && caps.supportsVideoStabilization) {
+                    videoCaptureBuilder.setVideoStabilizationEnabled(true)
+                }
+                videoCaptureBuilder.build()
+            } else {
+                null
             }
-            if (wantsOemEis && caps.supportsVideoStabilization) {
-                videoCaptureBuilder.setVideoStabilizationEnabled(true)
-            }
-            val boundVideoCapture = videoCaptureBuilder.build()
 
             val chosenOutputFormat = selectImageCaptureOutputFormat(
                 captureMode = captureMode,
@@ -601,7 +615,8 @@ class CameraXController(
             val isRawOutputFormat = chosenOutputFormat == ImageCapture.OUTPUT_FORMAT_RAW ||
                 chosenOutputFormat == ImageCapture.OUTPUT_FORMAT_RAW_JPEG
 
-            val willBindVideoAlongWithStill = captureMode.isStillCaptureMode &&
+            val willBindVideoAlongWithStill = boundVideoCapture != null &&
+                captureMode.isStillCaptureMode &&
                 !enableFrameAnalysis &&
                 !isRawOutputFormat &&
                 requestedExtensionMode == ExtensionMode.NONE
@@ -621,7 +636,7 @@ class CameraXController(
                 .setCaptureMode(chosenImageCaptureMode)
                 .setResolutionSelector(highResSelector)
             if (chosenOutputFormat != ImageCapture.OUTPUT_FORMAT_RAW) {
-                imageCaptureBuilder.setJpegQuality(98)
+                imageCaptureBuilder.setJpegQuality(100)
             }
             if (chosenOutputFormat != ImageCapture.OUTPUT_FORMAT_JPEG) {
                 runCatching { imageCaptureBuilder.setOutputFormat(chosenOutputFormat) }
@@ -704,17 +719,25 @@ class CameraXController(
                         if (boundAnalysis != null) {
                             add(boundAnalysis)
                             activeVideoCapture = null
-                        } else if (isRawOutputFormat) {
+                        } else if (isRawOutputFormat || boundVideoCapture == null) {
                             // Keep RAW DNG sensor stream uncluttered for reliable multi-stream HAL allocation
                             activeVideoCapture = null
                         } else {
                             add(boundVideoCapture)
                         }
                     } else {
-                        add(boundVideoCapture)
+                        if (boundVideoCapture != null) {
+                            add(boundVideoCapture)
+                        } else {
+                            activeVideoCapture = null
+                        }
                         if (boundAnalysis != null) {
                             add(boundAnalysis)
-                            activeImageCapture = null
+                            if (boundVideoCapture != null) {
+                                activeImageCapture = null
+                            } else {
+                                add(boundImageCapture)
+                            }
                         } else {
                             add(boundImageCapture)
                         }
@@ -722,9 +745,9 @@ class CameraXController(
                 }
 
                 // Helper to create a clean SDR Preview & VideoCapture with NO HLG_10_BIT / NO ViewPort / NO StreamSharing
-                // so CameraX never instantiates DefaultSurfaceProcessor (OpenGlRenderer -> eglCreateContext) on constrained GPUs/emulators.
+                // using hardware SurfaceView (PERFORMANCE) so CameraX never instantiates DefaultSurfaceProcessor or TextureView EGLConsumer.
                 fun buildDirectSdrPreview(): Preview {
-                    previewView.implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+                    previewView.implementationMode = PreviewView.ImplementationMode.PERFORMANCE
                     return Preview.Builder()
                         .setResolutionSelector(previewResSelector)
                         .build()
@@ -733,7 +756,8 @@ class CameraXController(
                         }
                 }
 
-                fun buildDirectSdrVideoCapture(): VideoCapture<Recorder> {
+                fun buildDirectSdrVideoCapture(): VideoCapture<Recorder>? {
+                    if (!hasHardwareVideoEncoderProfiles) return null
                     val plainRecorder = Recorder.Builder()
                         .setQualitySelector(qualitySelector)
                         .build()
@@ -782,7 +806,7 @@ class CameraXController(
                 var boundExtensionMode = ExtensionMode.NONE
                 val extensionCamera = if (requestedExtensionMode != ExtensionMode.NONE && selector != baseSelector) {
                     runCatching {
-                        previewView.implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+                        previewView.implementationMode = PreviewView.ImplementationMode.PERFORMANCE
                         preview.surfaceProvider = previewView.surfaceProvider
                         activeVideoCapture = null
                         activeImageCapture = boundImageCapture
@@ -810,7 +834,7 @@ class CameraXController(
                 val tier1Camera = extensionCamera ?: if (!glEffectDisabledForSession) {
                     // Tier 1a: zero-copy OpenGL ES 2.0 SurfaceProcessor feeding BOTH Preview AND VideoCapture (MP4!)
                     // so Horizon Lock, filters, and effects bake directly into recorded video with 0 post-processing delay.
-                    val hasVideoTarget = boundVideoCapture in primaryUseCases
+                    val hasVideoTarget = boundVideoCapture != null && boundVideoCapture in primaryUseCases
                     val dualTargets = if (hasVideoTarget) {
                         CameraEffect.PREVIEW or CameraEffect.VIDEO_CAPTURE
                     } else {
@@ -868,90 +892,144 @@ class CameraXController(
                         failedProc.release()
                         provider.unbindAll()
 
-                        // Tier 2: 3 use cases without CameraEffect (with ViewPort)
-                        runCatching {
-                            previewView.implementationMode = PreviewView.ImplementationMode.COMPATIBLE
-                            preview.surfaceProvider = previewView.surfaceProvider
-                            activeVideoCapture = boundVideoCapture
-                            activeImageCapture = boundImageCapture
-                            activeAnalysis = null
-                            if (viewPort != null) {
-                                val baseGroup = UseCaseGroup.Builder()
-                                    .addUseCase(preview)
-                                    .addUseCase(boundVideoCapture)
-                                    .addUseCase(boundImageCapture)
-                                    .setViewPort(viewPort)
-                                    .build()
-                                provider.bindToLifecycle(lifecycleOwner, baseSelector, baseGroup)
-                            } else {
-                                provider.bindToLifecycle(
-                                    lifecycleOwner,
-                                    baseSelector,
-                                    preview,
-                                    boundVideoCapture,
-                                    boundImageCapture
-                                )
-                            }
-                        }.getOrElse {
-                            // Tier 3: Direct SDR Preview + VideoCapture + ImageCapture WITHOUT ViewPort
-                            // (bypasses CameraX VideoCapture/StreamSharing DefaultSurfaceProcessor eglCreateContext)
-                            provider.unbindAll()
-                            val directPreview = buildDirectSdrPreview()
-                            val directVideo = buildDirectSdrVideoCapture()
+                        if (boundVideoCapture != null) {
+                            // Tier 2: 3 use cases without CameraEffect (with ViewPort)
                             runCatching {
-                                activeVideoCapture = directVideo
+                                previewView.implementationMode = PreviewView.ImplementationMode.PERFORMANCE
+                                preview.surfaceProvider = previewView.surfaceProvider
+                                activeVideoCapture = boundVideoCapture
                                 activeImageCapture = boundImageCapture
                                 activeAnalysis = null
-                                provider.bindToLifecycle(
-                                    lifecycleOwner,
-                                    baseSelector,
-                                    directPreview,
-                                    directVideo,
-                                    boundImageCapture
-                                )
+                                if (viewPort != null) {
+                                    val baseGroup = UseCaseGroup.Builder()
+                                        .addUseCase(preview)
+                                        .addUseCase(boundVideoCapture)
+                                        .addUseCase(boundImageCapture)
+                                        .setViewPort(viewPort)
+                                        .build()
+                                    provider.bindToLifecycle(lifecycleOwner, baseSelector, baseGroup)
+                                } else {
+                                    provider.bindToLifecycle(
+                                        lifecycleOwner,
+                                        baseSelector,
+                                        preview,
+                                        boundVideoCapture,
+                                        boundImageCapture
+                                    )
+                                }
                             }.getOrElse {
-                                // Tier 4: Pure 2-stream direct hardware SDR Preview + VideoCapture
-                                // (mathematically zero StreamSharing and zero DefaultSurfaceProcessor EGL contexts)
+                                // Tier 3: Direct SDR Preview + VideoCapture + ImageCapture WITHOUT ViewPort
                                 provider.unbindAll()
-                                val directPreview2 = buildDirectSdrPreview()
-                                val directVideo2 = buildDirectSdrVideoCapture()
+                                val directPreview = buildDirectSdrPreview()
+                                val directVideo = buildDirectSdrVideoCapture()
                                 runCatching {
-                                    activeVideoCapture = directVideo2
-                                    activeImageCapture = null
+                                    val dv = requireNotNull(directVideo)
+                                    activeVideoCapture = dv
+                                    activeImageCapture = boundImageCapture
                                     activeAnalysis = null
                                     provider.bindToLifecycle(
                                         lifecycleOwner,
                                         baseSelector,
-                                        directPreview2,
-                                        directVideo2
+                                        directPreview,
+                                        dv,
+                                        boundImageCapture
                                     )
                                 }.getOrElse {
-                                    // Tier 5: Direct SDR Preview + ImageCapture
+                                    // Tier 4: Pure 2-stream direct hardware SDR Preview + VideoCapture
                                     provider.unbindAll()
-                                    val directPreview3 = buildDirectSdrPreview()
+                                    val directPreview2 = buildDirectSdrPreview()
+                                    val directVideo2 = buildDirectSdrVideoCapture()
                                     runCatching {
-                                        activeVideoCapture = null
-                                        activeImageCapture = boundImageCapture
-                                        activeAnalysis = null
-                                        provider.bindToLifecycle(
-                                            lifecycleOwner,
-                                            baseSelector,
-                                            directPreview3,
-                                            boundImageCapture
-                                        )
-                                    }.getOrElse {
-                                        // Tier 6: Bare minimum guaranteed viewfinder (Direct SDR Preview only)
-                                        provider.unbindAll()
-                                        val directPreview4 = buildDirectSdrPreview()
-                                        activeVideoCapture = null
+                                        val dv2 = requireNotNull(directVideo2)
+                                        activeVideoCapture = dv2
                                         activeImageCapture = null
                                         activeAnalysis = null
                                         provider.bindToLifecycle(
                                             lifecycleOwner,
                                             baseSelector,
-                                            directPreview4
+                                            directPreview2,
+                                            dv2
                                         )
+                                    }.getOrElse {
+                                        // Tier 5: Direct SDR Preview + ImageCapture
+                                        provider.unbindAll()
+                                        val directPreview3 = buildDirectSdrPreview()
+                                        runCatching {
+                                            activeVideoCapture = null
+                                            activeImageCapture = boundImageCapture
+                                            activeAnalysis = null
+                                            provider.bindToLifecycle(
+                                                lifecycleOwner,
+                                                baseSelector,
+                                                directPreview3,
+                                                boundImageCapture
+                                            )
+                                        }.getOrElse {
+                                            // Tier 6: Bare minimum guaranteed viewfinder (Direct SDR Preview only)
+                                            provider.unbindAll()
+                                            val directPreview4 = buildDirectSdrPreview()
+                                            activeVideoCapture = null
+                                            activeImageCapture = null
+                                            activeAnalysis = null
+                                            provider.bindToLifecycle(
+                                                lifecycleOwner,
+                                                baseSelector,
+                                                directPreview4
+                                            )
+                                        }
                                     }
+                                }
+                            }
+                        } else {
+                            // Direct zero-StreamSharing bind when device/emulator exposes no video EncoderProfiles:
+                            // immediately binds SurfaceView Preview + full-sensor ImageCapture (+ optional ImageAnalysis)
+                            // with zero CapabilitiesByQuality or EGLConsumer errors.
+                            runCatching {
+                                previewView.implementationMode = PreviewView.ImplementationMode.PERFORMANCE
+                                preview.surfaceProvider = previewView.surfaceProvider
+                                activeVideoCapture = null
+                                activeImageCapture = boundImageCapture
+                                activeAnalysis = boundAnalysis
+                                if (boundAnalysis != null) {
+                                    provider.bindToLifecycle(
+                                        lifecycleOwner,
+                                        baseSelector,
+                                        preview,
+                                        boundImageCapture,
+                                        boundAnalysis
+                                    )
+                                } else {
+                                    provider.bindToLifecycle(
+                                        lifecycleOwner,
+                                        baseSelector,
+                                        preview,
+                                        boundImageCapture
+                                    )
+                                }
+                            }.getOrElse {
+                                provider.unbindAll()
+                                val directPreview3 = buildDirectSdrPreview()
+                                runCatching {
+                                    activeVideoCapture = null
+                                    activeImageCapture = boundImageCapture
+                                    activeAnalysis = null
+                                    provider.bindToLifecycle(
+                                        lifecycleOwner,
+                                        baseSelector,
+                                        directPreview3,
+                                        boundImageCapture
+                                    )
+                                }.getOrElse {
+                                    provider.unbindAll()
+                                    val directPreview4 = buildDirectSdrPreview()
+                                    activeVideoCapture = null
+                                    activeImageCapture = null
+                                    activeAnalysis = null
+                                    provider.bindToLifecycle(
+                                        lifecycleOwner,
+                                        baseSelector,
+                                        directPreview4
+                                    )
                                 }
                             }
                         }
@@ -1887,12 +1965,27 @@ class CameraXController(
         val minZoom = if (hasUltraWide) minOf(logicalMinZoom, 0.5f) else logicalMinZoom
         val maxZoom = (zoomState?.maxZoomRatio ?: 4.0f).coerceAtLeast(minZoom)
 
-        val videoCaps = Recorder.getVideoCapabilities(cameraInfo)
-        val supportedQualities = runCatching {
-            videoCaps.getSupportedQualities(DynamicRange.SDR)
-        }.getOrDefault(listOf(Quality.HD, Quality.FHD))
-
         val c2Info = runCatching { Camera2CameraInfo.from(cameraInfo) }.getOrNull()
+        val streamMap = runCatching {
+            c2Info?.getCameraCharacteristic(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+        }.getOrNull()
+        val outputSizes = runCatching {
+            streamMap?.getOutputSizes(android.media.MediaRecorder::class.java)?.toList() ?: emptyList()
+        }.getOrDefault(emptyList())
+
+        val canQueryRecorder = hasNativeCamcorderProfiles(c2Info, outputSizes)
+        val videoCaps = if (canQueryRecorder) {
+            runCatching { Recorder.getVideoCapabilities(cameraInfo) }.getOrNull()
+        } else null
+        val supportedQualities = if (videoCaps != null) {
+            runCatching {
+                videoCaps.getSupportedQualities(DynamicRange.SDR)
+            }.getOrDefault(listOf(Quality.HD, Quality.FHD))
+        } else {
+            emptyList()
+        }
+        val supportsVideoStab = videoCaps?.isStabilizationSupported ?: false
+
         val focalLengths = runCatching {
             c2Info?.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.toList()
         }.getOrNull().orEmpty().filter { it > 0f }.sorted()
@@ -1916,12 +2009,6 @@ class CameraXController(
             forceIncludeUltraWideStop = hasUltraWide
         )
 
-        val streamMap = runCatching {
-            c2Info?.getCameraCharacteristic(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
-        }.getOrNull()
-        val outputSizes = runCatching {
-            streamMap?.getOutputSizes(android.media.MediaRecorder::class.java)?.toList() ?: emptyList()
-        }.getOrDefault(emptyList())
         val maxSensorShortEdge = outputSizes.maxOfOrNull { minOf(it.width, it.height) } ?: 1080
         val maxSensorLongEdge = outputSizes.maxOfOrNull { maxOf(it.width, it.height) } ?: 1920
 
@@ -2035,7 +2122,7 @@ class CameraXController(
             supportedFps = supportedFps,
             highSpeedFpsOptions = highSpeedFpsOptions,
             supportsHdr = supportsHdr,
-            supportsVideoStabilization = videoCaps.isStabilizationSupported,
+            supportsVideoStabilization = supportsVideoStab,
             supportsZsl = supportsZsl,
             supportsBokehExtension = supportsBokehExt,
             supportsNightExtension = supportsNightExt,
@@ -2341,14 +2428,15 @@ class CameraXController(
             flashMode = flashMode,
             zoomRatio = zoomRatio,
             colorMode = colorMode,
-            zslHardwareActive = zslHardwareActive
+            zslHardwareActive = zslHardwareActive,
+            preferFullSensorQuality = imageCapture != null
         )
         if (useFastSnap) {
             val profile = CameraWarmupHolder.profile(context)
             liveGlProcessor.captureFastSnapToFile(
                 outputFile = outputFile,
                 maxEdge = profile.fastSnapMaxEdge,
-                jpegQuality = 93,
+                jpegQuality = 98,
                 ioExecutor = analysisExecutor
             ) { fastFile, fastErr ->
                 if (fastFile != null) {
@@ -2631,14 +2719,59 @@ class CameraXController(
             }
         }
 
+        internal fun isEmulatorDevice(): Boolean {
+            val fingerprint = Build.FINGERPRINT.lowercase(java.util.Locale.US)
+            if (fingerprint.contains("robolectric")) return false
+            val hardware = Build.HARDWARE.lowercase(java.util.Locale.US)
+            val model = Build.MODEL.lowercase(java.util.Locale.US)
+            val product = Build.PRODUCT.lowercase(java.util.Locale.US)
+            return hardware.contains("ranchu") ||
+                hardware.contains("goldfish") ||
+                fingerprint.startsWith("generic") ||
+                model.contains("sdk_gphone") ||
+                model.contains("emulator") ||
+                product.contains("sdk_gphone") ||
+                product.contains("emulator")
+        }
+
+        @OptIn(ExperimentalCamera2Interop::class)
+        internal fun hasNativeCamcorderProfiles(
+            c2Info: Camera2CameraInfo?,
+            outputSizes: List<AndroidSize>
+        ): Boolean {
+            if (isEmulatorDevice()) return false
+            if (outputSizes.isEmpty()) return false
+            val camIdInt = runCatching { c2Info?.cameraId?.toIntOrNull() }.getOrNull() ?: return true
+            val candidateQualities = intArrayOf(
+                android.media.CamcorderProfile.QUALITY_2160P,
+                android.media.CamcorderProfile.QUALITY_1080P,
+                android.media.CamcorderProfile.QUALITY_720P,
+                android.media.CamcorderProfile.QUALITY_480P
+            )
+            return candidateQualities.any { q ->
+                val has = runCatching { android.media.CamcorderProfile.hasProfile(camIdInt, q) }.getOrDefault(false)
+                if (!has) {
+                    false
+                } else {
+                    val profile = runCatching { android.media.CamcorderProfile.get(camIdInt, q) }.getOrNull()
+                    profile != null && outputSizes.any {
+                        (it.width == profile.videoFrameWidth && it.height == profile.videoFrameHeight) ||
+                            (it.width == profile.videoFrameHeight && it.height == profile.videoFrameWidth)
+                    }
+                }
+            }
+        }
+
         internal fun shouldUseFastSnap(
             glPreviewActive: Boolean,
             lensFacing: CameraLensFacing,
             flashMode: CameraFlashMode,
             zoomRatio: Float,
             colorMode: CameraColorMode,
-            zslHardwareActive: Boolean = false
+            zslHardwareActive: Boolean = false,
+            preferFullSensorQuality: Boolean = false
         ): Boolean {
+            if (preferFullSensorQuality) return false
             if (!glPreviewActive) return false
             if (zslHardwareActive) return false
             val rearFlashWillFire = lensFacing == CameraLensFacing.BACK &&

@@ -192,14 +192,9 @@ fun CreatorWorkflowProfilesSection(
         ) {
             CREATOR_WORKFLOW_PROFILES.forEach { profile ->
                 val selected = profile.isSelectedFor(settings)
-                val borderColor by animateColorAsState(
-                    targetValue = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                    animationSpec = tween(180),
-                    label = "profile_border_${profile.id}"
-                )
                 val cardBg by animateColorAsState(
                     targetValue = if (selected) {
-                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.34f)
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.44f)
                     } else {
                         MaterialTheme.colorScheme.surfaceContainerLow
                     },
@@ -210,7 +205,6 @@ fun CreatorWorkflowProfilesSection(
                 Surface(
                     shape = RoundedCornerShape(18.dp),
                     color = cardBg,
-                    border = BorderStroke(if (selected) 1.5.dp else 1.dp, borderColor),
                     modifier = Modifier
                         .width(156.dp)
                         .clip(RoundedCornerShape(18.dp))

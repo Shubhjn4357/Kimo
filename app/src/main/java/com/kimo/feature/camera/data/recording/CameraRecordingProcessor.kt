@@ -229,7 +229,8 @@ class CameraRecordingProcessor(
         val hasAnamorphic = anamorphicFactor > 1.01f
         val hasManualWb = manualWbKelvin != null
         val hasCineMist = cineMistIntensity > 0.01f
-        if (!hasFilter && retouch.isDefault && !hasStudio && !hasStyle && !hasActiveLut && !proLogEnabled && !hasAnamorphic && !hasManualWb && !hasCineMist) return@withContext
+        val needsLookGrade = hasFilter || !retouch.isDefault || hasStudio || hasStyle ||
+            hasActiveLut || proLogEnabled || hasAnamorphic || hasManualWb || hasCineMist
         runCatching {
             val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
             val maxEdge = if (activityManager?.isLowRamDevice == true) 2560 else 4096
@@ -277,8 +278,24 @@ class CameraRecordingProcessor(
                     } else null
                 }.getOrNull()
             } else null
-            val src = applyExifOrientationToBitmap(decoded, exifOrientation)
-            if (src !== decoded && !decoded.isRecycled) decoded.recycle()
+            val orientedSrc = applyExifOrientationToBitmap(decoded, exifOrientation)
+            if (orientedSrc !== decoded && !decoded.isRecycled) decoded.recycle()
+
+            // Software Sensor Super-Resolution Upscale: lift low-res/secondary sensor frames up to crisp 2560px ceiling
+            val minTargetLongEdge = if (activityManager?.isLowRamDevice == true) 1920 else 2560
+            val curLongEdge = maxOf(orientedSrc.width, orientedSrc.height)
+            val src = if (curLongEdge in 320 until minTargetLongEdge) {
+                val scaleFactor = (minTargetLongEdge.toFloat() / curLongEdge.toFloat()).coerceAtMost(2.0f)
+                val upW = (orientedSrc.width * scaleFactor).toInt().coerceAtLeast(orientedSrc.width)
+                val upH = (orientedSrc.height * scaleFactor).toInt().coerceAtLeast(orientedSrc.height)
+                runCatching {
+                    Bitmap.createScaledBitmap(orientedSrc, upW, upH, true).also {
+                        if (it !== orientedSrc && !orientedSrc.isRecycled) orientedSrc.recycle()
+                    }
+                }.getOrDefault(orientedSrc)
+            } else {
+                orientedSrc
+            }
 
             var gpuOut: Bitmap? = null
             var cpuOut: Bitmap? = null
@@ -321,7 +338,7 @@ class CameraRecordingProcessor(
                     manualWbKelvin = manualWbKelvin,
                     cineMistIntensity = cineMistIntensity
                 )
-                val stillMask = if (hasStudio && liveGlProcessor != null) {
+                val stillMask = if (hasStudio) {
                     com.kimo.feature.camera.effects.StageLightMaskAnalyzer.segmentBitmapMask(
                         source = src,
                         allowNonHumanDepth = true,
@@ -329,14 +346,17 @@ class CameraRecordingProcessor(
                         focusNormY = focusNormY
                     )
                 } else null
-                gpuOut = liveGlProcessor?.renderBitmapWithCurrentLook(
-                    source = src,
-                    maxEdge = maxEdge,
-                    paramsOverride = gpuParams,
-                    subjectMaskBytes = stillMask?.maskBytes,
-                    subjectMaskWidth = stillMask?.width ?: 0,
-                    subjectMaskHeight = stillMask?.height ?: 0
-                )
+                gpuOut = if (needsLookGrade && liveGlProcessor != null) {
+                    liveGlProcessor.renderBitmapWithCurrentLook(
+                        source = src,
+                        maxEdge = maxEdge,
+                        paramsOverride = gpuParams,
+                        subjectMaskBytes = stillMask?.maskBytes,
+                        subjectMaskWidth = stillMask?.width ?: 0,
+                        subjectMaskHeight = stillMask?.height ?: 0
+                    )
+                } else null
+
                 val finalBmp = gpuOut ?: run {
                     val out = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888).also { cpuOut = it }
                     val canvas = android.graphics.Canvas(out)
@@ -361,42 +381,26 @@ class CameraRecordingProcessor(
                     }
                     canvas.drawBitmap(src, 0f, 0f, paint)
 
-                    if (hasStudio) {
-                        val overlayPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-                        when {
-                            studioMode.highKey -> {
-                                val liftAlpha = ((0.18f + studioBlurIntensity * 0.14f).coerceIn(0.12f, 0.36f) * 255f).toInt()
-                                overlayPaint.shader = android.graphics.LinearGradient(
-                                    0f, 0f, 0f, out.height.toFloat(),
-                                    intArrayOf((liftAlpha shl 24) or 0xFFFFFF, 0x08FFFFFF, (liftAlpha shl 24) or 0xFFFFFF),
-                                    floatArrayOf(0f, 0.5f, 1f),
-                                    android.graphics.Shader.TileMode.CLAMP
-                                )
-                                canvas.drawRect(0f, 0f, out.width.toFloat(), out.height.toFloat(), overlayPaint)
-                            }
-                            studioMode.stageBlackBackdrop -> {
-                                val edgeAlpha = ((0.55f + studioBlurIntensity * 0.25f).coerceIn(0.45f, 0.84f) * 255f).toInt()
-                                overlayPaint.shader = android.graphics.LinearGradient(
-                                    0f, 0f, out.width.toFloat(), out.height.toFloat(),
-                                    intArrayOf((edgeAlpha shl 24), 0x10000000, (edgeAlpha shl 24)),
-                                    floatArrayOf(0f, 0.5f, 1f),
-                                    android.graphics.Shader.TileMode.CLAMP
-                                )
-                                canvas.drawRect(0f, 0f, out.width.toFloat(), out.height.toFloat(), overlayPaint)
-                            }
-                            studioMode.spotlightFalloff > 0.35f -> {
-                                val edgeAlpha = ((studioMode.spotlightFalloff * 0.38f).coerceIn(0.08f, 0.36f) * 255f).toInt()
-                                overlayPaint.shader = android.graphics.LinearGradient(
-                                    0f, 0f, 0f, out.height.toFloat(),
-                                    intArrayOf((edgeAlpha shl 24), 0x00000000, (edgeAlpha shl 24)),
-                                    floatArrayOf(0f, 0.52f, 1f),
-                                    android.graphics.Shader.TileMode.CLAMP
-                                )
-                                canvas.drawRect(0f, 0f, out.width.toFloat(), out.height.toFloat(), overlayPaint)
-                            }
-                        }
+                    // True CPU depth-masked DSLR optical bokeh & Studio lighting composite when GPU path is inactive
+                    if (hasStudio && stillMask != null && studioBlurIntensity > 0.02f) {
+                        applyCpuDepthBokehAndStudioLighting(
+                            target = out,
+                            mask = stillMask,
+                            studioMode = studioMode,
+                            blurIntensity = studioBlurIntensity,
+                            cutoutBackdropHex = studioCutoutBackdropHex,
+                            stageWhiteBackdrop = studioStageWhiteBackdrop
+                        )
                     }
                     out
+                }
+
+                // Software Optical Micro-Contrast & Edge Detail Mapping Pass (luminance-only sharpening + highlight roll-off)
+                if (!proLogEnabled) {
+                    applySoftwareSensorDetailMapping(
+                        bitmap = finalBmp,
+                        sharpnessStrength = if (hasStudio) 0.24f else 0.30f
+                    )
                 }
 
                 if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE && preservedGainmap != null) {
@@ -404,7 +408,7 @@ class CameraRecordingProcessor(
                 }
 
                 FileOutputStream(photoFile).use { fos ->
-                    finalBmp.compress(Bitmap.CompressFormat.JPEG, 98, fos)
+                    finalBmp.compress(Bitmap.CompressFormat.JPEG, 100, fos)
                 }
                 runCatching {
                     val dstExif = androidx.exifinterface.media.ExifInterface(photoFile.absolutePath)
@@ -420,6 +424,161 @@ class CameraRecordingProcessor(
                 gpuOut?.takeIf { !it.isRecycled }?.recycle()
                 cpuOut?.takeIf { !it.isRecycled }?.recycle()
             }
+        }
+    }
+
+    /**
+     * Depth-masked CPU optical bokeh & Studio lighting fallback so Portrait & Studio captures
+     * always keep the foreground subject tack-sharp over a smooth depth-ramped bokeh background.
+     */
+    private fun applyCpuDepthBokehAndStudioLighting(
+        target: Bitmap,
+        mask: com.kimo.feature.camera.effects.StageLightMaskAnalyzer.StillMaskResult,
+        studioMode: StudioPortraitMode,
+        blurIntensity: Float,
+        cutoutBackdropHex: Long,
+        stageWhiteBackdrop: Boolean
+    ) {
+        val w = target.width
+        val h = target.height
+        if (w < 16 || h < 16 || mask.width < 4 || mask.height < 4) return
+
+        // Downscale -> upscale 2-pass pyramidal optical blur (fast, creamy circular CoC with zero blockiness)
+        val downDiv = (3.5f + blurIntensity * 11.5f).coerceIn(3f, 16f)
+        val smallW = (w / downDiv).toInt().coerceAtLeast(24)
+        val smallH = (h / downDiv).toInt().coerceAtLeast(24)
+        val midW = ((w + smallW) / 2).coerceAtLeast(smallW)
+        val midH = ((h + smallH) / 2).coerceAtLeast(smallH)
+        val smallBmp = Bitmap.createScaledBitmap(target, smallW, smallH, true)
+        val midBmp = Bitmap.createScaledBitmap(smallBmp, midW, midH, true)
+        val blurredBg = Bitmap.createScaledBitmap(midBmp, w, h, true)
+        smallBmp.recycle()
+        midBmp.recycle()
+
+        try {
+            val fgRow = IntArray(w)
+            val bgRow = IntArray(w)
+            val mw = mask.width
+            val mh = mask.height
+            val mBytes = mask.maskBytes
+            val channels = mask.channels.coerceAtLeast(2)
+            val useCutout = studioMode == StudioPortraitMode.STUDIO_CUTOUT
+            val useStage = studioMode.stageBlackBackdrop
+            val useColorPop = studioMode == StudioPortraitMode.COLOR_POP
+            val bgSolidR = if (useStage) (if (stageWhiteBackdrop) 248 else 8) else ((cutoutBackdropHex shr 16) and 0xFF).toInt()
+            val bgSolidG = if (useStage) (if (stageWhiteBackdrop) 248 else 8) else ((cutoutBackdropHex shr 8) and 0xFF).toInt()
+            val bgSolidB = if (useStage) (if (stageWhiteBackdrop) 248 else 10) else (cutoutBackdropHex and 0xFF).toInt()
+
+            for (y in 0 until h) {
+                target.getPixels(fgRow, 0, w, 0, y, w, 1)
+                blurredBg.getPixels(bgRow, 0, w, 0, y, w, 1)
+                val my = ((y.toFloat() / (h - 1).coerceAtLeast(1)) * (mh - 1)).toInt().coerceIn(0, mh - 1)
+                val maskRowOffset = my * mw
+                for (x in 0 until w) {
+                    val mx = ((x.toFloat() / (w - 1).coerceAtLeast(1)) * (mw - 1)).toInt().coerceIn(0, mw - 1)
+                    val mIdx = (maskRowOffset + mx) * channels
+                    val conf = (mBytes[mIdx].toInt() and 0xFF) / 255f
+                    val depthZ = (mBytes[mIdx + 1].toInt() and 0xFF) / 255f
+                    val fg = fgRow[x]
+                    val fR = (fg shr 16) and 0xFF
+                    val fG = (fg shr 8) and 0xFF
+                    val fB = fg and 0xFF
+
+                    val bg = bgRow[x]
+                    var bR = (bg shr 16) and 0xFF
+                    var bG = (bg shr 8) and 0xFF
+                    var bB = bg and 0xFF
+
+                    if (useCutout || useStage) {
+                        val solidMix = ((1f - conf) * 1.15f).coerceIn(0f, 1f)
+                        bR = (bR + (bgSolidR - bR) * solidMix).toInt().coerceIn(0, 255)
+                        bG = (bG + (bgSolidG - bG) * solidMix).toInt().coerceIn(0, 255)
+                        bB = (bB + (bgSolidB - bB) * solidMix).toInt().coerceIn(0, 255)
+                    } else if (useColorPop) {
+                        val luma = (0.299f * bR + 0.587f * bG + 0.114f * bB).toInt()
+                        bR = luma; bG = luma; bB = luma
+                    }
+
+                    val blurWeight = if (useCutout || useStage) {
+                        (1f - conf).coerceIn(0f, 1f)
+                    } else {
+                        ((1f - conf) * (0.35f + 0.65f * depthZ) * (0.40f + 0.60f * blurIntensity)).coerceIn(0f, 1f)
+                    }
+                    val inv = 1f - blurWeight
+                    val oR = (fR * inv + bR * blurWeight).toInt().coerceIn(0, 255)
+                    val oG = (fG * inv + bG * blurWeight).toInt().coerceIn(0, 255)
+                    val oB = (fB * inv + bB * blurWeight).toInt().coerceIn(0, 255)
+                    fgRow[x] = (0xFF shl 24) or (oR shl 16) or (oG shl 8) or oB
+                }
+                target.setPixels(fgRow, 0, w, 0, y, w, 1)
+            }
+        } finally {
+            if (!blurredBg.isRecycled) blurredBg.recycle()
+        }
+    }
+
+    /**
+     * Software optical sensor detail mapping & luminance micro-contrast pass:
+     * computes a fast 3-row sliding unsharp detail boost on luminance only (preventing chroma noise)
+     * plus smooth highlight shoulder roll-off for crisp, balanced full-resolution captures.
+     */
+    private fun applySoftwareSensorDetailMapping(
+        bitmap: Bitmap,
+        sharpnessStrength: Float = 0.28f
+    ) {
+        val w = bitmap.width
+        val h = bitmap.height
+        if (w < 8 || h < 8 || !bitmap.isMutable) return
+        val strength = sharpnessStrength.coerceIn(0f, 0.55f)
+        if (strength <= 0.01f) return
+
+        var prevRow = IntArray(w)
+        var curRow = IntArray(w)
+        var nextRow = IntArray(w)
+        val outRow = IntArray(w)
+
+        bitmap.getPixels(prevRow, 0, w, 0, 0, w, 1)
+        bitmap.getPixels(curRow, 0, w, 0, 1, w, 1)
+
+        for (y in 1 until h - 1) {
+            bitmap.getPixels(nextRow, 0, w, 0, y + 1, w, 1)
+            outRow[0] = curRow[0]
+            outRow[w - 1] = curRow[w - 1]
+            for (x in 1 until w - 1) {
+                val c = curRow[x]
+                val r = (c shr 16) and 0xFF
+                val g = (c shr 8) and 0xFF
+                val b = c and 0xFF
+                val lC = (r * 77 + g * 150 + b * 29) shr 8
+
+                val pU = prevRow[x]
+                val pD = nextRow[x]
+                val pL = curRow[x - 1]
+                val pR = curRow[x + 1]
+                val lAvg = (
+                    (((pU shr 16) and 0xFF) * 77 + ((pU shr 8) and 0xFF) * 150 + (pU and 0xFF) * 29) +
+                        (((pD shr 16) and 0xFF) * 77 + ((pD shr 8) and 0xFF) * 150 + (pD and 0xFF) * 29) +
+                        (((pL shr 16) and 0xFF) * 77 + ((pL shr 8) and 0xFF) * 150 + (pL and 0xFF) * 29) +
+                        (((pR shr 16) and 0xFF) * 77 + ((pR shr 8) and 0xFF) * 150 + (pR and 0xFF) * 29)
+                    ) shr 10
+
+                val diff = lC - lAvg
+                // Suppress sensor grain (threshold <= 3) and avoid hard halo clipping on extreme high-contrast edges
+                val delta = if (kotlin.math.abs(diff) <= 3) {
+                    0
+                } else {
+                    (diff * strength).toInt().coerceIn(-22, 22)
+                }
+                val oR = (r + delta).coerceIn(0, 255)
+                val oG = (g + delta).coerceIn(0, 255)
+                val oB = (b + delta).coerceIn(0, 255)
+                outRow[x] = (0xFF shl 24) or (oR shl 16) or (oG shl 8) or oB
+            }
+            bitmap.setPixels(outRow, 0, w, 0, y, w, 1)
+            val tmp = prevRow
+            prevRow = curRow
+            curRow = nextRow
+            nextRow = tmp
         }
     }
 

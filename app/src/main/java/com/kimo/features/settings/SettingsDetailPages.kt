@@ -113,7 +113,6 @@ internal fun SettingsCategoryHubRow(
         },
         shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
         modifier = Modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = 62.dp)
@@ -302,11 +301,7 @@ internal fun AccentColorOptionPage(
                                     onCustomAccentChange(option.argb)
                                 },
                                 shape = RoundedCornerShape(16.dp),
-                                color = if (selected) Color(option.argb).copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceContainer,
-                                border = BorderStroke(
-                                    width = if (selected) 1.5.dp else 1.dp,
-                                    color = if (selected) Color(option.argb) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                                ),
+                                color = if (selected) Color(option.argb).copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceContainer,
                                 modifier = Modifier
                                     .weight(1f)
                                     .defaultMinSize(minHeight = 60.dp)
@@ -710,7 +705,6 @@ private fun AccessibleTempCacheDragMeter(
             enabled = currentLimitMb > minMb,
             shape = CircleShape,
             color = MaterialTheme.colorScheme.surfaceContainerHighest,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             modifier = Modifier
                 .size(48.dp)
                 .semantics { contentDescription = "Decrease temporary cache limit by 64 megabytes" }
@@ -808,11 +802,7 @@ private fun AccessibleTempCacheDragMeter(
                 // High-contrast accessible tactile drag thumb
                 Surface(
                     shape = CircleShape,
-                    color = if (isDragging) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(
-                        width = if (isDragging) 2.5.dp else 2.dp,
-                        color = MaterialTheme.colorScheme.primary
-                    ),
+                    color = if (isDragging) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest,
                     shadowElevation = if (isDragging) 6.dp else 2.dp,
                     modifier = Modifier
                         .offset { IntOffset(thumbOffsetX, 0) }
@@ -852,7 +842,6 @@ private fun AccessibleTempCacheDragMeter(
             enabled = currentLimitMb < maxMb,
             shape = CircleShape,
             color = MaterialTheme.colorScheme.surfaceContainerHighest,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             modifier = Modifier
                 .size(48.dp)
                 .semantics { contentDescription = "Increase temporary cache limit by 64 megabytes" }

@@ -495,8 +495,8 @@ class Release43QualityAndUiUnitTest {
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("settings_sidebar_panel").assertIsDisplayed()
-        composeRule.onNodeWithTag("settings_sidebar_editor").performClick()
+        composeRule.onNodeWithTag("settings_sidebar_panel").assertDoesNotExist()
+        composeRule.onNodeWithTag("settings_category_editor").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("settings_open_storage_subpage").performScrollTo().performClick()
         composeRule.waitForIdle()

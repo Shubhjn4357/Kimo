@@ -390,8 +390,8 @@ class StageLightMaskAnalyzer(
                 lumaGuidance = luma,
                 width = w,
                 height = h,
-                radius = 4,
-                eps = 0.0055f,
+                radius = 5,
+                eps = 0.0042f,
                 scratch = guidedScratch
             )
             lumaArr = luma
@@ -990,36 +990,42 @@ class StageLightMaskAnalyzer(
                 }
             }
 
-            // Edge-preserving bilateral smooth prevents depth leakage across crisp subject contours
+            // Two-pass edge-preserving bilateral smooth prevents depth leakage across crisp subject contours
             if (guide != null) {
-                for (y in 0 until height) {
-                    val row = y * width
-                    for (x in 0 until width) {
-                        val idx = row + x
-                        val g0 = guide[idx]
-                        val xl = if (x > 0) x - 1 else 0
-                        val xr = if (x + 1 < width) x + 1 else width - 1
-                        val wl = kotlin.math.exp((-abs(g0 - guide[row + xl]) * 18f).toDouble()).toFloat() * 0.5f
-                        val wr = kotlin.math.exp((-abs(g0 - guide[row + xr]) * 18f).toDouble()).toFloat() * 0.5f
-                        val wSum = 1f + wl + wr
-                        dist[idx] = (temp[idx] + temp[row + xl] * wl + temp[row + xr] * wr) / wSum
+                var srcBuf = temp
+                var dstBuf = outDepth
+                repeat(2) {
+                    for (y in 0 until height) {
+                        val row = y * width
+                        for (x in 0 until width) {
+                            val idx = row + x
+                            val g0 = guide[idx]
+                            val xl = if (x > 0) x - 1 else 0
+                            val xr = if (x + 1 < width) x + 1 else width - 1
+                            val wl = kotlin.math.exp((-abs(g0 - guide[row + xl]) * 20f).toDouble()).toFloat() * 0.52f
+                            val wr = kotlin.math.exp((-abs(g0 - guide[row + xr]) * 20f).toDouble()).toFloat() * 0.52f
+                            val wSum = 1f + wl + wr
+                            dist[idx] = (srcBuf[idx] + srcBuf[row + xl] * wl + srcBuf[row + xr] * wr) / wSum
+                        }
                     }
-                }
-                for (y in 0 until height) {
-                    val yu = if (y > 0) y - 1 else 0
-                    val yd = if (y + 1 < height) y + 1 else height - 1
-                    val row = y * width
-                    val rowU = yu * width
-                    val rowD = yd * width
-                    for (x in 0 until width) {
-                        val idx = row + x
-                        val g0 = guide[idx]
-                        val wu = kotlin.math.exp((-abs(g0 - guide[rowU + x]) * 18f).toDouble()).toFloat() * 0.5f
-                        val wd = kotlin.math.exp((-abs(g0 - guide[rowD + x]) * 18f).toDouble()).toFloat() * 0.5f
-                        val wSum = 1f + wu + wd
-                        outDepth[idx] = ((dist[idx] + dist[rowU + x] * wu + dist[rowD + x] * wd) / wSum)
-                            .coerceIn(0f, 1f)
+                    for (y in 0 until height) {
+                        val yu = if (y > 0) y - 1 else 0
+                        val yd = if (y + 1 < height) y + 1 else height - 1
+                        val row = y * width
+                        val rowU = yu * width
+                        val rowD = yd * width
+                        for (x in 0 until width) {
+                            val idx = row + x
+                            val g0 = guide[idx]
+                            val wu = kotlin.math.exp((-abs(g0 - guide[rowU + x]) * 20f).toDouble()).toFloat() * 0.52f
+                            val wd = kotlin.math.exp((-abs(g0 - guide[rowD + x]) * 20f).toDouble()).toFloat() * 0.52f
+                            val wSum = 1f + wu + wd
+                            val sm = ((dist[idx] + dist[rowU + x] * wu + dist[rowD + x] * wd) / wSum).coerceIn(0f, 1f)
+                            // Keep solid subject core pinned firmly at focal plane Z=0
+                            dstBuf[idx] = if (confidence[idx] >= 0.84f) sm * 0.15f else sm
+                        }
                     }
+                    srcBuf = dstBuf
                 }
             } else {
                 for (y in 0 until height) {

@@ -55,10 +55,18 @@ private class MultiPanelVideoShaderProgram(
     useHdr: Boolean
 ) : BaseGlShaderProgram(useHdr, 1) {
 
+    private data class SlotVideoSampler(
+        val retriever: android.media.MediaMetadataRetriever,
+        val durationUs: Long,
+        val texId: Int,
+        var lastSampleBucket: Long = Long.MIN_VALUE
+    )
+
     private var glProgram: GlProgram? = null
     private var outputW: Int = 1080
     private var outputH: Int = 1920
     private val frozenTexIds = mutableMapOf<Int, Int>()
+    private val slotVideoSamplers = mutableMapOf<Int, SlotVideoSampler>()
 
     init {
         try {
@@ -78,7 +86,75 @@ private class MultiPanelVideoShaderProgram(
         outputW = inputWidth.coerceAtLeast(1)
         outputH = inputHeight.coerceAtLeast(1)
         uploadFrozenSlotTextures()
+        setupSlotVideoSamplers()
         return Size(outputW, outputH)
+    }
+
+    private fun setupSlotVideoSamplers() {
+        releaseSlotVideoSamplers()
+        panelState.slotCustomMedia.forEach { (slotIdx, media) ->
+            if (media.isVideo && java.io.File(media.localPath).exists()) {
+                runCatching {
+                    val retriever = android.media.MediaMetadataRetriever()
+                    retriever.setDataSource(media.localPath)
+                    val durMs = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)
+                        ?.toLongOrNull()
+                        ?.coerceAtLeast(200L)
+                        ?: 3_000L
+                    val tex = IntArray(1)
+                    GLES20.glGenTextures(1, tex, 0)
+                    if (tex[0] != 0) {
+                        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tex[0])
+                        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+                        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+                        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+                        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+                        slotVideoSamplers[slotIdx] = SlotVideoSampler(
+                            retriever = retriever,
+                            durationUs = durMs * 1_000L,
+                            texId = tex[0]
+                        )
+                    } else {
+                        retriever.release()
+                    }
+                }
+            }
+        }
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
+    }
+
+    private fun updateSlotVideoTextureIfNeeded(slotIdx: Int, presentationTimeUs: Long): Int? {
+        val sampler = slotVideoSamplers[slotIdx] ?: return null
+        val stepUs = 80_000L // ~12.5fps smooth moving video inside split panel during fast export
+        val bucket = presentationTimeUs.coerceAtLeast(0L) / stepUs
+        if (bucket != sampler.lastSampleBucket) {
+            sampler.lastSampleBucket = bucket
+            val loopedUs = (presentationTimeUs.coerceAtLeast(0L) % sampler.durationUs.coerceAtLeast(100_000L))
+            val frame = runCatching {
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O_MR1) {
+                    sampler.retriever.getScaledFrameAtTime(
+                        loopedUs,
+                        android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                        720,
+                        720
+                    )
+                } else {
+                    sampler.retriever.getFrameAtTime(
+                        loopedUs,
+                        android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC
+                    )
+                }
+            }.getOrNull()
+            if (frame != null && !frame.isRecycled) {
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, sampler.texId)
+                GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, frame, 0)
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
+                frame.recycle()
+            } else if (sampler.lastSampleBucket == 0L) {
+                return null
+            }
+        }
+        return sampler.texId
     }
 
     private fun uploadFrozenSlotTextures() {
@@ -126,7 +202,8 @@ private class MultiPanelVideoShaderProgram(
                 val slotW = (r - l).coerceAtLeast(0.05f)
                 val slotH = (b - t).coerceAtLeast(0.05f)
                 val transform = panelState.transformFor(idx)
-                val frozenTex = frozenTexIds[idx]
+                val videoSlotTex = updateSlotVideoTextureIfNeeded(idx, presentationTimeUs)
+                val frozenTex = videoSlotTex ?: frozenTexIds[idx]
                 val activeTex = frozenTex ?: inputTexId
                 val rad = (-transform.rotationDeg * PI / 180.0)
                 val pipRad = if (isPip && idx == 1) (-panelState.pipRotationDeg * PI / 180.0) else 0.0
@@ -156,6 +233,15 @@ private class MultiPanelVideoShaderProgram(
         }
     }
 
+    private fun releaseSlotVideoSamplers() {
+        if (slotVideoSamplers.isNotEmpty()) {
+            val ids = slotVideoSamplers.values.map { it.texId }.toIntArray()
+            GLES20.glDeleteTextures(ids.size, ids, 0)
+            slotVideoSamplers.values.forEach { runCatching { it.retriever.release() } }
+            slotVideoSamplers.clear()
+        }
+    }
+
     private fun releaseFrozenTextures() {
         if (frozenTexIds.isNotEmpty()) {
             val ids = frozenTexIds.values.toIntArray()
@@ -166,6 +252,7 @@ private class MultiPanelVideoShaderProgram(
 
     override fun release() {
         super.release()
+        releaseSlotVideoSamplers()
         releaseFrozenTextures()
         runCatching { glProgram?.delete() }
     }

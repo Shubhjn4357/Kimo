@@ -100,7 +100,7 @@ fun CameraPortraitBlurBar(
                         .background(KimoPalette.FocusGold)
                 )
                 Text(
-                    text = if (supportsHardwareBokeh) "DSLR BLUR · OPTICAL BOKEH" else "DSLR BLUR · APERTURE",
+                    text = if (supportsHardwareBokeh) "BOKEH" else "BLUR",
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontFamily = JetBrainsMonoFontFamily,
                         fontWeight = FontWeight.ExtraBold,
@@ -196,32 +196,6 @@ fun CameraPortraitDslrStrip(
             .testTag("camera_portrait_dslr_strip"),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Subtle hardware bokeh & live optical status indicator
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.padding(bottom = 2.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(6.dp)
-                    .clip(CircleShape)
-                    .background(if (capabilities.supportsBokehExtension) KimoPalette.FocusGold else Color.White.copy(alpha = 0.65f))
-            )
-            Text(
-                text = if (capabilities.supportsBokehExtension) "PORTRAIT · HW BOKEH DSLR" else "PORTRAIT · DSLR",
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontFamily = JetBrainsMonoFontFamily,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 1.1.sp,
-                    fontSize = 10.sp,
-                    shadow = hudShadow
-                ),
-                color = Color.White.copy(alpha = 0.88f),
-                modifier = Modifier.testTag("portrait_hw_bokeh_badge")
-            )
-        }
-
         // Collapsible borderless DSLR precision slider (opens only when user taps ISO / S / MF / WB)
         AnimatedVisibility(
             visible = sliderExpanded,

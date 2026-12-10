@@ -1,5 +1,7 @@
 package com.kimo.feature.camera.presentation.components
 
+import android.net.Uri
+import androidx.annotation.OptIn
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -34,6 +36,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -57,6 +61,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -65,8 +70,15 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.compose.PlayerSurface
+import androidx.media3.ui.compose.SURFACE_TYPE_TEXTURE_VIEW
 import com.kimo.core.ui.icons.AppIcons
 import com.kimo.core.ui.icons.CameraIcons
+import com.kimo.core.ui.icons.MediaIcons
 import com.kimo.design.tokens.JetBrainsMonoFontFamily
 import com.kimo.design.tokens.KimoHaptics
 import com.kimo.design.tokens.KimoPalette
@@ -74,6 +86,9 @@ import com.kimo.feature.camera.domain.model.MultiPanelLayoutStyle
 import com.kimo.feature.camera.domain.model.MultiPanelState
 import com.kimo.feature.camera.domain.model.PanelSlotTransform
 import com.kimo.feature.camera.domain.model.SavedFramePreset
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import java.io.File
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -196,6 +211,9 @@ fun CameraMultiPanelOverlay(
     onToggleFreezeSlot: (slotIndex: Int) -> Unit,
     onToggleMirrorSlot: (slotIndex: Int) -> Unit,
     onSwapDualLenses: () -> Unit,
+    onPickMediaForSlot: (Int) -> Unit = {},
+    onClearSlotMedia: (Int) -> Unit = {},
+    onVideoSlotPositionChanged: (Int, Long) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
@@ -232,8 +250,10 @@ fun CameraMultiPanelOverlay(
             val slotWidthDp = with(density) { (slotRightPx - slotLeftPx).coerceAtLeast(24f).toDp() }
             val slotHeightDp = with(density) { (slotBottomPx - slotTopPx).coerceAtLeast(24f).toDp() }
 
+            val customMedia = panelState.slotCustomMedia[slotIndex]
+            val hasCustomVideo = customMedia != null && customMedia.isVideo && File(customMedia.localPath).exists()
             val isFloatingPipSlot = isPip && slotIndex == 1
-            val isPrimaryTransparentLive = slotIndex == 0 && frozenBitmap == null && transform.isIdentity && !transform.mirrored
+            val isPrimaryTransparentLive = slotIndex == 0 && frozenBitmap == null && !hasCustomVideo && transform.isIdentity && !transform.mirrored
 
             Box(
                 modifier = Modifier
@@ -306,44 +326,61 @@ fun CameraMultiPanelOverlay(
                         translationY = transform.offsetYNorm * size.height
                     }
 
+                val isSlotBlank = when {
+                    hasCustomVideo || frozenBitmap != null -> false
+                    slotIndex == 0 -> false
+                    slotIndex == 1 -> !hasConcurrentDualHardware && liveFeed == null
+                    else -> liveFeed == null
+                }
+
                 when {
-                    // 1. User froze a still frame in this panel slot
+                    // 1. User picked a live Video for this split window — plays looping live inside the panel!
+                    hasCustomVideo && customMedia != null -> {
+                        MultiPanelLiveVideoSlot(
+                            videoPath = customMedia.localPath,
+                            slotIndex = slotIndex,
+                            onPositionMs = { pos -> onVideoSlotPositionChanged(slotIndex, pos) },
+                            modifier = contentTransformModifier
+                        )
+                    }
+                    // 2. User picked a Photo or froze a still frame in this panel slot
                     frozenBitmap != null -> {
                         Image(
                             bitmap = frozenBitmap,
-                            contentDescription = "Panel ${slotIndex + 1} captured frame",
+                            contentDescription = "Panel ${slotIndex + 1} media",
                             contentScale = ContentScale.Crop,
                             modifier = contentTransformModifier
                         )
                     }
-                    // 2. Slot 1 with true hardware concurrent Dual Camera stream
+                    // 3. Slot 1 with true hardware concurrent Dual Camera stream (only mount secondary PreviewView when supported!)
                     slotIndex == 1 -> {
-                        // Always mount secondary PreviewView when concurrent hardware is eligible
-                        AndroidView(
-                            factory = { ctx ->
-                                PreviewView(ctx).apply {
-                                    implementationMode = PreviewView.ImplementationMode.COMPATIBLE
-                                    scaleType = PreviewView.ScaleType.FILL_CENTER
-                                    onSecondaryPreviewReady(this)
-                                }
-                            },
-                            modifier = if (hasConcurrentDualHardware) contentTransformModifier else Modifier.size(1.dp)
-                        )
-                        // Seamless live fallback when single-ISP device doesn't run 2 hardware streams concurrently
-                        if (!hasConcurrentDualHardware) {
-                            if (liveFeed != null) {
-                                Image(
-                                    bitmap = liveFeed,
-                                    contentDescription = "Live split camera panel 2",
-                                    contentScale = ContentScale.Crop,
-                                    modifier = contentTransformModifier
-                                )
-                            } else {
-                                PanelLivePlaceholder(slotIndex = slotIndex, subtitle = "LIVE SPLIT")
-                            }
+                        if (hasConcurrentDualHardware) {
+                            AndroidView(
+                                factory = { ctx ->
+                                    PreviewView(ctx).apply {
+                                        implementationMode = PreviewView.ImplementationMode.PERFORMANCE
+                                        scaleType = PreviewView.ScaleType.FILL_CENTER
+                                        onSecondaryPreviewReady(this)
+                                    }
+                                },
+                                modifier = contentTransformModifier
+                            )
+                        } else if (liveFeed != null) {
+                            Image(
+                                bitmap = liveFeed,
+                                contentDescription = "Live split camera panel 2",
+                                contentScale = ContentScale.Crop,
+                                modifier = contentTransformModifier
+                            )
+                        } else {
+                            PanelMediaPickerPlaceholder(
+                                slotIndex = slotIndex,
+                                hapticsEnabled = hapticsEnabled,
+                                onPickMedia = { onPickMediaForSlot(slotIndex) }
+                            )
                         }
                     }
-                    // 3. Slot 0 uses the underlying live primary PreviewView directly unless transformed/mirrored
+                    // 4. Slot 0 uses the underlying live primary PreviewView directly unless transformed/mirrored
                     slotIndex == 0 -> {
                         if (!isPrimaryTransparentLive && liveFeed != null) {
                             Image(
@@ -354,7 +391,7 @@ fun CameraMultiPanelOverlay(
                             )
                         }
                     }
-                    // 4. Slots 2 & 3 render live camera stream (or user can tap Freeze to lock a different pose/angle!)
+                    // 5. Slots 2 & 3 (3-split & 4-split): show live camera if available + easy picker, OR full interactive media picker when blank!
                     else -> {
                         if (liveFeed != null) {
                             Image(
@@ -364,12 +401,54 @@ fun CameraMultiPanelOverlay(
                                 modifier = contentTransformModifier
                             )
                         } else {
-                            PanelLivePlaceholder(slotIndex = slotIndex, subtitle = "TAP FREEZE")
+                            PanelMediaPickerPlaceholder(
+                                slotIndex = slotIndex,
+                                hapticsEnabled = hapticsEnabled,
+                                onPickMedia = { onPickMediaForSlot(slotIndex) }
+                            )
                         }
                     }
                 }
 
-                // Subtle slot label + active quick actions (Freeze, Flip, Reset)
+                // For 3- and 4-split extra slots that currently mirror the live camera (no custom media yet),
+                // float a sleek one-tap "+ Media" button right on the panel so users can drop any photo/video in effortlessly!
+                if (slotIndex >= 2 && !isSlotBlank && customMedia == null && frozenBitmap == null) {
+                    Surface(
+                        onClick = {
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            onPickMediaForSlot(slotIndex)
+                        },
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.56f),
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .minimumInteractiveComponentSize()
+                            .testTag("multi_panel_pick_media_slot_$slotIndex")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            Icon(
+                                imageVector = AppIcons.Add,
+                                contentDescription = "Pick photo or video for panel ${slotIndex + 1}",
+                                tint = KimoPalette.FocusGold,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Add Media",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                color = Color.White
+                            )
+                        }
+                    }
+                }
+
+                // Minimal slot indicator + compact quick actions when selected (Add/Swap Media, Freeze, Mirror, Clear)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -379,13 +458,15 @@ fun CameraMultiPanelOverlay(
                 ) {
                     val isSeqTarget = panelState.sequentialCaptureEnabled &&
                         panelState.sequentialNextSlotIndex == slotIndex &&
-                        frozenBitmap == null
+                        frozenBitmap == null && !hasCustomVideo
                     val badgeText = when {
-                        frozenBitmap != null -> "LOCKED ${slotIndex + 1}"
-                        isSeqTarget -> "NEXT ${slotIndex + 1}/${panelState.layout.panelCount}"
+                        hasCustomVideo -> "VIDEO"
+                        customMedia != null -> "PHOTO"
+                        frozenBitmap != null -> "LOCK ${slotIndex + 1}"
+                        isSeqTarget -> "${slotIndex + 1}/${panelState.layout.panelCount}"
                         slotIndex == 1 && hasConcurrentDualHardware -> if (dualCameraSwapped) "REAR" else "FRONT"
                         slotIndex == 0 && hasConcurrentDualHardware -> if (dualCameraSwapped) "FRONT" else "REAR"
-                        else -> "CAM ${slotIndex + 1}"
+                        else -> "${slotIndex + 1}"
                     }
                     Text(
                         text = badgeText,
@@ -393,7 +474,7 @@ fun CameraMultiPanelOverlay(
                             fontFamily = JetBrainsMonoFontFamily,
                             fontSize = 9.sp,
                             fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.6.sp
+                            letterSpacing = 0.5.sp
                         ),
                         color = if (isSelected) KimoPalette.FocusGold else Color.White.copy(alpha = 0.9f),
                         modifier = Modifier
@@ -404,16 +485,37 @@ fun CameraMultiPanelOverlay(
 
                     if (isSelected) {
                         PanelMiniChip(
-                            text = if (frozenBitmap != null) "LIVE" else "FREEZE",
-                            active = frozenBitmap != null,
-                            testTag = "multi_panel_freeze_slot_$slotIndex",
+                            text = if (customMedia != null) "SWAP" else "+ MEDIA",
+                            active = customMedia != null,
+                            testTag = "multi_panel_pick_chip_slot_$slotIndex",
                             onClick = {
                                 KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                onToggleFreezeSlot(slotIndex)
+                                onPickMediaForSlot(slotIndex)
                             }
                         )
+                        if (customMedia != null) {
+                            PanelMiniChip(
+                                text = "CLEAR",
+                                active = false,
+                                testTag = "multi_panel_clear_media_slot_$slotIndex",
+                                onClick = {
+                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                    onClearSlotMedia(slotIndex)
+                                }
+                            )
+                        } else {
+                            PanelMiniChip(
+                                text = if (frozenBitmap != null) "LIVE" else "FREEZE",
+                                active = frozenBitmap != null,
+                                testTag = "multi_panel_freeze_slot_$slotIndex",
+                                onClick = {
+                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                    onToggleFreezeSlot(slotIndex)
+                                }
+                            )
+                        }
                         PanelMiniChip(
-                            text = "MIRROR",
+                            text = "FLIP",
                             active = transform.mirrored,
                             testTag = "multi_panel_mirror_slot_$slotIndex",
                             onClick = {
@@ -890,32 +992,91 @@ private fun PanelMiniChip(
     )
 }
 
+@OptIn(UnstableApi::class)
 @Composable
-private fun PanelLivePlaceholder(slotIndex: Int, subtitle: String) {
+private fun MultiPanelLiveVideoSlot(
+    videoPath: String,
+    slotIndex: Int,
+    onPositionMs: (Long) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val latestOnPos by rememberUpdatedState(onPositionMs)
+    val player = remember(videoPath) {
+        ExoPlayer.Builder(context).build().apply {
+            repeatMode = Player.REPEAT_MODE_ALL
+            volume = 0f
+            setMediaItem(MediaItem.fromUri(Uri.fromFile(File(videoPath))))
+            prepare()
+            playWhenReady = true
+        }
+    }
+    DisposableEffect(player) {
+        onDispose {
+            runCatching { player.release() }
+        }
+    }
+    LaunchedEffect(player) {
+        while (isActive) {
+            latestOnPos(player.currentPosition.coerceAtLeast(0L))
+            delay(180L)
+        }
+    }
+    PlayerSurface(
+        player = player,
+        surfaceType = SURFACE_TYPE_TEXTURE_VIEW,
+        modifier = modifier.testTag("multi_panel_live_video_slot_$slotIndex")
+    )
+}
+
+@Composable
+private fun PanelMediaPickerPlaceholder(
+    slotIndex: Int,
+    hapticsEnabled: Boolean,
+    onPickMedia: () -> Unit
+) {
+    val view = LocalView.current
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .fillMaxSize()
             .background(
                 Brush.linearGradient(
-                    listOf(Color(0xFF141820), Color(0xFF0D1016))
+                    listOf(Color(0xFF141820), Color(0xFF0C0F14))
                 )
             )
+            .clickable {
+                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                onPickMedia()
+            }
+            .testTag("multi_panel_pick_media_slot_$slotIndex")
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(12.dp)
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = KimoPalette.FocusGold.copy(alpha = 0.16f),
+                modifier = Modifier.size(48.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = AppIcons.Add,
+                        contentDescription = "Add photo or video to panel ${slotIndex + 1}",
+                        tint = KimoPalette.FocusGold,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+            }
             Text(
-                text = "FRAME ${slotIndex + 1}",
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontFamily = JetBrainsMonoFontFamily,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.sp
+                text = "Add Photo / Video",
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 11.5.sp
                 ),
-                color = Color.White.copy(alpha = 0.85f)
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                color = Color.White.copy(alpha = 0.50f)
+                color = Color.White.copy(alpha = 0.90f)
             )
         }
     }

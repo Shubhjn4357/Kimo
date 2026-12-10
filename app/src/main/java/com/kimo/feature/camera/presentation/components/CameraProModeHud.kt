@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -232,16 +233,7 @@ fun CameraProModeHud(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(
-                    Brush.verticalGradient(
-                        colorStops = arrayOf(
-                            0.0f to Color.Transparent,
-                            0.24f to Color.Black.copy(alpha = 0.30f),
-                            1.0f to Color.Black.copy(alpha = 0.64f)
-                        )
-                    )
-                )
-                .padding(top = 4.dp, bottom = 6.dp)
+                .padding(top = 2.dp, bottom = 4.dp)
                 .testTag("camera_pro_mode_hud"),
             verticalArrangement = Arrangement.spacedBy(5.dp),
             horizontalAlignment = Alignment.CenterHorizontally
@@ -545,12 +537,13 @@ fun CameraProRightDrawer(
         horizontalArrangement = Arrangement.End,
         modifier = modifier
     ) {
-        // Dynamic Right-Edge Draggable Handle (48dp accessible touch zone, fluid spring geometry)
+        // Dynamic Right-Edge Draggable Handle (48dp accessible touch zone flush to right screen edge with 0dp gap)
         Box(
             contentAlignment = Alignment.CenterEnd,
             modifier = Modifier
                 .testTag("pro_right_drawer_handle")
-                .minimumInteractiveComponentSize()
+                .widthIn(min = 48.dp)
+                .heightIn(min = 48.dp)
                 .graphicsLayer { translationX = dragVisualShiftX }
                 .pointerInput(expanded) {
                     detectHorizontalDragGestures(
@@ -678,23 +671,16 @@ fun CameraProRightDrawer(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column {
-                                Text(
-                                    text = "PRO ASSISTS",
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontFamily = JetBrainsMonoFontFamily,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        letterSpacing = 0.9.sp
-                                    ),
-                                    color = Color.White.copy(alpha = 0.90f)
-                                )
-                                Text(
-                                    text = "Drag right or tap outside to close",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                                    color = Color.White.copy(alpha = 0.50f)
-                                )
-                            }
+                            Text(
+                                text = "PRO",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = 1.0.sp
+                                ),
+                                color = Color.White.copy(alpha = 0.90f)
+                            )
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier

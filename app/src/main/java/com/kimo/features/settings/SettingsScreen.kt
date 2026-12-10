@@ -35,14 +35,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -75,6 +74,7 @@ import com.kimo.core.ui.icons.AudioIcons
 import com.kimo.core.ui.icons.CameraIcons
 import com.kimo.core.ui.icons.EditorIcons
 import com.kimo.core.ui.icons.MediaIcons
+import com.kimo.design.components.LocalStudioBorderless
 import com.kimo.design.tokens.KimoHaptics
 import java.io.File
 
@@ -100,18 +100,6 @@ private enum class SettingsPanelId(
     BACKUP("Backup & Help", "Backup", AppIcons.Info),
     CHANGELOG("What's New & Changelog", "Log", AppIcons.Info)
 }
-
-private val SIDEBAR_ROOT_PANELS = listOf(
-    SettingsPanelId.OVERVIEW,
-    SettingsPanelId.APPEARANCE,
-    SettingsPanelId.EDITOR,
-    SettingsPanelId.VIDEO_AUDIO,
-    SettingsPanelId.HARDWARE,
-    SettingsPanelId.MODELS,
-    SettingsPanelId.STORAGE,
-    SettingsPanelId.BACKUP,
-    SettingsPanelId.CHANGELOG
-)
 
 /**
  * Multi-Panel / Drill-Down Sidebar Settings Screen:
@@ -180,15 +168,6 @@ fun SettingsScreen(
         KimoHaptics.performSnapTick(view, settings.hapticsEnabled)
         val next = if (navStack.lastOrNull() == target) navStack else navStack + target
         stackSerialized = next.joinToString(",") { it.name }
-    }
-
-    fun selectSidebarRoot(target: SettingsPanelId) {
-        KimoHaptics.performSnapTick(view, settings.hapticsEnabled)
-        stackSerialized = if (target == SettingsPanelId.OVERVIEW) {
-            SettingsPanelId.OVERVIEW.name
-        } else {
-            "${SettingsPanelId.OVERVIEW.name},${target.name}"
-        }
     }
 
     fun popPanel() {
@@ -268,126 +247,26 @@ fun SettingsScreen(
         CREATOR_WORKFLOW_PROFILES.firstOrNull { it.id == inspectedProfileId } ?: CREATOR_WORKFLOW_PROFILES.first()
     }
 
-    BoxWithConstraints(
-        modifier = modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .testTag("settings_screen_root")
-    ) {
-        val isWideSidebar = maxWidth >= 560.dp
-        val sidebarWidth = if (isWideSidebar) 188.dp else 72.dp
-
-        Row(modifier = Modifier.fillMaxSize()) {
-            // Persistent Multi-Panel Sidebar Rail
+    CompositionLocalProvider(LocalStudioBorderless provides true) {
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+                .testTag("settings_screen_root")
+        ) {
+            // Clean full-width single-column scrollable Drill-Down Settings Region (no sidebar, no borders)
             Column(
                 modifier = Modifier
-                    .width(sidebarWidth)
-                    .fillMaxHeight()
-                    .background(MaterialTheme.colorScheme.surfaceContainerLowest)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 6.dp, vertical = 6.dp)
-                    .testTag("settings_sidebar_panel"),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                SIDEBAR_ROOT_PANELS.forEach { panel ->
-                    val isSelected = activePanel == panel || activePanel.sidebarParent == panel
-                    Surface(
-                        onClick = { selectSidebarRoot(panel) },
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (isSelected) {
-                            MaterialTheme.colorScheme.primaryContainer
-                        } else {
-                            Color.Transparent
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .defaultMinSize(minHeight = 48.dp)
-                            .testTag("settings_sidebar_${panel.name.lowercase()}")
-                    ) {
-                        if (isWideSidebar) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = panel.icon,
-                                    contentDescription = panel.title,
-                                    tint = if (isSelected) {
-                                        MaterialTheme.colorScheme.onPrimaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    modifier = Modifier.size(19.dp)
-                                )
-                                Text(
-                                    text = panel.shortLabel,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (isSelected) {
-                                        MaterialTheme.colorScheme.onPrimaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        } else {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(3.dp),
-                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = panel.icon,
-                                    contentDescription = panel.title,
-                                    tint = if (isSelected) {
-                                        MaterialTheme.colorScheme.onPrimaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    modifier = Modifier.size(19.dp)
-                                )
-                                Text(
-                                    text = panel.shortLabel,
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (isSelected) {
-                                        MaterialTheme.colorScheme.onPrimaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    textAlign = TextAlign.Center
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            VerticalDivider(
-                thickness = 1.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-            )
-
-            // Swappable Middle Scrollable Drill-Down Region
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
+                    .fillMaxSize()
                     .testTag("settings_drilldown_region")
             ) {
                 // Pinned compact header with Back button & breadcrumb
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
                 ) {
                     if (canNavigateBack) {
                         Surface(
@@ -437,11 +316,6 @@ fun SettingsScreen(
                         )
                     }
                 }
-
-                HorizontalDivider(
-                    thickness = 0.75.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-                )
 
                 AnimatedContent(
                     targetState = activePanel,
@@ -533,6 +407,15 @@ fun SettingsScreen(
                                     testTag = "settings_category_storage",
                                     hapticsEnabled = settings.hapticsEnabled,
                                     onClick = { pushPanel(SettingsPanelId.STORAGE) }
+                                )
+                                SettingsCategoryHubRow(
+                                    icon = AppIcons.Info,
+                                    iconTint = MaterialTheme.colorScheme.primary,
+                                    title = "Backup, Help & About",
+                                    subtitle = "Export presets, FAQ & app info",
+                                    testTag = "settings_category_backup",
+                                    hapticsEnabled = settings.hapticsEnabled,
+                                    onClick = { pushPanel(SettingsPanelId.BACKUP) }
                                 )
                                 SettingsCategoryHubRow(
                                     icon = AppIcons.Info,
@@ -717,7 +600,6 @@ private fun SettingsLinkGlassCard(
         onClick = onClick,
         shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
         modifier = Modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = 56.dp)
