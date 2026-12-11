@@ -560,7 +560,9 @@ class BasicMediaExporter(private val context: Context) {
             targetWidth = targetW,
             targetHeight = targetH
         )
-        val visualClips = project.tracks
+        val visualClips = com.kimo.core.timeline.TimelineEngine
+            .flattenCompoundClipsForPlaybackAndExport(project)
+            .tracks
             .filter { it.type.isVisualTrack && it.visible }
             .flatMap { it.clips }
         val singleVideoAsset = if (visualClips.size == 1) {

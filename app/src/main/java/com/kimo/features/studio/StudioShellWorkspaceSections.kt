@@ -547,6 +547,9 @@ internal fun StudioMainWorkspacePane(
     onPausePlayback: () -> Unit,
     onPauseForScrub: () -> Unit,
     onSeekToUs: (Long, Boolean) -> Unit,
+    onScrubStart: () -> Unit = onPauseForScrub,
+    onScrubToUs: (Long) -> Unit = { targetUs -> onSeekToUs(targetUs, true) },
+    onScrubEnd: (Long) -> Unit = { finalUs -> onSeekToUs(finalUs, true) },
     onTogglePlayPause: () -> Unit,
     onTimelineZoomChange: (Float) -> Unit,
     onSelectClip: (String?, String?) -> Unit,
@@ -593,7 +596,65 @@ internal fun StudioMainWorkspacePane(
     onOpenMediaLibraryDrawer: () -> Unit,
     onOpenAudioDrawer: (AudioStudioTab) -> Unit,
     onRequestDeleteClipConfirm: () -> Unit,
-    onOpenAddTextDialog: () -> Unit
+    onOpenAddTextDialog: () -> Unit,
+    isMaskEditMode: Boolean = false,
+    isChromaEyedropperActive: Boolean = false,
+    onUpdateVideoMask: ((com.kimo.core.model.VideoMaskSpec, Boolean) -> Unit)? = null,
+    onToggleMaskKeyframe: (() -> Unit)? = null,
+    onSampleChromaColor: ((Long, Boolean) -> Unit)? = null,
+    onDismissChromaEyedropper: (() -> Unit)? = null,
+    isAudioEnvelopeEditMode: Boolean = false,
+    reversingProgressByClipId: Map<String, Float> = emptyMap(),
+    onToggleAudioEnvelopeEditMode: ((Boolean) -> Unit)? = null,
+    onAddMarkerAtUs: ((Long) -> Unit)? = null,
+    onUpdateMarker: ((String, String, Long, com.kimo.core.model.TimelineMarkerType) -> Unit)? = null,
+    onDeleteMarker: ((String) -> Unit)? = null,
+    onUpsertVolumeEnvelopePoint: ((String, String, String?, Long, Float, Boolean) -> Unit)? = null,
+    onDeleteVolumeEnvelopePoint: ((String, String, String) -> Unit)? = null,
+    showFloatingScopes: Boolean = false,
+    floatingScopeMode: com.kimo.core.color.FloatingScopeMode = com.kimo.core.color.FloatingScopeMode.WAVEFORM,
+    onCycleFloatingScopeMode: ((com.kimo.core.color.FloatingScopeMode) -> Unit)? = null,
+    onDismissFloatingScopes: (() -> Unit)? = null,
+    isHslCanvasTouchActive: Boolean = false,
+    selectedHslBand: com.kimo.core.model.HslColorBand = com.kimo.core.model.HslColorBand.RED,
+    onSelectHslBand: ((com.kimo.core.model.HslColorBand) -> Unit)? = null,
+    onUpdateHslBandFromCanvas: ((com.kimo.core.model.HslColorBand, com.kimo.core.model.HslBandAdjustment, Boolean) -> Unit)? = null,
+    onDismissHslCanvasTouch: (() -> Unit)? = null,
+    isMotionTrackMode: Boolean = false,
+    trackingReticleDraft: TrackingReticleDraft = TrackingReticleDraft(),
+    trackingProgress: Float? = null,
+    onTrackingReticleChange: ((TrackingReticleDraft) -> Unit)? = null,
+    onStartMotionTrack: ((TrackingReticleDraft) -> Unit)? = null,
+    onDismissMotionTrack: (() -> Unit)? = null,
+    isPrivacyBlurEditMode: Boolean = false,
+    selectedPrivacyBlurRegionId: String? = null,
+    onSelectPrivacyBlurRegion: ((String) -> Unit)? = null,
+    onUpdatePrivacyBlurRegion: ((com.kimo.core.model.PrivacyBlurRegion, Boolean) -> Unit)? = null,
+    onTrackPrivacyBlurRegion: ((com.kimo.core.model.PrivacyBlurRegion) -> Unit)? = null,
+    onDismissPrivacyBlurEdit: (() -> Unit)? = null,
+    autoReframeProgress: Float? = null,
+    onQuickAutoReframe: (() -> Unit)? = null,
+    trimMode: com.kimo.core.model.TimelineTrimMode = com.kimo.core.model.TimelineTrimMode.NORMAL,
+    onTrimModeChange: ((com.kimo.core.model.TimelineTrimMode) -> Unit)? = null,
+    isCompoundMultiSelectMode: Boolean = false,
+    multiSelectedClipIds: Set<String> = emptySet(),
+    onToggleCompoundMultiSelectMode: ((Boolean) -> Unit)? = null,
+    onToggleMultiSelectClipId: ((String) -> Unit)? = null,
+    onCreateCompoundFromMultiSelect: (() -> Unit)? = null,
+    onEnterCompoundClip: ((String, String) -> Unit)? = null,
+    onUngroupCompoundClip: ((String, String) -> Unit)? = null,
+    compoundBreadcrumbLabels: List<Pair<String, String>> = emptyList(),
+    onJumpToCompoundBreadcrumb: ((Int) -> Unit)? = null,
+    onExitCompoundScope: (() -> Unit)? = null,
+    onUngroupActiveCompoundScope: (() -> Unit)? = null,
+    slipPreview: com.kimo.core.timeline.TimelineEngine.SlipPreviewState? = null,
+    slidePreview: com.kimo.core.timeline.TimelineEngine.SlidePreviewState? = null,
+    onSlipDragPreview: ((String, String, Long) -> Unit)? = null,
+    onSlipDragCommit: ((String, String, Long) -> Unit)? = null,
+    onSlipDragCancel: (() -> Unit)? = null,
+    onSlideDragPreview: ((String, String, Long) -> Unit)? = null,
+    onSlideDragCommit: ((String, String, Long) -> Unit)? = null,
+    onSlideDragCancel: (() -> Unit)? = null
 ) {
     val isTimelineHidden = timelineHeightFraction <= 0.01f
     val timelineWeight = timelineHeightFraction.coerceIn(0.14f, TIMELINE_MAX_FRACTION)
@@ -677,6 +738,37 @@ internal fun StudioMainWorkspacePane(
                 doodleReplayEpoch = doodleReplayEpoch,
                 showSafeZoneOverlay = showSafeZoneOverlay,
                 onAssetDragActiveChanged = onCanvasAssetDragActiveChanged,
+                isMaskEditMode = isMaskEditMode,
+                isChromaEyedropperActive = isChromaEyedropperActive,
+                onUpdateVideoMask = onUpdateVideoMask,
+                onToggleMaskKeyframe = onToggleMaskKeyframe,
+                onSampleChromaColor = onSampleChromaColor,
+                onDismissChromaEyedropper = onDismissChromaEyedropper,
+                showFloatingScopes = showFloatingScopes,
+                floatingScopeMode = floatingScopeMode,
+                onCycleFloatingScopeMode = onCycleFloatingScopeMode,
+                onDismissFloatingScopes = onDismissFloatingScopes,
+                isHslCanvasTouchActive = isHslCanvasTouchActive,
+                selectedHslBand = selectedHslBand,
+                onSelectHslBand = onSelectHslBand,
+                onUpdateHslBandFromCanvas = onUpdateHslBandFromCanvas,
+                onDismissHslCanvasTouch = onDismissHslCanvasTouch,
+                isMotionTrackMode = isMotionTrackMode,
+                trackingReticleDraft = trackingReticleDraft,
+                trackingProgress = trackingProgress,
+                onTrackingReticleChange = onTrackingReticleChange,
+                onStartMotionTrack = onStartMotionTrack,
+                onDismissMotionTrack = onDismissMotionTrack,
+                isPrivacyBlurEditMode = isPrivacyBlurEditMode,
+                selectedPrivacyBlurRegionId = selectedPrivacyBlurRegionId,
+                onSelectPrivacyBlurRegion = onSelectPrivacyBlurRegion,
+                onUpdatePrivacyBlurRegion = onUpdatePrivacyBlurRegion,
+                onTrackPrivacyBlurRegion = onTrackPrivacyBlurRegion,
+                onDismissPrivacyBlurEdit = onDismissPrivacyBlurEdit,
+                autoReframeProgress = autoReframeProgress,
+                onQuickAutoReframe = onQuickAutoReframe,
+                slipPreview = slipPreview,
+                slidePreview = slidePreview,
                 modifier = canvasModifier
             )
         }
@@ -822,6 +914,21 @@ internal fun StudioMainWorkspacePane(
                 onActionAudioSpeed = { onActiveToolChange(StudioToolOption.AUDIO) },
                 onActionBringForward = { onShiftClipLayerOrder(true) },
                 onActionSendBack = { onShiftClipLayerOrder(false) },
+                isCompoundClip = clip.compoundSpecId != null,
+                onActionEnterCompound = {
+                    val tid = selectedTrackId
+                    if (tid != null && clip.compoundSpecId != null) {
+                        onActiveToolChange(null)
+                        onEnterCompoundClip?.invoke(tid, clip.id)
+                    }
+                },
+                onActionUngroupCompound = {
+                    val tid = selectedTrackId
+                    if (tid != null && clip.compoundSpecId != null) {
+                        onActiveToolChange(null)
+                        onUngroupCompoundClip?.invoke(tid, clip.id)
+                    }
+                },
                 modifier = Modifier.fillMaxWidth()
             )
         }
@@ -853,6 +960,9 @@ internal fun StudioMainWorkspacePane(
                 onZoomChange = onTimelineZoomChange,
                 onSeekToUs = { targetUs -> onSeekToUs(targetUs, true) },
                 onPauseForScrub = onPauseForScrub,
+                onScrubStart = onScrubStart,
+                onScrubToUs = onScrubToUs,
+                onScrubEnd = onScrubEnd,
                 onClipDragActiveChanged = onTimelineClipDragActiveChanged,
                 onSelectClip = { trackId, clipId, seekTargetUs ->
                     onSelectClip(trackId, clipId)
@@ -901,6 +1011,33 @@ internal fun StudioMainWorkspacePane(
                 onToggleSnap = onToggleSnap,
                 rippleEnabled = rippleEnabled,
                 onToggleRipple = onToggleRipple,
+                isAudioEnvelopeEditMode = isAudioEnvelopeEditMode,
+                reversingProgressByClipId = reversingProgressByClipId,
+                onToggleAudioEnvelopeEditMode = onToggleAudioEnvelopeEditMode,
+                onAddMarkerAtUs = onAddMarkerAtUs,
+                onUpdateMarker = onUpdateMarker,
+                onDeleteMarker = onDeleteMarker,
+                onUpsertVolumeEnvelopePoint = onUpsertVolumeEnvelopePoint,
+                onDeleteVolumeEnvelopePoint = onDeleteVolumeEnvelopePoint,
+                trimMode = trimMode,
+                onTrimModeChange = onTrimModeChange,
+                isCompoundMultiSelectMode = isCompoundMultiSelectMode,
+                selectedMultiClipIds = multiSelectedClipIds,
+                onToggleCompoundMultiSelectMode = onToggleCompoundMultiSelectMode,
+                onToggleMultiSelectClipId = onToggleMultiSelectClipId,
+                onCreateCompoundFromMultiSelect = onCreateCompoundFromMultiSelect,
+                onEnterCompoundClip = onEnterCompoundClip,
+                onUngroupCompoundClip = onUngroupCompoundClip,
+                compoundBreadcrumbLabels = compoundBreadcrumbLabels,
+                onJumpToCompoundBreadcrumb = onJumpToCompoundBreadcrumb,
+                onExitCompoundScope = onExitCompoundScope,
+                onUngroupActiveCompound = onUngroupActiveCompoundScope,
+                onSlipDragPreview = onSlipDragPreview,
+                onSlipDragCommit = onSlipDragCommit,
+                onSlipDragCancel = onSlipDragCancel,
+                onSlideDragPreview = onSlideDragPreview,
+                onSlideDragCommit = onSlideDragCommit,
+                onSlideDragCancel = onSlideDragCancel,
                 modifier = timelineModifier
             )
         }
@@ -1031,6 +1168,8 @@ internal fun BoxScope.StudioBottomDockAndOverlays(
     onPausePlayback: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onSeekToUs: (Long) -> Unit,
+    onScrubToUs: (Long) -> Unit = onSeekToUs,
+    onScrubEnd: (Long) -> Unit = onSeekToUs,
     onToggleGlobalTools: () -> Unit,
     onSelectTool: (StudioToolOption) -> Unit,
     onToggleTeleprompter: () -> Unit,
@@ -1078,6 +1217,14 @@ internal fun BoxScope.StudioBottomDockAndOverlays(
                     add(StudioToolOption.LOOKS)
                 }
                 if (effectiveVisualClip?.cutout?.enabled == true) add(StudioToolOption.CUTOUTS)
+                if (effectiveVisualClip != null && (
+                        effectiveVisualClip.blendMode != com.kimo.core.model.ClipBlendMode.NORMAL ||
+                            effectiveVisualClip.videoMask.isActive ||
+                            effectiveVisualClip.chromaKey.enabled
+                        )
+                ) {
+                    add(StudioToolOption.COMPOSITE)
+                }
                 if (!effectiveVisualClip?.restylePresetId.isNullOrBlank()) add(StudioToolOption.RESTYLE)
                 if (activeAudioSpec.noiseCleanEnabled ||
                     activeAudioSpec.muted ||
@@ -1197,6 +1344,8 @@ internal fun BoxScope.StudioBottomDockAndOverlays(
                 onPausePlayback()
                 onSeekToUs(targetUs)
             },
+            onScrubToUs = onScrubToUs,
+            onScrubEnd = onScrubEnd,
             onOpenRenderExport = onOpenRenderExport,
             onExitFullscreen = onExitFullscreen
         )

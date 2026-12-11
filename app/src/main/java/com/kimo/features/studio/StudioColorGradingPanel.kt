@@ -52,6 +52,7 @@ import com.kimo.core.color.ColorGradeCategory
 import com.kimo.core.color.ColorGradingEngine
 import com.kimo.core.model.ColorGradeSpec
 import com.kimo.core.model.CustomColorPreset
+import com.kimo.core.model.HslColorBand
 import com.kimo.design.components.KimoColorWheelsBoard
 import com.kimo.design.components.KimoLiveFilterTile
 import com.kimo.features.studio.color.KimoToneCurveEditor
@@ -67,6 +68,7 @@ import kotlin.math.roundToInt
 private enum class ColorStudioTab(val label: String) {
     BASIC("Adjust"),
     PRESETS("Style"),
+    HSL_MIXER("HSL"),
     RGB_HSL("Curves"),
     WHEELS_LUT("Wheels")
 }
@@ -90,6 +92,15 @@ fun StudioColorGradingPanel(
     onSaveCustomPreset: (String, ColorGradeSpec) -> Unit,
     onImportCubeLut: (Uri) -> Unit,
     onApplyToAllClips: ((ColorGradeSpec) -> Unit)? = null,
+    showFloatingScopes: Boolean = false,
+    onToggleFloatingScopes: ((Boolean) -> Unit)? = null,
+    selectedHslBand: HslColorBand = HslColorBand.RED,
+    onSelectHslBand: ((HslColorBand) -> Unit)? = null,
+    isCanvasColorTouchActive: Boolean = false,
+    onToggleCanvasColorTouch: ((Boolean) -> Unit)? = null,
+    hasCopiedAttributes: Boolean = false,
+    onCopyClipAttributes: (() -> Unit)? = null,
+    onOpenPasteAttributes: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     previewModel: Any? = null
 ) {
@@ -99,8 +110,10 @@ fun StudioColorGradingPanel(
     var presetIntensity by rememberSaveable(colorGrade.presetId) { mutableFloatStateOf(colorGrade.intensity) }
     var showSaveDialog by remember { mutableStateOf(false) }
     var presetNameInput by rememberSaveable { mutableStateOf("") }
-    var showScopes by rememberSaveable { mutableStateOf(true) }
+    var showScopes by rememberSaveable { mutableStateOf(false) }
     var scopeMode by rememberSaveable { mutableStateOf(VideoScopeMode.WAVEFORM) }
+    var localSelectedHslBand by rememberSaveable { mutableStateOf(selectedHslBand) }
+    val activeHslBand = if (onSelectHslBand != null) selectedHslBand else localSelectedHslBand
 
     val lutLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -202,13 +215,39 @@ fun StudioColorGradingPanel(
                     testTag = "color_apply_all_clips_button"
                 )
             }
+            val scopesActive = if (onToggleFloatingScopes != null) showFloatingScopes else showScopes
             StudioBorderlessButton(
-                text = if (showScopes) "Scopes" else "Scopes",
-                selected = showScopes,
-                onClick = { showScopes = !showScopes },
+                text = if (scopesActive) "Scopes: ON" else "Scopes",
+                selected = scopesActive,
+                onClick = {
+                    if (onToggleFloatingScopes != null) {
+                        onToggleFloatingScopes(!showFloatingScopes)
+                    } else {
+                        showScopes = !showScopes
+                    }
+                },
                 hapticsEnabled = hapticsEnabled,
                 testTag = "color_toggle_scopes_button"
             )
+            if (onCopyClipAttributes != null) {
+                StudioBorderlessButton(
+                    text = "Copy FX",
+                    leadingIcon = AppIcons.Copy,
+                    onClick = onCopyClipAttributes,
+                    hapticsEnabled = hapticsEnabled,
+                    testTag = "color_copy_fx_button"
+                )
+            }
+            if (onOpenPasteAttributes != null && hasCopiedAttributes) {
+                StudioBorderlessButton(
+                    text = "Paste FX",
+                    leadingIcon = AppIcons.Sparkle,
+                    selected = true,
+                    onClick = onOpenPasteAttributes,
+                    hapticsEnabled = hapticsEnabled,
+                    testTag = "color_paste_fx_button"
+                )
+            }
             StudioBorderlessButton(
                 text = "Save",
                 leadingIcon = AppIcons.Save,
@@ -226,8 +265,8 @@ fun StudioColorGradingPanel(
             )
         }
 
-        // Live Video Scopes Analyzer (Waveform / RGB Parade / Vectorscope reacting to active grade matrix)
-        if (showScopes) {
+        // Inline Scopes Card fallback when floating PiP overlay is not attached
+        if (onToggleFloatingScopes == null && showScopes) {
             LiveColorScopesCard(
                 colorGrade = if (compareBefore) ColorGradeSpec(enabled = false) else colorGrade,
                 scopeMode = scopeMode,
@@ -246,6 +285,24 @@ fun StudioColorGradingPanel(
         )
 
         when (activeTab) {
+            ColorStudioTab.HSL_MIXER -> {
+                StudioHslSecondaryMixerSection(
+                    colorGrade = colorGrade,
+                    selectedBand = activeHslBand,
+                    isCanvasColorTouchActive = isCanvasColorTouchActive,
+                    hapticsEnabled = hapticsEnabled,
+                    onSelectBand = { band ->
+                        localSelectedHslBand = band
+                        onSelectHslBand?.invoke(band)
+                    },
+                    onToggleCanvasColorTouch = { active ->
+                        onToggleCanvasColorTouch?.invoke(active)
+                    },
+                    onBeginEdit = onBeginEdit,
+                    onUpdateColorGrade = onUpdateColorGrade
+                )
+            }
+
             ColorStudioTab.PRESETS -> {
                 Row(
                     modifier = Modifier

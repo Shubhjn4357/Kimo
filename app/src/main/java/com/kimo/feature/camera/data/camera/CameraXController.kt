@@ -262,7 +262,15 @@ class CameraXController(
     @Volatile
     private var dualConcurrentCamera: ConcurrentCamera? = null
 
+    @Volatile
+    private var boundSecondaryPreviewView: PreviewView? = null
+
     fun isDualConcurrentCameraActive(): Boolean = dualCameraBound && dualConcurrentCamera != null
+
+    fun snapshotSecondaryPreviewBitmap(): Bitmap? {
+        if (!isDualConcurrentCameraActive()) return null
+        return snapshotPreviewBitmap(boundSecondaryPreviewView)
+    }
 
     @androidx.annotation.OptIn(ExperimentalZeroShutterLag::class)
     fun bindCamera(
@@ -1768,6 +1776,7 @@ class CameraXController(
                 val concurrent = provider.bindToLifecycle(listOf(primaryConfig, secondaryConfig))
                 dualConcurrentCamera = concurrent
                 dualCameraBound = true
+                boundSecondaryPreviewView = secondaryPreviewView
                 camera = concurrent.cameras.firstOrNull()
                 videoCapture = boundVideo
                 imageCapture = boundImage
@@ -1785,12 +1794,14 @@ class CameraXController(
         } else {
             dualCameraBound = false
             dualConcurrentCamera = null
+            boundSecondaryPreviewView = null
             lastBindSignature = null
             onFallbackSingleLens("Live Multi-Panel Split (single-ISP device)")
         }
     }
 
     fun unbindDualConcurrentCamera(unbindProvider: Boolean = false) {
+        boundSecondaryPreviewView = null
         if (!dualCameraBound && dualConcurrentCamera == null) return
         dualCameraBound = false
         dualConcurrentCamera = null
@@ -2629,7 +2640,7 @@ class CameraXController(
             it.setHorizonGyroBuffer(horizonGyroBuffer)
             it.setMaskStore(doubleBufferedMaskStore)
         }
-        oldProcessor.setLiveTileSampling(false, null)
+        oldProcessor.setLiveTileSampling(enabled = false, highResMode = false, onTileReady = null)
         runCatching { cameraProvider?.unbindAll() }
         oldProcessor.release()
         camera = null

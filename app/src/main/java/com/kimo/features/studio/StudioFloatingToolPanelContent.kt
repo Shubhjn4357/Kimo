@@ -57,9 +57,14 @@ import com.kimo.core.assets.StudioAssetItem
 import com.kimo.core.assets.AssetStyleCustomization
 import com.kimo.core.model.AspectRatioPreset
 import com.kimo.core.model.AudioEnhancementSpec
+import com.kimo.core.model.CanvasBackgroundSpec
+import com.kimo.core.model.ChromaKeySpec
+import com.kimo.core.model.ClipBlendMode
 import com.kimo.core.model.ClipCutoutSpec
 import com.kimo.core.model.ClipTransitionSpec
 import com.kimo.core.model.ColorGradeSpec
+import com.kimo.core.model.HslColorBand
+import com.kimo.core.model.VideoMaskSpec
 import com.kimo.core.model.DoodleAnimationType
 import com.kimo.core.model.DoodleBrushStyle
 import com.kimo.core.model.DoodleLayerSpec
@@ -301,7 +306,51 @@ internal fun StudioFloatingToolPanelBody(
     onUpdateClipCutout: (ClipCutoutSpec) -> Unit,
     onUpdateClipRestyle: (String?, Float) -> Unit,
     onUpdateProjectFrame: (CameraFrameCustomization?) -> Unit,
-    onUpdateProjectSplitCollage: (MultiPanelState?) -> Unit
+    onUpdateProjectSplitCollage: (MultiPanelState?) -> Unit,
+    activeCompositeTab: StudioCompositeTab = StudioCompositeTab.BLEND,
+    isChromaEyedropperActive: Boolean = false,
+    onCompositeTabChange: (StudioCompositeTab) -> Unit = {},
+    onToggleChromaEyedropper: (Boolean) -> Unit = {},
+    onUpdateClipBlendMode: (ClipBlendMode, Float?) -> Unit = { _, _ -> },
+    onUpdateClipVideoMask: (VideoMaskSpec, Boolean) -> Unit = { _, _ -> },
+    onToggleClipMaskKeyframe: () -> Unit = {},
+    onUpdateClipChromaKey: (ChromaKeySpec, Boolean) -> Unit = { _, _ -> },
+    onAddAdjustmentLayer: () -> Unit = {},
+    reversingProgressByClipId: Map<String, Float> = emptyMap(),
+    isAudioEnvelopeEditMode: Boolean = false,
+    onToggleAudioEnvelopeEditMode: (Boolean) -> Unit = {},
+    onToggleReverseSelectedClip: () -> Unit = {},
+    onApplyAutoDuckingEnvelope: (Float) -> Unit = {},
+    onClearVolumeEnvelope: () -> Unit = {},
+    showFloatingScopes: Boolean = false,
+    onToggleFloatingScopes: (Boolean) -> Unit = {},
+    selectedHslBand: HslColorBand = HslColorBand.RED,
+    onSelectHslBand: (HslColorBand) -> Unit = {},
+    isHslCanvasTouchActive: Boolean = false,
+    onToggleHslCanvasTouch: (Boolean) -> Unit = {},
+    hasCopiedAttributes: Boolean = false,
+    onCopyClipAttributes: () -> Unit = {},
+    onOpenPasteAttributes: () -> Unit = {},
+    onUpdateCanvasBackground: (CanvasBackgroundSpec) -> Unit = {},
+    onMatchCanvasBackgroundToFrame: () -> Unit = {},
+    isMotionTrackMode: Boolean = false,
+    trackingProgressByClipId: Map<String, Float> = emptyMap(),
+    onToggleMotionTrackReticle: (Boolean) -> Unit = {},
+    onUpdateMotionTrackSmoothness: (Float) -> Unit = {},
+    onClearClipMotionTrack: () -> Unit = {},
+    autoReframePacing: com.kimo.core.model.AutoReframePacing = com.kimo.core.model.AutoReframePacing.SMOOTH_CINEMA,
+    autoReframeProgress: Float? = null,
+    onSelectAutoReframePacing: (com.kimo.core.model.AutoReframePacing) -> Unit = {},
+    onRunAutoReframe: () -> Unit = {},
+    selectedPrivacyRegionId: String? = null,
+    isPrivacyEditMode: Boolean = false,
+    onTogglePrivacyEditMode: (Boolean) -> Unit = {},
+    onSelectPrivacyRegion: (String) -> Unit = {},
+    onAddPrivacyBlurBox: () -> Unit = {},
+    onAutoDetectPrivacyFaces: () -> Unit = {},
+    onTrackPrivacyRegion: (com.kimo.core.model.PrivacyBlurRegion) -> Unit = {},
+    onUpdatePrivacyRegion: (com.kimo.core.model.PrivacyBlurRegion, Boolean) -> Unit = { _, _ -> },
+    onRemovePrivacyRegion: (String) -> Unit = {}
 ) {
     val view = LocalView.current
     when (activeFloatingTool) {
@@ -604,6 +653,17 @@ internal fun StudioFloatingToolPanelBody(
                 )
             }
             Spacer(modifier = Modifier.height(6.dp))
+            StudioMotionTrackingCard(
+                selectedClip = effectiveVisualClip,
+                selectedTrackType = selectedTrackType,
+                isTrackingReticleOpen = isMotionTrackMode,
+                trackingProgress = effectiveVisualClip?.let { trackingProgressByClipId[it.id] },
+                hapticsEnabled = hapticsEnabled,
+                onToggleReticle = onToggleMotionTrackReticle,
+                onUpdateTrackSmoothness = onUpdateMotionTrackSmoothness,
+                onClearTrack = onClearClipMotionTrack
+            )
+            Spacer(modifier = Modifier.height(8.dp))
             StudioMotionPanel(
                 selectedClip = effectiveVisualClip,
                 playheadUs = playheadUs,
@@ -684,6 +744,24 @@ internal fun StudioFloatingToolPanelBody(
                     hapticsEnabled = hapticsEnabled,
                     testTag = "studio_action_freeze_frame"
                 )
+                val activeRevProgress = selectedClip?.let { reversingProgressByClipId[it.id] }
+                val reverseBtnLabel = when {
+                    activeRevProgress != null -> "Rev ${(activeRevProgress * 100f).roundToInt().coerceIn(0, 100)}%"
+                    selectedClip?.isReversed == true -> "Reversed"
+                    else -> "Reverse"
+                }
+                StudioBorderlessButton(
+                    text = reverseBtnLabel,
+                    leadingIcon = AppIcons.Refresh,
+                    selected = selectedClip?.isReversed == true || activeRevProgress != null,
+                    enabled = selectedClip != null && !selectedClip.isFreezeFrame,
+                    onClick = {
+                        onPausePlayback()
+                        onToggleReverseSelectedClip()
+                    },
+                    hapticsEnabled = hapticsEnabled,
+                    testTag = "studio_action_reverse_clip"
+                )
                 if (project.tracks.any { it.type == TrackType.VIDEO && it.clips.isNotEmpty() }) {
                     StudioBorderlessButton(
                         text = "Extract Audio",
@@ -735,6 +813,24 @@ internal fun StudioFloatingToolPanelBody(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    StudioBorderlessButton(
+                        text = "Copy FX",
+                        leadingIcon = AppIcons.Copy,
+                        enabled = selectedClip != null || effectiveVisualClip != null,
+                        onClick = onCopyClipAttributes,
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "studio_cut_copy_fx_button"
+                    )
+                    if (hasCopiedAttributes) {
+                        StudioBorderlessButton(
+                            text = "Paste FX",
+                            leadingIcon = AppIcons.Sparkle,
+                            selected = true,
+                            onClick = onOpenPasteAttributes,
+                            hapticsEnabled = hapticsEnabled,
+                            testTag = "studio_cut_paste_fx_button"
+                        )
+                    }
                     StudioBorderlessButton(
                         text = "Smart Cuts",
                         leadingIcon = AppIcons.Sparkle,
@@ -1008,7 +1104,16 @@ internal fun StudioFloatingToolPanelBody(
                     onApplyToAllClips = onApplyColorGradeToAllClips,
                     onResetColorGrade = onResetColorGrade,
                     onSaveCustomPreset = onSaveCustomColorPreset,
-                    onImportCubeLut = onImportCubeLut
+                    onImportCubeLut = onImportCubeLut,
+                    showFloatingScopes = showFloatingScopes,
+                    onToggleFloatingScopes = onToggleFloatingScopes,
+                    selectedHslBand = selectedHslBand,
+                    onSelectHslBand = onSelectHslBand,
+                    isCanvasColorTouchActive = isHslCanvasTouchActive,
+                    onToggleCanvasColorTouch = onToggleHslCanvasTouch,
+                    hasCopiedAttributes = hasCopiedAttributes,
+                    onCopyClipAttributes = onCopyClipAttributes,
+                    onOpenPasteAttributes = onOpenPasteAttributes
                 )
             }
         }
@@ -1276,7 +1381,11 @@ internal fun StudioFloatingToolPanelBody(
                         onBeginTransformEdit()
                         onUpdateAudioEnhancement(AudioEnhancementSpec())
                         onUpdateSelectedClipSpeed(1.0f)
-                    }
+                    },
+                    isEnvelopeEditMode = isAudioEnvelopeEditMode,
+                    onToggleEnvelopeEditMode = onToggleAudioEnvelopeEditMode,
+                    onApplyAutoDuckingEnvelope = onApplyAutoDuckingEnvelope,
+                    onClearVolumeEnvelope = onClearVolumeEnvelope
                 )
             }
         }
@@ -1497,6 +1606,22 @@ internal fun StudioFloatingToolPanelBody(
                     }
                 }
             }
+            Spacer(modifier = Modifier.height(10.dp))
+            StudioAutoReframeSection(
+                targetAspectLabel = project.aspectRatio.label,
+                selectedPacing = autoReframePacing,
+                progress = autoReframeProgress,
+                hapticsEnabled = hapticsEnabled,
+                onSelectPacing = onSelectAutoReframePacing,
+                onRunAutoReframe = onRunAutoReframe
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            StudioCanvasBackgroundFillSection(
+                background = project.canvasBackground,
+                hapticsEnabled = hapticsEnabled,
+                onUpdateBackground = onUpdateCanvasBackground,
+                onMatchDominantFrameColor = onMatchCanvasBackgroundToFrame
+            )
             Spacer(modifier = Modifier.height(8.dp))
             OutlinedTextField(
                 value = notesDraft,
@@ -1653,6 +1778,40 @@ internal fun StudioFloatingToolPanelBody(
                 onSaveLink = onSaveProjectLink,
                 onTogglePin = onToggleProjectLinkPin,
                 onRemoveLink = onRemoveProjectLink
+            )
+        }
+
+        StudioToolOption.COMPOSITE -> {
+            val targetClip = effectiveVisualClip
+            val localUs = targetClip?.let { (playheadUs - it.timelineStartUs).coerceAtLeast(0L) } ?: 0L
+            val evaluatedMask = targetClip?.let { MotionCurveEvaluator.evaluateMaskAt(it, localUs) }
+                ?: VideoMaskSpec()
+            val hasMaskKeyAtPlayhead = targetClip != null &&
+                MotionCurveEvaluator.hasMaskKeyframeNear(targetClip, playheadUs)
+            StudioCompositingPanel(
+                selectedClip = targetClip,
+                evaluatedMask = evaluatedMask,
+                hasMaskKeyframeAtPlayhead = hasMaskKeyAtPlayhead,
+                activeTab = activeCompositeTab,
+                isChromaEyedropperActive = isChromaEyedropperActive,
+                hapticsEnabled = hapticsEnabled,
+                onTabChange = onCompositeTabChange,
+                onUpdateBlendMode = onUpdateClipBlendMode,
+                onUpdateVideoMask = onUpdateClipVideoMask,
+                onToggleMaskKeyframe = onToggleClipMaskKeyframe,
+                onUpdateChromaKey = onUpdateClipChromaKey,
+                onToggleChromaEyedropper = onToggleChromaEyedropper,
+                onAddAdjustmentLayer = onAddAdjustmentLayer,
+                selectedPrivacyRegionId = selectedPrivacyRegionId,
+                isPrivacyEditMode = isPrivacyEditMode,
+                privacyTrackingProgress = targetClip?.let { trackingProgressByClipId[it.id] },
+                onTogglePrivacyEditMode = onTogglePrivacyEditMode,
+                onSelectPrivacyRegion = onSelectPrivacyRegion,
+                onAddPrivacyBlurBox = onAddPrivacyBlurBox,
+                onAutoDetectPrivacyFaces = onAutoDetectPrivacyFaces,
+                onTrackPrivacyRegion = onTrackPrivacyRegion,
+                onUpdatePrivacyRegion = onUpdatePrivacyRegion,
+                onRemovePrivacyRegion = onRemovePrivacyRegion
             )
         }
 

@@ -8,6 +8,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,6 +31,7 @@ import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -115,7 +117,32 @@ fun FloatingGlassBottomNavBar(
                 .padding(3.dp)
                 .testTag("floating_glass_bottom_nav")
         ) {
-            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val latestSelectedIndex by rememberUpdatedState(safeIndex)
+            val latestOnSelectIndex by rememberUpdatedState(onSelectIndex)
+            val latestHapticsEnabled by rememberUpdatedState(hapticsEnabled)
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(items.size) {
+                        var lastScrubbedIndex = latestSelectedIndex
+                        detectHorizontalDragGestures(
+                            onDragStart = { offset ->
+                                val w = size.width.coerceAtLeast(1)
+                                val idx = ((offset.x / w) * items.size).toInt().coerceIn(0, items.lastIndex)
+                                lastScrubbedIndex = idx
+                            },
+                            onHorizontalDrag = { change, _ ->
+                                val w = size.width.coerceAtLeast(1)
+                                val idx = ((change.position.x / w) * items.size).toInt().coerceIn(0, items.lastIndex)
+                                if (idx != lastScrubbedIndex) {
+                                    lastScrubbedIndex = idx
+                                    KimoHaptics.performSnapTick(view, latestHapticsEnabled)
+                                    latestOnSelectIndex(idx)
+                                }
+                            }
+                        )
+                    }
+            ) {
                 val slotWidth = maxWidth / items.size
                 val animatedOffset by animateDpAsState(
                     targetValue = slotWidth * safeIndex,

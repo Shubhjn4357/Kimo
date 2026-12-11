@@ -419,6 +419,14 @@ fun CameraScreen(
                 recordingStartedNonce = recordingStartedNonce,
                 onUpdateGreenScreenTransform = viewModel::updateGreenScreenSubjectTransform,
                 onResetGreenScreenTransform = viewModel::resetGreenScreenSubjectTransform,
+                onSwipeCaptureMode = { step ->
+                    val modes = CameraCaptureMode.entries
+                    val curIdx = modes.indexOf(state.captureMode).coerceAtLeast(0)
+                    val nextIdx = (curIdx + step).coerceIn(0, modes.lastIndex)
+                    if (nextIdx != curIdx) {
+                        viewModel.setCaptureMode(modes[nextIdx])
+                    }
+                },
                 onHistogramUpdated = viewModel::onHistogramUpdated,
                 onToggleVoiceIsolation = viewModel::toggleVoiceIsolation,
                 onSwapDualCamera = viewModel::swapDualCamera,
@@ -436,6 +444,7 @@ fun CameraScreen(
                 onUpdateMultiPanelSlotTransform = viewModel::updateMultiPanelSlotTransform,
                 onResetMultiPanelSlotTransform = viewModel::resetMultiPanelSlotTransform,
                 onToggleFreezeMultiPanelSlot = viewModel::toggleFreezePanelSlot,
+                onFreezeAndFlipMultiPanelSlot = viewModel::freezeSlotAndFlipCamera,
                 onClearFrozenMultiPanelSlots = viewModel::clearFrozenPanelBitmaps,
                 onToggleMultiPanelSlotMirror = viewModel::toggleMultiPanelSlotMirror,
                 onPickMultiPanelSlotMedia = { slotIdx ->
@@ -1168,6 +1177,8 @@ fun CameraScreen(
                                 com.kimo.feature.camera.presentation.components.CameraMultiPanelHudBar(
                                     panelState = state.multiPanel,
                                     hasFrozenSlots = frozenSlotsNow.isNotEmpty(),
+                                    isConcurrentDualHardware = state.isDualHardwareConcurrentActive,
+                                    lensFacing = state.lensFacing,
                                     showAudioMixControl = state.quality.recordAudio,
                                     pinnedRecipes = state.savedFramePresets.filter { it.isPinnedQuickRecipe }.take(2),
                                     hapticsEnabled = hapticsEnabled,
@@ -1185,7 +1196,15 @@ fun CameraScreen(
                                     },
                                     onApplyPinnedRecipe = viewModel::applySavedFramePreset,
                                     onOpenFramesDeck = { viewModel.selectTool(CameraTool.FRAMES) },
-                                    onSwapDualLenses = viewModel::swapDualCamera
+                                    onSwapDualLenses = viewModel::swapDualCamera,
+                                    onPickMediaForActiveSlot = {
+                                        pendingMultiPanelPickSlot = state.multiPanel.activeSlotIndex
+                                        runCatching {
+                                            multiPanelSlotMediaPicker.launch(
+                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                                            )
+                                        }
+                                    }
                                 )
                             } else {
                                 CameraZoomSelector(

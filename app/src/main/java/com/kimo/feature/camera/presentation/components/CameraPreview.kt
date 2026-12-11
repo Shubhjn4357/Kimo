@@ -30,6 +30,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -115,6 +116,7 @@ import com.kimo.feature.camera.domain.model.CameraUiState
 import com.kimo.feature.camera.domain.model.DualCameraMode
 import com.kimo.feature.camera.domain.model.FocusTapIndicator
 import com.kimo.feature.camera.domain.model.GreenScreenConfig
+import com.kimo.feature.camera.domain.model.RecordingPhase
 import com.kimo.feature.camera.domain.model.StudioPortraitMode
 import com.kimo.feature.camera.effects.DoubleBufferedMaskStore
 import com.kimo.feature.camera.effects.GreenScreenBgController
@@ -244,6 +246,7 @@ fun CameraPreview(
     onFocusTap: (Float, Float, Boolean) -> Unit,
     onUnlockAeAf: () -> Unit = {},
     onFlipCamera: () -> Unit = {},
+    onSwipeCaptureMode: (Int) -> Unit = {},
     onSensorOrientationChanged: (Float) -> Unit = {},
     onHorizonRollChanged: (Float, Float, Float) -> Unit = { _, _, _ -> },
     onSplitScreenDrag: (Float) -> Unit = {},
@@ -268,6 +271,7 @@ fun CameraPreview(
     onUpdateMultiPanelSlotTransform: (Int, Float, Float, Float, Float) -> Unit = { _, _, _, _, _ -> },
     onResetMultiPanelSlotTransform: (Int) -> Unit = {},
     onToggleFreezeMultiPanelSlot: (Int, Bitmap?) -> Unit = { _, _ -> },
+    onFreezeAndFlipMultiPanelSlot: (Int, Bitmap?) -> Unit = { _, _ -> },
     onClearFrozenMultiPanelSlots: () -> Unit = {},
     onToggleMultiPanelSlotMirror: (Int) -> Unit = {},
     onPickMultiPanelSlotMedia: (Int) -> Unit = {},
@@ -325,6 +329,16 @@ fun CameraPreview(
     val latestOnHistogramUpdated by rememberUpdatedState(onHistogramUpdated)
     val latestOnCloseDualCamera by rememberUpdatedState(onCloseDualCamera)
     val latestLensFacing by rememberUpdatedState(state.lensFacing)
+    val latestOnSwipeCaptureMode by rememberUpdatedState(onSwipeCaptureMode)
+    val latestCanSwipeMode by rememberUpdatedState(
+        !state.isDualOrMultiPanelActive &&
+            state.recordingPhase == RecordingPhase.IDLE &&
+            !state.greenScreen.enabled &&
+            !(state.captureMode == CameraCaptureMode.PRO && state.manualPro.splitScreenEnabled) &&
+            state.activeTool != CameraTool.FILTERS &&
+            state.activeTool != CameraTool.EFFECTS &&
+            state.activeTool != CameraTool.RETOUCH
+    )
 
     // Ensure preview ref clears cleanly when permission drops so re-grant remounts cleanly immediately
     LaunchedEffect(state.cameraPermissionGranted) {
@@ -825,28 +839,48 @@ fun CameraPreview(
         }
     }
 
-    // Zero-stall live tile feed for Filters, Effects, 33 Frames Deck, AND Multi-Panel Split panels!
+    // Zero-stall live tile feed for Filters, Effects, 33 Frames Deck, AND crisp HD Multi-Panel Split panels!
     val needsLiveTileFeed = sampleLiveTiles ||
         (state.isDualOrMultiPanelActive && (!state.isDualHardwareConcurrentActive || state.multiPanel.layout.panelCount > 2))
-    DisposableEffect(needsLiveTileFeed, glProcessorActive, state.cameraPermissionGranted, state.cameraAvailable, controller) {
+    val useHighResLiveFeed = state.isDualOrMultiPanelActive
+    DisposableEffect(
+        needsLiveTileFeed,
+        useHighResLiveFeed,
+        glProcessorActive,
+        state.cameraPermissionGranted,
+        state.cameraAvailable,
+        controller
+    ) {
         if (needsLiveTileFeed && glProcessorActive && state.cameraPermissionGranted && state.cameraAvailable) {
-            controller.liveGlProcessor.setLiveTileSampling(true) { tileImg ->
+            controller.liveGlProcessor.setLiveTileSampling(
+                enabled = true,
+                highResMode = useHighResLiveFeed
+            ) { tileImg ->
                 latestOnLiveTileFrame(tileImg)
             }
         } else {
-            controller.liveGlProcessor.setLiveTileSampling(false, null)
+            controller.liveGlProcessor.setLiveTileSampling(enabled = false, highResMode = false, onTileReady = null)
             if (!needsLiveTileFeed) {
                 latestOnLiveTileFrame(null)
             }
         }
         onDispose {
-            controller.liveGlProcessor.setLiveTileSampling(false, null)
+            controller.liveGlProcessor.setLiveTileSampling(enabled = false, highResMode = false, onTileReady = null)
         }
     }
 
-    LaunchedEffect(needsLiveTileFeed, glProcessorActive, state.cameraPermissionGranted, state.cameraAvailable, previewViewRef, state.recordingPhase) {
+    LaunchedEffect(
+        needsLiveTileFeed,
+        useHighResLiveFeed,
+        glProcessorActive,
+        state.cameraPermissionGranted,
+        state.cameraAvailable,
+        previewViewRef,
+        state.recordingPhase
+    ) {
+        val isRecording = state.recordingPhase == com.kimo.feature.camera.domain.model.RecordingPhase.RECORDING
         if (glProcessorActive || !needsLiveTileFeed || !state.cameraPermissionGranted || !state.cameraAvailable ||
-            state.recordingPhase == com.kimo.feature.camera.domain.model.RecordingPhase.RECORDING
+            (isRecording && !useHighResLiveFeed)
         ) {
             return@LaunchedEffect
         }
@@ -855,7 +889,7 @@ fun CameraPreview(
             if (pv != null && pv.width > 0 && pv.height > 0) {
                 val raw = controller.snapshotPreviewBitmap(pv)
                 if (raw != null && !raw.isRecycled) {
-                    val targetW = if (state.isDualOrMultiPanelActive) 220 else 96
+                    val targetW = if (useHighResLiveFeed) 720 else 96
                     val scaledImg = withContext(Dispatchers.Default) {
                         HardwarePreviewBuffer.downsampleCameraBitmap(raw, targetWidthPx = targetW)
                     }
@@ -865,7 +899,7 @@ fun CameraPreview(
                     }
                 }
             }
-            delay(if (state.isDualOrMultiPanelActive) 110L else 240L)
+            delay(if (useHighResLiveFeed) 50L else 220L)
         }
     }
 
@@ -1194,7 +1228,13 @@ fun CameraPreview(
                         previewViewRef = pv
                         lastAppliedEffectSignature = null
                     }
-                    val desiredMode = PreviewView.ImplementationMode.PERFORMANCE
+                    val desiredMode = if (state.isDualOrMultiPanelActive &&
+                        (wantsDualHardwareConcurrent || state.isDualHardwareConcurrentActive)
+                    ) {
+                        PreviewView.ImplementationMode.COMPATIBLE
+                    } else {
+                        PreviewView.ImplementationMode.PERFORMANCE
+                    }
                     if (pv.implementationMode != desiredMode) {
                         pv.implementationMode = desiredMode
                     }
@@ -1308,6 +1348,35 @@ fun CameraPreview(
                                 latestStageLightMaskAnalyzer?.focusPointNormX = analyzerFx
                                 latestStageLightMaskAnalyzer?.focusPointNormY = fy
                                 latestOnFocusTap(fx, fy, false)
+                            }
+                        )
+                    }
+                    .pointerInput(Unit) {
+                        var dragAccumX = 0f
+                        var swipeCommitted = false
+                        val swipeThresholdPx = 72.dp.toPx()
+                        detectHorizontalDragGestures(
+                            onDragStart = {
+                                dragAccumX = 0f
+                                swipeCommitted = false
+                            },
+                            onDragCancel = {
+                                dragAccumX = 0f
+                                swipeCommitted = false
+                            },
+                            onDragEnd = {
+                                dragAccumX = 0f
+                                swipeCommitted = false
+                            },
+                            onHorizontalDrag = { _, dragAmount ->
+                                if (!latestCanSwipeMode || swipeCommitted) return@detectHorizontalDragGestures
+                                dragAccumX += dragAmount
+                                if (abs(dragAccumX) >= swipeThresholdPx) {
+                                    swipeCommitted = true
+                                    val step = if (dragAccumX < 0f) 1 else -1
+                                    KimoHaptics.performSegmentSelect(view, latestHaptics)
+                                    latestOnSwipeCaptureMode(step)
+                                }
                             }
                         )
                     }
@@ -1450,7 +1519,9 @@ fun CameraPreview(
             if (state.isDualOrMultiPanelActive) {
                 CameraMultiPanelOverlay(
                     panelState = state.multiPanel,
+                    lensFacing = state.lensFacing,
                     dualCameraSwapped = state.dualCameraSwapped,
+                    canMountSecondaryHardware = wantsDualHardwareConcurrent,
                     hasConcurrentDualHardware = state.isDualHardwareConcurrentActive,
                     liveTileBitmapProvider = liveTileBitmapProvider,
                     frozenSlotBitmaps = frozenSlotBitmaps,
@@ -1465,11 +1536,23 @@ fun CameraPreview(
                         if (frozenSlotBitmaps.containsKey(slotIdx)) {
                             onToggleFreezeMultiPanelSlot(slotIdx, null)
                         } else {
-                            val snap = previewViewRef?.let { pv ->
-                                controller.snapshotPreviewBitmap(pv)
+                            val snap = if (slotIdx == 1 && state.isDualHardwareConcurrentActive) {
+                                controller.snapshotSecondaryPreviewBitmap()
+                                    ?: previewViewRef?.let { pv -> controller.snapshotPreviewBitmap(pv) }
+                            } else {
+                                previewViewRef?.let { pv -> controller.snapshotPreviewBitmap(pv) }
                             }
                             onToggleFreezeMultiPanelSlot(slotIdx, snap)
                         }
+                    },
+                    onFreezeAndFlipSlot = { slotIdx ->
+                        val snap = if (slotIdx == 1 && state.isDualHardwareConcurrentActive) {
+                            controller.snapshotSecondaryPreviewBitmap()
+                                ?: previewViewRef?.let { pv -> controller.snapshotPreviewBitmap(pv) }
+                        } else {
+                            previewViewRef?.let { pv -> controller.snapshotPreviewBitmap(pv) }
+                        }
+                        onFreezeAndFlipMultiPanelSlot(slotIdx, snap)
                     },
                     onToggleMirrorSlot = onToggleMultiPanelSlotMirror,
                     onSwapDualLenses = onSwapDualCamera,

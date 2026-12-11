@@ -11,8 +11,10 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.key
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -39,6 +41,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -46,6 +49,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -77,16 +81,24 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
 import android.net.Uri
 import androidx.compose.foundation.Canvas
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.input.pointer.PointerInputChange
+import kotlinx.coroutines.withTimeoutOrNull
 import com.kimo.core.model.EasingSpec
 import com.kimo.core.model.EasingType
 import com.kimo.core.model.EditorClip
 import com.kimo.core.model.EditorProject
+import com.kimo.core.model.TimelineMarker
+import com.kimo.core.model.TimelineMarkerType
+import com.kimo.core.model.TimelineTrimMode
 import com.kimo.core.model.EditorTrack
 import com.kimo.core.model.KeyframeButtonState
 import com.kimo.core.model.KeyframeProperty
@@ -185,6 +197,56 @@ internal fun computeDynamicTimelineRulerSpec(
     )
 }
 
+internal fun frameDurationUsForFps(frameRate: Int): Long =
+    (1_000_000L / frameRate.coerceIn(24, 60)).coerceAtLeast(16_667L)
+
+internal fun snapUsToFrame(
+    timeUs: Long,
+    frameRate: Int,
+    totalDurationUs: Long
+): Long {
+    val maxUs = totalDurationUs.coerceAtLeast(0L)
+    if (maxUs == 0L) return 0L
+    val frameUs = frameDurationUsForFps(frameRate)
+    val clamped = timeUs.coerceIn(0L, maxUs)
+    val frameIdx = kotlin.math.round(clamped.toDouble() / frameUs.toDouble()).toLong()
+    return (frameIdx * frameUs).coerceIn(0L, maxUs)
+}
+
+internal fun stepFramesUs(
+    anchorUs: Long,
+    deltaFrames: Int,
+    frameRate: Int,
+    totalDurationUs: Long
+): Long {
+    val maxUs = totalDurationUs.coerceAtLeast(0L)
+    if (maxUs == 0L) return 0L
+    val frameUs = frameDurationUsForFps(frameRate)
+    val anchorFrameIdx = kotlin.math.round(anchorUs.coerceIn(0L, maxUs).toDouble() / frameUs.toDouble()).toLong()
+    val targetFrameIdx = (anchorFrameIdx + deltaFrames.toLong()).coerceAtLeast(0L)
+    return (targetFrameIdx * frameUs).coerceIn(0L, maxUs)
+}
+
+internal fun computePrecisionExpandedPxPerSecDp(frameRate: Int): Float {
+    val fps = frameRate.coerceIn(24, 60)
+    // Target ~14dp per frame at 30fps (420dp/s) and ~9dp per frame at 60fps (540dp/s)
+    // so clips, keyframe diamonds, and single-frame ticks spread cleanly across the viewport.
+    val dpPerFrame = if (fps <= 30) 14f else 9f
+    return (fps * dpPerFrame).coerceIn(360f, 560f)
+}
+
+internal fun formatTimelineFrameClock(timeUs: Long, frameRate: Int): String {
+    val fps = frameRate.coerceIn(24, 60)
+    val clampedUs = timeUs.coerceAtLeast(0L)
+    val totalSeconds = clampedUs / 1_000_000L
+    val mins = totalSeconds / 60L
+    val secs = totalSeconds % 60L
+    val remUs = clampedUs % 1_000_000L
+    val frameUs = frameDurationUsForFps(fps)
+    val frameInSec = kotlin.math.round(remUs.toDouble() / frameUs.toDouble()).toInt().coerceIn(0, fps - 1)
+    return String.format("%02d:%02d · F%02d", mins, secs, frameInSec)
+}
+
 @Composable
 private fun trackAccentColor(type: TrackType): Color = when (type) {
     TrackType.VIDEO -> KimoDesign.colors.trackVideo
@@ -255,17 +317,52 @@ fun StudioTimelineSection(
     splitPulseNonce: Int = 0,
     splitCutUs: Long = -1L,
     onPauseForScrub: () -> Unit = {},
+    onScrubStart: () -> Unit = { onPauseForScrub() },
+    onScrubToUs: (Long) -> Unit = onSeekToUs,
+    onScrubEnd: (Long) -> Unit = { finalUs ->
+        onPauseForScrub()
+        onSeekToUs(finalUs)
+    },
     onClipDragActiveChanged: (Boolean) -> Unit = {},
     playheadUsProvider: () -> Long = { playheadUs },
     snapEnabled: Boolean = true,
     onToggleSnap: ((Boolean) -> Unit)? = null,
     rippleEnabled: Boolean = false,
     onToggleRipple: ((Boolean) -> Unit)? = null,
+    isAudioEnvelopeEditMode: Boolean = false,
+    reversingProgressByClipId: Map<String, Float> = emptyMap(),
+    onToggleAudioEnvelopeEditMode: ((Boolean) -> Unit)? = null,
+    onAddMarkerAtUs: ((Long) -> Unit)? = null,
+    onUpdateMarker: ((markerId: String, label: String, colorHex: Long, type: TimelineMarkerType) -> Unit)? = null,
+    onDeleteMarker: ((markerId: String) -> Unit)? = null,
+    onUpsertVolumeEnvelopePoint: ((trackId: String, clipId: String, pointId: String?, timeOffsetUs: Long, gainLinear: Float, recordUndo: Boolean) -> Unit)? = null,
+    onDeleteVolumeEnvelopePoint: ((trackId: String, clipId: String, pointId: String) -> Unit)? = null,
+    trimMode: TimelineTrimMode = TimelineTrimMode.NORMAL,
+    onTrimModeChange: ((TimelineTrimMode) -> Unit)? = null,
+    isCompoundMultiSelectMode: Boolean = false,
+    selectedMultiClipIds: Set<String> = emptySet(),
+    onToggleCompoundMultiSelectMode: ((Boolean) -> Unit)? = null,
+    onToggleMultiSelectClipId: ((String) -> Unit)? = null,
+    onCreateCompoundFromMultiSelect: (() -> Unit)? = null,
+    onEnterCompoundClip: ((trackId: String, clipId: String) -> Unit)? = null,
+    onUngroupCompoundClip: ((trackId: String, clipId: String) -> Unit)? = null,
+    compoundBreadcrumbLabels: List<Pair<String, String>> = emptyList(),
+    onJumpToCompoundBreadcrumb: ((Int) -> Unit)? = null,
+    onExitCompoundScope: (() -> Unit)? = null,
+    onUngroupActiveCompound: (() -> Unit)? = null,
+    onSlipDragPreview: ((trackId: String, clipId: String, deltaUs: Long) -> Unit)? = null,
+    onSlipDragCommit: ((trackId: String, clipId: String, deltaUs: Long) -> Unit)? = null,
+    onSlipDragCancel: (() -> Unit)? = null,
+    onSlideDragPreview: ((trackId: String, clipId: String, deltaUs: Long) -> Unit)? = null,
+    onSlideDragCommit: ((trackId: String, clipId: String, deltaUs: Long) -> Unit)? = null,
+    onSlideDragCancel: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
     val density = LocalDensity.current
     val coroutineScope = rememberCoroutineScope()
+    var editingMarker by remember { mutableStateOf<TimelineMarker?>(null) }
+    val latestOnAddMarkerAtUs by rememberUpdatedState(onAddMarkerAtUs)
     val snapFlashAlpha = remember { Animatable(0f) }
     val splitFlashAlpha = remember { Animatable(0f) }
     val splitRecoilProgress = remember { Animatable(0f) }
@@ -286,7 +383,22 @@ fun StudioTimelineSection(
             )
         }
     }
-    val pxPerSecDp = (48f * timelineZoom).dp
+    val frameRate = (project.frameRateNumerator / project.frameRateDenominator.coerceAtLeast(1)).coerceIn(24, 60)
+    val frameDurationUs = remember(frameRate) { frameDurationUsForFps(frameRate) }
+    var isHoldPrecisionExpanded by remember { mutableStateOf(false) }
+    var isLockedFramePrecision by remember { mutableStateOf(false) }
+    val isFramePrecisionExpanded = isHoldPrecisionExpanded || isLockedFramePrecision
+    val precisionExpandFraction by animateFloatAsState(
+        targetValue = if (isFramePrecisionExpanded) 1f else 0f,
+        animationSpec = spring(
+            dampingRatio = 0.82f,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "timeline_frame_precision_expand"
+    )
+    val basePxPerSecDp = (48f * timelineZoom).dp
+    val expandedPxPerSecDp = computePrecisionExpandedPxPerSecDp(frameRate).dp
+    val pxPerSecDp = lerp(basePxPerSecDp, expandedPxPerSecDp, precisionExpandFraction)
     val pxPerSecPx = with(density) { pxPerSecDp.toPx() }
     val rowStepPx = with(density) { (COMPACT_TRACK_HEIGHT + TRACK_ROW_SPACING).toPx() }
     val timelineScrollState = rememberScrollState()
@@ -299,6 +411,8 @@ fun StudioTimelineSection(
     val latestPxPerSecPx by rememberUpdatedState(pxPerSecPx)
     val latestOnSeekToUs by rememberUpdatedState(onSeekToUs)
     val latestIsPlaying by rememberUpdatedState(isPlaying)
+    val latestIsLockedFramePrecision by rememberUpdatedState(isLockedFramePrecision)
+    val latestIsHoldPrecisionExpanded by rememberUpdatedState(isHoldPrecisionExpanded)
 
     var activeDrag by remember { mutableStateOf<ActiveClipDragState?>(null) }
     var pinnedTrackIds by remember(project.id) { mutableStateOf<Set<String>>(emptySet()) }
@@ -330,20 +444,69 @@ fun StudioTimelineSection(
         project.tracks.firstOrNull { it.id == selectedTrackId }
             ?.clips?.firstOrNull { it.id == selectedClipId }
     }
+    val visibleKeyframeTimestampsUs = remember(project.tracks, selectedClip) {
+        val sourceClips = if (selectedClip != null) {
+            listOf(selectedClip)
+        } else {
+            project.tracks.flatMap { it.clips }
+        }
+        sourceClips
+            .flatMap { clip ->
+                MotionCurveEvaluator.distinctKeyframeTimesUs(clip).map { offsetUs ->
+                    clip.timelineStartUs + offsetUs
+                }
+            }
+            .distinct()
+            .sorted()
+    }
+    val latestKeyframeTimestampsUs by rememberUpdatedState(visibleKeyframeTimestampsUs)
     var quickKfProperty by remember(selectedClipId) { mutableStateOf(TIMELINE_QUICK_PROPERTIES.first()) }
     var showKeyframeStrip by remember(project.id) { mutableStateOf(false) }
 
     val latestOnPauseForScrub by rememberUpdatedState(onPauseForScrub)
+    val latestOnScrubStart by rememberUpdatedState(onScrubStart)
+    val latestOnScrubToUs by rememberUpdatedState(onScrubToUs)
+    val latestOnScrubEnd by rememberUpdatedState(onScrubEnd)
     val latestOnClipDragActiveChanged by rememberUpdatedState(onClipDragActiveChanged)
+    var isFilmstripScrolling by remember { mutableStateOf(false) }
+    var isClipTrimming by remember { mutableStateOf(false) }
+
     LaunchedEffect(activeDrag != null) {
         latestOnClipDragActiveChanged(activeDrag != null)
     }
 
-    // Keep the sliding filmstrip locked to the centered white playhead during playback or external seeks
-    LaunchedEffect(playheadUs, pxPerSecPx, isPlaying, isPlayheadScrubbing, activeDrag) {
-        if (!isPlayheadScrubbing && activeDrag == null && (isPlaying || !timelineScrollState.isScrollInProgress)) {
+    // Safety guard: guarantee ExoPlayer Scrubbing Mode always exits cleanly if timeline disposes mid-drag
+    DisposableEffect(Unit) {
+        onDispose {
+            if (isFilmstripScrolling || isPlayheadScrubbing || isClipTrimming || isHoldPrecisionExpanded) {
+                latestOnScrubEnd(latestPlayheadUs)
+            }
+        }
+    }
+
+    // Keep the sliding filmstrip symmetrically locked to the centered white playhead during playback,
+    // external seeks, long-press precision stepping, AND smooth open/close spread spring transitions.
+    val anchorPlayheadUs = if (isPlayheadScrubbing || isHoldPrecisionExpanded) scrubbingPlayheadUs else playheadUs
+    val isExpandingOrCollapsing = precisionExpandFraction > 0.001f && precisionExpandFraction < 0.999f
+    LaunchedEffect(
+        anchorPlayheadUs,
+        pxPerSecPx,
+        isPlaying,
+        isPlayheadScrubbing,
+        isHoldPrecisionExpanded,
+        isExpandingOrCollapsing,
+        isClipTrimming,
+        activeDrag
+    ) {
+        val shouldLockToPlayhead = activeDrag == null && !isClipTrimming && (
+            isHoldPrecisionExpanded ||
+                (isPlayheadScrubbing && isFramePrecisionExpanded) ||
+                isExpandingOrCollapsing ||
+                (!isPlayheadScrubbing && (isPlaying || !timelineScrollState.isScrollInProgress))
+            )
+        if (shouldLockToPlayhead) {
             val maxScroll = timelineScrollState.maxValue.coerceAtLeast(0)
-            val targetScroll = playheadUsToScrollPx(playheadUs, pxPerSecPx).coerceIn(0, maxScroll)
+            val targetScroll = playheadUsToScrollPx(anchorPlayheadUs, pxPerSecPx).coerceIn(0, maxScroll)
             if (abs(timelineScrollState.value - targetScroll) >= 1) {
                 isProgrammaticScroll = true
                 try {
@@ -355,26 +518,43 @@ fun StudioTimelineSection(
         }
     }
 
-    // Smooth live scrubbing: scrolling the filmstrip IMMEDIATELY pauses playback and stops strictly on the exact frame where user stops
-    LaunchedEffect(timelineScrollState) {
+    // iPhone-grade live frame-by-frame scrubbing: activates Media3 Scrubbing Mode on scroll start,
+    // streams every frame smoothly as user drags the video filmstrip, and lands frame-exact on stop.
+    LaunchedEffect(timelineScrollState, frameRate) {
         var wasUserScrolling = false
+        var lastSteppedFrameUs = Long.MIN_VALUE
         snapshotFlow { timelineScrollState.value to timelineScrollState.isScrollInProgress }
             .collect { (scrollPx, inProgress) ->
-                if (inProgress && !isProgrammaticScroll && !isPlayheadScrubbing && activeDrag == null) {
-                    wasUserScrolling = true
-                    if (latestIsPlaying) {
-                        latestOnPauseForScrub()
+                if (inProgress && !isProgrammaticScroll && !isPlayheadScrubbing && !latestIsHoldPrecisionExpanded && activeDrag == null) {
+                    if (!wasUserScrolling) {
+                        wasUserScrolling = true
+                        isFilmstripScrolling = true
+                        lastSteppedFrameUs = Long.MIN_VALUE
+                        latestOnScrubStart()
                     }
-                    val targetUs = scrollPxToPlayheadUs(scrollPx, latestPxPerSecPx, latestTotalDurationUs)
-                    if (abs(targetUs - latestPlayheadUs) >= 12_000L) {
-                        latestOnSeekToUs(targetUs)
+                    val rawTargetUs = scrollPxToPlayheadUs(scrollPx, latestPxPerSecPx, latestTotalDurationUs)
+                    if (latestIsLockedFramePrecision) {
+                        val snappedUs = snapUsToFrame(rawTargetUs, frameRate, latestTotalDurationUs)
+                        if (snappedUs != lastSteppedFrameUs) {
+                            lastSteppedFrameUs = snappedUs
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            latestOnScrubToUs(snappedUs)
+                        }
+                    } else {
+                        latestOnScrubToUs(rawTargetUs)
                     }
                 } else if (!inProgress && wasUserScrolling) {
                     wasUserScrolling = false
-                    if (!isProgrammaticScroll && !isPlayheadScrubbing && activeDrag == null) {
-                        val finalUs = scrollPxToPlayheadUs(scrollPx, latestPxPerSecPx, latestTotalDurationUs)
-                        latestOnPauseForScrub()
-                        latestOnSeekToUs(finalUs)
+                    isFilmstripScrolling = false
+                    lastSteppedFrameUs = Long.MIN_VALUE
+                    if (!isProgrammaticScroll && !isPlayheadScrubbing && !latestIsHoldPrecisionExpanded && activeDrag == null) {
+                        val rawFinalUs = scrollPxToPlayheadUs(scrollPx, latestPxPerSecPx, latestTotalDurationUs)
+                        val finalUs = if (latestIsLockedFramePrecision) {
+                            snapUsToFrame(rawFinalUs, frameRate, latestTotalDurationUs)
+                        } else {
+                            rawFinalUs
+                        }
+                        latestOnScrubEnd(finalUs)
                     }
                 }
             }
@@ -386,14 +566,123 @@ fun StudioTimelineSection(
             .background(Color(0xFF0A0B0E))
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            if ((onToggleSnap != null || onToggleRipple != null) && activeDrag == null) {
+            if (compoundBreadcrumbLabels.isNotEmpty() && activeDrag == null) {
+                StudioCompoundBreadcrumbBar(
+                    breadcrumbLabels = compoundBreadcrumbLabels,
+                    hapticsEnabled = hapticsEnabled,
+                    onJumpToLevel = { levelIdx -> onJumpToCompoundBreadcrumb?.invoke(levelIdx) },
+                    onUngroupCurrent = {
+                        onUngroupActiveCompound?.invoke() ?: onExitCompoundScope?.invoke()
+                    },
+                    onDone = { onExitCompoundScope?.invoke() }
+                )
+            }
+            if (activeDrag == null) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
                         .padding(horizontal = 8.dp, vertical = 2.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    StudioTrimModeAndCompoundPills(
+                        trimMode = trimMode,
+                        onTrimModeChange = onTrimModeChange,
+                        isCompoundMultiSelectMode = isCompoundMultiSelectMode,
+                        selectedMultiCount = selectedMultiClipIds.size,
+                        onToggleCompoundMultiSelectMode = onToggleCompoundMultiSelectMode,
+                        onCreateCompound = onCreateCompoundFromMultiSelect,
+                        selectedClip = selectedClip,
+                        onEnterSelectedCompound = if (selectedTrackId != null && selectedClip != null && selectedClip.compoundSpecId != null) {
+                            { onEnterCompoundClip?.invoke(selectedTrackId, selectedClip.id) }
+                        } else null,
+                        onUngroupSelectedCompound = if (selectedTrackId != null && selectedClip != null && selectedClip.compoundSpecId != null) {
+                            { onUngroupCompoundClip?.invoke(selectedTrackId, selectedClip.id) }
+                        } else null,
+                        hapticsEnabled = hapticsEnabled
+                    )
+                    // Compact Timeline Marker (+ Flag) pill
+                    if (onAddMarkerAtUs != null) {
+                        val markerCount = project.markers.size
+                        Surface(
+                            onClick = {
+                                KimoHaptics.performConfirm(view, hapticsEnabled)
+                                onAddMarkerAtUs(playheadUs)
+                            },
+                            shape = CircleShape,
+                            color = if (markerCount > 0) Color(0xFFF5C451).copy(alpha = 0.18f) else Color(0xFF171A21),
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (markerCount > 0) Color(0xFFF5C451).copy(alpha = 0.72f) else Color.White.copy(alpha = 0.16f)
+                            ),
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 28.dp)
+                                .testTag("studio_timeline_add_marker_pill")
+                        ) {
+                            Text(
+                                text = if (markerCount > 0) "+ Flag ($markerCount)" else "+ Flag",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (markerCount > 0) Color(0xFFF5C451) else Color.White.copy(alpha = 0.78f),
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                    // Compact Interactive Audio Volume Envelope rubber-band mode toggle pill
+                    if (onToggleAudioEnvelopeEditMode != null) {
+                        Surface(
+                            onClick = {
+                                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                onToggleAudioEnvelopeEditMode(!isAudioEnvelopeEditMode)
+                            },
+                            shape = CircleShape,
+                            color = if (isAudioEnvelopeEditMode) Color(0xFF34D399).copy(alpha = 0.22f) else Color(0xFF171A21),
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (isAudioEnvelopeEditMode) Color(0xFF34D399) else Color.White.copy(alpha = 0.16f)
+                            ),
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 28.dp)
+                                .testTag("studio_timeline_envelope_pill")
+                        ) {
+                            Text(
+                                text = if (isAudioEnvelopeEditMode) "Env ON" else "Env",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isAudioEnvelopeEditMode) Color(0xFF34D399) else Color.White.copy(alpha = 0.78f),
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                    // Compact 1F frame-by-frame precision expand pill (toggles expanded frame ruler & keyframe spread)
+                    Surface(
+                        onClick = {
+                            isLockedFramePrecision = !isLockedFramePrecision
+                            if (isLockedFramePrecision) {
+                                KimoHaptics.performConfirm(view, hapticsEnabled)
+                            } else {
+                                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            }
+                        },
+                        shape = CircleShape,
+                        color = if (isFramePrecisionExpanded) MaterialTheme.colorScheme.primary.copy(alpha = 0.24f) else Color(0xFF171A21),
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (isFramePrecisionExpanded) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.16f)
+                        ),
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 28.dp)
+                            .testTag("studio_timeline_frame_precision_pill")
+                    ) {
+                        Text(
+                            text = if (isFramePrecisionExpanded) "1F ON" else "1F",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (isFramePrecisionExpanded) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.78f),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
                     if (onToggleSnap != null) {
                         Surface(
                             onClick = {
@@ -585,6 +874,9 @@ fun StudioTimelineSection(
                                             if (pressedCount >= 2 && latestGestureOwner == TimelineGestureOwner.NONE) {
                                                 val zoomChange = event.calculateZoom()
                                                 if (abs(zoomChange - 1f) > 0.008f) {
+                                                    if (latestIsLockedFramePrecision) {
+                                                        isLockedFramePrecision = false
+                                                    }
                                                     val nextZoom = (latestZoom * zoomChange).coerceIn(0.35f, 4.0f)
                                                     latestOnZoomChange(nextZoom)
                                                     val nextPxPerSec = with(density) { (48f * nextZoom).dp.toPx() }
@@ -613,7 +905,7 @@ fun StudioTimelineSection(
                                     .padding(vertical = verticalCenterPadDp)
                             ) {
                                 Column(verticalArrangement = Arrangement.spacedBy(TRACK_ROW_SPACING)) {
-                                    // Dynamic Seconds Ruler: scales strictly to actual project duration (no fixed 10s floor!)
+                                    // Dynamic Seconds Ruler: fades cleanly out when long-press Frame Precision Ruler expands in
                                     val stepCount = rulerSpec.rulerEndSec
                                     val majorStepSec = rulerSpec.majorStepSec
                                     val showHalfTicks = rulerSpec.showHalfSecondTicks
@@ -640,54 +932,9 @@ fun StudioTimelineSection(
                                                     }
                                                 )
                                                 .graphicsLayer {
-                                                    alpha = if (gestureOwner == TimelineGestureOwner.POSITION_BAR) 0.45f else 1f
-                                                }
-                                                .pointerInput(pxPerSecPx, totalDurationUs) {
-                                                    detectTapGestures { offset ->
-                                                        if (latestGestureOwner != TimelineGestureOwner.NONE) return@detectTapGestures
-                                                        val targetUs = ((offset.x / pxPerSecPx) * 1_000_000f)
-                                                            .toLong()
-                                                            .coerceIn(0L, totalDurationUs.coerceAtLeast(0L))
-                                                        KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                                        onSeekToUs(targetUs)
-                                                    }
-                                                }
-                                                .pointerInput(Unit) {
-                                                    var lastTickQuarter = (latestZoom * 4f).roundToInt()
-                                                    detectHorizontalDragGestures(
-                                                        onDragStart = {
-                                                            if (latestGestureOwner == TimelineGestureOwner.POSITION_BAR) return@detectHorizontalDragGestures
-                                                            gestureOwner = TimelineGestureOwner.RULER_DRAG
-                                                            isRulerZooming = true
-                                                            lastTickQuarter = (latestZoom * 4f).roundToInt()
-                                                        },
-                                                        onDragEnd = {
-                                                            isRulerZooming = false
-                                                            if (latestGestureOwner == TimelineGestureOwner.RULER_DRAG) {
-                                                                gestureOwner = TimelineGestureOwner.NONE
-                                                            }
-                                                        },
-                                                        onDragCancel = {
-                                                            isRulerZooming = false
-                                                            if (latestGestureOwner == TimelineGestureOwner.RULER_DRAG) {
-                                                                gestureOwner = TimelineGestureOwner.NONE
-                                                            }
-                                                        },
-                                                        onHorizontalDrag = { change, dragAmount ->
-                                                            if (latestGestureOwner != TimelineGestureOwner.RULER_DRAG) return@detectHorizontalDragGestures
-                                                            change.consume()
-                                                            val factor = (1f + dragAmount / 200f).coerceIn(0.85f, 1.15f)
-                                                            val nextZoom = (latestZoom * factor).coerceIn(0.35f, 4.0f)
-                                                            val quarter = (nextZoom * 4f).roundToInt()
-                                                            if (quarter != lastTickQuarter) {
-                                                                lastTickQuarter = quarter
-                                                                KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                                            }
-                                                            latestOnZoomChange(nextZoom)
-                                                        }
-                                                    )
-                                                }
-                                                .testTag("timeline_ruler_scrub"),
+                                                    val baseAlpha = if (gestureOwner == TimelineGestureOwner.POSITION_BAR) 0.45f else 1f
+                                                    alpha = baseAlpha * (1f - precisionExpandFraction * 1.15f).coerceIn(0f, 1f)
+                                                },
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             for (sec in 0..stepCount) {
@@ -755,7 +1002,7 @@ fun StudioTimelineSection(
                                                 onOpenTransitionForClip = onOpenTransitionForClip,
                                                 pxPerSecDp = pxPerSecDp,
                                                 pxPerSecPx = pxPerSecPx,
-                                                playheadUs = playheadUs,
+                                                playheadUsProvider = { latestPlayheadUsProvider() },
                                                 splitCutUs = splitCutUs,
                                                 splitRecoilDp = (splitRecoilProgress.value * 4.5f).dp,
                                                 selectedClipId = selectedClipId,
@@ -831,6 +1078,55 @@ fun StudioTimelineSection(
                                                     latestOnPauseForScrub()
                                                     onTrimClipEnd(track.id, clip.id, deltaUs)
                                                 },
+                                                onScrubStart = {
+                                                    isClipTrimming = true
+                                                    latestOnScrubStart()
+                                                },
+                                                onScrubToUs = { targetUs -> latestOnScrubToUs(targetUs) },
+                                                onScrubEnd = { finalUs ->
+                                                    isClipTrimming = false
+                                                    latestOnScrubEnd(finalUs)
+                                                },
+                                                isAudioEnvelopeEditMode = isAudioEnvelopeEditMode,
+                                                reversingProgressByClipId = reversingProgressByClipId,
+                                                onUpsertVolumeEnvelopePoint = { clip, pointId, timeOffsetUs, gainLinear, recordUndo ->
+                                                    onUpsertVolumeEnvelopePoint?.invoke(
+                                                        track.id,
+                                                        clip.id,
+                                                        pointId,
+                                                        timeOffsetUs,
+                                                        gainLinear,
+                                                        recordUndo
+                                                    )
+                                                },
+                                                onDeleteVolumeEnvelopePoint = { clip, pointId ->
+                                                    onDeleteVolumeEnvelopePoint?.invoke(track.id, clip.id, pointId)
+                                                },
+                                                trimMode = trimMode,
+                                                isCompoundMultiSelectMode = isCompoundMultiSelectMode,
+                                                selectedMultiClipIds = selectedMultiClipIds,
+                                                onToggleMultiSelectClipId = { clipId ->
+                                                    onToggleMultiSelectClipId?.invoke(clipId)
+                                                },
+                                                onDoubleTapCompoundClip = { clip ->
+                                                    if (clip.compoundSpecId != null) {
+                                                        onEnterCompoundClip?.invoke(track.id, clip.id)
+                                                    }
+                                                },
+                                                onSlipDragPreview = { clip, deltaUs ->
+                                                    onSlipDragPreview?.invoke(track.id, clip.id, deltaUs)
+                                                },
+                                                onSlipDragCommit = { clip, deltaUs ->
+                                                    onSlipDragCommit?.invoke(track.id, clip.id, deltaUs)
+                                                },
+                                                onSlipDragCancel = { onSlipDragCancel?.invoke() },
+                                                onSlideDragPreview = { clip, deltaUs ->
+                                                    onSlideDragPreview?.invoke(track.id, clip.id, deltaUs)
+                                                },
+                                                onSlideDragCommit = { clip, deltaUs ->
+                                                    onSlideDragCommit?.invoke(track.id, clip.id, deltaUs)
+                                                },
+                                                onSlideDragCancel = { onSlideDragCancel?.invoke() },
                                                 onAddInlineClick = {
                                                     when (track.type) {
                                                         TrackType.TEXT -> onAddTextClick()
@@ -845,17 +1141,373 @@ fun StudioTimelineSection(
                             }
                         }
 
-                        // FIXED ALWAYS-CENTERED PLAYHEAD LINE + DIRECT-DRAG HANDLE OVERLAY
-                        val displayedPlayheadUs = if (isPlayheadScrubbing) scrubbingPlayheadUs else playheadUs
+                        // VIEWPORT-FIXED RULER GESTURE LAYER + EXPANDED FRAME-BY-FRAME PRECISION RULER CANVAS
+                        val displayedPlayheadUs = if (isPlayheadScrubbing || isHoldPrecisionExpanded) scrubbingPlayheadUs else playheadUs
+                        val halfViewportPx = with(density) { halfViewportDp.toPx() }
+                        val latestHalfViewportPx by rememberUpdatedState(halfViewportPx)
+                        val primaryColor = MaterialTheme.colorScheme.primary
+                        val labelPaint = remember(density) {
+                            android.graphics.Paint().apply {
+                                isAntiAlias = true
+                                textAlign = android.graphics.Paint.Align.CENTER
+                                textSize = with(density) { 8.5.dp.toPx() }
+                                typeface = android.graphics.Typeface.create(
+                                    android.graphics.Typeface.MONOSPACE,
+                                    android.graphics.Typeface.BOLD
+                                )
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(top = verticalCenterPadDp)
+                                .fillMaxWidth()
+                                .height(22.dp)
+                                .zIndex(30f)
+                                .pointerInput(frameRate) {
+                                    val touchSlop = viewConfiguration.touchSlop
+                                    val frameStepPx = with(density) { 14.dp.toPx() }.coerceAtLeast(8f)
+                                    val doubleTapSlopPx = with(density) { 26.dp.toPx() }
+                                    var lastRulerTapMs = 0L
+                                    var lastRulerTapX = Float.NaN
+                                    awaitEachGesture {
+                                        val down = awaitFirstDown(requireUnconsumed = false)
+                                        if (latestGestureOwner == TimelineGestureOwner.POSITION_BAR) return@awaitEachGesture
+                                        val pointerId = down.id
+                                        val startX = down.position.x
+                                        var currentX = startX
+                                        var releasedEarly = false
+
+                                        // Decide gesture: quick tap (<260ms), immediate drag (ruler zoom),
+                                        // or long-press hold (>=260ms) -> Expanded Frame-by-Frame Precision Mode!
+                                        val firstMove: PointerInputChange? = withTimeoutOrNull(260L) {
+                                            var moved: PointerInputChange? = null
+                                            while (moved == null) {
+                                                val event = awaitPointerEvent()
+                                                val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                                                currentX = change.position.x
+                                                if (!change.pressed) {
+                                                    releasedEarly = true
+                                                    break
+                                                }
+                                                if (abs(currentX - startX) > touchSlop) {
+                                                    moved = change
+                                                }
+                                            }
+                                            moved
+                                        }
+
+                                        val maxUs = latestTotalDurationUs.coerceAtLeast(0L)
+                                        if (releasedEarly) {
+                                            // Quick tap on ruler -> seek directly to tapped timestamp;
+                                            // double-tap on ruler -> drop a Timeline Chapter/Beat Marker!
+                                            if (latestGestureOwner == TimelineGestureOwner.NONE) {
+                                                val contentPx = startX - latestHalfViewportPx + timelineScrollState.value
+                                                val rawTargetUs = ((contentPx / latestPxPerSecPx.coerceAtLeast(1f)) * 1_000_000f)
+                                                    .toLong()
+                                                    .coerceIn(0L, maxUs)
+                                                val targetUs = if (latestIsLockedFramePrecision) {
+                                                    snapUsToFrame(rawTargetUs, frameRate, maxUs)
+                                                } else {
+                                                    rawTargetUs
+                                                }
+                                                val nowMs = System.currentTimeMillis()
+                                                val isDoubleTap = (nowMs - lastRulerTapMs) <= 340L &&
+                                                    !lastRulerTapX.isNaN() &&
+                                                    abs(startX - lastRulerTapX) <= doubleTapSlopPx
+                                                if (isDoubleTap && latestOnAddMarkerAtUs != null) {
+                                                    lastRulerTapMs = 0L
+                                                    lastRulerTapX = Float.NaN
+                                                    KimoHaptics.performConfirm(view, hapticsEnabled)
+                                                    latestOnAddMarkerAtUs?.invoke(targetUs)
+                                                } else {
+                                                    lastRulerTapMs = nowMs
+                                                    lastRulerTapX = startX
+                                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                                    latestOnSeekToUs(targetUs)
+                                                }
+                                            }
+                                            return@awaitEachGesture
+                                        }
+
+                                        if (firstMove != null) {
+                                            // Immediate horizontal drag on ruler -> smooth zoom (existing behavior preserved)
+                                            if (latestIsLockedFramePrecision) {
+                                                isLockedFramePrecision = false
+                                            }
+                                            gestureOwner = TimelineGestureOwner.RULER_DRAG
+                                            isRulerZooming = true
+                                            var lastX = firstMove.position.x
+                                            var lastTickQuarter = (latestZoom * 4f).roundToInt()
+                                            firstMove.consume()
+                                            try {
+                                                while (true) {
+                                                    val event = awaitPointerEvent()
+                                                    val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                                                    if (!change.pressed) break
+                                                    val dx = change.position.x - lastX
+                                                    lastX = change.position.x
+                                                    if (abs(dx) > 0.01f && latestGestureOwner == TimelineGestureOwner.RULER_DRAG) {
+                                                        change.consume()
+                                                        val factor = (1f + dx / 200f).coerceIn(0.85f, 1.15f)
+                                                        val nextZoom = (latestZoom * factor).coerceIn(0.35f, 4.0f)
+                                                        val quarter = (nextZoom * 4f).roundToInt()
+                                                        if (quarter != lastTickQuarter) {
+                                                            lastTickQuarter = quarter
+                                                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                                        }
+                                                        latestOnZoomChange(nextZoom)
+                                                    }
+                                                }
+                                            } finally {
+                                                isRulerZooming = false
+                                                if (latestGestureOwner == TimelineGestureOwner.RULER_DRAG) {
+                                                    gestureOwner = TimelineGestureOwner.NONE
+                                                }
+                                            }
+                                        } else {
+                                            // Long-press (>= 260ms) on ruler -> spread timeline wide open & scrub frame-by-frame!
+                                            gestureOwner = TimelineGestureOwner.POSITION_BAR
+                                            isHoldPrecisionExpanded = true
+                                            isPlayheadScrubbing = true
+                                            latestOnScrubStart()
+                                            val precisionAnchorUs = snapUsToFrame(latestPlayheadUs, frameRate, maxUs)
+                                            scrubbingPlayheadUs = precisionAnchorUs
+                                            var lastPrecisionUs = precisionAnchorUs
+                                            var precisionAccumulatedX = 0f
+                                            var lastX = currentX
+                                            KimoHaptics.performConfirm(view, hapticsEnabled)
+                                            latestOnScrubToUs(precisionAnchorUs)
+                                            try {
+                                                while (true) {
+                                                    val event = awaitPointerEvent()
+                                                    val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                                                    if (!change.pressed) break
+                                                    val dx = change.position.x - lastX
+                                                    lastX = change.position.x
+                                                    if (abs(dx) > 0.01f) {
+                                                        change.consume()
+                                                        // Direct manipulation: sliding the ruler left pulls later frames under the center playhead
+                                                        precisionAccumulatedX -= dx
+                                                        val deltaFrames = (precisionAccumulatedX / frameStepPx).roundToInt()
+                                                        val nextFrameUs = stepFramesUs(
+                                                            anchorUs = precisionAnchorUs,
+                                                            deltaFrames = deltaFrames,
+                                                            frameRate = frameRate,
+                                                            totalDurationUs = latestTotalDurationUs.coerceAtLeast(0L)
+                                                        )
+                                                        if (nextFrameUs != lastPrecisionUs) {
+                                                            lastPrecisionUs = nextFrameUs
+                                                            scrubbingPlayheadUs = nextFrameUs
+                                                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                                            val hitKeyframe = latestKeyframeTimestampsUs.any { kfUs ->
+                                                                abs(kfUs - nextFrameUs) <= frameDurationUs / 2L
+                                                            }
+                                                            if (hitKeyframe) {
+                                                                coroutineScope.launch {
+                                                                    snapFlashAlpha.snapTo(1f)
+                                                                    snapFlashAlpha.animateTo(0f, animationSpec = tween(durationMillis = 220))
+                                                                }
+                                                            }
+                                                            latestOnScrubToUs(nextFrameUs)
+                                                        }
+                                                    }
+                                                }
+                                            } finally {
+                                                val settledUs = scrubbingPlayheadUs.coerceIn(0L, latestTotalDurationUs.coerceAtLeast(0L))
+                                                isHoldPrecisionExpanded = false
+                                                isPlayheadScrubbing = false
+                                                latestOnScrubEnd(settledUs)
+                                                if (latestGestureOwner == TimelineGestureOwner.POSITION_BAR) {
+                                                    gestureOwner = TimelineGestureOwner.NONE
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                .testTag("timeline_ruler_scrub")
+                        ) {
+                            if (precisionExpandFraction > 0.05f) {
+                                Canvas(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .graphicsLayer { alpha = precisionExpandFraction }
+                                        .testTag("timeline_precision_frame_ruler")
+                                ) {
+                                    val w = size.width
+                                    val h = size.height
+                                    val centerX = w * 0.5f
+                                    // Clean tinted glass backing so frame ticks & keyframes pop crisply
+                                    drawRect(
+                                        color = Color(0xFF121620).copy(alpha = 0.92f),
+                                        topLeft = Offset.Zero,
+                                        size = size
+                                    )
+                                    drawLine(
+                                        color = primaryColor.copy(alpha = 0.35f),
+                                        start = Offset(0f, h - 1f),
+                                        end = Offset(w, h - 1f),
+                                        strokeWidth = 1.dp.toPx()
+                                    )
+
+                                    val pxPerUs = pxPerSecPx / 1_000_000f
+                                    if (pxPerUs > 0f) {
+                                        val halfWindowUs = ((centerX / pxPerUs) + frameDurationUs * 2L).toLong()
+                                        val maxUs = totalDurationUs.coerceAtLeast(0L)
+                                        val startFrame = ((displayedPlayheadUs - halfWindowUs).coerceAtLeast(0L) / frameDurationUs)
+                                        val endFrame = ((displayedPlayheadUs + halfWindowUs).coerceAtMost(maxUs) / frameDurationUs) + 1L
+                                        val currentFrameIdx = kotlin.math.round(displayedPlayheadUs.toDouble() / frameDurationUs.toDouble()).toLong()
+
+                                        for (f in startFrame..endFrame) {
+                                            val fUs = f * frameDurationUs
+                                            if (fUs > maxUs + frameDurationUs / 2L) break
+                                            val x = centerX + (fUs - displayedPlayheadUs) * pxPerUs
+                                            if (x < -12f || x > w + 12f) continue
+
+                                            val frameInSec = (f % frameRate.toLong()).toInt()
+                                            val isWholeSec = frameInSec == 0
+                                            val isFifthFrame = frameInSec % 5 == 0
+                                            val isCurrent = f == currentFrameIdx
+
+                                            val tickH = when {
+                                                isWholeSec -> 10.dp.toPx()
+                                                isFifthFrame -> 7.dp.toPx()
+                                                else -> 4.dp.toPx()
+                                            }
+                                            val tickColor = when {
+                                                isCurrent -> primaryColor
+                                                isWholeSec -> Color.White.copy(alpha = 0.90f)
+                                                isFifthFrame -> Color.White.copy(alpha = 0.58f)
+                                                else -> Color.White.copy(alpha = 0.28f)
+                                            }
+                                            val strokeW = when {
+                                                isCurrent -> 2.dp.toPx()
+                                                isWholeSec -> 1.4.dp.toPx()
+                                                else -> 1.dp.toPx()
+                                            }
+                                            drawLine(
+                                                color = tickColor,
+                                                start = Offset(x, h - tickH),
+                                                end = Offset(x, h - 1.dp.toPx()),
+                                                strokeWidth = strokeW,
+                                                cap = StrokeCap.Round
+                                            )
+
+                                            if (isWholeSec || isFifthFrame) {
+                                                val label = if (isWholeSec) "${f / frameRate.toLong()}s" else "F$frameInSec"
+                                                labelPaint.color = if (isWholeSec) {
+                                                    android.graphics.Color.argb(235, 255, 255, 255)
+                                                } else {
+                                                    android.graphics.Color.argb(165, 200, 210, 228)
+                                                }
+                                                drawContext.canvas.nativeCanvas.drawText(
+                                                    label,
+                                                    x,
+                                                    9.5.dp.toPx(),
+                                                    labelPaint
+                                                )
+                                            }
+                                        }
+
+                                        // Highlight spread-out keyframe diamonds on the expanded ruler
+                                        val diamondR = 3.2.dp.toPx()
+                                        val diamondY = h - 4.5.dp.toPx()
+                                        for (kfUs in visibleKeyframeTimestampsUs) {
+                                            val x = centerX + (kfUs - displayedPlayheadUs) * pxPerUs
+                                            if (x < -8f || x > w + 8f) continue
+                                            val diamondPath = Path().apply {
+                                                moveTo(x, diamondY - diamondR)
+                                                lineTo(x + diamondR, diamondY)
+                                                lineTo(x, diamondY + diamondR)
+                                                lineTo(x - diamondR, diamondY)
+                                                close()
+                                            }
+                                            drawPath(path = diamondPath, color = Color(0xFFF5C451))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // INTERACTIVE TIMELINE CHAPTER & BEAT MARKER FLAGS OVERLAY
+                        if (project.markers.isNotEmpty()) {
+                            @OptIn(ExperimentalFoundationApi::class)
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .padding(top = verticalCenterPadDp)
+                                    .fillMaxWidth()
+                                    .height(24.dp)
+                                    .zIndex(34f)
+                            ) {
+                                val viewportWidthPx = with(density) { viewportWidthDp.toPx() }
+                                val flagHalfPx = with(density) { 8.dp.toPx() }
+                                project.markers.forEach { marker ->
+                                    key(marker.id) {
+                                        val xPx = halfViewportPx +
+                                            (marker.timeUs / 1_000_000f) * pxPerSecPx -
+                                            timelineScrollState.value
+                                        if (xPx in -60f..(viewportWidthPx + 60f)) {
+                                            val flagColor = Color(marker.colorHex)
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                                modifier = Modifier
+                                                    .offset { IntOffset((xPx - flagHalfPx).roundToInt(), 0) }
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .background(Color(0xD90E1117))
+                                                    .combinedClickable(
+                                                        onClick = {
+                                                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                                            onSeekToUs(marker.timeUs)
+                                                        },
+                                                        onLongClick = {
+                                                            KimoHaptics.performConfirm(view, hapticsEnabled)
+                                                            editingMarker = marker
+                                                        }
+                                                    )
+                                                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                                                    .testTag("timeline_marker_flag_${marker.id}")
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(8.dp)
+                                                        .rotate(45f)
+                                                        .clip(RoundedCornerShape(1.5.dp))
+                                                        .background(flagColor)
+                                                )
+                                                if (marker.label.isNotBlank()) {
+                                                    Text(
+                                                        text = marker.label,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = flagColor,
+                                                        maxLines = 1,
+                                                        softWrap = false,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // FIXED ALWAYS-CENTERED PLAYHEAD LINE + DIRECT-DRAG & LONG-PRESS 1F HANDLE OVERLAY
                         val handleScale by animateFloatAsState(
-                            targetValue = if (isPlayheadScrubbing) 1.24f else 1f,
+                            targetValue = when {
+                                isHoldPrecisionExpanded -> 1.32f
+                                isPlayheadScrubbing -> 1.24f
+                                else -> 1f
+                            },
                             animationSpec = spring(
                                 dampingRatio = Spring.DampingRatioMediumBouncy,
                                 stiffness = Spring.StiffnessMedium
                             ),
                             label = "playhead_handle_scale"
                         )
-                        val playheadAccent = if (isPlayheadScrubbing) {
+                        val playheadAccent = if (isPlayheadScrubbing || isFramePrecisionExpanded) {
                             MaterialTheme.colorScheme.primary
                         } else {
                             Color.White
@@ -864,112 +1516,188 @@ fun StudioTimelineSection(
                         Column(
                             modifier = Modifier
                                 .align(Alignment.TopCenter)
-                                .width(40.dp)
+                                .width(48.dp)
                                 .zIndex(35f)
                                 .graphicsLayer {
                                     alpha = if (gestureOwner == TimelineGestureOwner.RULER_DRAG) 0.42f else 1f
                                 },
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            // Direct-drag handle on the fixed center playhead: dragging scrubs smoothly & slides the timeline underneath
+                            // Direct-drag handle on the fixed center playhead:
+                            // - Quick drag -> smooth real-time scrubbing with magnetic clip-edge snapping
+                            // - Long-press (hold >= 260ms) -> spreads timeline wide open for frame-by-frame stepping!
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
-                                    .size(width = 40.dp, height = 22.dp)
-                                    .pointerInput(Unit) {
-                                        var lastSnappedBoundaryUs = Long.MIN_VALUE
-                                        detectHorizontalDragGestures(
-                                            onDragStart = {
-                                                if (latestGestureOwner == TimelineGestureOwner.RULER_DRAG) return@detectHorizontalDragGestures
-                                                gestureOwner = TimelineGestureOwner.POSITION_BAR
-                                                isPlayheadScrubbing = true
-                                                latestOnPauseForScrub()
-                                                scrubbingPlayheadUs = latestPlayheadUs
-                                                lastSnappedBoundaryUs = Long.MIN_VALUE
-                                                KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                            },
-                                            onDragEnd = {
-                                                val settledUs = scrubbingPlayheadUs.coerceIn(0L, latestTotalDurationUs.coerceAtLeast(0L))
-                                                isPlayheadScrubbing = false
-                                                latestOnPauseForScrub()
-                                                latestOnSeekToUs(settledUs)
-                                                if (latestGestureOwner == TimelineGestureOwner.POSITION_BAR) {
-                                                    gestureOwner = TimelineGestureOwner.NONE
-                                                }
-                                            },
-                                            onDragCancel = {
-                                                val settledUs = scrubbingPlayheadUs.coerceIn(0L, latestTotalDurationUs.coerceAtLeast(0L))
-                                                isPlayheadScrubbing = false
-                                                latestOnPauseForScrub()
-                                                latestOnSeekToUs(settledUs)
-                                                if (latestGestureOwner == TimelineGestureOwner.POSITION_BAR) {
-                                                    gestureOwner = TimelineGestureOwner.NONE
-                                                }
-                                            },
-                                            onHorizontalDrag = { change, dragAmount ->
-                                                if (latestGestureOwner != TimelineGestureOwner.POSITION_BAR) return@detectHorizontalDragGestures
-                                                change.consume()
-                                                val maxUs = latestTotalDurationUs.coerceAtLeast(0L)
-                                                val deltaUs = ((dragAmount / latestPxPerSecPx.coerceAtLeast(1f)) * 1_000_000f).toLong()
-                                                val rawUs = (scrubbingPlayheadUs + deltaUs).coerceIn(0L, maxUs)
+                                    .size(width = 48.dp, height = 28.dp)
+                                    .pointerInput(frameRate) {
+                                        val touchSlop = viewConfiguration.touchSlop
+                                        val frameStepPx = with(density) { 14.dp.toPx() }.coerceAtLeast(8f)
+                                        awaitEachGesture {
+                                            val down = awaitFirstDown(requireUnconsumed = false)
+                                            if (latestGestureOwner == TimelineGestureOwner.RULER_DRAG) return@awaitEachGesture
+                                            val pointerId = down.id
+                                            val startX = down.position.x
+                                            var currentX = startX
+                                            var releasedEarly = false
 
-                                                // Magnetic snap to clip start/end edges within 110ms
-                                                val snapThresholdUs = 110_000L
-                                                var bestSnapUs: Long? = null
-                                                var bestDist = snapThresholdUs + 1L
-                                                latestDynamicTracks.forEach { t ->
-                                                    t.clips.forEach { c ->
-                                                        val sDist = abs(rawUs - c.timelineStartUs)
-                                                        if (sDist < bestDist) {
-                                                            bestDist = sDist
-                                                            bestSnapUs = c.timelineStartUs
-                                                        }
-                                                        val clipEndUs = c.timelineStartUs +
-                                                            ((c.sourceEndUs - c.sourceStartUs).coerceAtLeast(0L) / c.speed.coerceAtLeast(0.1f)).toLong()
-                                                        val eDist = abs(rawUs - clipEndUs)
-                                                        if (eDist < bestDist) {
-                                                            bestDist = eDist
-                                                            bestSnapUs = clipEndUs
+                                            val firstMove: PointerInputChange? = withTimeoutOrNull(260L) {
+                                                var moved: PointerInputChange? = null
+                                                while (moved == null) {
+                                                    val event = awaitPointerEvent()
+                                                    val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                                                    currentX = change.position.x
+                                                    if (!change.pressed) {
+                                                        releasedEarly = true
+                                                        break
+                                                    }
+                                                    if (abs(currentX - startX) > touchSlop) {
+                                                        moved = change
+                                                    }
+                                                }
+                                                moved
+                                            }
+                                            if (releasedEarly) return@awaitEachGesture
+
+                                            val maxUs = latestTotalDurationUs.coerceAtLeast(0L)
+                                            val precisionMode = firstMove == null
+                                            gestureOwner = TimelineGestureOwner.POSITION_BAR
+                                            isPlayheadScrubbing = true
+                                            latestOnScrubStart()
+
+                                            var lastX = firstMove?.position?.x ?: currentX
+                                            var lastSnappedBoundaryUs = Long.MIN_VALUE
+                                            val precisionAnchorUs = snapUsToFrame(latestPlayheadUs, frameRate, maxUs)
+                                            var lastPrecisionUs = precisionAnchorUs
+                                            var precisionAccumulatedX = 0f
+
+                                            if (precisionMode) {
+                                                isHoldPrecisionExpanded = true
+                                                scrubbingPlayheadUs = precisionAnchorUs
+                                                KimoHaptics.performConfirm(view, hapticsEnabled)
+                                                latestOnScrubToUs(precisionAnchorUs)
+                                            } else {
+                                                scrubbingPlayheadUs = latestPlayheadUs
+                                                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                                firstMove?.consume()
+                                            }
+
+                                            try {
+                                                while (true) {
+                                                    val event = awaitPointerEvent()
+                                                    val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                                                    if (!change.pressed) break
+                                                    val dx = change.position.x - lastX
+                                                    lastX = change.position.x
+                                                    if (abs(dx) > 0.01f && latestGestureOwner == TimelineGestureOwner.POSITION_BAR) {
+                                                        change.consume()
+                                                        val currentMaxUs = latestTotalDurationUs.coerceAtLeast(0L)
+                                                        if (precisionMode || latestIsLockedFramePrecision) {
+                                                            precisionAccumulatedX += dx
+                                                            val deltaFrames = (precisionAccumulatedX / frameStepPx).roundToInt()
+                                                            val nextFrameUs = stepFramesUs(
+                                                                anchorUs = precisionAnchorUs,
+                                                                deltaFrames = deltaFrames,
+                                                                frameRate = frameRate,
+                                                                totalDurationUs = currentMaxUs
+                                                            )
+                                                            if (nextFrameUs != lastPrecisionUs) {
+                                                                lastPrecisionUs = nextFrameUs
+                                                                scrubbingPlayheadUs = nextFrameUs
+                                                                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                                                val hitKeyframe = latestKeyframeTimestampsUs.any { kfUs ->
+                                                                    abs(kfUs - nextFrameUs) <= frameDurationUs / 2L
+                                                                }
+                                                                if (hitKeyframe) {
+                                                                    coroutineScope.launch {
+                                                                        snapFlashAlpha.snapTo(1f)
+                                                                        snapFlashAlpha.animateTo(0f, animationSpec = tween(durationMillis = 220))
+                                                                    }
+                                                                }
+                                                                latestOnScrubToUs(nextFrameUs)
+                                                            }
+                                                        } else {
+                                                            val deltaUs = ((dx / latestPxPerSecPx.coerceAtLeast(1f)) * 1_000_000f).toLong()
+                                                            val rawUs = (scrubbingPlayheadUs + deltaUs).coerceIn(0L, currentMaxUs)
+
+                                                            // Magnetic snap to clip start/end edges within 110ms
+                                                            val snapThresholdUs = 110_000L
+                                                            var bestSnapUs: Long? = null
+                                                            var bestDist = snapThresholdUs + 1L
+                                                            latestDynamicTracks.forEach { t ->
+                                                                t.clips.forEach { c ->
+                                                                    val sDist = abs(rawUs - c.timelineStartUs)
+                                                                    if (sDist < bestDist) {
+                                                                        bestDist = sDist
+                                                                        bestSnapUs = c.timelineStartUs
+                                                                    }
+                                                                    val clipEndUs = c.timelineStartUs +
+                                                                        ((c.sourceEndUs - c.sourceStartUs).coerceAtLeast(0L) / c.speed.coerceAtLeast(0.1f)).toLong()
+                                                                    val eDist = abs(rawUs - clipEndUs)
+                                                                    if (eDist < bestDist) {
+                                                                        bestDist = eDist
+                                                                        bestSnapUs = clipEndUs
+                                                                    }
+                                                                }
+                                                            }
+                                                            val snappedUs = bestSnapUs
+                                                            val resolvedUs = (snappedUs ?: rawUs).coerceIn(0L, currentMaxUs)
+                                                            if (snappedUs != null && snappedUs != lastSnappedBoundaryUs) {
+                                                                lastSnappedBoundaryUs = snappedUs
+                                                                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                                                coroutineScope.launch {
+                                                                    snapFlashAlpha.snapTo(1f)
+                                                                    snapFlashAlpha.animateTo(0f, animationSpec = tween(durationMillis = 240))
+                                                                }
+                                                            } else if (snappedUs == null) {
+                                                                lastSnappedBoundaryUs = Long.MIN_VALUE
+                                                            }
+                                                            scrubbingPlayheadUs = rawUs
+                                                            latestOnScrubToUs(resolvedUs)
+                                                            val targetScroll = playheadUsToScrollPx(resolvedUs, latestPxPerSecPx)
+                                                            coroutineScope.launch {
+                                                                isProgrammaticScroll = true
+                                                                try {
+                                                                    timelineScrollState.scrollTo(
+                                                                        targetScroll.coerceIn(0, timelineScrollState.maxValue.coerceAtLeast(0))
+                                                                    )
+                                                                } finally {
+                                                                    isProgrammaticScroll = false
+                                                                }
+                                                            }
                                                         }
                                                     }
                                                 }
-                                                val snappedUs = bestSnapUs
-                                                val resolvedUs = (snappedUs ?: rawUs).coerceIn(0L, maxUs)
-                                                if (snappedUs != null && snappedUs != lastSnappedBoundaryUs) {
-                                                    lastSnappedBoundaryUs = snappedUs
-                                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                                    coroutineScope.launch {
-                                                        snapFlashAlpha.snapTo(1f)
-                                                        snapFlashAlpha.animateTo(0f, animationSpec = tween(durationMillis = 240))
-                                                    }
-                                                } else if (snappedUs == null) {
-                                                    lastSnappedBoundaryUs = Long.MIN_VALUE
-                                                }
-                                                scrubbingPlayheadUs = rawUs
-                                                latestOnSeekToUs(resolvedUs)
-                                                val targetScroll = playheadUsToScrollPx(resolvedUs, latestPxPerSecPx)
-                                                coroutineScope.launch {
-                                                    isProgrammaticScroll = true
-                                                    try {
-                                                        timelineScrollState.scrollTo(
-                                                            targetScroll.coerceIn(0, timelineScrollState.maxValue.coerceAtLeast(0))
-                                                        )
-                                                    } finally {
-                                                        isProgrammaticScroll = false
-                                                    }
+                                            } finally {
+                                                val settledUs = scrubbingPlayheadUs.coerceIn(0L, latestTotalDurationUs.coerceAtLeast(0L))
+                                                isHoldPrecisionExpanded = false
+                                                isPlayheadScrubbing = false
+                                                latestOnScrubEnd(settledUs)
+                                                if (latestGestureOwner == TimelineGestureOwner.POSITION_BAR) {
+                                                    gestureOwner = TimelineGestureOwner.NONE
                                                 }
                                             }
-                                        )
+                                        }
                                     }
                                     .testTag("timeline_playhead_handle")
                             ) {
                                 val dotWidth by animateDpAsState(
-                                    targetValue = if (isPlayheadScrubbing) 14.dp else 8.dp,
+                                    targetValue = when {
+                                        isHoldPrecisionExpanded -> 18.dp
+                                        isPlayheadScrubbing -> 14.dp
+                                        isFramePrecisionExpanded -> 12.dp
+                                        else -> 8.dp
+                                    },
                                     animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
                                     label = "playhead_dot_width"
                                 )
                                 val dotHeight by animateDpAsState(
-                                    targetValue = if (isPlayheadScrubbing) 8.dp else 4.dp,
+                                    targetValue = when {
+                                        isHoldPrecisionExpanded -> 9.dp
+                                        isPlayheadScrubbing -> 8.dp
+                                        isFramePrecisionExpanded -> 6.dp
+                                        else -> 4.dp
+                                    },
                                     animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
                                     label = "playhead_dot_height"
                                 )
@@ -994,7 +1722,11 @@ fun StudioTimelineSection(
                                     .height((fullViewportTrackHeightDp - 22.dp).coerceAtLeast(120.dp))
                             ) {
                                 // Magnetic snap & split-cut laser glow seam behind playhead
-                                val seamGlowAlpha = maxOf(snapFlashAlpha.value * 0.78f, splitFlashAlpha.value)
+                                val seamGlowAlpha = maxOf(
+                                    snapFlashAlpha.value * 0.78f,
+                                    splitFlashAlpha.value,
+                                    if (isHoldPrecisionExpanded) 0.35f else 0f
+                                )
                                 if (seamGlowAlpha > 0.01f) {
                                     Box(
                                         modifier = Modifier
@@ -1014,7 +1746,7 @@ fun StudioTimelineSection(
                                 }
                                 Box(
                                     modifier = Modifier
-                                        .width(if (isPlayheadScrubbing) 2.5.dp else 2.dp)
+                                        .width(if (isPlayheadScrubbing || isFramePrecisionExpanded) 2.5.dp else 2.dp)
                                         .fillMaxHeight()
                                         .background(playheadAccent)
                                 )
@@ -1022,7 +1754,7 @@ fun StudioTimelineSection(
                         }
 
                         // Floating live odometer timecode pill anchored cleanly at center while scrubbing
-                        if (isPlayheadScrubbing) {
+                        if (isPlayheadScrubbing || (isFramePrecisionExpanded && isFilmstripScrolling)) {
                             Surface(
                                 shape = CircleShape,
                                 color = MaterialTheme.colorScheme.primary,
@@ -1033,13 +1765,30 @@ fun StudioTimelineSection(
                                     .zIndex(40f)
                                     .testTag("timeline_playhead_scrub_badge")
                             ) {
-                                StudioOdometerText(
-                                    text = formatTimelineClock(displayedPlayheadUs),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onPrimary,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 2.dp)
+                                ) {
+                                    StudioOdometerText(
+                                        text = if (isFramePrecisionExpanded) {
+                                            formatTimelineFrameClock(displayedPlayheadUs, frameRate)
+                                        } else {
+                                            formatTimelineClock(displayedPlayheadUs)
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onPrimary
+                                    )
+                                    if (isFramePrecisionExpanded) {
+                                        Text(
+                                            text = "1F",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.82f)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -1142,6 +1891,22 @@ fun StudioTimelineSection(
                 }
             }
         }
+        // Marker rename / color / type / delete dialog triggered by long-pressing any ruler flag
+        editingMarker?.let { marker ->
+            StudioMarkerEditDialog(
+                marker = marker,
+                hapticsEnabled = hapticsEnabled,
+                onSave = { label, colorHex, type ->
+                    onUpdateMarker?.invoke(marker.id, label, colorHex, type)
+                    editingMarker = null
+                },
+                onDelete = {
+                    onDeleteMarker?.invoke(marker.id)
+                    editingMarker = null
+                },
+                onDismiss = { editingMarker = null }
+            )
+        }
     }
 }
 
@@ -1222,7 +1987,7 @@ private fun TimelineTrackRow(
     showCoverSlot: Boolean,
     onOpenCoverOptions: () -> Unit,
     onOpenTransitionForClip: ((trackId: String, clipId: String) -> Unit)?,
-    playheadUs: Long,
+    playheadUsProvider: () -> Long,
     splitCutUs: Long = -1L,
     splitRecoilDp: Dp = 0.dp,
     selectedClipId: String?,
@@ -1240,6 +2005,24 @@ private fun TimelineTrackRow(
     onReorderClip: (fromIndex: Int, toIndex: Int) -> Unit,
     onTrimStart: (EditorClip, Long) -> Unit,
     onTrimEnd: (EditorClip, Long) -> Unit,
+    onScrubStart: () -> Unit = {},
+    onScrubToUs: (Long) -> Unit = {},
+    onScrubEnd: (Long) -> Unit = {},
+    isAudioEnvelopeEditMode: Boolean = false,
+    reversingProgressByClipId: Map<String, Float> = emptyMap(),
+    onUpsertVolumeEnvelopePoint: ((EditorClip, String?, Long, Float, Boolean) -> Unit)? = null,
+    onDeleteVolumeEnvelopePoint: ((EditorClip, String) -> Unit)? = null,
+    trimMode: TimelineTrimMode = TimelineTrimMode.NORMAL,
+    isCompoundMultiSelectMode: Boolean = false,
+    selectedMultiClipIds: Set<String> = emptySet(),
+    onToggleMultiSelectClipId: ((String) -> Unit)? = null,
+    onDoubleTapCompoundClip: ((EditorClip) -> Unit)? = null,
+    onSlipDragPreview: ((EditorClip, Long) -> Unit)? = null,
+    onSlipDragCommit: ((EditorClip, Long) -> Unit)? = null,
+    onSlipDragCancel: (() -> Unit)? = null,
+    onSlideDragPreview: ((EditorClip, Long) -> Unit)? = null,
+    onSlideDragCommit: ((EditorClip, Long) -> Unit)? = null,
+    onSlideDragCancel: (() -> Unit)? = null,
     onAddInlineClick: () -> Unit
 ) {
     val view = LocalView.current
@@ -1358,7 +2141,7 @@ private fun TimelineTrackRow(
                         offsetX = startDp,
                         widthDp = widthDp,
                         pxPerSecPx = pxPerSecPx,
-                        playheadUs = playheadUs,
+                        playheadUsProvider = playheadUsProvider,
                         laneAccent = laneAccent,
                         thumbnailPaths = thumbs,
                         waveformPeaks = waveformsByKey[clip.waveformCacheKey]
@@ -1378,7 +2161,29 @@ private fun TimelineTrackRow(
                         onDragCancel = onDragCancel,
                         onReorderClip = { targetIdx -> onReorderClip(index, targetIdx) },
                         onTrimStart = { deltaUs -> onTrimStart(clip, deltaUs) },
-                        onTrimEnd = { deltaUs -> onTrimEnd(clip, deltaUs) }
+                        onTrimEnd = { deltaUs -> onTrimEnd(clip, deltaUs) },
+                        onScrubStart = onScrubStart,
+                        onScrubToUs = onScrubToUs,
+                        onScrubEnd = onScrubEnd,
+                        isAudioEnvelopeEditMode = isAudioEnvelopeEditMode,
+                        reverseProgress = reversingProgressByClipId[clip.id],
+                        onUpsertVolumeEnvelopePoint = { pointId, timeOffsetUs, gainLinear, recordUndo ->
+                            onUpsertVolumeEnvelopePoint?.invoke(clip, pointId, timeOffsetUs, gainLinear, recordUndo)
+                        },
+                        onDeleteVolumeEnvelopePoint = { pointId ->
+                            onDeleteVolumeEnvelopePoint?.invoke(clip, pointId)
+                        },
+                        trimMode = trimMode,
+                        isCompoundMultiSelectMode = isCompoundMultiSelectMode,
+                        isMultiSelected = clip.id in selectedMultiClipIds,
+                        onToggleMultiSelect = { onToggleMultiSelectClipId?.invoke(clip.id) },
+                        onDoubleTapCompound = { onDoubleTapCompoundClip?.invoke(clip) },
+                        onSlipDragPreview = { deltaUs -> onSlipDragPreview?.invoke(clip, deltaUs) },
+                        onSlipDragCommit = { deltaUs -> onSlipDragCommit?.invoke(clip, deltaUs) },
+                        onSlipDragCancel = { onSlipDragCancel?.invoke() },
+                        onSlideDragPreview = { deltaUs -> onSlideDragPreview?.invoke(clip, deltaUs) },
+                        onSlideDragCommit = { deltaUs -> onSlideDragCommit?.invoke(clip, deltaUs) },
+                        onSlideDragCancel = { onSlideDragCancel?.invoke() }
                     )
                 }
             }
@@ -1464,7 +2269,7 @@ private fun TimelineDraggableClipItem(
     offsetX: Dp,
     widthDp: Dp,
     pxPerSecPx: Float,
-    playheadUs: Long,
+    playheadUsProvider: () -> Long,
     laneAccent: Color,
     thumbnailPaths: List<String>,
     waveformPeaks: List<Float>,
@@ -1478,48 +2283,99 @@ private fun TimelineDraggableClipItem(
     onDragCancel: () -> Unit,
     onReorderClip: (Int) -> Unit,
     onTrimStart: (Long) -> Unit,
-    onTrimEnd: (Long) -> Unit
+    onTrimEnd: (Long) -> Unit,
+    onScrubStart: () -> Unit = {},
+    onScrubToUs: (Long) -> Unit = {},
+    onScrubEnd: (Long) -> Unit = {},
+    isAudioEnvelopeEditMode: Boolean = false,
+    reverseProgress: Float? = null,
+    onUpsertVolumeEnvelopePoint: (pointId: String?, timeOffsetUs: Long, gainLinear: Float, recordUndo: Boolean) -> Unit = { _, _, _, _ -> },
+    onDeleteVolumeEnvelopePoint: (pointId: String) -> Unit = {},
+    trimMode: TimelineTrimMode = TimelineTrimMode.NORMAL,
+    isCompoundMultiSelectMode: Boolean = false,
+    isMultiSelected: Boolean = false,
+    onToggleMultiSelect: () -> Unit = {},
+    onDoubleTapCompound: () -> Unit = {},
+    onSlipDragPreview: (Long) -> Unit = {},
+    onSlipDragCommit: (Long) -> Unit = {},
+    onSlipDragCancel: () -> Unit = {},
+    onSlideDragPreview: (Long) -> Unit = {},
+    onSlideDragCommit: (Long) -> Unit = {},
+    onSlideDragCancel: () -> Unit = {}
 ) {
     val view = LocalView.current
     val context = LocalContext.current
     val density = LocalDensity.current
     val baseOffsetPx = with(density) { offsetX.toPx() }
+    val baseWidthPx = with(density) { widthDp.toPx() }
+    val minTrimWidthPx = with(density) { 42.dp.toPx() }
     val latestClipStartUs by rememberUpdatedState(clip.timelineStartUs)
     val latestRowIndex by rememberUpdatedState(rowIndex)
     val latestTotalRows by rememberUpdatedState(totalRows)
     val latestPxPerSec by rememberUpdatedState(pxPerSecPx)
+    val latestOnScrubStart by rememberUpdatedState(onScrubStart)
+    val latestOnScrubToUs by rememberUpdatedState(onScrubToUs)
+    val latestOnScrubEnd by rememberUpdatedState(onScrubEnd)
+    val latestOnTrimStart by rememberUpdatedState(onTrimStart)
+    val latestOnTrimEnd by rememberUpdatedState(onTrimEnd)
 
     var isDragging by remember(clip.id) { mutableStateOf(false) }
     var dragDeltaX by remember(clip.id) { mutableFloatStateOf(0f) }
     var dragDeltaY by remember(clip.id) { mutableFloatStateOf(0f) }
     var dragStartAnchorUs by remember(clip.id) { mutableLongStateOf(clip.timelineStartUs) }
     var lastNotifiedTargetRow by remember(clip.id) { mutableIntStateOf(rowIndex) }
+    var isSlipSliding by remember(clip.id) { mutableStateOf(false) }
 
-    val renderOffsetX = (baseOffsetPx + if (isDragging) dragDeltaX else 0f).coerceAtLeast(0f).roundToInt()
+    // Real-time 60fps visual feedback while dragging left/right trim handles
+    var liveLeftTrimPx by remember(clip.id) { mutableFloatStateOf(0f) }
+    var liveRightTrimPx by remember(clip.id) { mutableFloatStateOf(0f) }
+    var isTrimmingLeft by remember(clip.id) { mutableStateOf(false) }
+    var isTrimmingRight by remember(clip.id) { mutableStateOf(false) }
+
+    val clampedLeftTrimPx = if (isTrimmingLeft) {
+        liveLeftTrimPx.coerceIn(-baseOffsetPx, (baseWidthPx - minTrimWidthPx).coerceAtLeast(0f))
+    } else 0f
+    val clampedRightTrimPx = if (isTrimmingRight) {
+        liveRightTrimPx.coerceAtLeast(-(baseWidthPx - minTrimWidthPx).coerceAtLeast(0f))
+    } else 0f
+    val effectiveWidthDp = with(density) {
+        (baseWidthPx - clampedLeftTrimPx + clampedRightTrimPx).coerceAtLeast(minTrimWidthPx).toDp()
+    }
+
+    val renderOffsetX = (baseOffsetPx + clampedLeftTrimPx + if (isDragging) dragDeltaX else 0f).coerceAtLeast(0f).roundToInt()
     val renderOffsetY = if (isDragging) dragDeltaY.roundToInt() else 0
     val clipDurUs = TimelineEngine.clipDurationUs(clip).coerceAtLeast(1L)
     val keyframeOffsets = remember(clip.keyframes) { MotionCurveEvaluator.distinctKeyframeTimesUs(clip) }
+    val isCompoundClip = clip.compoundSpecId != null
 
     Surface(
         shape = RoundedCornerShape(7.dp),
-        color = Color(0xFF1B1E26),
+        color = if (isCompoundClip) Color(0xFF102223) else Color(0xFF1B1E26),
         border = BorderStroke(
             width = when {
-                isDragging -> 2.dp
+                isDragging || isTrimmingLeft || isTrimmingRight || isSlipSliding -> 2.dp
+                isCompoundMultiSelectMode && isMultiSelected -> 2.dp
                 isSelected -> 1.8.dp
+                isCompoundClip -> 1.2.dp
                 else -> 0.5.dp
             },
             color = when {
-                isDragging -> KimoDesign.colors.info
+                isSlipSliding && trimMode == TimelineTrimMode.SLIP -> Color(0xFF38BDF8)
+                isSlipSliding && trimMode == TimelineTrimMode.SLIDE -> Color(0xFFF59E0B)
+                isDragging || isTrimmingLeft || isTrimmingRight -> KimoDesign.colors.info
+                isCompoundMultiSelectMode && isMultiSelected -> Color(0xFF14B8A6)
+                isSelected && trimMode == TimelineTrimMode.SLIP -> Color(0xFF38BDF8)
+                isSelected && trimMode == TimelineTrimMode.SLIDE -> Color(0xFFF59E0B)
                 isSelected -> Color.White
+                isCompoundClip -> Color(0xFF14B8A6).copy(alpha = 0.72f)
                 else -> Color.White.copy(alpha = 0.12f)
             }
         ),
         shadowElevation = 0.dp,
         modifier = Modifier
-            .zIndex(if (isDragging) 30f else if (isSelected) 10f else 1f)
+            .zIndex(if (isDragging || isSlipSliding) 30f else if (isSelected) 10f else 1f)
             .offset { IntOffset(renderOffsetX, renderOffsetY) }
-            .width(widthDp)
+            .width(effectiveWidthDp)
             .height(clipHeight)
             .graphicsLayer {
                 if (isDragging) {
@@ -1529,14 +2385,73 @@ private fun TimelineDraggableClipItem(
                 }
             }
             .clip(RoundedCornerShape(10.dp))
-            .pointerInput(clip.id, trackLocked) {
-                detectTapGestures(onTap = {
-                    KimoHaptics.performSnapTick(view, hapticsEnabled)
-                    onClick()
-                })
+            .pointerInput(clip.id, trackLocked, isCompoundMultiSelectMode, isCompoundClip) {
+                detectTapGestures(
+                    onTap = {
+                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                        if (isCompoundMultiSelectMode) {
+                            onToggleMultiSelect()
+                        } else {
+                            onClick()
+                        }
+                    },
+                    onDoubleTap = {
+                        if (!isCompoundMultiSelectMode && isCompoundClip) {
+                            KimoHaptics.performConfirm(view, hapticsEnabled)
+                            onDoubleTapCompound()
+                        }
+                    }
+                )
             }
-            .pointerInput(clip.id, trackLocked) {
-                if (trackLocked) return@pointerInput
+            .pointerInput(clip.id, trackLocked, trimMode, isSelected, isAudioEnvelopeEditMode, isCompoundMultiSelectMode) {
+                val envelopeInteractive = isAudioEnvelopeEditMode &&
+                    isSelected &&
+                    (trackType.isAudioTrack || (trackType == TrackType.VIDEO && !clip.audioEnhancement.muted))
+                if (trackLocked || !isSelected || trimMode == TimelineTrimMode.NORMAL || envelopeInteractive || isCompoundMultiSelectMode) {
+                    return@pointerInput
+                }
+                var slipSlideAccumPx = 0f
+                detectHorizontalDragGestures(
+                    onDragStart = {
+                        slipSlideAccumPx = 0f
+                        isSlipSliding = true
+                        KimoHaptics.performDragStart(view, hapticsEnabled)
+                        latestOnScrubStart()
+                    },
+                    onHorizontalDrag = { change, dragAmount ->
+                        change.consume()
+                        slipSlideAccumPx += dragAmount
+                        val deltaUs = ((slipSlideAccumPx / latestPxPerSec) * 1_000_000f).toLong()
+                        if (trimMode == TimelineTrimMode.SLIP) {
+                            onSlipDragPreview(deltaUs)
+                        } else {
+                            onSlideDragPreview(deltaUs)
+                        }
+                    },
+                    onDragEnd = {
+                        val deltaUs = ((slipSlideAccumPx / latestPxPerSec) * 1_000_000f).toLong()
+                        isSlipSliding = false
+                        if (trimMode == TimelineTrimMode.SLIP) {
+                            onSlipDragCommit(deltaUs)
+                        } else {
+                            onSlideDragCommit(deltaUs)
+                        }
+                    },
+                    onDragCancel = {
+                        isSlipSliding = false
+                        if (trimMode == TimelineTrimMode.SLIP) {
+                            onSlipDragCancel()
+                        } else {
+                            onSlideDragCancel()
+                        }
+                    }
+                )
+            }
+            .pointerInput(clip.id, trackLocked, isAudioEnvelopeEditMode, isSelected, trimMode, isCompoundMultiSelectMode) {
+                val envelopeInteractive = isAudioEnvelopeEditMode &&
+                    isSelected &&
+                    (trackType.isAudioTrack || (trackType == TrackType.VIDEO && !clip.audioEnhancement.muted))
+                if (trackLocked || envelopeInteractive || trimMode != TimelineTrimMode.NORMAL || isCompoundMultiSelectMode) return@pointerInput
                 detectDragGesturesAfterLongPress(
                     onDragStart = {
                         KimoHaptics.performDragStart(view, hapticsEnabled)
@@ -1831,6 +2746,142 @@ private fun TimelineDraggableClipItem(
                 }
             }
 
+            // Interactive On-Clip Audio Volume Envelope Rubber-Band (passive curve whenever VOLUME keyframes exist,
+            // interactive touch-drag dots when Envelope edit mode is ON and clip is selected)
+            val supportsAudioEnvelope = trackType.isAudioTrack ||
+                (trackType == TrackType.VIDEO && !clip.audioEnhancement.muted)
+            if (supportsAudioEnvelope) {
+                val envelopeInteractive = isAudioEnvelopeEditMode && isSelected && !trackLocked && !isDragging
+                StudioAudioEnvelopeOverlay(
+                    clip = clip,
+                    clipDurationUs = clipDurUs,
+                    interactive = envelopeInteractive,
+                    hapticsEnabled = hapticsEnabled,
+                    onUpsertPoint = onUpsertVolumeEnvelopePoint,
+                    onDeletePoint = onDeleteVolumeEnvelopePoint,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .zIndex(if (envelopeInteractive) 24f else 6f)
+                )
+            }
+
+            // Sleek REV / FREEZE / COMPOUND micro-badges along top-left corner of clip
+            if (clip.isReversed || clip.isFreezeFrame || isCompoundClip) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(start = if (isSelected && isTrackExpanded) 18.dp else 4.dp, top = 3.dp)
+                        .zIndex(12f)
+                ) {
+                    if (isCompoundClip) {
+                        Surface(
+                            shape = RoundedCornerShape(4.dp),
+                            color = Color(0xE60F766E),
+                            modifier = Modifier.testTag("clip_compound_badge_${clip.id}")
+                        ) {
+                            Text(
+                                text = "COMPOUND",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                            )
+                        }
+                    }
+                    if (clip.isReversed) {
+                        Surface(
+                            shape = RoundedCornerShape(4.dp),
+                            color = Color(0xD90891B2),
+                            modifier = Modifier.testTag("clip_rev_badge_${clip.id}")
+                        ) {
+                            Text(
+                                text = "REV",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                            )
+                        }
+                    }
+                    if (clip.isFreezeFrame) {
+                        Surface(
+                            shape = RoundedCornerShape(4.dp),
+                            color = Color(0xD92563EB),
+                            modifier = Modifier.testTag("clip_freeze_badge_${clip.id}")
+                        ) {
+                            Text(
+                                text = "FREEZE",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Multi-select checkmark indicator in top-right corner when Compound Multi-Select is active
+            if (isCompoundMultiSelectMode) {
+                Surface(
+                    shape = CircleShape,
+                    color = if (isMultiSelected) Color(0xFF14B8A6) else Color(0xA60E1015),
+                    border = BorderStroke(
+                        1.2.dp,
+                        if (isMultiSelected) Color.White else Color.White.copy(alpha = 0.55f)
+                    ),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 4.dp, end = 4.dp)
+                        .size(18.dp)
+                        .zIndex(26f)
+                        .testTag("clip_multiselect_check_${clip.id}")
+                ) {
+                    if (isMultiSelected) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = AppIcons.Check,
+                                contentDescription = "Selected for compound",
+                                tint = Color(0xFF061312),
+                                modifier = Modifier.size(12.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Inline radial progress ring overlay while background hardware reverse is encoding
+            if (reverseProgress != null) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0xB80A0B0E))
+                        .zIndex(28f)
+                        .testTag("clip_reverse_progress_${clip.id}")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            progress = { reverseProgress.coerceIn(0f, 1f) },
+                            strokeWidth = 2.2.dp,
+                            color = Color(0xFF38BDF8),
+                            trackColor = Color.White.copy(alpha = 0.2f),
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "Rev ${(reverseProgress * 100f).roundToInt().coerceIn(0, 100)}%",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                    }
+                }
+            }
+
             // Reorder arrows container kept intact for expanded selected clips
             Box(
                 modifier = Modifier
@@ -1903,14 +2954,15 @@ private fun TimelineDraggableClipItem(
                 }
             }
 
-            // OpenMotion Keyframe Diamond Markers (full interactive hit targets on expanded track; compact dots on collapsed)
+            // OpenMotion Keyframe Diamond Markers (isolated playhead reader so clips without keyframes never recompose!)
             if (keyframeOffsets.isNotEmpty()) {
-                val clipWidthPx = with(density) { widthDp.toPx() }
+                val clipWidthPx = with(density) { effectiveWidthDp.toPx() }
                 val usableWidthPx = (clipWidthPx - 28f).coerceAtLeast(16f)
+                val currentPlayheadUs = playheadUsProvider()
                 keyframeOffsets.forEachIndexed { kfIndex, offsetUs ->
                     val fraction = (offsetUs.toFloat() / clipDurUs.toFloat()).coerceIn(0f, 1f)
                     val xPx = (14f + fraction * usableWidthPx - 5f).roundToInt()
-                    val isNearPlayhead = abs((clip.timelineStartUs + offsetUs) - playheadUs) <= 120_000L
+                    val isNearPlayhead = abs((clip.timelineStartUs + offsetUs) - currentPlayheadUs) <= 120_000L
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomStart)
@@ -1928,10 +2980,8 @@ private fun TimelineDraggableClipItem(
                 }
             }
 
-            // Left & Right Trim Handles when Expanded & Selected
+            // Left & Right Trim Handles when Expanded & Selected (generous 28dp touch capture + live 60fps edge feedback!)
             if (isTrackExpanded && isSelected && !trackLocked && !isDragging) {
-                var leftAccumPx by remember(clip.id) { mutableFloatStateOf(0f) }
-                var isTrimmingLeft by remember(clip.id) { mutableStateOf(false) }
                 val leftHandleWidth by animateDpAsState(
                     targetValue = if (isTrimmingLeft) 18.dp else 14.dp,
                     animationSpec = spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessMedium),
@@ -1945,46 +2995,59 @@ private fun TimelineDraggableClipItem(
                 Box(
                     modifier = Modifier
                         .align(Alignment.CenterStart)
-                        .width(leftHandleWidth)
+                        .width(28.dp)
                         .fillMaxHeight()
-                        .background(laneAccent)
                         .pointerInput(clip.id, pxPerSecPx) {
                             detectHorizontalDragGestures(
                                 onDragStart = {
                                     isTrimmingLeft = true
-                                    leftAccumPx = 0f
+                                    liveLeftTrimPx = 0f
+                                    latestOnScrubStart()
                                     KimoHaptics.performDragStart(view, hapticsEnabled)
                                 },
                                 onDragEnd = {
+                                    val deltaUs = ((liveLeftTrimPx / latestPxPerSec) * 1_000_000f).toLong()
+                                    val settledUs = (latestClipStartUs + deltaUs).coerceAtLeast(0L)
                                     isTrimmingLeft = false
-                                    val deltaUs = ((leftAccumPx / pxPerSecPx) * 1_000_000f).toLong()
-                                    if (deltaUs != 0L) onTrimStart(deltaUs)
-                                    leftAccumPx = 0f
+                                    liveLeftTrimPx = 0f
+                                    latestOnScrubEnd(settledUs)
+                                    if (deltaUs != 0L) latestOnTrimStart(deltaUs)
                                 },
                                 onDragCancel = {
                                     isTrimmingLeft = false
-                                    leftAccumPx = 0f
+                                    liveLeftTrimPx = 0f
+                                    latestOnScrubEnd(latestClipStartUs)
                                 },
                                 onHorizontalDrag = { change, dragAmount ->
                                     change.consume()
-                                    leftAccumPx += dragAmount
+                                    liveLeftTrimPx += dragAmount
+                                    val previewDeltaUs = ((liveLeftTrimPx / latestPxPerSec) * 1_000_000f).toLong()
+                                    val previewEdgeUs = (latestClipStartUs + previewDeltaUs)
+                                        .coerceIn(0L, (latestClipStartUs + clipDurUs - 100_000L).coerceAtLeast(0L))
+                                    latestOnScrubToUs(previewEdgeUs)
                                 }
                             )
                         }
                         .testTag("trim_handle_left_${clip.id}"),
-                    contentAlignment = Alignment.Center
+                    contentAlignment = Alignment.CenterStart
                 ) {
                     Box(
                         modifier = Modifier
-                            .width(if (isTrimmingLeft) 3.dp else 2.5.dp)
-                            .height(leftGripHeight)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surface)
-                    )
+                            .width(leftHandleWidth)
+                            .fillMaxHeight()
+                            .background(laneAccent),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(if (isTrimmingLeft) 3.dp else 2.5.dp)
+                                .height(leftGripHeight)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.surface)
+                        )
+                    }
                 }
 
-                var rightAccumPx by remember(clip.id) { mutableFloatStateOf(0f) }
-                var isTrimmingRight by remember(clip.id) { mutableStateOf(false) }
                 val rightHandleWidth by animateDpAsState(
                     targetValue = if (isTrimmingRight) 18.dp else 14.dp,
                     animationSpec = spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessMedium),
@@ -1998,42 +3061,58 @@ private fun TimelineDraggableClipItem(
                 Box(
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
-                        .width(rightHandleWidth)
+                        .width(28.dp)
                         .fillMaxHeight()
-                        .background(laneAccent)
                         .pointerInput(clip.id, pxPerSecPx) {
                             detectHorizontalDragGestures(
                                 onDragStart = {
                                     isTrimmingRight = true
-                                    rightAccumPx = 0f
+                                    liveRightTrimPx = 0f
+                                    latestOnScrubStart()
                                     KimoHaptics.performDragStart(view, hapticsEnabled)
                                 },
                                 onDragEnd = {
+                                    val deltaUs = ((liveRightTrimPx / latestPxPerSec) * 1_000_000f).toLong()
+                                    val settledUs = (latestClipStartUs + clipDurUs + deltaUs)
+                                        .coerceAtLeast(latestClipStartUs + 100_000L)
                                     isTrimmingRight = false
-                                    val deltaUs = ((rightAccumPx / pxPerSecPx) * 1_000_000f).toLong()
-                                    if (deltaUs != 0L) onTrimEnd(deltaUs)
-                                    rightAccumPx = 0f
+                                    liveRightTrimPx = 0f
+                                    latestOnScrubEnd(settledUs)
+                                    if (deltaUs != 0L) latestOnTrimEnd(deltaUs)
                                 },
                                 onDragCancel = {
                                     isTrimmingRight = false
-                                    rightAccumPx = 0f
+                                    liveRightTrimPx = 0f
+                                    latestOnScrubEnd(latestClipStartUs + clipDurUs)
                                 },
                                 onHorizontalDrag = { change, dragAmount ->
                                     change.consume()
-                                    rightAccumPx += dragAmount
+                                    liveRightTrimPx += dragAmount
+                                    val previewDeltaUs = ((liveRightTrimPx / latestPxPerSec) * 1_000_000f).toLong()
+                                    val previewEdgeUs = (latestClipStartUs + clipDurUs + previewDeltaUs)
+                                        .coerceAtLeast(latestClipStartUs + 100_000L)
+                                    latestOnScrubToUs(previewEdgeUs)
                                 }
                             )
                         }
                         .testTag("trim_handle_right_${clip.id}"),
-                    contentAlignment = Alignment.Center
+                    contentAlignment = Alignment.CenterEnd
                 ) {
                     Box(
                         modifier = Modifier
-                            .width(if (isTrimmingRight) 3.dp else 2.5.dp)
-                            .height(rightGripHeight)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surface)
-                    )
+                            .width(rightHandleWidth)
+                            .fillMaxHeight()
+                            .background(laneAccent),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(if (isTrimmingRight) 3.dp else 2.5.dp)
+                                .height(rightGripHeight)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.surface)
+                        )
+                    }
                 }
             }
         }

@@ -86,6 +86,10 @@ fun StudioAudioCustomPanel(
     onSplitAtPlayhead: () -> Unit,
     onReplaceAudio: () -> Unit,
     onResetAudioFx: () -> Unit,
+    isEnvelopeEditMode: Boolean = false,
+    onToggleEnvelopeEditMode: ((Boolean) -> Unit)? = null,
+    onApplyAutoDuckingEnvelope: ((Float) -> Unit)? = null,
+    onClearVolumeEnvelope: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
@@ -627,6 +631,61 @@ fun StudioAudioCustomPanel(
                     hapticsEnabled = hapticsEnabled,
                     testTag = "audio_custom_duck_switch"
                 )
+                if (onApplyAutoDuckingEnvelope != null || onToggleEnvelopeEditMode != null) {
+                    val hasEnvelopePoints = remember(clip.keyframes) {
+                        clip.keyframes.any { it.enabled && it.property == KeyframeProperty.VOLUME }
+                    }
+                    StudioSlider(
+                        label = "Duck Depth",
+                        valueText = "${spec.autoDuckDepthDb.roundToInt()} dB",
+                        value = spec.autoDuckDepthDb.coerceIn(-24f, -4f),
+                        onValueChange = { depthDb ->
+                            onUpdateAudioSpec(spec.copy(autoDuckDepthDb = depthDb))
+                        },
+                        onValueChangeFinished = onBeginEdit,
+                        valueRange = -24f..-4f,
+                        compact = true,
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "audio_custom_duck_depth_slider"
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (onApplyAutoDuckingEnvelope != null) {
+                            StudioBorderlessButton(
+                                text = "Apply Speech Duck",
+                                leadingIcon = AppIcons.Sparkle,
+                                selected = spec.autoDuckEnabled && hasEnvelopePoints,
+                                onClick = { onApplyAutoDuckingEnvelope(spec.autoDuckDepthDb) },
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "audio_apply_speech_duck_button"
+                            )
+                        }
+                        if (onToggleEnvelopeEditMode != null) {
+                            StudioBorderlessButton(
+                                text = if (isEnvelopeEditMode) "Envelope ON" else "Edit Curve",
+                                leadingIcon = AudioIcons.VolumeOn,
+                                selected = isEnvelopeEditMode,
+                                onClick = { onToggleEnvelopeEditMode(!isEnvelopeEditMode) },
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "audio_toggle_envelope_mode_button"
+                            )
+                        }
+                        if (onClearVolumeEnvelope != null && hasEnvelopePoints) {
+                            StudioBorderlessButton(
+                                text = "Clear Curve",
+                                leadingIcon = AppIcons.Refresh,
+                                onClick = onClearVolumeEnvelope,
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "audio_clear_envelope_button"
+                            )
+                        }
+                    }
+                }
                 StudioSettingSwitchRow(
                     title = "Loop Clip",
                     leadingIcon = AppIcons.Refresh,

@@ -33,9 +33,17 @@ import com.kimo.core.export.ExportState
 import com.kimo.core.model.AspectRatioPreset
 import com.kimo.core.model.AudioEnhancementSpec
 import com.kimo.core.model.BrandKitSpec
+import com.kimo.core.color.FloatingScopeMode
+import com.kimo.core.model.CanvasBackgroundSpec
+import com.kimo.core.model.ChromaKeySpec
+import com.kimo.core.model.ClipAttributeCategory
+import com.kimo.core.model.ClipAttributeClipboard
+import com.kimo.core.model.ClipBlendMode
 import com.kimo.core.model.ClipCutoutSpec
 import com.kimo.core.model.ClipTransitionSpec
 import com.kimo.core.model.ColorGradeSpec
+import com.kimo.core.model.HslColorBand
+import com.kimo.core.model.VideoMaskSpec
 import com.kimo.core.model.DoodleAnimationType
 import com.kimo.core.model.DoodleBrushStyle
 import com.kimo.core.model.DoodleLayerSpec
@@ -52,6 +60,7 @@ import com.kimo.core.model.SpeedRampPoint
 import com.kimo.core.model.SubtitleCue
 import com.kimo.core.model.SubtitleStyleSpec
 import com.kimo.core.model.TextOverlayStyleSpec
+import com.kimo.core.model.TimelineMarkerType
 import com.kimo.core.model.TransformSpec
 import com.kimo.core.model.VoiceCharacterPreset
 import com.kimo.core.motion.MotionPresetId
@@ -120,7 +129,17 @@ data class StudioShellState(
     val previewSelectionState: PreviewSelectionState = PreviewSelectionState(),
     val editHistoryEntries: List<EditHistoryEntry> = emptyList(),
     val projectCheckpoints: List<ProjectCheckpoint> = emptyList(),
-    val pendingRecoveryDraft: ProjectRecoveryDraft? = null
+    val pendingRecoveryDraft: ProjectRecoveryDraft? = null,
+    val reversingProgressByClipId: Map<String, Float> = emptyMap(),
+    val clipAttributeClipboard: ClipAttributeClipboard? = null,
+    val trackingProgressByClipId: Map<String, Float> = emptyMap(),
+    val autoReframeProgress: Float? = null,
+    val timelineTrimMode: com.kimo.core.model.TimelineTrimMode = com.kimo.core.model.TimelineTrimMode.NORMAL,
+    val isCompoundMultiSelectMode: Boolean = false,
+    val multiSelectedClipIds: Set<String> = emptySet(),
+    val compoundEditPath: List<String> = emptyList(),
+    val slipPreviewState: com.kimo.core.timeline.TimelineEngine.SlipPreviewState? = null,
+    val slidePreviewState: com.kimo.core.timeline.TimelineEngine.SlidePreviewState? = null
 )
 
 @Stable
@@ -214,7 +233,48 @@ data class StudioTimelineActions(
     val onSlipSelectedClipSourceWindow: (Long) -> Unit = {},
     val onToggleSelectedClipMirror: (Boolean) -> Unit = {},
     val onDetectBeatsForSelectedClip: (Float) -> Unit = {},
-    val onSplitClipAtNextBeat: (Long) -> Unit = {}
+    val onSplitClipAtNextBeat: (Long) -> Unit = {},
+    val onUpdateClipBlendMode: (ClipBlendMode, Float?) -> Unit = { _, _ -> },
+    val onUpdateClipVideoMask: (VideoMaskSpec, Long?, Boolean) -> Unit = { _, _, _ -> },
+    val onToggleClipMaskKeyframe: (Long) -> Unit = {},
+    val onUpdateClipChromaKey: (ChromaKeySpec, Boolean) -> Unit = { _, _ -> },
+    val onAddAdjustmentLayer: (Long) -> Unit = {},
+    val onToggleReverseSelectedClip: () -> Unit = {},
+    val onAddTimelineMarker: (Long) -> Unit = {},
+    val onUpdateTimelineMarker: (String, String, Long, TimelineMarkerType) -> Unit = { _, _, _, _ -> },
+    val onDeleteTimelineMarker: (String) -> Unit = {},
+    val onUpsertVolumeEnvelopePoint: (String, String, String?, Long, Float, Boolean) -> Unit = { _, _, _, _, _, _ -> },
+    val onDeleteVolumeEnvelopePoint: (String, String, String) -> Unit = { _, _, _ -> },
+    val onApplyAutoDuckingEnvelope: (Float) -> Unit = {},
+    val onClearVolumeEnvelope: () -> Unit = {},
+    val onUpdateCanvasBackground: (CanvasBackgroundSpec) -> Unit = {},
+    val onMatchCanvasBackgroundToFrame: (Long) -> Unit = {},
+    val onCopySelectedClipAttributes: () -> Unit = {},
+    val onPasteClipAttributes: (Set<ClipAttributeCategory>, Boolean) -> Unit = { _, _ -> },
+    val onTrackOverlayTarget: (TrackingReticleDraft) -> Unit = {},
+    val onUpdateMotionTrackSmoothness: (Float) -> Unit = {},
+    val onClearClipMotionTrack: () -> Unit = {},
+    val onRunAutoReframeOnClip: (com.kimo.core.model.AutoReframePacing) -> Unit = {},
+    val onAddPrivacyBlurBox: () -> String? = { null },
+    val onAutoDetectPrivacyFaces: () -> Unit = {},
+    val onTrackPrivacyBlurRegion: (com.kimo.core.model.PrivacyBlurRegion) -> Unit = {},
+    val onUpdatePrivacyBlurRegion: (com.kimo.core.model.PrivacyBlurRegion, Boolean) -> Unit = { _, _ -> },
+    val onRemovePrivacyBlurRegion: (String) -> Unit = {},
+    val onSetTimelineTrimMode: (com.kimo.core.model.TimelineTrimMode) -> Unit = {},
+    val onSetCompoundMultiSelectMode: (Boolean) -> Unit = {},
+    val onToggleMultiSelectClipId: (String) -> Unit = {},
+    val onCreateCompoundFromMultiSelect: () -> Unit = {},
+    val onEnterCompoundClip: (String, String) -> Unit = { _, _ -> },
+    val onPopCompoundScope: () -> Unit = {},
+    val onJumpToCompoundLevel: (Int) -> Unit = {},
+    val onUngroupCompoundClip: (String, String) -> Unit = { _, _ -> },
+    val onUngroupActiveCompoundScope: () -> Unit = {},
+    val onPreviewSlipClipWindow: (String, String, Long) -> Unit = { _, _, _ -> },
+    val onCommitSlipClipWindow: (String, String, Long) -> Unit = { _, _, _ -> },
+    val onClearSlipPreview: () -> Unit = {},
+    val onPreviewSlideClipBetweenNeighbors: (String, String, Long) -> Unit = { _, _, _ -> },
+    val onCommitSlideClipBetweenNeighbors: (String, String, Long) -> Unit = { _, _, _ -> },
+    val onClearSlidePreview: () -> Unit = {}
 )
 
 @Stable
@@ -342,6 +402,19 @@ internal class StudioShellUiState {
     var doodleEditClipId by mutableStateOf<String?>(null)
     var doodleReplayEpoch by mutableIntStateOf(0)
     var showSafeZoneOverlay by mutableStateOf(false)
+    var compositeTab by mutableStateOf(StudioCompositeTab.BLEND)
+    var isChromaEyedropperActive by mutableStateOf(false)
+    var isAudioEnvelopeEditMode by mutableStateOf(false)
+    var showFloatingScopes by mutableStateOf(false)
+    var floatingScopeMode by mutableStateOf(FloatingScopeMode.WAVEFORM)
+    var selectedHslBand by mutableStateOf(HslColorBand.RED)
+    var isHslCanvasTouchActive by mutableStateOf(false)
+    var showPasteAttributesDialog by mutableStateOf(false)
+    var isMotionTrackMode by mutableStateOf(false)
+    var trackingReticleDraft by mutableStateOf(TrackingReticleDraft())
+    var autoReframePacing by mutableStateOf(com.kimo.core.model.AutoReframePacing.SMOOTH_CINEMA)
+    var isPrivacyBlurEditMode by mutableStateOf(false)
+    var selectedPrivacyBlurRegionId by mutableStateOf<String?>(null)
 }
 
 @Composable

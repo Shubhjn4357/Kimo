@@ -11,8 +11,13 @@ import com.kimo.core.model.TrackType
 import com.kimo.features.studio.StudioContextualTools
 import com.kimo.features.studio.StudioDoodleEngine
 import com.kimo.features.studio.StudioToolOption
+import com.kimo.features.studio.computePrecisionExpandedPxPerSecDp
+import com.kimo.features.studio.formatTimelineFrameClock
+import com.kimo.features.studio.frameDurationUsForFps
 import com.kimo.features.studio.playheadUsToScrollPx
 import com.kimo.features.studio.scrollPxToPlayheadUs
+import com.kimo.features.studio.snapUsToFrame
+import com.kimo.features.studio.stepFramesUs
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
@@ -45,6 +50,34 @@ class Phase14TimelineCoverDoodleAndMixerTest {
         // Clamping beyond end duration stays cleanly bounded
         val clampedEnd = scrollPxToPlayheadUs(999_999, pxPerSec, totalDurationUs)
         assertEquals(totalDurationUs, clampedEnd)
+    }
+
+    @Test
+    fun framePrecisionExpansionMathStepsAccurately() {
+        val totalUs = 10_000_000L
+        assertEquals(33_333L, frameDurationUsForFps(30))
+        assertEquals(16_667L, frameDurationUsForFps(60))
+
+        // Snapping rounds cleanly to nearest frame boundary
+        val snapped30 = snapUsToFrame(1_015_000L, frameRate = 30, totalDurationUs = totalUs)
+        assertEquals(30L * 33_333L, snapped30)
+
+        // Stepping +1 and -1 frame advances/rewinds strictly by 1 frame duration
+        val plusOne = stepFramesUs(anchorUs = snapped30, deltaFrames = 1, frameRate = 30, totalDurationUs = totalUs)
+        val minusOne = stepFramesUs(anchorUs = snapped30, deltaFrames = -1, frameRate = 30, totalDurationUs = totalUs)
+        assertEquals(31L * 33_333L, plusOne)
+        assertEquals(29L * 33_333L, minusOne)
+
+        // Boundary clamping at 0 and totalDurationUs
+        assertEquals(0L, stepFramesUs(anchorUs = 0L, deltaFrames = -5, frameRate = 30, totalDurationUs = totalUs))
+        assertEquals(totalUs, stepFramesUs(anchorUs = totalUs, deltaFrames = 10, frameRate = 30, totalDurationUs = totalUs))
+
+        // Expanded density spreads frames wide enough for tactile single-frame scrubbing
+        assertTrue(computePrecisionExpandedPxPerSecDp(30) >= 360f)
+        assertTrue(computePrecisionExpandedPxPerSecDp(60) >= 480f)
+
+        // Frame clock displays exact MM:SS · Fxx format
+        assertEquals("00:01 · F05", formatTimelineFrameClock(1_000_000L + 5L * 33_333L, frameRate = 30))
     }
 
     @Test

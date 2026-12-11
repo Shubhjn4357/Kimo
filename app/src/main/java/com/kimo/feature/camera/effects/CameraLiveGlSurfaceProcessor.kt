@@ -386,6 +386,8 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
         private const val EGL_OPENGL_ES3_BIT_KHR = 0x0040
         private const val TILE_WIDTH = 144
         private const val TILE_HEIGHT = 180
+        private const val DUAL_TILE_WIDTH = 540
+        private const val DUAL_TILE_HEIGHT = 720
         private const val MATTE_WIDTH = 240
         private const val MATTE_HEIGHT = 426
         private const val BOKEH_HALF_W = 360
@@ -2525,6 +2527,9 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
     private var tileSamplingEnabled: Boolean = false
 
     @Volatile
+    private var tileHighResMode: Boolean = false
+
+    @Volatile
     private var tileCallback: ((ImageBitmap) -> Unit)? = null
 
     @Volatile
@@ -2625,10 +2630,13 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
     @Volatile
     private var hasAiMask: Boolean = false
 
-    // Crisp 144x180 FBO + 2-slot pooled bitmaps for zero-churn filter/effects thumbnail readback on GL thread
+    // Dynamically sized FBO (144x180 filter tiles OR 540x720 HD Dual-Panel live stream) + 2-slot pooled bitmaps
     private var tileFboId: Int = 0
     private var tileFboTexId: Int = 0
+    private var tileFboWidth: Int = 0
+    private var tileFboHeight: Int = 0
     private var tileReadBuffer: ByteBuffer? = null
+    private var tileByteScratch: ByteArray? = null
     private var tileIntPixels: IntArray? = null
     private val tileBitmapPool: Array<Bitmap?> = arrayOfNulls(2)
     private var tilePoolSlot: Int = 0
@@ -3218,8 +3226,13 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
         hasAiMask = false
     }
 
-    fun setLiveTileSampling(enabled: Boolean, onTileReady: ((ImageBitmap) -> Unit)?) {
+    fun setLiveTileSampling(
+        enabled: Boolean,
+        highResMode: Boolean = false,
+        onTileReady: ((ImageBitmap) -> Unit)?
+    ) {
         tileSamplingEnabled = enabled
+        tileHighResMode = enabled && highResMode
         tileCallback = if (enabled) onTileReady else null
         tileSnapshotCaptured = false
         lastTileCaptureMs = 0L
@@ -3696,11 +3709,15 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
             }
         }
 
-        // Throttled live thumbnail readback (~11fps, 144x180 4:5 aspect-filled offscreen FBO)
-        // keeps filter & effect preview cards crisp while main viewfinder stays 60fps.
+        // Throttled live tile readback:
+        // - Filter/Effect cards: 144x180 @ ~11fps (paused during recording)
+        // - Dual/Multi-Panel live split: crisp 540x720 HD @ ~20fps (stays live during recording!)
         val nowMs = SystemClock.uptimeMillis()
-        if (hasPreviewSurface && tileSamplingEnabled && !recordingActive && tileCallback != null) {
-            if (!tileSnapshotCaptured || (nowMs - lastTileCaptureMs) >= 90L) {
+        val allowTileSample = hasPreviewSurface && tileSamplingEnabled && tileCallback != null &&
+            (!recordingActive || tileHighResMode)
+        if (allowTileSample) {
+            val minIntervalMs = if (tileHighResMode) 50L else 90L
+            if (!tileSnapshotCaptured || (nowMs - lastTileCaptureMs) >= minIntervalMs) {
                 tileSnapshotCaptured = true
                 lastTileCaptureMs = nowMs
                 if (makeCurrent(pbufferSurface)) {
@@ -4545,10 +4562,12 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
      */
     private fun captureTinyTileOnGlThread(matrix: FloatArray, srcAspect: Float) {
         val cb = tileCallback ?: return
-        ensureTileFboInitialized()
-        if (tileFboId == 0) return
+        val targetW = if (tileHighResMode) DUAL_TILE_WIDTH else TILE_WIDTH
+        val targetH = if (tileHighResMode) DUAL_TILE_HEIGHT else TILE_HEIGHT
+        ensureTileFboInitialized(targetW, targetH)
+        if (tileFboId == 0 || tileFboWidth != targetW || tileFboHeight != targetH) return
 
-        val tileAspect = TILE_WIDTH.toFloat() / TILE_HEIGHT.toFloat()
+        val tileAspect = targetW.toFloat() / targetH.toFloat()
         computeAspectFillTextureMatrix(
             uprightMatrix = matrix,
             srcAspect = srcAspect,
@@ -4557,41 +4576,70 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
             scratchCropMat = tileCropScratchMat
         )
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, tileFboId)
-        GLES20.glViewport(0, 0, TILE_WIDTH, TILE_HEIGHT)
+        GLES20.glViewport(0, 0, targetW, targetH)
         drawPassthrough(tileAspectFillMat)
 
-        val buf = tileReadBuffer ?: ByteBuffer.allocateDirect(TILE_WIDTH * TILE_HEIGHT * 4)
-            .order(ByteOrder.nativeOrder())
-            .also { tileReadBuffer = it }
-        buf.rewind()
-        GLES20.glReadPixels(0, 0, TILE_WIDTH, TILE_HEIGHT, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buf)
+        val pixelCount = targetW * targetH
+        val byteCount = pixelCount * 4
+        val buf = tileReadBuffer?.takeIf { it.capacity() >= byteCount }
+            ?: ByteBuffer.allocateDirect(byteCount)
+                .order(ByteOrder.nativeOrder())
+                .also { tileReadBuffer = it }
+        buf.clear()
+        GLES20.glReadPixels(0, 0, targetW, targetH, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buf)
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
 
-        val pixels = tileIntPixels ?: IntArray(TILE_WIDTH * TILE_HEIGHT).also { tileIntPixels = it }
+        val bytes = tileByteScratch?.takeIf { it.size >= byteCount }
+            ?: ByteArray(byteCount).also { tileByteScratch = it }
         buf.rewind()
+        buf.get(bytes, 0, byteCount)
+
+        val pixels = tileIntPixels?.takeIf { it.size >= pixelCount }
+            ?: IntArray(pixelCount).also { tileIntPixels = it }
         val mirrorHoriz = shouldMirrorLiveTile(isFrontLensFacing, matrix)
         // Flip Y while converting RGBA bytes to ARGB ints for Android Bitmap; mirror X strictly on Front camera
-        for (row in 0 until TILE_HEIGHT) {
-            val dstRowOffset = (TILE_HEIGHT - 1 - row) * TILE_WIDTH
-            for (col in 0 until TILE_WIDTH) {
-                val r = buf.get().toInt() and 0xFF
-                val g = buf.get().toInt() and 0xFF
-                val b = buf.get().toInt() and 0xFF
-                val a = buf.get().toInt() and 0xFF
-                val dstCol = if (mirrorHoriz) (TILE_WIDTH - 1 - col) else col
-                pixels[dstRowOffset + dstCol] = (a shl 24) or (r shl 16) or (g shl 8) or b
+        var srcIdx = 0
+        if (mirrorHoriz) {
+            for (row in 0 until targetH) {
+                val dstRowEnd = (targetH - 1 - row) * targetW + (targetW - 1)
+                for (col in 0 until targetW) {
+                    val r = bytes[srcIdx].toInt() and 0xFF
+                    val g = bytes[srcIdx + 1].toInt() and 0xFF
+                    val b = bytes[srcIdx + 2].toInt() and 0xFF
+                    val a = bytes[srcIdx + 3].toInt() and 0xFF
+                    srcIdx += 4
+                    pixels[dstRowEnd - col] = (a shl 24) or (r shl 16) or (g shl 8) or b
+                }
+            }
+        } else {
+            for (row in 0 until targetH) {
+                val dstRowOffset = (targetH - 1 - row) * targetW
+                for (col in 0 until targetW) {
+                    val r = bytes[srcIdx].toInt() and 0xFF
+                    val g = bytes[srcIdx + 1].toInt() and 0xFF
+                    val b = bytes[srcIdx + 2].toInt() and 0xFF
+                    val a = bytes[srcIdx + 3].toInt() and 0xFF
+                    srcIdx += 4
+                    pixels[dstRowOffset + col] = (a shl 24) or (r shl 16) or (g shl 8) or b
+                }
             }
         }
         val existingBmp = tileBitmapPool[tilePoolSlot]
-        val bmp = if (existingBmp != null && !existingBmp.isRecycled && existingBmp.isMutable) {
+        val bmp = if (
+            existingBmp != null &&
+            !existingBmp.isRecycled &&
+            existingBmp.isMutable &&
+            existingBmp.width == targetW &&
+            existingBmp.height == targetH
+        ) {
             existingBmp
         } else {
-            Bitmap.createBitmap(TILE_WIDTH, TILE_HEIGHT, Bitmap.Config.ARGB_8888).also {
+            Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888).also {
                 tileBitmapPool[tilePoolSlot] = it
             }
         }
         tilePoolSlot = 1 - tilePoolSlot
-        bmp.setPixels(pixels, 0, TILE_WIDTH, 0, 0, TILE_WIDTH, TILE_HEIGHT)
+        bmp.setPixels(pixels, 0, targetW, 0, 0, targetW, targetH)
         val imageBitmap = bmp.asImageBitmap()
         mainHandler.post {
             if (tileSamplingEnabled && !released.get()) {
@@ -4617,7 +4665,9 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
         effNeedsMatte: Boolean
     ) {
         val cb = histogramCallback ?: return
-        ensureTileFboInitialized()
+        val histTargetW = if (tileHighResMode) DUAL_TILE_WIDTH else TILE_WIDTH
+        val histTargetH = if (tileHighResMode) DUAL_TILE_HEIGHT else TILE_HEIGHT
+        ensureTileFboInitialized(histTargetW, histTargetH)
         if (tileFboId == 0) return
 
         val histW = 64
@@ -4657,8 +4707,19 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
         }
     }
 
-    private fun ensureTileFboInitialized() {
-        if (tileFboId != 0) return
+    private fun ensureTileFboInitialized(targetW: Int = TILE_WIDTH, targetH: Int = TILE_HEIGHT) {
+        if (tileFboId != 0 && tileFboWidth == targetW && tileFboHeight == targetH) return
+        if (tileFboId != 0) {
+            GLES20.glDeleteFramebuffers(1, intArrayOf(tileFboId), 0)
+            tileFboId = 0
+        }
+        if (tileFboTexId != 0) {
+            GLES20.glDeleteTextures(1, intArrayOf(tileFboTexId), 0)
+            tileFboTexId = 0
+        }
+        tileFboWidth = 0
+        tileFboHeight = 0
+
         val fbos = IntArray(1)
         val texs = IntArray(1)
         GLES20.glGenFramebuffers(1, fbos, 0)
@@ -4672,8 +4733,8 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
             GLES20.GL_TEXTURE_2D,
             0,
             GLES20.GL_RGBA,
-            TILE_WIDTH,
-            TILE_HEIGHT,
+            targetW,
+            targetH,
             0,
             GLES20.GL_RGBA,
             GLES20.GL_UNSIGNED_BYTE,
@@ -4692,6 +4753,8 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
         if (status == GLES20.GL_FRAMEBUFFER_COMPLETE) {
             tileFboId = fbos[0]
             tileFboTexId = texs[0]
+            tileFboWidth = targetW
+            tileFboHeight = targetH
         } else {
             GLES20.glDeleteFramebuffers(1, fbos, 0)
             GLES20.glDeleteTextures(1, texs, 0)
@@ -5543,7 +5606,10 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
                     GLES20.glDeleteTextures(1, intArrayOf(tileFboTexId), 0)
                     tileFboTexId = 0
                 }
+                tileFboWidth = 0
+                tileFboHeight = 0
                 tileReadBuffer = null
+                tileByteScratch = null
                 tileIntPixels = null
                 tileBitmapPool[0] = null
                 tileBitmapPool[1] = null
@@ -5554,6 +5620,7 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
 
     fun release() {
         tileSamplingEnabled = false
+        tileHighResMode = false
         tileCallback = null
         val h = glHandler
         val t = glThread
@@ -5700,7 +5767,10 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
             eglDisplay = null
             eglConfig = null
             effectErrorCallback = null
+            tileFboWidth = 0
+            tileFboHeight = 0
             tileReadBuffer = null
+            tileByteScratch = null
             tileIntPixels = null
             tileBitmapPool[0] = null
             tileBitmapPool[1] = null

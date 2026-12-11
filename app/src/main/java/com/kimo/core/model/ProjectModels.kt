@@ -128,7 +128,13 @@ enum class KeyframeProperty {
     CONTRAST,
     SATURATION,
     TEXT_TRACKING,
-    TEXT_PROGRESS
+    TEXT_PROGRESS,
+    MASK_CENTER_X,
+    MASK_CENTER_Y,
+    MASK_WIDTH,
+    MASK_HEIGHT,
+    MASK_ROTATION,
+    MASK_FEATHER
 }
 
 enum class KeyframeButtonState {
@@ -241,6 +247,7 @@ data class AudioEnhancementSpec(
     val channelMode: AudioChannelMode = AudioChannelMode.STEREO,
     val loopEnabled: Boolean = false,
     val autoDuckEnabled: Boolean = true,
+    val autoDuckDepthDb: Float = -12f,
     val deepFilterEnabled: Boolean = true,
     val forceLiveNeuralPreview: Boolean = false,
     // J-Cut (sound starts early before video) & L-Cut (sound carries over after video) overlap in ms
@@ -296,6 +303,8 @@ data class ColorGradeSpec(
     val hslHueShift: Float = 0f,    // -180f..180f
     val hslSaturation: Float = 0f,  // -1f..1f
     val hslLuminance: Float = 0f,   // -0.5f..0.5f
+    // Phase 3: 8-Channel Selective Secondary HSL Mixer
+    val hslBands: Map<HslColorBand, HslBandAdjustment> = emptyMap(),
     // Color Wheels
     val shadowsWheel: ColorWheelOffset = ColorWheelOffset(),
     val midtonesWheel: ColorWheelOffset = ColorWheelOffset(),
@@ -307,6 +316,79 @@ data class ColorGradeSpec(
     val lutRedGain: Float = 1f,
     val lutGreenGain: Float = 1f,
     val lutBlueGain: Float = 1f
+)
+
+@Serializable
+enum class HslColorBand(
+    val label: String,
+    val centerHueDeg: Float,
+    val swatchHex: Long
+) {
+    RED("Red", 0f, 0xFFEF4444L),
+    ORANGE("Orange", 30f, 0xFFF97316L),
+    YELLOW("Yellow", 60f, 0xFFEAB308L),
+    GREEN("Green", 120f, 0xFF22C55EL),
+    AQUA("Aqua", 180f, 0xFF06B6D4L),
+    BLUE("Blue", 240f, 0xFF3B82F6L),
+    PURPLE("Purple", 280f, 0xFFA855F7L),
+    MAGENTA("Magenta", 325f, 0xFFEC4899L)
+}
+
+@Serializable
+data class HslBandAdjustment(
+    val hueShiftDeg: Float = 0f,      // -60f..+60f
+    val saturationDelta: Float = 0f,  // -1f..+1f
+    val luminanceDelta: Float = 0f    // -1f..+1f
+) {
+    val isNeutral: Boolean
+        get() = kotlin.math.abs(hueShiftDeg) < 0.25f &&
+            kotlin.math.abs(saturationDelta) < 0.005f &&
+            kotlin.math.abs(luminanceDelta) < 0.005f
+}
+
+@Serializable
+enum class CanvasBackgroundMode(val label: String) {
+    BLACK("Black"),
+    BLUR_LIGHT("Blur Low"),
+    BLUR_MEDIUM("Blur Mid"),
+    BLUR_STRONG("Blur High"),
+    SOLID("Solid"),
+    GRADIENT("Gradient")
+}
+
+@Serializable
+data class CanvasBackgroundSpec(
+    val mode: CanvasBackgroundMode = CanvasBackgroundMode.BLACK,
+    val primaryColorHex: Long = 0xFF0E131FL,
+    val secondaryColorHex: Long = 0xFF1F2A44L,
+    val gradientAngleDeg: Float = 135f
+)
+
+@Serializable
+enum class ClipAttributeCategory(val label: String) {
+    COLOR("Color & LUT"),
+    HSL("8-Band HSL"),
+    AUDIO("Audio FX"),
+    MOTION("Motion & Transform"),
+    MASK("Video Mask"),
+    BLEND("Blend Mode"),
+    CHROMA("Chroma Key")
+}
+
+@Serializable
+data class ClipAttributeClipboard(
+    val sourceClipId: String,
+    val sourceClipLabel: String,
+    val colorGrade: ColorGradeSpec = ColorGradeSpec(),
+    val audioEnhancement: AudioEnhancementSpec = AudioEnhancementSpec(),
+    val transform: TransformSpec = TransformSpec(),
+    val keyframes: List<Keyframe> = emptyList(),
+    val videoMask: VideoMaskSpec = VideoMaskSpec(),
+    val blendMode: ClipBlendMode = ClipBlendMode.NORMAL,
+    val chromaKey: ChromaKeySpec = ChromaKeySpec(),
+    val effects: List<EffectSpec> = emptyList(),
+    val restylePresetId: String? = null,
+    val restyleIntensity: Float = 0.85f
 )
 
 @Serializable
@@ -592,6 +674,121 @@ data class ClipCutoutSpec(
 )
 
 @Serializable
+enum class ClipBlendMode(val label: String) {
+    NORMAL("Normal"),
+    SCREEN("Screen"),
+    MULTIPLY("Multiply"),
+    OVERLAY("Overlay"),
+    ADD("Add"),
+    SOFT_LIGHT("Soft Light"),
+    DARKEN("Darken"),
+    LIGHTEN("Lighten")
+}
+
+@Serializable
+enum class VideoMaskShape(val label: String) {
+    NONE("None"),
+    LINEAR("Split"),
+    MIRROR("Mirror"),
+    CIRCLE("Circle"),
+    RECTANGLE("Rect"),
+    HEART("Heart"),
+    STAR("Star")
+}
+
+@Serializable
+data class VideoMaskSpec(
+    val shape: VideoMaskShape = VideoMaskShape.NONE,
+    val centerX: Float = 0.5f,
+    val centerY: Float = 0.5f,
+    val width: Float = 0.62f,
+    val height: Float = 0.62f,
+    val cornerRadius: Float = 0.14f,
+    val rotationDegrees: Float = 0f,
+    val feather: Float = 0.06f,
+    val inverted: Boolean = false
+) {
+    val isActive: Boolean get() = shape != VideoMaskShape.NONE
+}
+
+@Serializable
+data class ChromaKeySpec(
+    val enabled: Boolean = false,
+    val keyColorHex: Long = 0xFF00D464L,
+    val strength: Float = 0.34f,
+    val feather: Float = 0.14f,
+    val spillSuppression: Float = 0.45f,
+    val showAlphaMatte: Boolean = false
+)
+
+@Serializable
+enum class TrackingMode(val label: String) {
+    FACE_LOCK("Auto Face"),
+    PATCH_2D("Object Patch")
+}
+
+@Serializable
+enum class AutoReframePacing(
+    val label: String,
+    val smoothingAlpha: Float,
+    val deadZoneFraction: Float
+) {
+    LOCKED("Locked", smoothingAlpha = 0.09f, deadZoneFraction = 0.085f),
+    SMOOTH_CINEMA("Smooth Cinema", smoothingAlpha = 0.20f, deadZoneFraction = 0.040f),
+    DYNAMIC_ACTION("Dynamic Action", smoothingAlpha = 0.48f, deadZoneFraction = 0.015f)
+}
+
+@Serializable
+data class MotionTrackBinding(
+    val sourceVideoClipId: String,
+    val mode: TrackingMode = TrackingMode.PATCH_2D,
+    val targetBoxLeft: Float = 0.38f,
+    val targetBoxTop: Float = 0.38f,
+    val targetBoxRight: Float = 0.62f,
+    val targetBoxBottom: Float = 0.62f,
+    val smoothness: Float = 0.55f,
+    val pinPosition: Boolean = true,
+    val pinScale: Boolean = true
+)
+
+@Serializable
+enum class PrivacyBlurShape(val label: String) {
+    RECTANGLE("Rect"),
+    ELLIPSE("Ellipse")
+}
+
+@Serializable
+enum class PrivacyBlurStyle(val label: String) {
+    MOSAIC("Mosaic"),
+    GAUSSIAN("Gaussian")
+}
+
+@Serializable
+data class PrivacyBlurKeyframe(
+    val timeOffsetUs: Long,
+    val centerX: Float,
+    val centerY: Float,
+    val width: Float,
+    val height: Float
+)
+
+@Serializable
+data class PrivacyBlurRegion(
+    val id: String,
+    val label: String = "Blur 1",
+    val shape: PrivacyBlurShape = PrivacyBlurShape.ELLIPSE,
+    val style: PrivacyBlurStyle = PrivacyBlurStyle.MOSAIC,
+    val intensity: Float = 0.72f,
+    val feather: Float = 0.18f,
+    val centerX: Float = 0.5f,
+    val centerY: Float = 0.5f,
+    val width: Float = 0.24f,
+    val height: Float = 0.24f,
+    val enabled: Boolean = true,
+    val keyframes: List<PrivacyBlurKeyframe> = emptyList()
+)
+
+@Serializable
 data class EditorClip(
     val id: String,
     val assetId: String,
@@ -634,7 +831,52 @@ data class EditorClip(
     // Multi-point Speed Ramping Curve with optional smooth frame blending
     val speedRampPresetName: String? = null,
     val speedRampPoints: List<SpeedRampPoint> = emptyList(),
-    val speedRampOpticalBlend: Boolean = true
+    val speedRampOpticalBlend: Boolean = true,
+    // Phase 1 Pro Compositing: Blend Modes, Parametric Video Masking, Chroma Key
+    val blendMode: ClipBlendMode = ClipBlendMode.NORMAL,
+    val videoMask: VideoMaskSpec = VideoMaskSpec(),
+    val chromaKey: ChromaKeySpec = ChromaKeySpec(),
+    // Phase 2 Essential Clip Tools: Reverse & Freeze metadata
+    val isReversed: Boolean = false,
+    val reversedAssetPath: String? = null,
+    val isFreezeFrame: Boolean = false,
+    // Phase 4 Motion Tracking & Tracked Privacy Blur / Mosaic
+    val motionTrackBinding: MotionTrackBinding? = null,
+    val privacyBlurRegions: List<PrivacyBlurRegion> = emptyList(),
+    // Phase 5 Compound / Nested Clips
+    val compoundSpecId: String? = null
+)
+
+@Serializable
+enum class TimelineTrimMode(val label: String) {
+    NORMAL("Normal"),
+    SLIP("Slip"),
+    SLIDE("Slide")
+}
+
+@Serializable
+data class CompoundClipSpec(
+    val id: String,
+    val name: String,
+    val innerTracks: List<EditorTrack>,
+    val durationUs: Long,
+    val accentColorHex: Long = 0xFF14B8A6L
+)
+
+@Serializable
+enum class TimelineMarkerType(val label: String) {
+    CHAPTER("Chapter"),
+    BEAT("Beat"),
+    NOTE("Note")
+}
+
+@Serializable
+data class TimelineMarker(
+    val id: String,
+    val timeUs: Long,
+    val label: String = "",
+    val colorHex: Long = 0xFFF5C451L,
+    val type: TimelineMarkerType = TimelineMarkerType.CHAPTER
 )
 
 @Serializable
@@ -701,6 +943,9 @@ data class EditorProject(
     val links: List<ProjectLinkSpec> = emptyList(),
     val activeFrame: CameraFrameCustomization? = null,
     val splitCollage: MultiPanelState? = null,
+    val canvasBackground: CanvasBackgroundSpec = CanvasBackgroundSpec(),
+    val markers: List<TimelineMarker> = emptyList(),
+    val compoundClips: List<CompoundClipSpec> = emptyList(),
     val durationUs: Long = 0L,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()

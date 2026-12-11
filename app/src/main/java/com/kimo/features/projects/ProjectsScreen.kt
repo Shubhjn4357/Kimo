@@ -68,11 +68,14 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -827,7 +830,11 @@ fun ProjectsScreen(
                         contentPadding = PaddingValues(bottom = 84.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
-                        itemsIndexed(filtered, key = { _, p -> p.id }) { index, project ->
+                        itemsIndexed(
+                            items = filtered,
+                            key = { _, p -> p.id },
+                            contentType = { _, _ -> "project_card" }
+                        ) { index, project ->
                             val isCtxSelected = if (multiSelectMode) {
                                 project.id in selectedProjectIds
                             } else {
@@ -1301,16 +1308,28 @@ private fun ProjectListCard(
         ProjectStatus.entries.firstOrNull { it.name == project.status } ?: ProjectStatus.DRAFT
     }
     val context = LocalContext.current
-    val storageLabel = remember(project.id, project.thumbnailUri, project.exportThumbnailPath, project.assetCount) {
-        var bytes = 0L
-        project.thumbnailUri?.takeIf { it.startsWith("/") }?.let { bytes += File(it).takeIf { f -> f.exists() }?.length() ?: 0L }
-        project.exportThumbnailPath?.takeIf { it.startsWith("/") }?.let { bytes += File(it).takeIf { f -> f.exists() }?.length() ?: 0L }
-        val projDir = File(context.filesDir, "projects/${project.id}")
-        if (projDir.exists()) {
-            projDir.walkTopDown().filter { it.isFile }.forEach { bytes += it.length() }
+    val storageLabel by produceState(
+        initialValue = "",
+        project.id,
+        project.thumbnailUri,
+        project.exportThumbnailPath,
+        project.assetCount
+    ) {
+        value = withContext(Dispatchers.IO) {
+            var bytes = 0L
+            project.thumbnailUri?.takeIf { it.startsWith("/") }?.let {
+                bytes += File(it).takeIf { f -> f.exists() }?.length() ?: 0L
+            }
+            project.exportThumbnailPath?.takeIf { it.startsWith("/") }?.let {
+                bytes += File(it).takeIf { f -> f.exists() }?.length() ?: 0L
+            }
+            val projDir = File(context.filesDir, "projects/${project.id}")
+            if (projDir.exists()) {
+                projDir.walkTopDown().filter { it.isFile }.forEach { bytes += it.length() }
+            }
+            val mb = bytes / (1024.0 * 1024.0)
+            if (mb >= 0.1) String.format(Locale.US, "%.1f MB", mb) else "<0.1 MB"
         }
-        val mb = bytes / (1024.0 * 1024.0)
-        if (mb >= 0.1) String.format(Locale.US, "%.1f MB", mb) else "<0.1 MB"
     }
     val thumbModel: Any? = remember(project.thumbnailUri) {
         val raw = project.thumbnailUri?.trim()?.takeIf { it.isNotEmpty() } ?: return@remember null
@@ -1463,7 +1482,11 @@ private fun ProjectListCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "${project.assetCount} clips • $storageLabel • $dateLabel",
+                    text = if (storageLabel.isNotEmpty()) {
+                        "${project.assetCount} clips • $storageLabel • $dateLabel"
+                    } else {
+                        "${project.assetCount} clips • $dateLabel"
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
                     maxLines = 1,

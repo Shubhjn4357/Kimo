@@ -649,7 +649,18 @@ class CameraViewModel(
     }
 
     fun swapDualCamera() {
-        _uiState.update { it.copy(dualCameraSwapped = !it.dualCameraSwapped) }
+        val cur = _uiState.value
+        if (cur.isDualHardwareConcurrentActive) {
+            _uiState.update {
+                val nextSwapped = !it.dualCameraSwapped
+                it.copy(
+                    dualCameraSwapped = nextSwapped,
+                    statusBanner = if (nextSwapped) "Dual • Front + Rear" else "Dual • Rear + Front"
+                )
+            }
+        } else {
+            toggleLensFacing()
+        }
     }
 
     // ---- Multi-Panel Split (2 / 3 / 4 Frames) & Per-Panel Gestures ----
@@ -829,6 +840,30 @@ class CameraViewModel(
             }
         }
     }
+
+    /**
+     * Freezes the current camera frame into [slotIndex] and immediately flips to the opposite lens
+     * so single-ISP phones can capture true Front + Back dual layouts in one effortless tap.
+     */
+    fun freezeSlotAndFlipCamera(slotIndex: Int, snapshot: android.graphics.Bitmap?) {
+        if (snapshot != null && !snapshot.isRecycled) {
+            val copy = snapshot.copy(android.graphics.Bitmap.Config.ARGB_8888, false)
+            if (copy != null) {
+                _frozenPanelBitmaps.value = _frozenPanelBitmaps.value + (slotIndex to copy)
+            }
+        }
+        val state = _uiState.value
+        val nextSlot = (slotIndex + 1) % state.multiPanel.layout.panelCount.coerceAtLeast(1)
+        _uiState.update { cur ->
+            cur.copy(multiPanel = cur.multiPanel.copy(activeSlotIndex = nextSlot))
+        }
+        if (state.isDualHardwareConcurrentActive) {
+            swapDualCamera()
+        } else {
+            toggleLensFacing()
+        }
+    }
+
 
     private val multiPanelVideoPositionsMs = java.util.concurrent.ConcurrentHashMap<Int, Long>()
 
@@ -2740,6 +2775,13 @@ class CameraViewModel(
         val rawDngFile = if (state.quality.rawCaptureEnabled && (state.captureMode == CameraCaptureMode.PHOTO || state.captureMode == CameraCaptureMode.PORTRAIT || state.captureMode == CameraCaptureMode.PRO)) {
             File(recordingProcessor.recordingsDirectory(), "raw_$stamp.dng")
         } else null
+        val secondaryDualSnap = if (state.isDualOrMultiPanelActive && state.isDualHardwareConcurrentActive) {
+            cameraController.snapshotSecondaryPreviewBitmap()?.let { raw ->
+                val copy = raw.copy(android.graphics.Bitmap.Config.ARGB_8888, false)
+                if (!raw.isRecycled) raw.recycle()
+                copy
+            }
+        } else null
 
         val handleSavedStill: (File?, File?, Boolean, Boolean, Boolean, String?) -> Unit =
             { savedJpeg, savedDng, usedFastSnap, usedBurst, isUltraHdr, err ->
@@ -2830,11 +2872,14 @@ class CameraViewModel(
                                         }
                                         val multi = com.kimo.feature.camera.effects.CameraFrameBitmapRenderer.composeMultiPanelBitmap(
                                             primaryBitmap = composed,
-                                            secondaryBitmap = null,
+                                            secondaryBitmap = secondaryDualSnap?.takeIf { !it.isRecycled },
                                             frozenSlotBitmaps = effectiveFrozen,
                                             panelState = state.multiPanel
                                         )
                                         liveVideoFrames.values.forEach { if (!it.isRecycled) it.recycle() }
+                                        if (secondaryDualSnap != null && !secondaryDualSnap.isRecycled) {
+                                            secondaryDualSnap.recycle()
+                                        }
                                         if (multi !== composed) {
                                             composed.recycle()
                                             composed = multi

@@ -170,13 +170,37 @@ private fun StudioShellReadyBody(
             ui.isFullscreenPreview -> ui.isFullscreenPreview = false
             ui.showEditorTeleprompter -> ui.showEditorTeleprompter = false
             ui.showVoiceoverRecordBar -> ui.showVoiceoverRecordBar = false
+            state.compoundEditPath.isNotEmpty() -> timelineActions.onPopCompoundScope()
             else -> projectActions.onBack()
+        }
+    }
+
+    val scopedProject = remember(project, state.compoundEditPath) {
+        com.kimo.core.timeline.TimelineEngine.resolveScopedProjectForCompound(
+            rootProject = project,
+            compoundPath = state.compoundEditPath
+        )
+    }
+    val compoundBreadcrumbLabels = remember(project.compoundClips, state.compoundEditPath) {
+        state.compoundEditPath.map { specId ->
+            val label = project.compoundClips.firstOrNull { it.id == specId }?.name ?: "Compound"
+            specId to label
         }
     }
 
     LaunchedEffect(state.selectedClipId) {
         if (state.selectedClipId != null) {
             ui.forceGlobalTools = false
+        }
+        ui.isChromaEyedropperActive = false
+        ui.isHslCanvasTouchActive = false
+    }
+    LaunchedEffect(ui.activeTool, ui.compositeTab) {
+        if (ui.activeTool != StudioToolOption.COMPOSITE || ui.compositeTab != StudioCompositeTab.CHROMA) {
+            ui.isChromaEyedropperActive = false
+        }
+        if (ui.activeTool != StudioToolOption.COLOR) {
+            ui.isHslCanvasTouchActive = false
         }
     }
 
@@ -212,7 +236,7 @@ private fun StudioShellReadyBody(
     val timelineUiState by timelineViewModel.uiState.collectAsStateWithLifecycle()
 
     val playback = rememberStudioPlaybackController(
-        project = project,
+        project = scopedProject,
         context = context,
         view = view,
         thumbnailsByAssetId = state.thumbnailsByAssetId,
@@ -326,7 +350,7 @@ private fun StudioShellReadyBody(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f),
-                    project = project,
+                    project = scopedProject,
                     player = playback.player,
                     hardwarePlayerActive = playback.hardwarePlayerActive,
                     playheadUs = playback.playheadUs,
@@ -381,6 +405,9 @@ private fun StudioShellReadyBody(
                     },
                     onPausePlayback = playback.onPausePlayback,
                     onPauseForScrub = playback.onPausePlaybackForScrub,
+                    onScrubStart = playback.onScrubStart,
+                    onScrubToUs = playback.onScrubToUs,
+                    onScrubEnd = playback.onScrubEnd,
                     onSeekToUs = playback.onSeekToUs,
                     onTogglePlayPause = playback.onTogglePlayPause,
                     onTimelineZoomChange = timelineActions.onTimelineZoomChange,
@@ -461,7 +488,98 @@ private fun StudioShellReadyBody(
                     onOpenAddTextDialog = {
                         ui.addTextInput = ""
                         ui.showAddTextDialog = true
-                    }
+                    },
+                    isMaskEditMode = ui.activeTool == StudioToolOption.COMPOSITE &&
+                        ui.compositeTab == StudioCompositeTab.MASK,
+                    isChromaEyedropperActive = ui.activeTool == StudioToolOption.COMPOSITE &&
+                        ui.compositeTab == StudioCompositeTab.CHROMA &&
+                        ui.isChromaEyedropperActive,
+                    onUpdateVideoMask = { mask, recordUndo ->
+                        timelineActions.onUpdateClipVideoMask(mask, playback.playheadUs, recordUndo)
+                    },
+                    onToggleMaskKeyframe = {
+                        timelineActions.onToggleClipMaskKeyframe(playback.playheadUs)
+                    },
+                    onSampleChromaColor = { sampledHex, commit ->
+                        val base = playback.effectiveVisualClip?.chromaKey ?: com.kimo.core.model.ChromaKeySpec()
+                        timelineActions.onUpdateClipChromaKey(
+                            base.copy(enabled = true, keyColorHex = sampledHex),
+                            commit
+                        )
+                    },
+                    onDismissChromaEyedropper = { ui.isChromaEyedropperActive = false },
+                    isAudioEnvelopeEditMode = ui.isAudioEnvelopeEditMode,
+                    reversingProgressByClipId = state.reversingProgressByClipId,
+                    onToggleAudioEnvelopeEditMode = { ui.isAudioEnvelopeEditMode = it },
+                    onAddMarkerAtUs = timelineActions.onAddTimelineMarker,
+                    onUpdateMarker = timelineActions.onUpdateTimelineMarker,
+                    onDeleteMarker = timelineActions.onDeleteTimelineMarker,
+                    onUpsertVolumeEnvelopePoint = timelineActions.onUpsertVolumeEnvelopePoint,
+                    onDeleteVolumeEnvelopePoint = timelineActions.onDeleteVolumeEnvelopePoint,
+                    showFloatingScopes = ui.showFloatingScopes,
+                    floatingScopeMode = ui.floatingScopeMode,
+                    onCycleFloatingScopeMode = { nextMode -> ui.floatingScopeMode = nextMode },
+                    onDismissFloatingScopes = { ui.showFloatingScopes = false },
+                    isHslCanvasTouchActive = ui.activeTool == StudioToolOption.COLOR && ui.isHslCanvasTouchActive,
+                    selectedHslBand = ui.selectedHslBand,
+                    onSelectHslBand = { band -> ui.selectedHslBand = band },
+                    onUpdateHslBandFromCanvas = { band, adj, commit ->
+                        val baseGrade = playback.effectiveVisualClip?.colorGrade
+                            ?: com.kimo.core.model.ColorGradeSpec()
+                        val nextBands = baseGrade.hslBands.toMutableMap()
+                        if (adj.isNeutral) nextBands.remove(band) else nextBands[band] = adj
+                        if (commit) timelineActions.onBeginTransformEdit()
+                        timelineActions.onUpdateColorGrade(
+                            baseGrade.copy(enabled = true, hslBands = nextBands)
+                        )
+                    },
+                    onDismissHslCanvasTouch = { ui.isHslCanvasTouchActive = false },
+                    isMotionTrackMode = ui.isMotionTrackMode,
+                    trackingReticleDraft = ui.trackingReticleDraft,
+                    trackingProgress = playback.effectiveVisualClip?.let { state.trackingProgressByClipId[it.id] },
+                    onTrackingReticleChange = { next -> ui.trackingReticleDraft = next },
+                    onStartMotionTrack = { draft ->
+                        playback.onPausePlayback()
+                        timelineActions.onTrackOverlayTarget(draft)
+                    },
+                    onDismissMotionTrack = { ui.isMotionTrackMode = false },
+                    isPrivacyBlurEditMode = ui.activeTool == StudioToolOption.COMPOSITE &&
+                        ui.compositeTab == StudioCompositeTab.PRIVACY &&
+                        ui.isPrivacyBlurEditMode,
+                    selectedPrivacyBlurRegionId = ui.selectedPrivacyBlurRegionId,
+                    onSelectPrivacyBlurRegion = { id -> ui.selectedPrivacyBlurRegionId = id },
+                    onUpdatePrivacyBlurRegion = timelineActions.onUpdatePrivacyBlurRegion,
+                    onTrackPrivacyBlurRegion = { reg ->
+                        playback.onPausePlayback()
+                        timelineActions.onTrackPrivacyBlurRegion(reg)
+                    },
+                    onDismissPrivacyBlurEdit = { ui.isPrivacyBlurEditMode = false },
+                    autoReframeProgress = state.autoReframeProgress,
+                    onQuickAutoReframe = {
+                        playback.onPausePlayback()
+                        timelineActions.onRunAutoReframeOnClip(ui.autoReframePacing)
+                    },
+                    trimMode = state.timelineTrimMode,
+                    onTrimModeChange = timelineActions.onSetTimelineTrimMode,
+                    isCompoundMultiSelectMode = state.isCompoundMultiSelectMode,
+                    multiSelectedClipIds = state.multiSelectedClipIds,
+                    onToggleCompoundMultiSelectMode = timelineActions.onSetCompoundMultiSelectMode,
+                    onToggleMultiSelectClipId = timelineActions.onToggleMultiSelectClipId,
+                    onCreateCompoundFromMultiSelect = timelineActions.onCreateCompoundFromMultiSelect,
+                    onEnterCompoundClip = timelineActions.onEnterCompoundClip,
+                    onUngroupCompoundClip = timelineActions.onUngroupCompoundClip,
+                    compoundBreadcrumbLabels = compoundBreadcrumbLabels,
+                    onJumpToCompoundBreadcrumb = timelineActions.onJumpToCompoundLevel,
+                    onExitCompoundScope = timelineActions.onPopCompoundScope,
+                    onUngroupActiveCompoundScope = timelineActions.onUngroupActiveCompoundScope,
+                    slipPreview = state.slipPreviewState,
+                    slidePreview = state.slidePreviewState,
+                    onSlipDragPreview = timelineActions.onPreviewSlipClipWindow,
+                    onSlipDragCommit = timelineActions.onCommitSlipClipWindow,
+                    onSlipDragCancel = timelineActions.onClearSlipPreview,
+                    onSlideDragPreview = timelineActions.onPreviewSlideClipBetweenNeighbors,
+                    onSlideDragCommit = timelineActions.onCommitSlideClipBetweenNeighbors,
+                    onSlideDragCancel = timelineActions.onClearSlidePreview
                 )
             }
         }
@@ -470,7 +588,7 @@ private fun StudioShellReadyBody(
             state = state,
             timelineActions = timelineActions,
             projectActions = projectActions,
-            project = project,
+            project = scopedProject,
             ui = ui,
             playback = playback,
             timelineViewModel = timelineViewModel,
@@ -481,7 +599,7 @@ private fun StudioShellReadyBody(
             state = state,
             timelineActions = timelineActions,
             projectActions = projectActions,
-            project = project,
+            project = scopedProject,
             ui = ui,
             playback = playback,
             contextualTools = contextualTools,
@@ -493,7 +611,7 @@ private fun StudioShellReadyBody(
         state = state,
         timelineActions = timelineActions,
         projectActions = projectActions,
-        project = project,
+        project = scopedProject,
         ui = ui,
         playback = playback,
         timelineViewModel = timelineViewModel,
@@ -501,6 +619,24 @@ private fun StudioShellReadyBody(
         coverPickerLauncher = coverPickerLauncher,
         onPendingOpenToolChange = { pendingOpenTool = it }
     )
+
+    val activeClipboard = state.clipAttributeClipboard
+    if (ui.showPasteAttributesDialog && activeClipboard != null) {
+        StudioPasteAttributesDialog(
+            clipboard = activeClipboard,
+            targetClipLabel = (playback.selectedClip ?: playback.effectiveVisualClip)?.label,
+            hapticsEnabled = state.hapticsEnabled,
+            onPasteToSelected = { categories ->
+                timelineActions.onPasteClipAttributes(categories, false)
+                ui.showPasteAttributesDialog = false
+            },
+            onPasteToAllClips = { categories ->
+                timelineActions.onPasteClipAttributes(categories, true)
+                ui.showPasteAttributesDialog = false
+            },
+            onDismiss = { ui.showPasteAttributesDialog = false }
+        )
+    }
 }
 
 @OptIn(UnstableApi::class)
@@ -682,7 +818,94 @@ private fun BoxScope.StudioFloatingToolHost(
             onUpdateClipCutout = timelineActions.onUpdateClipCutout,
             onUpdateClipRestyle = timelineActions.onUpdateClipRestyle,
             onUpdateProjectFrame = timelineActions.onUpdateProjectFrame,
-            onUpdateProjectSplitCollage = timelineActions.onUpdateProjectSplitCollage
+            onUpdateProjectSplitCollage = timelineActions.onUpdateProjectSplitCollage,
+            activeCompositeTab = ui.compositeTab,
+            isChromaEyedropperActive = ui.isChromaEyedropperActive,
+            onCompositeTabChange = { ui.compositeTab = it },
+            onToggleChromaEyedropper = { enabled ->
+                if (enabled) playback.onPausePlayback()
+                ui.isChromaEyedropperActive = enabled
+            },
+            onUpdateClipBlendMode = timelineActions.onUpdateClipBlendMode,
+            onUpdateClipVideoMask = { mask, recordUndo ->
+                timelineActions.onUpdateClipVideoMask(mask, playback.playheadUs, recordUndo)
+            },
+            onToggleClipMaskKeyframe = {
+                timelineActions.onToggleClipMaskKeyframe(playback.playheadUs)
+            },
+            onUpdateClipChromaKey = timelineActions.onUpdateClipChromaKey,
+            onAddAdjustmentLayer = {
+                ui.isChromaEyedropperActive = false
+                timelineActions.onAddAdjustmentLayer(playback.playheadUs)
+                ui.activeTool = StudioToolOption.COLOR
+            },
+            reversingProgressByClipId = state.reversingProgressByClipId,
+            isAudioEnvelopeEditMode = ui.isAudioEnvelopeEditMode,
+            onToggleAudioEnvelopeEditMode = { ui.isAudioEnvelopeEditMode = it },
+            onToggleReverseSelectedClip = timelineActions.onToggleReverseSelectedClip,
+            onApplyAutoDuckingEnvelope = timelineActions.onApplyAutoDuckingEnvelope,
+            onClearVolumeEnvelope = timelineActions.onClearVolumeEnvelope,
+            showFloatingScopes = ui.showFloatingScopes,
+            onToggleFloatingScopes = { enabled -> ui.showFloatingScopes = enabled },
+            selectedHslBand = ui.selectedHslBand,
+            onSelectHslBand = { band -> ui.selectedHslBand = band },
+            isHslCanvasTouchActive = ui.isHslCanvasTouchActive,
+            onToggleHslCanvasTouch = { enabled ->
+                if (enabled) playback.onPausePlayback()
+                ui.isHslCanvasTouchActive = enabled
+            },
+            hasCopiedAttributes = state.clipAttributeClipboard != null,
+            onCopyClipAttributes = timelineActions.onCopySelectedClipAttributes,
+            onOpenPasteAttributes = { ui.showPasteAttributesDialog = true },
+            onUpdateCanvasBackground = timelineActions.onUpdateCanvasBackground,
+            onMatchCanvasBackgroundToFrame = {
+                timelineActions.onMatchCanvasBackgroundToFrame(playback.playheadUs)
+            },
+            isMotionTrackMode = ui.isMotionTrackMode,
+            trackingProgressByClipId = state.trackingProgressByClipId,
+            onToggleMotionTrackReticle = { enabled ->
+                if (enabled) playback.onPausePlayback()
+                ui.isMotionTrackMode = enabled
+            },
+            onUpdateMotionTrackSmoothness = timelineActions.onUpdateMotionTrackSmoothness,
+            onClearClipMotionTrack = timelineActions.onClearClipMotionTrack,
+            autoReframePacing = ui.autoReframePacing,
+            autoReframeProgress = state.autoReframeProgress,
+            onSelectAutoReframePacing = { pacing -> ui.autoReframePacing = pacing },
+            onRunAutoReframe = {
+                playback.onPausePlayback()
+                timelineActions.onRunAutoReframeOnClip(ui.autoReframePacing)
+            },
+            selectedPrivacyRegionId = ui.selectedPrivacyBlurRegionId,
+            isPrivacyEditMode = ui.isPrivacyBlurEditMode,
+            onTogglePrivacyEditMode = { enabled ->
+                if (enabled) playback.onPausePlayback()
+                ui.isPrivacyBlurEditMode = enabled
+            },
+            onSelectPrivacyRegion = { id -> ui.selectedPrivacyBlurRegionId = id },
+            onAddPrivacyBlurBox = {
+                playback.onPausePlayback()
+                val newId = timelineActions.onAddPrivacyBlurBox()
+                if (newId != null) {
+                    ui.selectedPrivacyBlurRegionId = newId
+                    ui.isPrivacyBlurEditMode = true
+                }
+            },
+            onAutoDetectPrivacyFaces = {
+                playback.onPausePlayback()
+                timelineActions.onAutoDetectPrivacyFaces()
+            },
+            onTrackPrivacyRegion = { reg ->
+                playback.onPausePlayback()
+                timelineActions.onTrackPrivacyBlurRegion(reg)
+            },
+            onUpdatePrivacyRegion = timelineActions.onUpdatePrivacyBlurRegion,
+            onRemovePrivacyRegion = { id ->
+                timelineActions.onRemovePrivacyBlurRegion(id)
+                if (ui.selectedPrivacyBlurRegionId == id) {
+                    ui.selectedPrivacyBlurRegionId = null
+                }
+            }
         )
     }
 }
@@ -727,6 +950,8 @@ private fun BoxScope.StudioBottomDockWrapper(
         onPausePlayback = playback.onPausePlayback,
         onTogglePlayPause = playback.onTogglePlayPause,
         onSeekToUs = { targetUs -> playback.onSeekToUs(targetUs, true) },
+        onScrubToUs = playback.onScrubToUs,
+        onScrubEnd = playback.onScrubEnd,
         onToggleGlobalTools = {
             ui.forceGlobalTools = !ui.forceGlobalTools
             ui.activeTool = null

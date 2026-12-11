@@ -7,6 +7,7 @@ import com.kimo.core.model.Keyframe
 import com.kimo.core.model.KeyframeButtonState
 import com.kimo.core.model.KeyframeProperty
 import com.kimo.core.model.TransformSpec
+import com.kimo.core.model.VideoMaskSpec
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -205,6 +206,95 @@ object MotionCurveEvaluator {
         if (clip.keyframes.isEmpty()) return defaultBlur
         return evaluateProperty(clip.keyframes, KeyframeProperty.BLUR, localTimeOffsetUs.coerceAtLeast(0L), defaultBlur)
             .coerceIn(0f, 25f)
+    }
+
+    fun evaluateMaskAt(clip: EditorClip, localTimeOffsetUs: Long): VideoMaskSpec {
+        val base = clip.videoMask
+        if (!base.isActive) return base
+        val activeKfs = clip.keyframes.filter { it.enabled }
+        if (activeKfs.isEmpty()) return base
+        val t = localTimeOffsetUs.coerceAtLeast(0L)
+        return base.copy(
+            centerX = evaluateProperty(activeKfs, KeyframeProperty.MASK_CENTER_X, t, base.centerX).coerceIn(-0.5f, 1.5f),
+            centerY = evaluateProperty(activeKfs, KeyframeProperty.MASK_CENTER_Y, t, base.centerY).coerceIn(-0.5f, 1.5f),
+            width = evaluateProperty(activeKfs, KeyframeProperty.MASK_WIDTH, t, base.width).coerceIn(0.05f, 2.0f),
+            height = evaluateProperty(activeKfs, KeyframeProperty.MASK_HEIGHT, t, base.height).coerceIn(0.05f, 2.0f),
+            rotationDegrees = evaluateProperty(activeKfs, KeyframeProperty.MASK_ROTATION, t, base.rotationDegrees),
+            feather = evaluateProperty(activeKfs, KeyframeProperty.MASK_FEATHER, t, base.feather).coerceIn(0f, 1f)
+        )
+    }
+
+    fun evaluatePrivacyBlurRegionAt(
+        region: com.kimo.core.model.PrivacyBlurRegion,
+        localTimeOffsetUs: Long
+    ): com.kimo.core.model.PrivacyBlurRegion {
+        if (!region.enabled || region.keyframes.isEmpty()) return region
+        val sorted = region.keyframes.sortedBy { it.timeOffsetUs }
+        val t = localTimeOffsetUs.coerceAtLeast(0L)
+        if (t <= sorted.first().timeOffsetUs) {
+            val k = sorted.first()
+            return region.copy(
+                centerX = k.centerX.coerceIn(0f, 1f),
+                centerY = k.centerY.coerceIn(0f, 1f),
+                width = k.width.coerceIn(0.04f, 1f),
+                height = k.height.coerceIn(0.04f, 1f)
+            )
+        }
+        if (t >= sorted.last().timeOffsetUs) {
+            val k = sorted.last()
+            return region.copy(
+                centerX = k.centerX.coerceIn(0f, 1f),
+                centerY = k.centerY.coerceIn(0f, 1f),
+                width = k.width.coerceIn(0.04f, 1f),
+                height = k.height.coerceIn(0.04f, 1f)
+            )
+        }
+        for (i in 0 until sorted.lastIndex) {
+            val a = sorted[i]
+            val b = sorted[i + 1]
+            if (t in a.timeOffsetUs..b.timeOffsetUs) {
+                val span = (b.timeOffsetUs - a.timeOffsetUs).coerceAtLeast(1L)
+                val f = ((t - a.timeOffsetUs).toFloat() / span.toFloat()).coerceIn(0f, 1f)
+                return region.copy(
+                    centerX = (a.centerX + (b.centerX - a.centerX) * f).coerceIn(0f, 1f),
+                    centerY = (a.centerY + (b.centerY - a.centerY) * f).coerceIn(0f, 1f),
+                    width = (a.width + (b.width - a.width) * f).coerceIn(0.04f, 1f),
+                    height = (a.height + (b.height - a.height) * f).coerceIn(0.04f, 1f)
+                )
+            }
+        }
+        return region
+    }
+
+    fun evaluatePrivacyBlurRegionsAt(
+        clip: EditorClip,
+        localTimeOffsetUs: Long
+    ): List<com.kimo.core.model.PrivacyBlurRegion> {
+        if (clip.privacyBlurRegions.isEmpty()) return emptyList()
+        return clip.privacyBlurRegions
+            .filter { it.enabled }
+            .map { evaluatePrivacyBlurRegionAt(it, localTimeOffsetUs) }
+    }
+
+    val maskKeyframeProperties: Set<KeyframeProperty> = setOf(
+        KeyframeProperty.MASK_CENTER_X,
+        KeyframeProperty.MASK_CENTER_Y,
+        KeyframeProperty.MASK_WIDTH,
+        KeyframeProperty.MASK_HEIGHT,
+        KeyframeProperty.MASK_ROTATION,
+        KeyframeProperty.MASK_FEATHER
+    )
+
+    fun hasMaskKeyframeNear(
+        clip: EditorClip?,
+        playheadUs: Long,
+        toleranceUs: Long = 150_000L
+    ): Boolean {
+        if (clip == null) return false
+        val localUs = (playheadUs - clip.timelineStartUs).coerceAtLeast(0L)
+        return clip.keyframes.any { kf ->
+            kf.enabled && kf.property in maskKeyframeProperties && abs(kf.timeOffsetUs - localUs) <= toleranceUs
+        }
     }
 
     fun evaluateVolumeAt(clip: EditorClip, localTimeOffsetUs: Long): Float {

@@ -101,6 +101,7 @@ enum class StudioToolOption(
     EDIT_TEXT("Text", EditorIcons.Text, "dock_tool_text"),
     SUBTITLES("Captions", EditorIcons.Subtitles, "dock_tool_subtitles"),
     DOODLES("Draw", EditorIcons.Doodle, "dock_tool_doodles"),
+    COMPOSITE("Composite", EditorIcons.Layers, "dock_tool_composite"),
     CUTOUTS("Cutout", EditorIcons.Cutout, "dock_tool_cutouts"),
     RESTYLE("Style FX", AppIcons.Sparkle, "dock_tool_restyle"),
     LAYERS("Layers", EditorIcons.Layers, "dock_tool_layers"),
@@ -128,6 +129,7 @@ object StudioContextualTools {
                 StudioToolOption.MUSIC,
                 StudioToolOption.SFX,
                 StudioToolOption.STICKERS,
+                StudioToolOption.COMPOSITE,
                 StudioToolOption.CUTOUTS,
                 StudioToolOption.RESTYLE,
                 StudioToolOption.TRANSITIONS,
@@ -140,6 +142,7 @@ object StudioContextualTools {
             TrackType.VIDEO -> listOf(
                 StudioToolOption.CUT,
                 StudioToolOption.TRANSFORM,
+                StudioToolOption.COMPOSITE,
                 StudioToolOption.COLOR,
                 StudioToolOption.LOOKS,
                 StudioToolOption.FRAMES,
@@ -154,6 +157,7 @@ object StudioContextualTools {
             )
             TrackType.IMAGE, TrackType.OVERLAY, TrackType.STICKER, TrackType.GRAPHIC, TrackType.EFFECT, TrackType.ADJUSTMENT -> listOf(
                 StudioToolOption.TRANSFORM,
+                StudioToolOption.COMPOSITE,
                 StudioToolOption.CUTOUTS,
                 StudioToolOption.RESTYLE,
                 StudioToolOption.MOTION,

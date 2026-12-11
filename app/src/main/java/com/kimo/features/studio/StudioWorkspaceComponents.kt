@@ -122,6 +122,9 @@ fun StudioCanvasFloatingToolbar(
     },
     selectedLabel: String? = null,
     onDismissSelection: (() -> Unit)? = null,
+    isCompoundClip: Boolean = false,
+    onActionEnterCompound: (() -> Unit)? = null,
+    onActionUngroupCompound: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
@@ -161,38 +164,71 @@ fun StudioCanvasFloatingToolbar(
     }
     // Streamlined, clutter-free quick actions (3-4 essentials max; full tools live cleanly in bottom bar)
     val actions: List<FloatingToolbarAction> = when (trackType) {
-        TrackType.VIDEO, TrackType.IMAGE, TrackType.OVERLAY, TrackType.STICKER, TrackType.GRAPHIC, TrackType.EFFECT, TrackType.ADJUSTMENT -> listOf(
-            FloatingToolbarAction(
-                id = "replace",
-                label = "Replace",
-                icon = AppIcons.Swap,
-                testTag = "floating_toolbar_replace",
-                onClick = onActionReplace
-            ),
-            FloatingToolbarAction(
-                id = "duplicate",
-                label = "Copy",
-                icon = AppIcons.Copy,
-                testTag = "floating_toolbar_duplicate",
-                onClick = onActionDuplicate
-            ),
-            FloatingToolbarAction(
-                id = "lock",
-                label = if (isTrackLocked) "Unlock" else "Lock",
-                icon = if (isTrackLocked) EditorIcons.Lock else EditorIcons.LockOpen,
-                isActive = isTrackLocked,
-                testTag = "floating_toolbar_lock",
-                onClick = onActionToggleLock
-            ),
-            FloatingToolbarAction(
-                id = "delete",
-                label = "Delete",
-                icon = AppIcons.Delete,
-                isDestructive = true,
-                testTag = "floating_toolbar_delete",
-                onClick = onActionDelete
+        TrackType.VIDEO, TrackType.IMAGE, TrackType.OVERLAY, TrackType.STICKER, TrackType.GRAPHIC, TrackType.EFFECT, TrackType.ADJUSTMENT -> buildList {
+            if (isCompoundClip && onActionEnterCompound != null) {
+                add(
+                    FloatingToolbarAction(
+                        id = "enter_compound",
+                        label = "Open",
+                        icon = EditorIcons.Layers,
+                        isActive = true,
+                        testTag = "floating_toolbar_enter_compound",
+                        onClick = onActionEnterCompound
+                    )
+                )
+            }
+            if (isCompoundClip && onActionUngroupCompound != null) {
+                add(
+                    FloatingToolbarAction(
+                        id = "ungroup_compound",
+                        label = "Ungroup",
+                        icon = AppIcons.Swap,
+                        testTag = "floating_toolbar_ungroup_compound",
+                        onClick = onActionUngroupCompound
+                    )
+                )
+            }
+            if (!isCompoundClip) {
+                add(
+                    FloatingToolbarAction(
+                        id = "replace",
+                        label = "Replace",
+                        icon = AppIcons.Swap,
+                        testTag = "floating_toolbar_replace",
+                        onClick = onActionReplace
+                    )
+                )
+            }
+            add(
+                FloatingToolbarAction(
+                    id = "duplicate",
+                    label = "Copy",
+                    icon = AppIcons.Copy,
+                    testTag = "floating_toolbar_duplicate",
+                    onClick = onActionDuplicate
+                )
             )
-        )
+            add(
+                FloatingToolbarAction(
+                    id = "lock",
+                    label = if (isTrackLocked) "Unlock" else "Lock",
+                    icon = if (isTrackLocked) EditorIcons.Lock else EditorIcons.LockOpen,
+                    isActive = isTrackLocked,
+                    testTag = "floating_toolbar_lock",
+                    onClick = onActionToggleLock
+                )
+            )
+            add(
+                FloatingToolbarAction(
+                    id = "delete",
+                    label = "Delete",
+                    icon = AppIcons.Delete,
+                    isDestructive = true,
+                    testTag = "floating_toolbar_delete",
+                    onClick = onActionDelete
+                )
+            )
+        }
         TrackType.TEXT, TrackType.SUBTITLE -> listOf(
             FloatingToolbarAction(
                 id = "edit",
@@ -738,6 +774,8 @@ fun StudioFullscreenPreviewOverlay(
     onPrevClip: () -> Unit,
     onNextClip: () -> Unit,
     onSeekToUs: (Long) -> Unit,
+    onScrubToUs: (Long) -> Unit = onSeekToUs,
+    onScrubEnd: (Long) -> Unit = onSeekToUs,
     onOpenRenderExport: () -> Unit,
     onExitFullscreen: () -> Unit
 ) {
@@ -871,7 +909,8 @@ fun StudioFullscreenPreviewOverlay(
                     label = "",
                     valueText = "",
                     value = playheadUs.toFloat().coerceIn(0f, totalDurationUs.toFloat()),
-                    onValueChange = { pos -> onSeekToUs(pos.toLong()) },
+                    onValueChange = { pos -> onScrubToUs(pos.toLong()) },
+                    onValueChangeFinished = { onScrubEnd(playheadUs) },
                     valueRange = 0f..totalDurationUs.toFloat().coerceAtLeast(1f),
                     compact = true,
                     hapticsEnabled = hapticsEnabled,
@@ -992,7 +1031,7 @@ fun StudioTimelineResizeHandle(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .fillMaxWidth()
-            .height(28.dp)
+            .height(34.dp)
             .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
             .background(Color(0xFF101319))
             .border(
@@ -1010,16 +1049,19 @@ fun StudioTimelineResizeHandle(
             .pointerInput(workspaceHeightPx) {
                 val safeHeight = workspaceHeightPx.coerceAtLeast(240f)
                 var workingFraction = latestFraction.value
+                var lastDragDeltaY = 0f
                 var crossedHiddenDetent = workingFraction <= 0.01f
                 detectVerticalDragGestures(
                     onDragStart = {
                         isDraggingHandle = true
                         workingFraction = latestFraction.value
+                        lastDragDeltaY = 0f
                         crossedHiddenDetent = workingFraction <= 0.01f
                         KimoHaptics.performSnapTick(view, hapticsEnabled)
                     },
                     onVerticalDrag = { change, dragAmount ->
                         change.consume()
+                        lastDragDeltaY = dragAmount
                         val deltaFraction = -dragAmount / safeHeight
                         workingFraction = (workingFraction + deltaFraction)
                             .coerceIn(TIMELINE_COLLAPSED_FRACTION, TIMELINE_MAX_FRACTION)
@@ -1032,7 +1074,14 @@ fun StudioTimelineResizeHandle(
                     },
                     onDragEnd = {
                         isDraggingHandle = false
-                        val snapped = snapTimelineHeightFraction(workingFraction)
+                        val momentumBoost = when {
+                            lastDragDeltaY > 14f -> -0.10f
+                            lastDragDeltaY < -14f -> 0.10f
+                            else -> 0f
+                        }
+                        val snapped = snapTimelineHeightFraction(
+                            (workingFraction + momentumBoost).coerceIn(TIMELINE_COLLAPSED_FRACTION, TIMELINE_MAX_FRACTION)
+                        )
                         latestOnFractionChange.value(snapped)
                         latestOnCommitFraction.value(snapped)
                     },

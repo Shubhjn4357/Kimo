@@ -51,16 +51,17 @@ object StudioCompositionFactory {
         project: EditorProject,
         playheadUs: Long
     ): TimelinePlaybackSnapshot {
-        val assetMap = project.assets.associateBy { it.id }
-        val visualClips = project.tracks
+        val effectiveProject = TimelineEngine.flattenCompoundClipsForPlaybackAndExport(project)
+        val assetMap = effectiveProject.assets.associateBy { it.id }
+        val visualClips = effectiveProject.tracks
             .filter { it.type.isVisualTrack && it.visible }
             .flatMap { it.clips }
             .sortedBy { it.timelineStartUs }
 
-        val totalDurationUs = project.tracks
+        val totalDurationUs = effectiveProject.tracks
             .flatMap { it.clips }
             .maxOfOrNull { it.timelineStartUs + clipDurationUs(it) }
-            ?: project.durationUs
+            ?: effectiveProject.durationUs
 
         val clampedPlayhead = playheadUs.coerceIn(0L, totalDurationUs.coerceAtLeast(0L))
         val activeIdx = visualClips.indexOfFirst { clip ->
@@ -128,8 +129,9 @@ object StudioCompositionFactory {
         toneMapHdrToSdr: Boolean = true,
         skipVideoEffects: Boolean = false
     ): CompositionPreviewSpec? = runCatching {
-        val assetMap = project.assets.associateBy { it.id }
-        val fps = project.frameRateNumerator.coerceIn(24, 60)
+        val effectiveProject = TimelineEngine.flattenCompoundClipsForPlaybackAndExport(project)
+        val assetMap = effectiveProject.assets.associateBy { it.id }
+        val fps = effectiveProject.frameRateNumerator.coerceIn(24, 60)
 
         val sequences = mutableListOf<EditedMediaItemSequence>()
         val visualClipSequences = mutableListOf<List<EditorClip>>()
@@ -138,18 +140,22 @@ object StudioCompositionFactory {
         var hasAnyAudioSequence = false
         var hasAnyHdrVideo = false
 
-        val voiceoverClips = project.tracks
+        val voiceoverClips = effectiveProject.tracks
             .filter { it.type == TrackType.VOICEOVER && !it.muted }
             .flatMap { it.clips }
             .filter { clip -> assetMap[clip.assetId]?.let { it.id !in missingAssetIds } == true }
             .sortedBy { it.timelineStartUs }
         val hasActiveVoiceover = voiceoverClips.isNotEmpty()
 
-        val baseVideoTracks = project.tracks.filter { it.type == TrackType.VIDEO && it.visible }
+        val baseVideoTracks = effectiveProject.tracks.filter { it.type == TrackType.VIDEO && it.visible }
         val stackedOverlayTracks = com.kimo.core.timeline.TimelineEngine.sortTracksForTimelineHierarchy(
-            project.tracks.filter { it.type.isOverlayVisualTrack && it.visible }
+            effectiveProject.tracks.filter { it.type.isOverlayVisualTrack && it.visible }
         ).reversed()
-        val audioTracks = project.tracks.filter {
+        val allAdjustmentClips = effectiveProject.tracks
+            .filter { it.type == TrackType.ADJUSTMENT && it.visible }
+            .flatMap { it.clips }
+            .sortedBy { it.timelineStartUs }
+        val audioTracks = effectiveProject.tracks.filter {
             (it.type == TrackType.AUDIO || it.type == TrackType.MUSIC || it.type == TrackType.SFX) && !it.muted
         }
         val unmutedAudioClipsById = audioTracks
@@ -220,7 +226,9 @@ object StudioCompositionFactory {
                         bypassNoiseClean = bypassNoiseClean,
                         context = context,
                         skipVideoEffects = skipVideoEffects,
-                        linkedAudioOverrideByVideoClipId = linkedAudioOverrideByVideoClipId
+                        linkedAudioOverrideByVideoClipId = linkedAudioOverrideByVideoClipId,
+                        allAdjustmentClips = allAdjustmentClips,
+                        canvasBackground = project.canvasBackground
                     )
                 )
                 visualClipSequences.add(clips)
@@ -248,7 +256,8 @@ object StudioCompositionFactory {
                         duckingGain = 1.0f,
                         bypassNoiseClean = bypassNoiseClean,
                         context = context,
-                        skipVideoEffects = skipVideoEffects
+                        skipVideoEffects = skipVideoEffects,
+                        allAdjustmentClips = allAdjustmentClips
                     )
                 )
                 visualClipSequences.add(clips)
@@ -414,7 +423,9 @@ object StudioCompositionFactory {
         bypassNoiseClean: Boolean,
         context: Context?,
         skipVideoEffects: Boolean = false,
-        linkedAudioOverrideByVideoClipId: Map<String, EditorClip> = emptyMap()
+        linkedAudioOverrideByVideoClipId: Map<String, EditorClip> = emptyMap(),
+        allAdjustmentClips: List<EditorClip> = emptyList(),
+        canvasBackground: com.kimo.core.model.CanvasBackgroundSpec = com.kimo.core.model.CanvasBackgroundSpec()
     ): EditedMediaItemSequence {
         val builder = EditedMediaItemSequence.Builder(trackTypes)
         var cursorUs = 0L
@@ -430,6 +441,11 @@ object StudioCompositionFactory {
                 clip.linkedAudioClipId != null &&
                 (C.TRACK_TYPE_VIDEO in trackTypes)
             val audioSpecClip = inlinedAudioClip ?: clip
+            val clipEnd = clip.timelineStartUs + clipDurationUs(clip)
+            val overlappingAdjustments = allAdjustmentClips.filter { adj ->
+                val adjEnd = adj.timelineStartUs + clipDurationUs(adj)
+                adj.timelineStartUs < clipEnd && adjEnd > clip.timelineStartUs
+            }
             val item = buildEditedMediaItem(
                 clip = clip,
                 audioSpecClip = audioSpecClip,
@@ -441,7 +457,9 @@ object StudioCompositionFactory {
                 duckingGain = duckingGain,
                 bypassNoiseClean = bypassNoiseClean,
                 context = context,
-                skipVideoEffects = skipVideoEffects
+                skipVideoEffects = skipVideoEffects,
+                adjustmentClips = overlappingAdjustments,
+                canvasBackground = canvasBackground
             )
             builder.addItem(item)
             cursorUs = maxOf(cursorUs, clip.timelineStartUs) + clipDurationUs(clip)
@@ -461,16 +479,27 @@ object StudioCompositionFactory {
         duckingGain: Float,
         bypassNoiseClean: Boolean,
         context: Context?,
-        skipVideoEffects: Boolean = false
+        skipVideoEffects: Boolean = false,
+        adjustmentClips: List<EditorClip> = emptyList(),
+        canvasBackground: com.kimo.core.model.CanvasBackgroundSpec = com.kimo.core.model.CanvasBackgroundSpec()
     ): EditedMediaItem {
-        val localFile = asset.localPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
+        val reversedFile = if (clip.isReversed) {
+            clip.reversedAssetPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 1024L }
+        } else null
+        val localFile = reversedFile ?: asset.localPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
         val uri = localFile?.let { Uri.fromFile(it) }
             ?: runCatching { Uri.parse(asset.uri) }.getOrNull()
             ?: Uri.EMPTY
         val clipDurationUs = clipDurationUs(clip).coerceAtLeast(250_000L)
         val clipDurationMs = (clipDurationUs / 1000L).coerceAtLeast(250L)
         val videoEffects = if (!skipVideoEffects && asset.mediaType != MediaType.AUDIO) {
-            StudioEffectBuilder.buildClipVideoEffects(clip, targetWidth, targetHeight)
+            StudioEffectBuilder.buildClipVideoEffects(
+                clip = clip,
+                targetWidth = targetWidth,
+                targetHeight = targetHeight,
+                adjustmentClips = adjustmentClips,
+                canvasBackground = canvasBackground
+            )
         } else {
             emptyList()
         }
@@ -536,7 +565,8 @@ object StudioCompositionFactory {
                 val startMs = (clip.sourceStartUs / 1000L).coerceAtLeast(0L)
                 val endMs = (clip.sourceEndUs / 1000L).coerceAtLeast(startMs + 250L)
                 val assetDurationMs = ((asset.durationUs ?: 0L) / 1000L).coerceAtLeast(0L)
-                val needsClipping = startMs > 40L || (assetDurationMs > 0L && endMs < assetDurationMs - 80L)
+                val needsClipping = reversedFile == null &&
+                    (startMs > 40L || (assetDurationMs > 0L && endMs < assetDurationMs - 80L))
                 val mediaItemBuilder = MediaItem.Builder().setUri(uri)
                 if (needsClipping) {
                     mediaItemBuilder.setClippingConfiguration(
@@ -555,7 +585,8 @@ object StudioCompositionFactory {
                 val startMs = (clip.sourceStartUs / 1000L).coerceAtLeast(0L)
                 val endMs = (clip.sourceEndUs / 1000L).coerceAtLeast(startMs + 250L)
                 val assetDurationMs = ((asset.durationUs ?: 0L) / 1000L).coerceAtLeast(0L)
-                val needsClipping = startMs > 40L || (assetDurationMs > 0L && endMs < assetDurationMs - 80L)
+                val needsClipping = reversedFile == null &&
+                    (startMs > 40L || (assetDurationMs > 0L && endMs < assetDurationMs - 80L))
                 val mediaItemBuilder = MediaItem.Builder().setUri(uri)
                 if (needsClipping) {
                     mediaItemBuilder.setClippingConfiguration(

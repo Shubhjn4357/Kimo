@@ -36,7 +36,9 @@ object StudioEffectBuilder {
         clip: EditorClip,
         targetWidth: Int? = null,
         targetHeight: Int? = null,
-        includeSingleTrackOpacity: Boolean = true
+        includeSingleTrackOpacity: Boolean = true,
+        adjustmentClips: List<EditorClip> = emptyList(),
+        canvasBackground: com.kimo.core.model.CanvasBackgroundSpec = com.kimo.core.model.CanvasBackgroundSpec()
     ): List<Effect> {
         val effects = mutableListOf<Effect>()
 
@@ -109,7 +111,8 @@ object StudioEffectBuilder {
             )
         }
 
-        clip.effects.filter { it.enabled }.forEach { spec ->
+        val allClipEffects = clip.effects + adjustmentClips.flatMap { it.effects }
+        allClipEffects.filter { it.enabled }.forEach { spec ->
             val intensity = spec.intensity.coerceIn(0f, 1f)
             when (spec.effectType) {
                 VisualEffectPresetId.CINEMA_CONTRAST.effectType -> {
@@ -180,13 +183,26 @@ object StudioEffectBuilder {
             }
         }
 
-        if (clip.colorGrade.enabled) {
-            effects.addAll(com.kimo.core.color.ColorGradingEngine.buildMedia3ColorEffects(clip.colorGrade))
+        // Merge Global Adjustment Layer color grades & restyle cleanly on top of this clip
+        val mergedColorGrade = StudioCompositingEngine.mergeAdjustmentColorGrades(
+            base = clip.colorGrade,
+            adjustments = adjustmentClips.map { it.colorGrade }
+        )
+        val activeRestylePresetId = adjustmentClips.lastOrNull { !it.restylePresetId.isNullOrBlank() }?.restylePresetId
+            ?: clip.restylePresetId
+        val activeRestyleIntensity = adjustmentClips.lastOrNull { !it.restylePresetId.isNullOrBlank() }?.restyleIntensity
+            ?: clip.restyleIntensity
+
+        if (mergedColorGrade.enabled) {
+            effects.addAll(com.kimo.core.color.ColorGradingEngine.buildMedia3ColorEffects(mergedColorGrade))
+            if (com.kimo.core.color.HslSecondaryShaderEngine.hasActiveHslBands(mergedColorGrade)) {
+                effects.add(com.kimo.core.color.HslSecondaryGlEffect(mergedColorGrade))
+            }
         }
 
-        if (!clip.restylePresetId.isNullOrBlank()) {
-            val ri = clip.restyleIntensity.coerceIn(0.05f, 1f)
-            when (clip.restylePresetId) {
+        if (!activeRestylePresetId.isNullOrBlank()) {
+            val ri = activeRestyleIntensity.coerceIn(0.05f, 1f)
+            when (activeRestylePresetId) {
                 "cyber_anime" -> {
                     effects.add(HslAdjustment.Builder().adjustSaturation(48f * ri).build())
                     effects.add(Contrast(0.30f * ri))
@@ -304,14 +320,32 @@ object StudioEffectBuilder {
             )
         }
 
+        if (clip.privacyBlurRegions.any { it.enabled }) {
+            effects.add(PrivacyBlurGlEffect(clip))
+        }
+
+        if (clip.chromaKey.enabled || clip.videoMask.isActive || clip.blendMode != com.kimo.core.model.ClipBlendMode.NORMAL) {
+            effects.add(StudioCompositingGlEffect(clip))
+        }
+
         if (targetWidth != null && targetHeight != null) {
-            effects.add(
-                Presentation.createForWidthAndHeight(
-                    targetWidth,
-                    targetHeight,
-                    Presentation.LAYOUT_SCALE_TO_FIT
+            if (canvasBackground.mode != com.kimo.core.model.CanvasBackgroundMode.BLACK) {
+                effects.add(
+                    com.kimo.core.color.CanvasBackgroundFillGlEffect(
+                        background = canvasBackground,
+                        targetWidth = targetWidth,
+                        targetHeight = targetHeight
+                    )
                 )
-            )
+            } else {
+                effects.add(
+                    Presentation.createForWidthAndHeight(
+                        targetWidth,
+                        targetHeight,
+                        Presentation.LAYOUT_SCALE_TO_FIT
+                    )
+                )
+            }
         }
 
         return effects

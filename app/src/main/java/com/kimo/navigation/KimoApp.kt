@@ -2,6 +2,9 @@ package com.kimo.navigation
 import com.kimo.core.ui.icons.NavigationIcons
 import kotlinx.coroutines.launch
 
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -76,7 +79,7 @@ import com.kimo.features.upload.BulkMediaUploadSheet
 
 import com.kimo.features.ideas.IdeasHubScreen
 
-private sealed interface UploadTargetContext {
+internal sealed interface UploadTargetContext {
     data object HomeNewProject : UploadTargetContext
     data class TemplateWithMedia(val preset: MotionTemplatePreset) : UploadTargetContext
     data class StudioInlineRow(val trackId: String?) : UploadTargetContext
@@ -402,6 +405,10 @@ fun KimoApp(viewModel: MainViewModel) {
                 NavHost(
                     navController = navController,
                     startDestination = startDestination,
+                    enterTransition = { fadeIn(animationSpec = tween(150)) },
+                    exitTransition = { fadeOut(animationSpec = tween(120)) },
+                    popEnterTransition = { fadeIn(animationSpec = tween(150)) },
+                    popExitTransition = { fadeOut(animationSpec = tween(120)) },
                     modifier = Modifier.weight(1f)
                 ) {
                     composable<OnboardingRoute> {
@@ -892,278 +899,15 @@ fun KimoApp(viewModel: MainViewModel) {
 
                     composable<StudioRoute> { backStackEntry ->
                         val route = backStackEntry.toRoute<StudioRoute>()
-                        val activeProjectState by viewModel.activeProjectState.collectAsStateWithLifecycle()
-                        val thumbnailsByAssetId by viewModel.thumbnailsByAssetId.collectAsStateWithLifecycle()
-                        val waveformsByKey by viewModel.waveformsByKey.collectAsStateWithLifecycle()
-                        val fillerRemovalUiState by viewModel.fillerRemovalUiState.collectAsStateWithLifecycle()
-                        val copiedKeyframes by viewModel.copiedKeyframes.collectAsStateWithLifecycle()
-                        val missingAssetIds by viewModel.missingAssetIds.collectAsStateWithLifecycle()
-                        val selectedTrackId by viewModel.selectedTrackId.collectAsStateWithLifecycle()
-                        val selectedClipId by viewModel.selectedClipId.collectAsStateWithLifecycle()
-                        val mediaLibraryState by viewModel.mediaLibraryState.collectAsStateWithLifecycle()
-                        val selectedMediaState by viewModel.selectedMediaState.collectAsStateWithLifecycle()
-                        val previewSelectionState by viewModel.previewSelectionState.collectAsStateWithLifecycle()
-                        val canUndo by viewModel.canUndo.collectAsStateWithLifecycle()
-                        val canRedo by viewModel.canRedo.collectAsStateWithLifecycle()
-                        val editHistoryEntries by viewModel.editHistoryEntries.collectAsStateWithLifecycle()
-                        val projectCheckpoints by viewModel.projectCheckpoints.collectAsStateWithLifecycle()
-                        val pendingRecoveryDraft by viewModel.pendingRecoveryDraft.collectAsStateWithLifecycle()
-                        val timelineZoom by viewModel.timelineZoom.collectAsStateWithLifecycle()
-                        val studioNotification by viewModel.studioNotification.collectAsStateWithLifecycle()
-                        val exportState by viewModel.exportState.collectAsStateWithLifecycle()
-                        val defaultBrandKit by viewModel.defaultBrandKit.collectAsStateWithLifecycle()
-                        val aiAnalysisMode by viewModel.aiAnalysisMode.collectAsStateWithLifecycle()
-                        val aiAnalysisState by viewModel.aiAnalysisState.collectAsStateWithLifecycle()
-                        val asrMode by viewModel.asrMode.collectAsStateWithLifecycle()
-                        val asrLanguage by viewModel.asrLanguage.collectAsStateWithLifecycle()
-                        val captionConfig by viewModel.captionConfig.collectAsStateWithLifecycle()
-                        val asrState by viewModel.asrUiState.collectAsStateWithLifecycle()
-                        val translationMode by viewModel.translationMode.collectAsStateWithLifecycle()
-                        val targetTranslationLanguage by viewModel.targetTranslationLanguage.collectAsStateWithLifecycle()
-                        val subtitleDisplayMode by viewModel.subtitleDisplayMode.collectAsStateWithLifecycle()
-                        val translationState by viewModel.translationUiState.collectAsStateWithLifecycle()
-                        val voiceoverState by viewModel.voiceoverUiState.collectAsStateWithLifecycle()
-                        val voiceoverRecordingState by viewModel.voiceoverRecordingState.collectAsStateWithLifecycle()
-                        val timelineRippleEnabled by viewModel.timelineRippleEnabled.collectAsStateWithLifecycle()
-                        StudioShellScreen(
-                            state = com.kimo.features.studio.StudioShellState(
-                                projectId = route.projectId,
-                                projectState = activeProjectState,
-                                thumbnailsByAssetId = thumbnailsByAssetId,
-                                waveformsByKey = waveformsByKey,
-                                missingAssetIds = missingAssetIds,
-                                selectedTrackId = selectedTrackId,
-                                selectedClipId = selectedClipId,
-                                canUndo = canUndo,
-                                canRedo = canRedo,
-                                timelineZoom = timelineZoom,
-                                initialTimelineHeightFraction = settings.timelineHeightFraction,
-                                optimizeForFasterEditing = settings.optimizeForFasterEditing,
-                                previewFrameRateCap = settings.previewFrameRateCap,
-                                showTimelineWaveforms = settings.showTimelineWaveforms,
-                                notification = studioNotification,
-                                exportState = exportState,
-                                deviceCodecProfile = viewModel.deviceCodecProfile,
-                                aiAnalysisMode = aiAnalysisMode,
-                                aiAnalysisState = aiAnalysisState,
-                                asrMode = asrMode,
-                                asrLanguage = asrLanguage,
-                                asrState = asrState,
-                                translationMode = translationMode,
-                                targetTranslationLanguage = targetTranslationLanguage,
-                                subtitleDisplayMode = subtitleDisplayMode,
-                                translationState = translationState,
-                                voiceoverState = voiceoverState,
-                                voiceoverRecordingState = voiceoverRecordingState,
-                                defaultNoiseCleanEnabled = settings.defaultNoiseCleanEnabled,
-                                defaultNoiseCleanPreset = settings.defaultNoiseCleanPreset,
-                                defaultBrandKit = defaultBrandKit,
-                                hapticsEnabled = settings.hapticsEnabled,
-                                fillerRemovalUiState = fillerRemovalUiState,
-                                copiedKeyframesCount = copiedKeyframes.size,
-                                snapEnabled = settings.timelineSnapEnabled,
-                                rippleEnabled = timelineRippleEnabled,
-                                captionConfig = captionConfig,
-                                shrutiModelInstalled = viewModel.isSelectedAsrModelInstalled(),
-                                selectedAsrModelName = viewModel.selectedAsrModelSpec()?.name,
-                                translationModelInstalled = viewModel.hasTranslationModelInstalled(),
-                                mediaLibraryState = mediaLibraryState,
-                                selectedMediaState = selectedMediaState,
-                                previewSelectionState = previewSelectionState,
-                                editHistoryEntries = editHistoryEntries,
-                                projectCheckpoints = projectCheckpoints,
-                                pendingRecoveryDraft = pendingRecoveryDraft
-                            ),
-                            timelineActions = com.kimo.features.studio.StudioTimelineActions(
-                                onTimelineHeightFractionChange = viewModel::setTimelineHeightFraction,
-                                onToggleOptimizeForFasterEditing = viewModel::setOptimizeForFasterEditing,
-                                onUpdateAspect = viewModel::updateActiveProjectAspect,
-                                onUpdateCustomAspect = viewModel::updateActiveProjectCustomAspect,
-                                onUpdateNotes = viewModel::updateActiveProjectNotes,
-                                onUpdateNoiseClean = viewModel::updateActiveProjectNoiseClean,
-                                onUpdateAudioEnhancement = viewModel::updateActiveProjectAudioEnhancement,
-                                onCaptureNoiseProfile = viewModel::captureNoiseProfileForActiveAudio,
-                                onResetAudioDenoise = viewModel::resetAudioDenoiseSpec,
-                                onStartVoiceoverRecord = viewModel::startLiveVoiceoverRecording,
-                                onPauseVoiceoverRecord = viewModel::pauseLiveVoiceoverRecording,
-                                onResumeVoiceoverRecord = viewModel::resumeLiveVoiceoverRecording,
-                                onStopVoiceoverRecord = viewModel::stopLiveVoiceoverRecording,
-                                onToggleVoiceoverRecordPreview = viewModel::toggleLiveVoiceoverPreview,
-                                onDiscardVoiceoverRecord = viewModel::discardLiveVoiceoverRecording,
-                                onSaveVoiceoverRecordingToTimeline = viewModel::saveRecordedVoiceoverToTimeline,
-                                onAddSoundLibraryItem = viewModel::addSoundLibraryItemToTimeline,
-                                onUpdateTrackVolume = viewModel::updateTrackVolume,
-                                onGenerateVoiceover = viewModel::generateOfflineVoiceover,
-                                onSelectClip = viewModel::selectClip,
-                                onTimelineZoomChange = viewModel::setTimelineZoom,
-                                onUndo = viewModel::undo,
-                                onRedo = viewModel::redo,
-                                onMoveClip = { trackId, clipId, newStartUs, playheadUs ->
-                                    viewModel.moveClip(trackId, clipId, newStartUs, playheadUs)
-                                },
-                                onMoveClipAcrossTracks = viewModel::moveClipAcrossTracks,
-                                onShiftClipLayerOrder = viewModel::shiftSelectedClipLayerOrder,
-                                onReorderClipInTrack = viewModel::reorderClipInTrack,
-                                onTrimClipStart = viewModel::trimClipStart,
-                                onTrimClipEnd = viewModel::trimClipEnd,
-                                onSplitAtPlayhead = viewModel::splitSelectedOrActiveClipAtPlayhead,
-                                onDuplicateSelectedClip = viewModel::duplicateSelectedClip,
-                                onDeleteSelectedClip = viewModel::deleteSelectedClip,
-                                onDeleteClipById = viewModel::deleteClipById,
-                                onUpdateSelectedClipLabel = viewModel::updateSelectedClipLabel,
-                                onUpdateSelectedClipSpeed = viewModel::updateSelectedClipSpeed,
-                                onUpdateSelectedClipSpeedRamp = viewModel::updateSelectedClipSpeedRamp,
-                                onAddTextOverlay = viewModel::addTextOverlay,
-                                onUpdateSelectedClipTextStyle = viewModel::updateSelectedClipTextStyle,
-                                onUpdateSelectedClipTransitions = viewModel::updateSelectedClipTransitions,
-                                onPreviewSelectedClipTransitions = viewModel::previewSelectedClipTransitions,
-                                onApplyTransitionToAllCuts = viewModel::applyTransitionToAllCuts,
-                                onUpdateProjectVideoFormat = viewModel::updateProjectVideoFormat,
-                                onUpdateProjectFrame = viewModel::updateActiveProjectFrame,
-                                onUpdateProjectSplitCollage = viewModel::updateActiveProjectSplitCollage,
-                                onExtractAudioFromVideo = viewModel::extractAudioFromSelectedVideoClip,
-                                onBeginTransformEdit = viewModel::pushTransformUndoSnapshot,
-                                onUpdateSelectedTransform = viewModel::updateSelectedClipTransform,
-                                onResetSelectedTransform = viewModel::resetSelectedClipTransform,
-                                onResetTransformProperty = viewModel::resetSelectedClipTransformProperty,
-                                onUpdateSelectedImageDurationUs = viewModel::updateSelectedClipImageDurationUs,
-                                onUpdateSelectedImageStyle = viewModel::updateSelectedClipImageStyle,
-                                onApplyKenBurnsPreset = viewModel::applyKenBurnsPresetToSelectedClip,
-                                onAddStickerGraphic = viewModel::addStickerGraphicToTimeline,
-                                onAddStudioAsset = viewModel::addStudioAssetToTimeline,
-                                onResetClipEffects = viewModel::resetSelectedClipEffects,
-                                onUpdateColorGrade = viewModel::updateSelectedClipColorGrade,
-                                onApplyColorGradeToAllClips = viewModel::applyColorGradeToAllClips,
-                                onResetColorGrade = viewModel::resetSelectedClipColorGrade,
-                                onSaveCustomColorPreset = viewModel::saveCustomColorPreset,
-                                onImportCubeLut = viewModel::importCubeLutToSelectedClip,
-                                onToggleTrackVisibility = viewModel::toggleTrackVisibility,
-                                onToggleTrackMute = viewModel::toggleTrackMute,
-                                onToggleTrackLock = viewModel::toggleTrackLock,
-                                onApplyMotionPreset = viewModel::applyMotionPresetToSelectedClip,
-                                onApplyMotionRecipe = viewModel::applyMotionRecipeToSelectedClip,
-                                onUpdateMotionRecipeParams = viewModel::updateSelectedClipMotionRecipeParams,
-                                onPreviewMotionRecipeParams = viewModel::previewSelectedClipMotionRecipeParams,
-                                onToggleKeyframeAtPlayhead = viewModel::toggleKeyframeAtPlayhead,
-                                onAddKeyframeAtPlayhead = viewModel::addKeyframeAtPlayhead,
-                                onRemoveKeyframesNearPlayhead = viewModel::removeKeyframesNearPlayhead,
-                                onCopyKeyframesAtPlayhead = viewModel::copyKeyframesAtPlayhead,
-                                onPasteKeyframesAtPlayhead = viewModel::pasteKeyframesAtPlayhead,
-                                onDeleteKeyframeById = viewModel::deleteKeyframeById,
-                                onResetKeyframeProperty = viewModel::resetKeyframeProperty,
-                                onUpdateSelectedClipEasing = viewModel::updateSelectedClipEasingCurve,
-                                onToggleVisualEffect = viewModel::toggleVisualEffectOnSelectedClip,
-                                onUpdateVisualEffectIntensity = viewModel::updateVisualEffectIntensity,
-                                onPreviewVisualEffectIntensity = viewModel::previewVisualEffectIntensity,
-                                onToggleSnap = viewModel::setTimelineSnapEnabled,
-                                onToggleRipple = viewModel::setTimelineRippleEnabled,
-                                onSaveDoodleClip = viewModel::addOrUpdateDoodleClip,
-                                onInsertFreezeFrameAtPlayhead = { playheadUs ->
-                                    viewModel.insertFreezeFrameAtPlayhead(playheadUs)
-                                },
-                                onRelinkOrDetachAudio = { viewModel.relinkOrDetachSelectedClipAudio() },
-                                onPlayheadChanged = viewModel::updateStudioPlayheadUs,
-                                onUpdateClipCutout = viewModel::updateSelectedClipCutout,
-                                onUpdateClipRestyle = viewModel::updateSelectedClipRestyle,
-                                onSlipSelectedClipSourceWindow = viewModel::slipSelectedClipSourceWindow,
-                                onToggleSelectedClipMirror = viewModel::toggleSelectedClipMirror,
-                                onDetectBeatsForSelectedClip = viewModel::detectBeatsForSelectedClip,
-                                onSplitClipAtNextBeat = viewModel::splitClipAtNextBeat
-                            ),
-                            projectActions = com.kimo.features.studio.StudioProjectActions(
-                                onLoadProject = viewModel::loadProject,
-                                onBack = { navController.popBackStack() },
-                                onOpenBulkUploadInline = { trackId ->
-                                    uploadTargetContext = UploadTargetContext.StudioInlineRow(trackId)
-                                    showBulkUploadSheet = true
-                                },
-                                onOpenBulkUploadStack = { insertAtUs ->
-                                    uploadTargetContext = UploadTargetContext.StudioStackLayer(insertAtUs)
-                                    showBulkUploadSheet = true
-                                },
-                                onRelinkAsset = viewModel::relinkMissingAsset,
-                                onRenameProject = viewModel::renameProject,
-                                onFlushPendingSave = viewModel::flushPendingProjectSave,
-                                onAnalyzeFillers = viewModel::analyzeFillersForProject,
-                                onToggleFillerCandidateAccepted = viewModel::toggleFillerCandidateAccepted,
-                                onSetAllFillerCandidatesAccepted = viewModel::setAllFillerCandidatesAccepted,
-                                onTogglePreserveMusicAndVoiceoverForFillers = viewModel::setPreserveMusicAndVoiceoverForFillers,
-                                onApplyAcceptedFillerCuts = viewModel::applyAcceptedFillerCuts,
-                                onUndoAllFillerCuts = viewModel::undoAllFillerCuts,
-                                onApplyBrandKit = viewModel::applyBrandKit,
-                                onImportBrandLogo = viewModel::importBrandLogo,
-                                onSetAiAnalysisMode = viewModel::setAiAnalysisMode,
-                                onRunAiAnalysis = viewModel::analyzeSelectedOrFirstAsset,
-                                onApplyAiSmartFraming = viewModel::applyAiSmartFramingAndMotion,
-                                onApplyAiSmartCut = viewModel::applyAiSmartCut,
-                                onSetAsrMode = viewModel::setAsrMode,
-                                onSetAsrLanguage = viewModel::setAsrLanguage,
-                                onCaptionConfigChange = viewModel::updateCaptionConfig,
-                                onGenerateSubtitles = viewModel::generateAutoSubtitles,
-                                onAddManualSubtitleCue = viewModel::addManualSubtitleCue,
-                                onImportSubtitleCues = viewModel::importSubtitleCues,
-                                onUpdateSubtitleCue = viewModel::updateSubtitleCue,
-                                onDeleteSubtitleCue = viewModel::deleteSubtitleCue,
-                                onSetTranslationMode = viewModel::setTranslationMode,
-                                onSetTargetTranslationLanguage = viewModel::setTargetTranslationLanguage,
-                                onSetSubtitleDisplayMode = viewModel::setSubtitleDisplayMode,
-                                onTranslateSubtitles = viewModel::translateProjectSubtitles,
-                                onUpdateSubtitleCueTranslation = viewModel::updateSubtitleCueTranslation,
-                                onClearSubtitleTranslations = viewModel::clearSubtitleTranslations,
-                                onUpdateSubtitleStyle = viewModel::updateSubtitleStyle,
-                                onApplySubtitlePreset = viewModel::applySubtitlePreset,
-                                onShowStudioNotification = viewModel::showStudioNotification,
-                                onStartMp4Export = viewModel::startMp4Export,
-                                onCancelMp4Export = viewModel::cancelMp4Export,
-                                onResetExportState = viewModel::resetExportState,
-                                onSaveExportToGallery = viewModel::saveLastExportToGallery,
-                                onBuildShareIntent = viewModel::buildShareExportIntent,
-                                onOpenAsrModelDownload = viewModel::openOnDemandModelPromptForAsr,
-                                onOpenTranslationModelDownload = viewModel::openOnDemandModelPromptForTranslation,
-                                onOpenAiModels = {
-                                    navController.navigate(ModelsRoute) {
-                                        launchSingleTop = true
-                                    }
-                                },
-                                onOpenVisionModelDownload = viewModel::openOnDemandModelPromptForVision,
-                                onOpenThumbnailStudio = { playheadUs ->
-                                    navController.navigate(ThumbnailStudioRoute(projectId = route.projectId, playheadUs = playheadUs))
-                                },
-                                onCaptureCoverAtPlayhead = viewModel::captureAndSetProjectCover,
-                                onImportGalleryCover = viewModel::importGalleryImageAsProjectCover,
-                                onSaveCoverMeta = viewModel::updateProjectCoverMetadata,
-                                onImportUrisToLibrary = viewModel::importPickedUrisToProjectLibrary,
-                                onToggleMediaAssetSelection = viewModel::toggleMediaAssetSelection,
-                                onSelectAllMediaAssets = viewModel::selectAllMediaAssets,
-                                onClearMediaAssetSelection = viewModel::clearMediaAssetSelection,
-                                onPreviewLibraryAsset = viewModel::previewLibraryAsset,
-                                onAddSelectedLibraryAssetsToTimeline = { stack ->
-                                    viewModel.addSelectedLibraryAssetsToTimeline(stackAsNewLayer = stack)
-                                },
-                                onReplaceSelectedClipWithLibraryAsset = { assetId ->
-                                    viewModel.replaceSelectedTimelineClipWithLibraryAsset(assetId)
-                                },
-                                onRemoveLibraryAssets = { ids, removeClips ->
-                                    viewModel.removeLibraryAssets(ids, removeClips)
-                                },
-                                onRestoreHistoryEntry = viewModel::restoreHistoryEntry,
-                                onSaveProjectCheckpoint = viewModel::saveProjectCheckpoint,
-                                onRestoreProjectCheckpoint = viewModel::restoreProjectCheckpoint,
-                                onForkProjectCheckpoint = { checkpointId ->
-                                    viewModel.forkProjectFromCheckpoint(checkpointId) { forkedId ->
-                                        navController.navigate(StudioRoute(forkedId))
-                                    }
-                                },
-                                onDeleteProjectCheckpoint = viewModel::deleteProjectCheckpoint,
-                                onPersistExportSettings = viewModel::updateProjectExportSettings,
-                                onSaveExportCopyToUri = viewModel::saveExportCopyToSafUri,
-                                onRestoreRecoveryDraft = viewModel::restoreRecoveryDraft,
-                                onDiscardRecoveryDraft = viewModel::discardRecoveryDraft,
-                                onSaveProjectLink = viewModel::addOrUpdateProjectLink,
-                                onRemoveProjectLink = viewModel::removeProjectLink,
-                                onToggleProjectLinkPin = viewModel::toggleProjectLinkCanvasPin,
-                                onDismissNotification = viewModel::dismissStudioNotification
-                            )
+                        StudioRouteHost(
+                            projectId = route.projectId,
+                            viewModel = viewModel,
+                            settings = settings,
+                            navController = navController,
+                            onOpenUploadContext = { target ->
+                                uploadTargetContext = target
+                                showBulkUploadSheet = true
+                            }
                         )
                     }
 

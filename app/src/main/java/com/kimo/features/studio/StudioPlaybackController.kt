@@ -16,6 +16,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -28,6 +29,8 @@ import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.ScrubbingModeParameters
+import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import com.kimo.core.audio.DeepFilterAudioProcessor
@@ -90,6 +93,9 @@ internal class StudioPlaybackController(
     val onUpdateNoiseFromAudioSpec: (AudioEnhancementSpec) -> Unit,
     val onPausePlayback: () -> Unit,
     val onPausePlaybackForScrub: () -> Unit,
+    val onScrubStart: () -> Unit,
+    val onScrubToUs: (Long) -> Unit,
+    val onScrubEnd: (Long) -> Unit,
     val onSeekToUs: (Long, Boolean) -> Unit,
     val onTogglePlayPause: () -> Unit,
     val onStartPreviewClipPlayback: (Long) -> Unit,
@@ -178,6 +184,16 @@ internal fun rememberStudioPlaybackController(
 
     var playheadUs by remember(project.id) { mutableLongStateOf(0L) }
     var isPlaying by remember(project.id) { mutableStateOf(false) }
+    var isScrubbing by remember(project.id) { mutableStateOf(false) }
+    val scrubTracker = remember(project.id) {
+        object {
+            var lastSliceIdx: Int = -1
+            var lastOffsetMs: Long = -1L
+            var lastWallMs: Long = 0L
+            var lastTargetUs: Long = 0L
+            var fastToleranceActive: Boolean = false
+        }
+    }
 
     DisposableEffect(project.id) {
         onDispose {
@@ -216,7 +232,7 @@ internal fun rememberStudioPlaybackController(
         var lastSyncAtMs = 0L
         snapshotFlow { playheadUs }.collect { currentUs ->
             val now = System.currentTimeMillis()
-            if (!isPlaying || (now - lastSyncAtMs) >= 80L) {
+            if ((!isPlaying && !isScrubbing) || (now - lastSyncAtMs) >= 90L) {
                 lastSyncAtMs = now
                 onPlayheadChanged(currentUs)
                 timelineViewModel.updatePlaybackPosition(currentUs, project.subtitles)
@@ -224,10 +240,13 @@ internal fun rememberStudioPlaybackController(
         }
     }
 
-    val assetMap = remember(project.assets) { project.assets.associateBy { it.id } }
+    val playbackProject = remember(project) {
+        TimelineEngine.flattenCompoundClipsForPlaybackAndExport(project)
+    }
+    val assetMap = remember(playbackProject.assets) { playbackProject.assets.associateBy { it.id } }
 
-    val previewPlaylistSignature = remember(project.tracks, assetMap, missingAssetIds, optimizeForFasterEditing) {
-        val baseVideoClips = project.tracks
+    val previewPlaylistSignature = remember(playbackProject.tracks, assetMap, missingAssetIds, optimizeForFasterEditing) {
+        val baseVideoClips = playbackProject.tracks
             .filter { it.type == TrackType.VIDEO && it.visible }
             .flatMap { it.clips }
             .filter { clip ->
@@ -239,7 +258,7 @@ internal fun rememberStudioPlaybackController(
         val sourceClips = if (baseVideoClips.isNotEmpty()) {
             baseVideoClips
         } else {
-            project.tracks
+            playbackProject.tracks
                 .filter { (it.type == TrackType.AUDIO || it.type == TrackType.VOICEOVER) && !it.muted }
                 .flatMap { it.clips }
                 .filter { clip ->
@@ -252,10 +271,13 @@ internal fun rememberStudioPlaybackController(
 
         sourceClips.mapNotNull { clip ->
             val asset = assetMap[clip.assetId] ?: return@mapNotNull null
-            val proxyFile = if (optimizeForFasterEditing && asset.mediaType == MediaType.VIDEO) {
+            val reversedFile = if (clip.isReversed) {
+                clip.reversedAssetPath?.let(::File)?.takeIf { it.exists() && it.length() > 1024L }
+            } else null
+            val proxyFile = if (reversedFile == null && optimizeForFasterEditing && asset.mediaType == MediaType.VIDEO) {
                 asset.proxyPath?.let(::File)?.takeIf { it.exists() && it.length() > 0L }
             } else null
-            val localFile = proxyFile ?: asset.localPath?.let(::File)?.takeIf { it.exists() && it.length() > 0L }
+            val localFile = reversedFile ?: proxyFile ?: asset.localPath?.let(::File)?.takeIf { it.exists() && it.length() > 0L }
             val uriStr = localFile?.let { Uri.fromFile(it).toString() } ?: asset.uri
             if (uriStr.isBlank()) return@mapNotNull null
             listOf(
@@ -266,13 +288,14 @@ internal fun rememberStudioPlaybackController(
                 clip.sourceEndUs.toString(),
                 clip.timelineStartUs.toString(),
                 clip.speed.toString(),
+                clip.isReversed.toString(),
                 asset.mediaType.name
             ).joinToString("|")
         }
     }
 
     val previewSlices = remember(previewPlaylistSignature) {
-        val baseVideoClips = project.tracks
+        val baseVideoClips = playbackProject.tracks
             .filter { it.type == TrackType.VIDEO && it.visible }
             .flatMap { it.clips }
             .filter { clip ->
@@ -284,7 +307,7 @@ internal fun rememberStudioPlaybackController(
         val sourceClips = if (baseVideoClips.isNotEmpty()) {
             baseVideoClips
         } else {
-            project.tracks
+            playbackProject.tracks
                 .filter { (it.type == TrackType.AUDIO || it.type == TrackType.VOICEOVER) && !it.muted }
                 .flatMap { it.clips }
                 .filter { clip ->
@@ -297,16 +320,20 @@ internal fun rememberStudioPlaybackController(
 
         sourceClips.mapNotNull { clip ->
             val asset = assetMap[clip.assetId] ?: return@mapNotNull null
-            val proxyFile = if (optimizeForFasterEditing && asset.mediaType == MediaType.VIDEO) {
+            val reversedFile = if (clip.isReversed) {
+                clip.reversedAssetPath?.let(::File)?.takeIf { it.exists() && it.length() > 1024L }
+            } else null
+            val proxyFile = if (reversedFile == null && optimizeForFasterEditing && asset.mediaType == MediaType.VIDEO) {
                 asset.proxyPath?.let(::File)?.takeIf { it.exists() && it.length() > 0L }
             } else null
-            val localFile = proxyFile ?: asset.localPath?.let(::File)?.takeIf { it.exists() && it.length() > 0L }
+            val localFile = reversedFile ?: proxyFile ?: asset.localPath?.let(::File)?.takeIf { it.exists() && it.length() > 0L }
             val uri = localFile?.let(Uri::fromFile) ?: runCatching { Uri.parse(asset.uri) }.getOrNull()
                 ?: return@mapNotNull null
             val startMs = (clip.sourceStartUs / 1000L).coerceAtLeast(0L)
             val endMs = (clip.sourceEndUs / 1000L).coerceAtLeast(startMs + 250L)
             val assetDurationMs = ((asset.durationUs ?: 0L) / 1000L).coerceAtLeast(0L)
-            val needsClipping = startMs > 16L || (assetDurationMs > 0L && endMs < assetDurationMs - 16L)
+            val needsClipping = reversedFile == null &&
+                (startMs > 16L || (assetDurationMs > 0L && endMs < assetDurationMs - 16L))
             val mediaItemBuilder = MediaItem.Builder().setUri(uri)
             if (needsClipping) {
                 mediaItemBuilder.setClippingConfiguration(
@@ -331,21 +358,21 @@ internal fun rememberStudioPlaybackController(
         previewSlices.any { it.mediaType == MediaType.VIDEO }
     }
     val isVisualTimelinePureVideo = remember(previewPlaylistSignature, hasVideoSlices) {
-        hasVideoSlices && project.tracks
+        hasVideoSlices && playbackProject.tracks
             .filter { it.type == TrackType.VIDEO && it.visible }
             .flatMap { it.clips }
             .none { assetMap[it.assetId]?.mediaType == MediaType.IMAGE }
     }
-    val baseVideoMuted = remember(project.tracks, hasVideoSlices) {
+    val baseVideoMuted = remember(playbackProject.tracks, hasVideoSlices) {
         if (hasVideoSlices) {
-            project.tracks.filter { it.type == TrackType.VIDEO && it.visible }.all { it.muted }
+            playbackProject.tracks.filter { it.type == TrackType.VIDEO && it.visible }.all { it.muted }
         } else {
-            project.tracks.filter { it.type.isAudioTrack }.all { it.muted }
+            playbackProject.tracks.filter { it.type.isAudioTrack }.all { it.muted }
         }
     }
 
-    val timelineSnapshot = remember(project.tracks, project.assets, playheadUs) {
-        StudioCompositionFactory.resolveTimelineSnapshot(project, playheadUs)
+    val timelineSnapshot = remember(playbackProject, playheadUs) {
+        StudioCompositionFactory.resolveTimelineSnapshot(playbackProject, playheadUs)
     }
     val latestTotalDurationUs by rememberUpdatedState(timelineSnapshot.totalDurationUs)
     LaunchedEffect(timelineSnapshot.totalDurationUs) {
@@ -422,6 +449,8 @@ internal fun rememberStudioPlaybackController(
             }
             ExoPlayer.Builder(context, renderersFactory)
                 .setLoadControl(DeviceAudioTierDetector.recommendedLoadControl(deviceAudioTier))
+                .setSeekParameters(SeekParameters.EXACT)
+                .setScrubbingModeParameters(ScrubbingModeParameters.DEFAULT)
                 .build()
                 .apply {
                     videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
@@ -436,7 +465,10 @@ internal fun rememberStudioPlaybackController(
 
     DisposableEffect(player) {
         onDispose {
-            runCatching { player?.release() }
+            runCatching {
+                player?.isScrubbingModeEnabled = false
+                player?.release()
+            }
         }
     }
 
@@ -474,7 +506,11 @@ internal fun rememberStudioPlaybackController(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
                 isPlaying = false
-                player?.pause()
+                isScrubbing = false
+                runCatching {
+                    player?.isScrubbingModeEnabled = false
+                    player?.pause()
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -512,9 +548,9 @@ internal fun rememberStudioPlaybackController(
         timelineSnapshot.orderedVisualClips.getOrNull(timelineSnapshot.activeClipIndex)
     }
 
-    val secondaryAudioSignature = remember(project.tracks, assetMap, missingAssetIds, hasVideoSlices) {
+    val secondaryAudioSignature = remember(playbackProject.tracks, assetMap, missingAssetIds, hasVideoSlices) {
         if (!hasVideoSlices) emptyList()
-        else project.tracks
+        else playbackProject.tracks
             .filter { (it.type == TrackType.AUDIO || it.type == TrackType.MUSIC || it.type == TrackType.SFX) && !it.muted }
             .flatMap { it.clips }
             .filter { clip ->
@@ -529,7 +565,7 @@ internal fun rememberStudioPlaybackController(
     }
     val secondaryAudioSlices = remember(secondaryAudioSignature) {
         if (!hasVideoSlices) emptyList()
-        else project.tracks
+        else playbackProject.tracks
             .filter { (it.type == TrackType.AUDIO || it.type == TrackType.MUSIC || it.type == TrackType.SFX) && !it.muted }
             .flatMap { it.clips }
             .filter { clip ->
@@ -567,9 +603,9 @@ internal fun rememberStudioPlaybackController(
             }
     }
 
-    val secondaryVoiceoverSignature = remember(project.tracks, assetMap, missingAssetIds, hasVideoSlices) {
+    val secondaryVoiceoverSignature = remember(playbackProject.tracks, assetMap, missingAssetIds, hasVideoSlices) {
         if (!hasVideoSlices) emptyList()
-        else project.tracks
+        else playbackProject.tracks
             .filter { it.type == TrackType.VOICEOVER && !it.muted }
             .flatMap { it.clips }
             .filter { clip ->
@@ -583,7 +619,7 @@ internal fun rememberStudioPlaybackController(
     }
     val secondaryVoiceoverSlices = remember(secondaryVoiceoverSignature) {
         if (!hasVideoSlices) emptyList()
-        else project.tracks
+        else playbackProject.tracks
             .filter { it.type == TrackType.VOICEOVER && !it.muted }
             .flatMap { it.clips }
             .filter { clip ->
@@ -721,8 +757,10 @@ internal fun rememberStudioPlaybackController(
         activePlayheadClip,
         playheadUs,
         audioCompareBypass,
-        isLiveVoiceRecording
+        isLiveVoiceRecording,
+        isScrubbing
     ) {
+        if (isScrubbing) return@LaunchedEffect
         val targetVolume = when {
             baseVideoMuted || activeVideoMutedForLinkedAudio || activeVideoClipMuted || isLiveVoiceRecording -> 0f
             // When primarySpeechProcessor is attached, DSP handles exact volume (up to 150%), fades & keyframes without double attenuation.
@@ -844,8 +882,8 @@ internal fun rememberStudioPlaybackController(
             (clip?.speed ?: 1.0f).coerceIn(0.25f, 4.0f)
         }
     }
-    val activeSecondaryAudioClip = remember(project.tracks, playheadUs) {
-        project.tracks
+    val activeSecondaryAudioClip = remember(playbackProject.tracks, playheadUs) {
+        playbackProject.tracks
             .filter { (it.type == TrackType.AUDIO || it.type == TrackType.MUSIC || it.type == TrackType.SFX) && !it.muted }
             .flatMap { it.clips }
             .firstOrNull { c ->
@@ -853,8 +891,8 @@ internal fun rememberStudioPlaybackController(
                 playheadUs in c.timelineStartUs..endUs
             }
     }
-    val activeVoiceoverClip = remember(project.tracks, playheadUs) {
-        project.tracks
+    val activeVoiceoverClip = remember(playbackProject.tracks, playheadUs) {
+        playbackProject.tracks
             .filter { it.type == TrackType.VOICEOVER && !it.muted }
             .flatMap { it.clips }
             .firstOrNull { c ->
@@ -954,14 +992,16 @@ internal fun rememberStudioPlaybackController(
         secondaryAudioUseStockFallback,
         voiceoverAudioPlayer,
         voiceoverAudioUseStockFallback,
-        project.tracks,
+        playbackProject.tracks,
         activeSecondaryAudioClip,
         activeVoiceoverClip,
         shouldDuckSecondaryNow,
         playheadUs,
-        isPlaying
+        isPlaying,
+        isScrubbing
     ) {
-        val hasUnmutedAudioTrack = project.tracks.any {
+        if (isScrubbing) return@LaunchedEffect
+        val hasUnmutedAudioTrack = playbackProject.tracks.any {
             (it.type == TrackType.AUDIO || it.type == TrackType.MUSIC || it.type == TrackType.SFX) && !it.muted
         }
         val secondaryPlayerVol = when {
@@ -977,7 +1017,7 @@ internal fun rememberStudioPlaybackController(
         }
         runCatching { secondaryAudioPlayer?.volume = secondaryPlayerVol }
 
-        val hasUnmutedVoTrack = project.tracks.any { it.type == TrackType.VOICEOVER && !it.muted }
+        val hasUnmutedVoTrack = playbackProject.tracks.any { it.type == TrackType.VOICEOVER && !it.muted }
         val voPlayerVol = when {
             !hasUnmutedVoTrack || activeVoiceoverClip?.audioEnhancement?.muted == true -> 0f
             !voiceoverAudioUseStockFallback -> 1f
@@ -1021,6 +1061,9 @@ internal fun rememberStudioPlaybackController(
             return@LaunchedEffect
         }
         if (isVisualTimelinePureVideo && player != null && !playerErrorOccurred && previewSlices.isNotEmpty()) {
+            if (player.isScrubbingModeEnabled) {
+                runCatching { player.isScrubbingModeEnabled = false }
+            }
             if (player.playbackState == Player.STATE_ENDED || playheadUs >= totalUs - 20_000L) {
                 runCatching { player.seekTo(0, 0L) }
                 playheadUs = 0L
@@ -1028,7 +1071,14 @@ internal fun rememberStudioPlaybackController(
             if (!player.playWhenReady) {
                 runCatching { player.play() }
             }
+            val minFrameIntervalNs = if (previewFrameRateCap <= 30) 32_000_000L else 0L
+            var lastEmitFrameNs = 0L
             while (isPlaying && !playerErrorOccurred) {
+                val frameNs = withFrameNanos { it }
+                if (minFrameIntervalNs > 0L && (frameNs - lastEmitFrameNs) < minFrameIntervalNs) {
+                    continue
+                }
+                lastEmitFrameNs = frameNs
                 val slicesNow = previewSlices
                 if (slicesNow.isEmpty()) break
                 val idx = runCatching { player.currentMediaItemIndex }.getOrDefault(0).coerceIn(0, slicesNow.lastIndex)
@@ -1049,10 +1099,12 @@ internal fun rememberStudioPlaybackController(
                 playheadUs = currentPlayhead
                 syncAuxiliaryPlayerToPlayhead(secondaryAudioPlayer, secondaryAudioSlices, currentPlayhead, true)
                 syncAuxiliaryPlayerToPlayhead(voiceoverAudioPlayer, secondaryVoiceoverSlices, currentPlayhead, true)
-                delay(if (previewFrameRateCap <= 30) 33L else 18L)
             }
         } else {
-            var lastTickMs = System.currentTimeMillis()
+            if (player?.isScrubbingModeEnabled == true) {
+                runCatching { player.isScrubbingModeEnabled = false }
+            }
+            var lastFrameNs = 0L
             var lastSyncedSliceIdx = -1
             while (isPlaying) {
                 if (player != null && !playerErrorOccurred && previewSlices.isNotEmpty()) {
@@ -1081,10 +1133,13 @@ internal fun rememberStudioPlaybackController(
                 }
                 syncAuxiliaryPlayerToPlayhead(secondaryAudioPlayer, secondaryAudioSlices, playheadUs, true)
                 syncAuxiliaryPlayerToPlayhead(voiceoverAudioPlayer, secondaryVoiceoverSlices, playheadUs, true)
-                delay(if (previewFrameRateCap <= 30) 33L else 18L)
-                val nowMs = System.currentTimeMillis()
-                val deltaUs = ((nowMs - lastTickMs).coerceIn(1L, 120L)) * 1000L
-                lastTickMs = nowMs
+                val nowNs = withFrameNanos { it }
+                if (lastFrameNs == 0L) {
+                    lastFrameNs = nowNs
+                    continue
+                }
+                val deltaUs = ((nowNs - lastFrameNs) / 1000L).coerceIn(1_000L, 120_000L)
+                lastFrameNs = nowNs
                 val nextUs = playheadUs + deltaUs
                 if (nextUs >= totalUs) {
                     playheadUs = totalUs
@@ -1123,9 +1178,151 @@ internal fun rememberStudioPlaybackController(
         }
     }
 
+    /**
+     * Activates Media3 native Scrubbing Mode so ExoPlayer coalesces rapid seeks,
+     * boosts hardware MediaCodec operating rate, skips redundant flushes/keyframe resets
+     * within the GOP, and renders every intermediate frame cleanly without freezing!
+     */
+    fun beginScrubbing() {
+        pausePlaybackForScrub()
+        isScrubbing = true
+        scrubTracker.lastSliceIdx = -1
+        scrubTracker.lastOffsetMs = -1L
+        scrubTracker.lastWallMs = System.currentTimeMillis()
+        scrubTracker.lastTargetUs = playheadUs
+        scrubTracker.fastToleranceActive = false
+        if (player != null && !playerErrorOccurred) {
+            runCatching {
+                player.scrubbingModeParameters = ScrubbingModeParameters.DEFAULT
+                if (!player.isScrubbingModeEnabled) {
+                    player.isScrubbingModeEnabled = true
+                }
+            }
+        }
+    }
+
+    /**
+     * Live frame-by-frame inline scrub seek while the user drags the timeline, playhead, or trim edge.
+     * Relies on Media3 Scrubbing Mode seek coalescing so MediaCodec finishes and paints each video frame
+     * before advancing to the latest finger position — zero frozen canvas, zero jump-to-end!
+     */
+    fun scrubToUs(targetUs: Long) {
+        if (!isScrubbing) {
+            beginScrubbing()
+        }
+        val totalUs = timelineSnapshot.totalDurationUs.coerceAtLeast(0L)
+        val clamped = targetUs.coerceIn(0L, totalUs)
+        playheadUs = clamped
+        if (player == null || playerErrorOccurred || previewSlices.isEmpty()) return
+
+        val activeIdx = previewSlices.indexOfFirst { s ->
+            clamped >= s.timelineStartUs && clamped < s.timelineStartUs + s.durationUs
+        }
+        val targetIdx = if (activeIdx >= 0) {
+            activeIdx
+        } else if (isVisualTimelinePureVideo) {
+            previewSlices.indexOfLast { it.timelineStartUs <= clamped }.coerceAtLeast(0)
+        } else {
+            -1
+        }
+        if (targetIdx < 0) return
+
+        val slice = previewSlices[targetIdx]
+        val offsetMs = ((clamped - slice.timelineStartUs) / 1000L)
+            .coerceIn(0L, (slice.durationUs / 1000L).coerceAtLeast(0L))
+
+        // Skip redundant sub-frame seeks (<10ms on the same slice) while guaranteeing every single 60fps/30fps frame renders
+        if (targetIdx == scrubTracker.lastSliceIdx && abs(offsetMs - scrubTracker.lastOffsetMs) < 10L) {
+            return
+        }
+
+        // Velocity-adaptive seek tolerance: exact frame-by-frame during normal drags;
+        // tiny fractional tolerance ONLY during ultra-fast flicks on long (>45s) clips to keep 60fps fluid.
+        val nowMs = System.currentTimeMillis()
+        val dtMs = (nowMs - scrubTracker.lastWallMs).coerceAtLeast(1L)
+        val speedRatio = abs(clamped - scrubTracker.lastTargetUs).toDouble() / (dtMs.toDouble() * 1000.0)
+        val wantsFastTolerance = slice.durationUs > 45_000_000L && speedRatio > 8.0
+        if (wantsFastTolerance != scrubTracker.fastToleranceActive) {
+            scrubTracker.fastToleranceActive = wantsFastTolerance
+            runCatching {
+                player.scrubbingModeParameters = if (wantsFastTolerance) {
+                    ScrubbingModeParameters.DEFAULT.buildUpon()
+                        .setFractionalSeekTolerance(0.003, 0.003)
+                        .build()
+                } else {
+                    ScrubbingModeParameters.DEFAULT
+                }
+            }
+        }
+
+        scrubTracker.lastSliceIdx = targetIdx
+        scrubTracker.lastOffsetMs = offsetMs
+        scrubTracker.lastWallMs = nowMs
+        scrubTracker.lastTargetUs = clamped
+
+        runCatching {
+            if (!player.isScrubbingModeEnabled) {
+                player.isScrubbingModeEnabled = true
+            }
+            player.seekTo(targetIdx, offsetMs)
+        }
+    }
+
+    /**
+     * Exits Scrubbing Mode BEFORE the final exact seek so the settled frame is 100% frame-exact,
+     * audio tracks are cleanly re-enabled, and auxiliary tracks sync once at the final resting position.
+     */
+    fun endScrubbing(finalUs: Long) {
+        val clamped = finalUs.coerceIn(0L, timelineSnapshot.totalDurationUs.coerceAtLeast(0L))
+        playheadUs = clamped
+        scrubTracker.lastSliceIdx = -1
+        scrubTracker.lastOffsetMs = -1L
+        scrubTracker.fastToleranceActive = false
+        if (player != null && !playerErrorOccurred) {
+            runCatching {
+                player.scrubbingModeParameters = ScrubbingModeParameters.DEFAULT
+                if (player.isScrubbingModeEnabled) {
+                    player.isScrubbingModeEnabled = false
+                }
+                player.playWhenReady = false
+                player.pause()
+            }
+            if (previewSlices.isNotEmpty()) {
+                val activeIdx = previewSlices.indexOfFirst { s ->
+                    clamped >= s.timelineStartUs && clamped < s.timelineStartUs + s.durationUs
+                }
+                val targetIdx = if (activeIdx >= 0) {
+                    activeIdx
+                } else if (isVisualTimelinePureVideo) {
+                    previewSlices.indexOfLast { it.timelineStartUs <= clamped }.coerceAtLeast(0)
+                } else {
+                    -1
+                }
+                if (targetIdx >= 0) {
+                    val slice = previewSlices[targetIdx]
+                    val offsetMs = ((clamped - slice.timelineStartUs) / 1000L)
+                        .coerceIn(0L, (slice.durationUs / 1000L).coerceAtLeast(0L))
+                    runCatching { player.seekTo(targetIdx, offsetMs) }
+                }
+            }
+        }
+        isScrubbing = false
+        syncAuxiliaryPlayerToPlayhead(secondaryAudioPlayer, secondaryAudioSlices, clamped, false)
+        syncAuxiliaryPlayerToPlayhead(voiceoverAudioPlayer, secondaryVoiceoverSlices, clamped, false)
+        onPlayheadChanged(clamped)
+        timelineViewModel.updatePlaybackPosition(clamped, project.subtitles)
+    }
+
     fun seekToUs(targetUs: Long, pausePlayback: Boolean = true) {
         if (pausePlayback) {
             pausePlaybackForScrub()
+        }
+        if (isScrubbing) {
+            isScrubbing = false
+            runCatching {
+                player?.scrubbingModeParameters = ScrubbingModeParameters.DEFAULT
+                player?.isScrubbingModeEnabled = false
+            }
         }
         val clamped = targetUs.coerceIn(0L, timelineSnapshot.totalDurationUs.coerceAtLeast(0L))
         playheadUs = clamped
@@ -1162,6 +1359,13 @@ internal fun rememberStudioPlaybackController(
 
     fun togglePlayPause() {
         KimoHaptics.performPrimaryAction(view, hapticsEnabled)
+        if (isScrubbing) {
+            isScrubbing = false
+            runCatching {
+                player?.scrubbingModeParameters = ScrubbingModeParameters.DEFAULT
+                player?.isScrubbingModeEnabled = false
+            }
+        }
         if (isPlaying) {
             isPlaying = false
             runCatching { player?.pause() }
@@ -1177,7 +1381,10 @@ internal fun rememberStudioPlaybackController(
             }
             isPlaying = true
             if (isVisualTimelinePureVideo && hardwarePlayerActive) {
-                runCatching { player.play() }
+                runCatching {
+                    player.isScrubbingModeEnabled = false
+                    player.play()
+                }
             }
             syncAuxiliaryPlayerToPlayhead(secondaryAudioPlayer, secondaryAudioSlices, playheadUs, true)
             syncAuxiliaryPlayerToPlayhead(voiceoverAudioPlayer, secondaryVoiceoverSlices, playheadUs, true)
@@ -1213,7 +1420,7 @@ internal fun rememberStudioPlaybackController(
             playheadUs.coerceAtLeast(0L)
         }
     }
-    val needsLiveBitmapPreview = !isPlaying && activeTool in setOf(
+    val needsLiveBitmapPreview = !isPlaying && !isScrubbing && activeTool in setOf(
         StudioToolOption.MOTION,
         StudioToolOption.LOOKS,
         StudioToolOption.COLOR,
@@ -1302,6 +1509,9 @@ internal fun rememberStudioPlaybackController(
         },
         onPausePlayback = { player?.pause() },
         onPausePlaybackForScrub = ::pausePlaybackForScrub,
+        onScrubStart = ::beginScrubbing,
+        onScrubToUs = ::scrubToUs,
+        onScrubEnd = ::endScrubbing,
         onSeekToUs = ::seekToUs,
         onTogglePlayPause = ::togglePlayPause,
         onStartPreviewClipPlayback = { clipStartUs ->
@@ -1309,12 +1519,19 @@ internal fun rememberStudioPlaybackController(
             if (!isPlaying) {
                 isPlaying = true
                 if (isVisualTimelinePureVideo && hardwarePlayerActive) {
-                    runCatching { player.play() }
+                    runCatching {
+                        player.isScrubbingModeEnabled = false
+                        player.play()
+                    }
                 }
             }
         },
         onPrepareForExportOrSearch = {
-            player?.pause()
+            isScrubbing = false
+            runCatching {
+                player?.isScrubbingModeEnabled = false
+                player?.pause()
+            }
             isPlaying = false
         }
     )
