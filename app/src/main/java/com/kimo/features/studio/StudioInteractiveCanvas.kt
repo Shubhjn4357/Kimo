@@ -217,6 +217,8 @@ fun StudioInteractiveCanvas(
     onDismissCompoundMultiSelect: (() -> Unit)? = null,
     aiOverlayState: CanvasAiOverlayState = CanvasAiOverlayState(),
     onCancelAiOverlay: () -> Unit = {},
+    isDepthTitleEditMode: Boolean = false,
+    onUpdateDepthTypography: ((com.kimo.core.model.DepthTypographySpec) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
@@ -1676,6 +1678,10 @@ fun StudioInteractiveCanvas(
                         val revealProgress = ((playheadUs - depthSpec.startUs).toFloat() / revealDurationUs.toFloat())
                             .coerceIn(0f, 1f)
                         val cutoutSourceAsset = baseVideoLayer?.asset ?: activeAsset
+                        val preferredCutoutPath = remember(cutoutSourceAsset?.proxyPath, cutoutSourceAsset?.localPath) {
+                            cutoutSourceAsset?.proxyPath?.takeIf { File(it).exists() }
+                                ?: cutoutSourceAsset?.localPath
+                        }
                         val quantizedBucketUs = if (cutoutSourceAsset?.mediaType == MediaType.IMAGE) {
                             0L
                         } else {
@@ -1686,7 +1692,7 @@ fun StudioInteractiveCanvas(
                         }
                         LaunchedEffect(
                             cutoutSourceAsset?.uri,
-                            cutoutSourceAsset?.localPath,
+                            preferredCutoutPath,
                             quantizedBucketUs,
                             depthSpec.cutoutOcclusionEnabled,
                             depthSpec.confidenceThreshold,
@@ -1695,10 +1701,11 @@ fun StudioInteractiveCanvas(
                             if (depthSpec.cutoutOcclusionEnabled && cutoutSourceAsset != null &&
                                 cutoutSourceAsset.mediaType != MediaType.AUDIO
                             ) {
+                                val isImg = cutoutSourceAsset.mediaType == MediaType.IMAGE
                                 val extracted = cutoutMaskEngine.extractForegroundCutoutFromMedia(
                                     uriString = cutoutSourceAsset.uri,
-                                    localPath = cutoutSourceAsset.localPath,
-                                    isImage = cutoutSourceAsset.mediaType == MediaType.IMAGE,
+                                    localPath = preferredCutoutPath,
+                                    isImage = isImg,
                                     timestampUs = quantizedBucketUs,
                                     confidenceThreshold = depthSpec.confidenceThreshold,
                                     edgeFeather = depthSpec.edgeFeather,
@@ -1706,6 +1713,18 @@ fun StudioInteractiveCanvas(
                                 )
                                 if (extracted != null) {
                                     foregroundCutoutBitmap = extracted
+                                }
+                                if (!isImg) {
+                                    cutoutMaskEngine.prewarmCutoutsAround(
+                                        uriString = cutoutSourceAsset.uri,
+                                        localPath = preferredCutoutPath,
+                                        isImage = false,
+                                        centerUs = quantizedBucketUs,
+                                        durationUs = (cutoutSourceAsset.durationUs ?: depthSpec.endUs),
+                                        confidenceThreshold = depthSpec.confidenceThreshold,
+                                        edgeFeather = depthSpec.edgeFeather,
+                                        maxDimension = 340
+                                    )
                                 }
                             } else {
                                 foregroundCutoutBitmap = null
@@ -1716,6 +1735,9 @@ fun StudioInteractiveCanvas(
                             spec = depthSpec,
                             revealProgress = revealProgress,
                             foregroundCutout = foregroundCutoutBitmap,
+                            interactiveEditEnabled = isDepthTitleEditMode && onUpdateDepthTypography != null,
+                            hapticsEnabled = hapticsEnabled,
+                            onUpdateSpec = onUpdateDepthTypography,
                             modifier = Modifier
                                 .fillMaxSize()
                                 .zIndex(145f)

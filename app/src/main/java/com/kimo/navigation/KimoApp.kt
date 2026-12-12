@@ -191,6 +191,12 @@ private fun KimoOnDemandModelPromptHost(
 @Composable
 fun KimoApp(viewModel: MainViewModel) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val cloudSyncStatus by viewModel.cloudSyncStatus.collectAsStateWithLifecycle()
+    val appHostContext = androidx.compose.ui.platform.LocalContext.current
+
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        com.kimo.core.cloud.attemptAutoSignIn(context = appHostContext)
+    }
 
     var showBulkUploadSheet by remember { mutableStateOf(false) }
     var showPromptCreationDrawer by remember { mutableStateOf(false) }
@@ -707,6 +713,14 @@ fun KimoApp(viewModel: MainViewModel) {
                     composable<TemplatesRoute> {
                         val projects by viewModel.projects.collectAsStateWithLifecycle()
                         val stagedMedia by viewModel.stagedMedia.collectAsStateWithLifecycle()
+                        val allPresets by viewModel.allTemplatePresets.collectAsStateWithLifecycle()
+                        val savedCustomTemplates by viewModel.customTemplates.collectAsStateWithLifecycle()
+                        val customTemplateIds = remember(savedCustomTemplates) {
+                            savedCustomTemplates.map { it.preset.id }.toSet()
+                        }
+                        val customDepthByPresetId = remember(savedCustomTemplates) {
+                            savedCustomTemplates.associate { it.preset.id to it.depthTypography }
+                        }
                         val templatePreviewModel: Any? = remember(projects, stagedMedia) {
                             val projectThumb = projects.firstOrNull { !it.thumbnailUri.isNullOrBlank() }?.thumbnailUri
                             when {
@@ -720,9 +734,12 @@ fun KimoApp(viewModel: MainViewModel) {
                             }
                         }
                         TemplatesScreen(
-                            presets = viewModel.templatePresets,
+                            presets = allPresets,
                             hapticsEnabled = settings.hapticsEnabled,
                             userPreviewModel = templatePreviewModel,
+                            customTemplateIds = customTemplateIds,
+                            customDepthByPresetId = customDepthByPresetId,
+                            onDeleteCustomTemplate = viewModel::deleteCustomTemplate,
                             onUsePreset = { preset ->
                                 if (stagedMedia.isNotEmpty()) {
                                     viewModel.createProjectFromStagedMedia(
@@ -881,6 +898,9 @@ fun KimoApp(viewModel: MainViewModel) {
                             },
                             onExportSettingsBackup = viewModel::exportSettingsAndPresetsToUri,
                             onImportSettingsBackup = viewModel::importSettingsAndPresetsFromUri,
+                            cloudSyncStatus = cloudSyncStatus,
+                            onCloudSyncNow = viewModel::triggerCloudSyncNow,
+                            onCloudSignOut = { viewModel.signOutCloudSync(appHostContext) },
                             modifier = Modifier.statusBarsPadding()
                         )
                     }

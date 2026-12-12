@@ -348,7 +348,8 @@ internal fun StudioFloatingToolPanelBody(
     onUpdatePrivacyRegion: (com.kimo.core.model.PrivacyBlurRegion, Boolean) -> Unit = { _, _ -> },
     onRemovePrivacyRegion: (String) -> Unit = {},
     onUpdateProjectDepthTypography: (com.kimo.core.model.DepthTypographySpec) -> Unit = {},
-    onAiStyleDepthTypography: () -> Unit = {}
+    onAiStyleDepthTypography: () -> Unit = {},
+    onSaveAsCustomTemplate: (String) -> Unit = {}
 ) {
     val view = LocalView.current
     when (activeFloatingTool) {
@@ -1400,7 +1401,9 @@ internal fun StudioFloatingToolPanelBody(
                 onUpdateCutout = onUpdateClipCutout,
                 depthTypography = project.depthTypography,
                 onUpdateDepthTypography = onUpdateProjectDepthTypography,
-                onAiStyleDepthTypography = onAiStyleDepthTypography
+                onAiStyleDepthTypography = onAiStyleDepthTypography,
+                projectDurationUs = project.durationUs,
+                onSaveAsCustomTemplate = onSaveAsCustomTemplate
             )
         }
 

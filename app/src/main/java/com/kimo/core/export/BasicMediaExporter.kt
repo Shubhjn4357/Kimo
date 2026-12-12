@@ -26,6 +26,8 @@ import com.kimo.core.model.EditorProject
 import com.kimo.core.model.ExportResolution
 import com.kimo.core.playback.CompositionPreviewSpec
 import com.kimo.core.playback.StudioCompositionFactory
+import com.kimo.core.rendering.DepthTypographyBurnInOverlay
+import com.kimo.core.rendering.SubjectCutoutMaskEngine
 import com.kimo.core.rendering.SubtitleBurnInOverlay
 import com.kimo.core.translation.SubtitleDisplayMode
 import kotlinx.coroutines.CoroutineScope
@@ -66,6 +68,10 @@ sealed interface ExportState {
 
 @OptIn(UnstableApi::class)
 class BasicMediaExporter(private val context: Context) {
+
+    private val cutoutMaskEngine: SubjectCutoutMaskEngine by lazy {
+        SubjectCutoutMaskEngine(context.applicationContext)
+    }
 
     private val exportsDir: File by lazy {
         File(context.filesDir, "exports").apply { mkdirs() }
@@ -553,6 +559,13 @@ class BasicMediaExporter(private val context: Context) {
             )
         }
         val compositionVideoEffects = mutableListOf<Effect>()
+        val depthOverlay = DepthTypographyBurnInOverlay.createOverlayEffect(
+            context = context,
+            project = project,
+            cutoutMaskEngine = cutoutMaskEngine,
+            targetWidth = targetW,
+            targetHeight = targetH
+        )
         val burnIn = SubtitleBurnInOverlay.createBurnInOverlayEffect(
             context = context,
             project = project,
@@ -572,6 +585,7 @@ class BasicMediaExporter(private val context: Context) {
         val hasActiveFrame = project.activeFrame?.isActive == true
         val singleClipIsPlainVideo = singleVideoAsset != null &&
             singleVideoAsset.mediaType == com.kimo.core.model.MediaType.VIDEO &&
+            depthOverlay == null &&
             burnIn == null &&
             !hasSplitCollage &&
             !hasActiveFrame &&
@@ -597,6 +611,9 @@ class BasicMediaExporter(private val context: Context) {
             compositionVideoEffects.add(
                 com.kimo.feature.camera.effects.MultiPanelVideoGlEffect(splitCollage)
             )
+        }
+        if (depthOverlay != null) {
+            compositionVideoEffects.add(depthOverlay)
         }
         if (burnIn != null) {
             compositionVideoEffects.add(burnIn)

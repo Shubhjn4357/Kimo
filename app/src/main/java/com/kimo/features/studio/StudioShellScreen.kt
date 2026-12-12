@@ -624,7 +624,12 @@ private fun StudioShellReadyBody(
                         timelineActions.onSetCompoundMultiSelectMode(true)
                     },
                     aiOverlayState = state.canvasAiOverlayState,
-                    onCancelAiOverlay = projectActions.onCancelCanvasAiJob
+                    onCancelAiOverlay = projectActions.onCancelCanvasAiJob,
+                    onUpdateProjectDepthTypography = timelineActions.onUpdateProjectDepthTypography,
+                    beatSnapEnabled = state.beatSnapEnabled,
+                    onToggleBeatSnap = timelineActions.onToggleBeatSnap,
+                    onToggleBeatMarkerAtPlayhead = timelineActions.onToggleBeatMarkerAtPlayhead,
+                    onMoveBeatMarker = timelineActions.onMoveBeatMarker
                 )
             }
         }
@@ -954,7 +959,8 @@ private fun BoxScope.StudioFloatingToolHost(
                 }
             },
             onUpdateProjectDepthTypography = timelineActions.onUpdateProjectDepthTypography,
-            onAiStyleDepthTypography = projectActions.onAiStyleDepthTypography
+            onAiStyleDepthTypography = projectActions.onAiStyleDepthTypography,
+            onSaveAsCustomTemplate = projectActions.onSaveAsCustomTemplate
         )
     }
 }
@@ -1177,6 +1183,7 @@ private fun StudioDialogsHostWrapper(
         activeAudioSpec = playback.activeAudioSpec,
         defaultBrandKit = state.defaultBrandKit,
         exportState = state.exportState,
+        batchExportState = state.batchExportState,
         deviceCodecProfile = state.deviceCodecProfile,
         aiAnalysisMode = state.aiAnalysisMode,
         aiAnalysisState = state.aiAnalysisState,
@@ -1267,6 +1274,8 @@ private fun StudioDialogsHostWrapper(
         onSaveExportCopyToUri = projectActions.onSaveExportCopyToUri,
         onStartMp4Export = projectActions.onStartMp4Export,
         onCancelMp4Export = projectActions.onCancelMp4Export,
+        onStartBatchMp4Export = projectActions.onStartBatchMp4Export,
+        onCancelBatchMp4Export = projectActions.onCancelBatchMp4Export,
         onSaveExportToGallery = projectActions.onSaveExportToGallery,
         onBuildShareIntent = projectActions.onBuildShareIntent,
         onShowStudioNotification = projectActions.onShowStudioNotification,
@@ -1279,11 +1288,14 @@ private fun StudioDialogsHostWrapper(
         onRunCanvasAiEditDirector = projectActions.onRunCanvasAiEditDirector,
         onAiStyleDepthTypography = projectActions.onAiStyleDepthTypography,
         onAiPolishCaptions = projectActions.onAiPolishCaptions,
+        onRunAiBeatSync = projectActions.onRunAiBeatSync,
+        onRunAiBrollPunchIn = projectActions.onRunAiBrollPunchIn,
         onApplyAiSmartFraming = projectActions.onApplyAiSmartFraming,
         onApplyAiSmartCut = projectActions.onApplyAiSmartCut,
         onOpenVisionModelDownload = projectActions.onOpenVisionModelDownload,
         onDismissAiAnalyzeDrawer = { ui.showAiAnalyzeDrawer = false },
         onCaptureCoverAtPlayhead = projectActions.onCaptureCoverAtPlayhead,
+        onGenerateAiCutoutCover = projectActions.onGenerateAiCutoutCover,
         onLaunchGalleryCoverPicker = {
             runCatching {
                 coverPickerLauncher.launch(

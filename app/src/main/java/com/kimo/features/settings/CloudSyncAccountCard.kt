@@ -1,0 +1,304 @@
+package com.kimo.features.settings
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import com.kimo.core.cloud.CloudSyncStatus
+import com.kimo.core.cloud.KimoGoogleSignInButton
+import com.kimo.core.cloud.onGoogleSignInClicked
+import com.kimo.core.ui.icons.AppIcons
+import com.kimo.design.tokens.KimoDesign
+import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@Composable
+fun CloudSyncAccountCard(
+    status: CloudSyncStatus,
+    onSignedIn: () -> Unit,
+    onSyncNow: () -> Unit,
+    onSignOut: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var authBusy by remember { mutableStateOf(false) }
+    var inlineError by remember { mutableStateOf<String?>(null) }
+
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (status.signedIn) {
+                KimoDesign.colors.success.copy(alpha = 0.35f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+            }
+        ),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("cloud_sync_account_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (status.signedIn && !status.photoUrl.isNullOrBlank()) {
+                    AsyncImage(
+                        model = status.photoUrl,
+                        contentDescription = "Google account profile picture",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(CircleShape)
+                    )
+                } else {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (status.signedIn) {
+                                    KimoDesign.colors.success.copy(alpha = 0.16f)
+                                } else {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                }
+                            )
+                    ) {
+                        Icon(
+                            imageVector = if (status.signedIn) AppIcons.Verified else AppIcons.Sparkle,
+                            contentDescription = "Cloud Sync status",
+                            tint = if (status.signedIn) KimoDesign.colors.success else MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (status.signedIn) {
+                            status.displayName?.takeIf { it.isNotBlank() } ?: "Kimo Cloud Sync"
+                        } else {
+                            "Kimo Cloud Sync"
+                        },
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = if (status.signedIn) {
+                            status.email ?: "Connected with Google"
+                        } else {
+                            "Back up custom templates, brand kit, notes & project summaries"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            if (status.signedIn) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CloudMetricPill(
+                        label = "Templates",
+                        value = status.syncedTemplateCount.toString(),
+                        modifier = Modifier.weight(1f)
+                    )
+                    CloudMetricPill(
+                        label = "Projects",
+                        value = status.syncedProjectCount.toString(),
+                        modifier = Modifier.weight(1f)
+                    )
+                    CloudMetricPill(
+                        label = "Notes",
+                        value = status.syncedNoteCount.toString(),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                val lastSyncedLabel = remember(status.lastSyncedAtMs, status.syncing) {
+                    when {
+                        status.syncing -> "Syncing with cloud…"
+                        status.lastSyncedAtMs != null -> {
+                            val fmt = SimpleDateFormat("HH:mm", Locale.getDefault())
+                            "Last synced at ${fmt.format(Date(status.lastSyncedAtMs))}"
+                        }
+                        else -> "Live sync active"
+                    }
+                }
+                Text(
+                    text = lastSyncedLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = KimoDesign.colors.success
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Surface(
+                        onClick = { if (!status.syncing) onSyncNow() },
+                        enabled = !status.syncing,
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("cloud_sync_now_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (status.syncing) {
+                                CircularProgressIndicator(
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                            }
+                            Text(
+                                text = if (status.syncing) "Syncing…" else "Sync Now",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                        }
+                    }
+                    Surface(
+                        onClick = onSignOut,
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("cloud_sign_out_button")
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                        ) {
+                            Text(
+                                text = "Sign Out",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+            } else {
+                KimoGoogleSignInButton(
+                    isLoading = authBusy,
+                    label = "Sign in with Google",
+                    onClick = {
+                        authBusy = true
+                        inlineError = null
+                        scope.launch {
+                            onGoogleSignInClicked(
+                                context = context,
+                                onSuccess = {
+                                    authBusy = false
+                                    onSignedIn()
+                                },
+                                onError = { msg ->
+                                    authBusy = false
+                                    inlineError = msg
+                                }
+                            )
+                        }
+                    }
+                )
+            }
+
+            val displayError = inlineError ?: status.lastError
+            if (!displayError.isNullOrBlank()) {
+                Text(
+                    text = displayError,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = KimoDesign.colors.warning
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CloudMetricPill(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}

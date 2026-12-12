@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8" standalone="no"?>
 <resources>
+    <string name="firestore_database_id" translatable="false">ai-studio-android-kimoedit-c6f9777b-c66a-4ffa-8f8a-171c86c69064</string>
     <string name="recaptcha_site_key" translatable="false">6LfOmTYuAAAAAO9QveZS7lnYFYOXCUl-4ItdmZVr</string>
 </resources>

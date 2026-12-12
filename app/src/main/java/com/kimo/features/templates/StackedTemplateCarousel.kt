@@ -143,6 +143,9 @@ fun StackedTemplateCardCarousel(
     hapticsEnabled: Boolean,
     onUsePresetWithDepth: (MotionTemplatePreset, DepthTypographySpec) -> Unit,
     onInspectPreset: (MotionTemplatePreset) -> Unit,
+    customTemplateIds: Set<String> = emptySet(),
+    customDepthByPresetId: Map<String, DepthTypographySpec> = emptyMap(),
+    onDeleteCustomTemplate: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     if (presets.isEmpty()) return
@@ -179,8 +182,14 @@ fun StackedTemplateCardCarousel(
     }
 
     val activePreset = presets[safeIndex]
-    val activeDepthSpec = remember(activePreset.id, selectedRevealOverride) {
-        deriveDepthTypographyForPreset(activePreset, selectedRevealOverride)
+    val activeDepthSpec = remember(activePreset.id, selectedRevealOverride, customDepthByPresetId) {
+        val savedCustom = customDepthByPresetId[activePreset.id]
+        if (savedCustom != null && savedCustom.enabled) {
+            if (selectedRevealOverride != null) savedCustom.copy(revealAnimation = selectedRevealOverride!!)
+            else savedCustom
+        } else {
+            deriveDepthTypographyForPreset(activePreset, selectedRevealOverride)
+        }
     }
 
     // Extract foreground subject cutout asynchronously for the active preview card
@@ -265,7 +274,10 @@ fun StackedTemplateCardCarousel(
                 val cardDepthSpec = if (isFront) {
                     activeDepthSpec
                 } else {
-                    remember(preset.id) { deriveDepthTypographyForPreset(preset) }
+                    remember(preset.id, customDepthByPresetId) {
+                        customDepthByPresetId[preset.id]?.takeIf { it.enabled }
+                            ?: deriveDepthTypographyForPreset(preset)
+                    }
                 }
                 val fallbackRes = remember(preset.id) {
                     resolveOnboardingPreviewDrawable(abs(preset.id.hashCode()))
@@ -393,6 +405,7 @@ fun StackedTemplateCardCarousel(
                     )
 
                     // Top editorial badge row
+                    val isCustomCard = preset.id in customTemplateIds
                     Row(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
@@ -403,8 +416,8 @@ fun StackedTemplateCardCarousel(
                     ) {
                         Surface(
                             shape = RoundedCornerShape(999.dp),
-                            color = Color.Black.copy(alpha = 0.56f),
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f))
+                            color = if (isCustomCard) Color(0xFF1D4ED8).copy(alpha = 0.85f) else Color.Black.copy(alpha = 0.56f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.20f))
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -412,13 +425,13 @@ fun StackedTemplateCardCarousel(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                             ) {
                                 Icon(
-                                    imageVector = EditorIcons.Layers,
-                                    contentDescription = "Depth cutout template",
-                                    tint = Color(0xFF60A5FA),
+                                    imageVector = if (isCustomCard) AppIcons.Sparkle else EditorIcons.Layers,
+                                    contentDescription = if (isCustomCard) "Saved custom template" else "Depth cutout template",
+                                    tint = if (isCustomCard) Color(0xFFFDE047) else Color(0xFF60A5FA),
                                     modifier = Modifier.size(13.dp)
                                 )
                                 Text(
-                                    text = "9:16 Cutout",
+                                    text = if (isCustomCard) "Custom" else "9:16 Cutout",
                                     color = Color.White,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.SemiBold
@@ -426,18 +439,47 @@ fun StackedTemplateCardCarousel(
                             }
                         }
 
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = Color.Black.copy(alpha = 0.56f),
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Text(
-                                text = "${safeIndex + 1} / ${presets.size}",
-                                color = Color.White.copy(alpha = 0.88f),
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                            )
+                            if (isFront && isCustomCard && onDeleteCustomTemplate != null) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = Color.Black.copy(alpha = 0.58f),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                            onDeleteCustomTemplate(preset.id)
+                                        }
+                                        .testTag("stacked_template_delete_custom_${preset.id}")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = AppIcons.Delete,
+                                            contentDescription = "Delete custom template",
+                                            tint = Color(0xFFFCA5A5),
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = Color.Black.copy(alpha = 0.56f),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
+                            ) {
+                                Text(
+                                    text = "${safeIndex + 1} / ${presets.size}",
+                                    color = Color.White.copy(alpha = 0.88f),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
                         }
                     }
 

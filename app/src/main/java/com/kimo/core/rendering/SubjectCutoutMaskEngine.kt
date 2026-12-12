@@ -16,14 +16,19 @@ import java.io.File
 import java.nio.ByteBuffer
 import kotlin.coroutines.resume
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.yield
 
 private const val TAG = "SubjectCutoutMaskEngine"
 
 /**
- * On-device ML Kit Selfie Segmentation engine for real-time Behind-Subject Typography cutouts.
+ * On-device ML Kit Selfie Segmentation engine for real-time & export Behind-Subject Typography cutouts.
  *
  * Produces a transparent-background foreground subject RGBA bitmap with smoothstep edge feathering
  * so Layer 2 (animated typography) sits cleanly behind Layer 3 (person head/shoulders) on top of
@@ -39,10 +44,10 @@ class SubjectCutoutMaskEngine(
         Segmentation.getClient(options)
     }
 
-    // Cache up to 16 cutout frames (~6MB total at 320px) for instant scrubbing & template playback
-    private val cutoutCache = object : LruCache<String, Bitmap>(16) {
+    // Expanded 24-frame LRU cache (~9MB max at 340px) for zero-stutter scrubbing & lookahead playback
+    private val cutoutCache = object : LruCache<String, Bitmap>(24) {
         override fun entryRemoved(evicted: Boolean, key: String?, oldValue: Bitmap?, newValue: Bitmap?) {
-            // Keep GC safe while compose may still hold a frame reference briefly
+            // Keep GC safe while compose/export may still hold a frame reference briefly
         }
     }
 
@@ -53,10 +58,12 @@ class SubjectCutoutMaskEngine(
         timestampUs: Long,
         confidenceThreshold: Float = 0.52f,
         edgeFeather: Float = 0.18f,
-        maxDimension: Int = 360
+        maxDimension: Int = 360,
+        bucketIntervalUs: Long = 250_000L
     ): Bitmap? = withContext(Dispatchers.Default) {
-        val bucketMs = if (isImage) 0L else (timestampUs / 250_000L) * 250L
-        val cacheKey = "$uriString|$bucketMs|${(confidenceThreshold * 100).roundToInt()}|${(edgeFeather * 100).roundToInt()}"
+        val safeBucketUs = bucketIntervalUs.coerceAtLeast(100_000L)
+        val bucketMs = if (isImage) 0L else (timestampUs / safeBucketUs) * (safeBucketUs / 1_000L)
+        val cacheKey = buildCacheKey(uriString, localPath, bucketMs, confidenceThreshold, edgeFeather, maxDimension)
         cutoutCache.get(cacheKey)?.takeIf { !it.isRecycled }?.let { return@withContext it }
 
         val sourceBitmap = withContext(Dispatchers.IO) {
@@ -76,6 +83,85 @@ class SubjectCutoutMaskEngine(
         } finally {
             if (!sourceBitmap.isRecycled) sourceBitmap.recycle()
         }
+    }
+
+    /**
+     * Proactively pre-warms upcoming quantized cutout frames ahead of the playhead so continuous
+     * playback and fast scrubbing hit the LRU cache immediately without frame drops.
+     */
+    suspend fun prewarmCutoutsAround(
+        uriString: String,
+        localPath: String?,
+        isImage: Boolean,
+        centerUs: Long,
+        durationUs: Long,
+        confidenceThreshold: Float = 0.52f,
+        edgeFeather: Float = 0.18f,
+        maxDimension: Int = 340,
+        stepUs: Long = 350_000L,
+        lookaheadSteps: Int = 3
+    ) = withContext(Dispatchers.Default) {
+        if (isImage) return@withContext
+        val maxUs = durationUs.coerceAtLeast(centerUs)
+        for (step in 1..lookaheadSteps) {
+            ensureActive()
+            val targetUs = (centerUs + step * stepUs).coerceAtMost(maxUs)
+            val bucketMs = (targetUs / 250_000L) * 250L
+            val cacheKey = buildCacheKey(uriString, localPath, bucketMs, confidenceThreshold, edgeFeather, maxDimension)
+            if (cutoutCache.get(cacheKey)?.takeIf { !it.isRecycled } == null) {
+                try {
+                    extractForegroundCutoutFromMedia(
+                        uriString = uriString,
+                        localPath = localPath,
+                        isImage = false,
+                        timestampUs = targetUs,
+                        confidenceThreshold = confidenceThreshold,
+                        edgeFeather = edgeFeather,
+                        maxDimension = maxDimension
+                    )
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Exception) {
+                    // Best-effort prefetch only
+                }
+                yield()
+            }
+        }
+    }
+
+    /**
+     * Blocking bounded helper for Media3 Transformer export BitmapOverlay off-main-thread rendering.
+     */
+    fun extractForegroundCutoutBlocking(
+        uriString: String,
+        localPath: String?,
+        isImage: Boolean,
+        timestampUs: Long,
+        confidenceThreshold: Float = 0.52f,
+        edgeFeather: Float = 0.18f,
+        maxDimension: Int = 420,
+        timeoutMs: Long = 700L
+    ): Bitmap? {
+        val bucketMs = if (isImage) 0L else (timestampUs / 200_000L) * 200L
+        val cacheKey = buildCacheKey(uriString, localPath, bucketMs, confidenceThreshold, edgeFeather, maxDimension)
+        cutoutCache.get(cacheKey)?.takeIf { !it.isRecycled }?.let { return it }
+
+        return runCatching {
+            runBlocking(Dispatchers.Default) {
+                withTimeoutOrNull(timeoutMs) {
+                    extractForegroundCutoutFromMedia(
+                        uriString = uriString,
+                        localPath = localPath,
+                        isImage = isImage,
+                        timestampUs = timestampUs,
+                        confidenceThreshold = confidenceThreshold,
+                        edgeFeather = edgeFeather,
+                        maxDimension = maxDimension,
+                        bucketIntervalUs = 200_000L
+                    )
+                }
+            }
+        }.getOrNull()
     }
 
     suspend fun extractForegroundCutout(
@@ -133,6 +219,18 @@ class SubjectCutoutMaskEngine(
             Log.w(TAG, "Cutout compositing failed", e)
             null
         }
+    }
+
+    private fun buildCacheKey(
+        uriString: String,
+        localPath: String?,
+        bucketMs: Long,
+        confidenceThreshold: Float,
+        edgeFeather: Float,
+        maxDimension: Int
+    ): String {
+        val sourceId = localPath?.takeIf { it.isNotBlank() } ?: uriString
+        return "$sourceId|$bucketMs|${(confidenceThreshold * 100).roundToInt()}|${(edgeFeather * 100).roundToInt()}|$maxDimension"
     }
 
     private suspend fun runSegmentationMask(bitmap: Bitmap): MaskData? =

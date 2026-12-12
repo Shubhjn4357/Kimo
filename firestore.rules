@@ -1,0 +1,215 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Default deny catch-all (zero-trust baseline)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core helpers
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidAspectRatio(value) {
+      return value is string && value in [
+        'PORTRAIT_9_16',
+        'SOCIAL_4_5',
+        'SQUARE_1_1',
+        'LANDSCAPE_16_9'
+      ];
+    }
+
+    function isValidCustomTemplate(data) {
+      return data.userId is string && data.userId == request.auth.uid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 60
+        && data.headline is string && data.headline.size() <= 160
+        && data.kicker is string && data.kicker.size() <= 100
+        && data.fontId is string && data.fontId.size() >= 1 && data.fontId.size() <= 60
+        && data.revealAnimation is string && data.revealAnimation.size() >= 1 && data.revealAnimation.size() <= 60
+        && data.gradientStyleId is string && data.gradientStyleId.size() >= 1 && data.gradientStyleId.size() <= 60
+        && data.primaryColorHex is number
+        && data.accentColorHex is number
+        && data.glowEnabled is bool
+        && data.subtitleTemplateId is string && data.subtitleTemplateId.size() <= 60
+        && data.motionPresetId is string && data.motionPresetId.size() <= 60
+        && isValidAspectRatio(data.aspectRatio)
+        && data.createdAt is timestamp && data.createdAt <= request.time
+        && data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidBrandKit(data) {
+      return data.userId is string && data.userId == request.auth.uid
+        && data.brandName is string && data.brandName.size() >= 1 && data.brandName.size() <= 120
+        && data.tagline is string && data.tagline.size() <= 200
+        && data.fontKey is string && data.fontKey.size() >= 1 && data.fontKey.size() <= 60
+        && data.primaryColorHex is number
+        && data.accentColorHex is number
+        && data.watermarkPosition is string && data.watermarkPosition.size() >= 1 && data.watermarkPosition.size() <= 40
+        && data.watermarkOpacity is number && data.watermarkOpacity >= 0.0 && data.watermarkOpacity <= 1.0
+        && data.createdAt is timestamp && data.createdAt <= request.time
+        && data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidCreatorNote(data) {
+      return data.userId is string && data.userId == request.auth.uid
+        && data.title is string && data.title.size() <= 200
+        && data.body is string && data.body.size() <= 10000
+        && data.tag is string && data.tag.size() <= 60
+        && data.pinned is bool
+        && data.colorHex is number
+        && data.createdAt is timestamp && data.createdAt <= request.time
+        && data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidProjectSummary(data) {
+      return data.userId is string && data.userId == request.auth.uid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+        && isValidAspectRatio(data.aspectRatio)
+        && data.durationMs is number && data.durationMs >= 0
+        && data.clipCount is number && data.clipCount >= 0 && data.clipCount <= 1000
+        && data.subtitleCount is number && data.subtitleCount >= 0 && data.subtitleCount <= 5000
+        && data.coverHeadline is string && data.coverHeadline.size() <= 160
+        && data.depthHeadline is string && data.depthHeadline.size() <= 160
+        && data.depthFontId is string && data.depthFontId.size() <= 60
+        && data.createdAt is timestamp && data.createdAt <= request.time
+        && data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /users/{userId} {
+      // User-owned Custom Templates
+      match /customTemplates/{templateId} {
+        allow get: if isOwner(userId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId)
+          && isValidId(templateId)
+          && incoming().keys().hasAll([
+            'userId', 'name', 'category', 'headline', 'kicker', 'fontId',
+            'revealAnimation', 'gradientStyleId', 'primaryColorHex', 'accentColorHex',
+            'glowEnabled', 'subtitleTemplateId', 'motionPresetId', 'aspectRatio',
+            'createdAt', 'updatedAt'
+          ])
+          && incoming().keys().hasOnly([
+            'userId', 'name', 'category', 'headline', 'kicker', 'fontId',
+            'revealAnimation', 'gradientStyleId', 'primaryColorHex', 'accentColorHex',
+            'glowEnabled', 'subtitleTemplateId', 'motionPresetId', 'aspectRatio',
+            'createdAt', 'updatedAt'
+          ])
+          && isValidCustomTemplate(incoming());
+        allow update: if isOwner(userId)
+          && isValidCustomTemplate(incoming())
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'category', 'headline', 'kicker', 'fontId',
+            'revealAnimation', 'gradientStyleId', 'primaryColorHex', 'accentColorHex',
+            'glowEnabled', 'subtitleTemplateId', 'motionPresetId', 'aspectRatio',
+            'updatedAt'
+          ]);
+        allow delete: if isOwner(userId);
+      }
+
+      // User-owned Brand Kits
+      match /brandKits/{kitId} {
+        allow get: if isOwner(userId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId)
+          && isValidId(kitId)
+          && incoming().keys().hasAll([
+            'userId', 'brandName', 'tagline', 'fontKey', 'primaryColorHex',
+            'accentColorHex', 'watermarkPosition', 'watermarkOpacity',
+            'createdAt', 'updatedAt'
+          ])
+          && incoming().keys().hasOnly([
+            'userId', 'brandName', 'tagline', 'fontKey', 'primaryColorHex',
+            'accentColorHex', 'watermarkPosition', 'watermarkOpacity',
+            'createdAt', 'updatedAt'
+          ])
+          && isValidBrandKit(incoming());
+        allow update: if isOwner(userId)
+          && isValidBrandKit(incoming())
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'brandName', 'tagline', 'fontKey', 'primaryColorHex',
+            'accentColorHex', 'watermarkPosition', 'watermarkOpacity',
+            'updatedAt'
+          ]);
+        allow delete: if isOwner(userId);
+      }
+
+      // User-owned Creator Sticky Notes
+      match /creatorNotes/{noteId} {
+        allow get: if isOwner(userId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId)
+          && isValidId(noteId)
+          && incoming().keys().hasAll([
+            'userId', 'title', 'body', 'tag', 'pinned', 'colorHex',
+            'createdAt', 'updatedAt'
+          ])
+          && incoming().keys().hasOnly([
+            'userId', 'title', 'body', 'tag', 'pinned', 'colorHex',
+            'createdAt', 'updatedAt'
+          ])
+          && isValidCreatorNote(incoming());
+        allow update: if isOwner(userId)
+          && isValidCreatorNote(incoming())
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'body', 'tag', 'pinned', 'colorHex', 'updatedAt'
+          ]);
+        allow delete: if isOwner(userId);
+      }
+
+      // User-owned Project Summaries
+      match /projectSummaries/{projectId} {
+        allow get: if isOwner(userId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId)
+          && isValidId(projectId)
+          && incoming().keys().hasAll([
+            'userId', 'name', 'aspectRatio', 'durationMs', 'clipCount',
+            'subtitleCount', 'coverHeadline', 'depthHeadline', 'depthFontId',
+            'createdAt', 'updatedAt'
+          ])
+          && incoming().keys().hasOnly([
+            'userId', 'name', 'aspectRatio', 'durationMs', 'clipCount',
+            'subtitleCount', 'coverHeadline', 'depthHeadline', 'depthFontId',
+            'createdAt', 'updatedAt'
+          ])
+          && isValidProjectSummary(incoming());
+        allow update: if isOwner(userId)
+          && isValidProjectSummary(incoming())
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'aspectRatio', 'durationMs', 'clipCount',
+            'subtitleCount', 'coverHeadline', 'depthHeadline', 'depthFontId',
+            'updatedAt'
+          ]);
+        allow delete: if isOwner(userId);
+      }
+    }
+  }
+}

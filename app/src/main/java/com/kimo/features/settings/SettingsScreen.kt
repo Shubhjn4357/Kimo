@@ -147,6 +147,9 @@ fun SettingsScreen(
     onClearTemporaryCache: () -> Unit = {},
     onExportSettingsBackup: (Uri) -> Unit = {},
     onImportSettingsBackup: (Uri) -> Unit = {},
+    cloudSyncStatus: com.kimo.core.cloud.CloudSyncStatus = com.kimo.core.cloud.CloudSyncStatus(),
+    onCloudSyncNow: () -> Unit = {},
+    onCloudSignOut: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -339,6 +342,12 @@ fun SettingsScreen(
                     ) {
                         when (panel) {
                             SettingsPanelId.OVERVIEW -> {
+                                CloudSyncAccountCard(
+                                    status = cloudSyncStatus,
+                                    onSignedIn = onCloudSyncNow,
+                                    onSyncNow = onCloudSyncNow,
+                                    onSignOut = onCloudSignOut
+                                )
                                 CreatorWorkflowProfilesSection(
                                     settings = settings,
                                     onApplyProfile = { profile ->
@@ -556,6 +565,12 @@ fun SettingsScreen(
                             }
 
                             SettingsPanelId.BACKUP -> {
+                                CloudSyncAccountCard(
+                                    status = cloudSyncStatus,
+                                    onSignedIn = onCloudSyncNow,
+                                    onSyncNow = onCloudSyncNow,
+                                    onSignOut = onCloudSignOut
+                                )
                                 BackupRestoreOptionPage(
                                     hapticsEnabled = settings.hapticsEnabled,
                                     settingsExportLauncher = settingsExportLauncher,

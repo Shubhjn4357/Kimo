@@ -99,6 +99,7 @@ data class StudioShellState(
     val showTimelineWaveforms: Boolean = true,
     val notification: StudioNotificationMessage?,
     val exportState: ExportState,
+    val batchExportState: com.kimo.core.export.BatchExportState = com.kimo.core.export.BatchExportState.Idle,
     val deviceCodecProfile: DeviceCodecProfile,
     val aiAnalysisMode: AiAnalysisMode,
     val aiAnalysisState: AiAnalysisUiState,
@@ -140,7 +141,8 @@ data class StudioShellState(
     val compoundEditPath: List<String> = emptyList(),
     val slipPreviewState: com.kimo.core.timeline.TimelineEngine.SlipPreviewState? = null,
     val slidePreviewState: com.kimo.core.timeline.TimelineEngine.SlidePreviewState? = null,
-    val canvasAiOverlayState: CanvasAiOverlayState = CanvasAiOverlayState()
+    val canvasAiOverlayState: CanvasAiOverlayState = CanvasAiOverlayState(),
+    val beatSnapEnabled: Boolean = true
 )
 
 @Stable
@@ -236,6 +238,9 @@ data class StudioTimelineActions(
     val onToggleSelectedClipMirror: (Boolean) -> Unit = {},
     val onDetectBeatsForSelectedClip: (Float) -> Unit = {},
     val onSplitClipAtNextBeat: (Long) -> Unit = {},
+    val onToggleBeatSnap: (Boolean) -> Unit = {},
+    val onToggleBeatMarkerAtPlayhead: (Long) -> Unit = {},
+    val onMoveBeatMarker: (String, String, Int, Long) -> Unit = { _, _, _, _ -> },
     val onUpdateClipBlendMode: (ClipBlendMode, Float?) -> Unit = { _, _ -> },
     val onUpdateClipVideoMask: (VideoMaskSpec, Long?, Boolean) -> Unit = { _, _, _ -> },
     val onToggleClipMaskKeyframe: (Long) -> Unit = {},
@@ -301,6 +306,9 @@ data class StudioProjectActions(
     val onRunCanvasAiEditDirector: (String) -> Unit = {},
     val onAiStyleDepthTypography: () -> Unit = {},
     val onAiPolishCaptions: () -> Unit = {},
+    val onRunAiBeatSync: () -> Unit = {},
+    val onRunAiBrollPunchIn: () -> Unit = {},
+    val onSaveAsCustomTemplate: (String) -> Unit = {},
     val onCancelCanvasAiJob: () -> Unit = {},
     val onApplyAiSmartFraming: (MediaAnalysisResult) -> Unit,
     val onApplyAiSmartCut: (SmartClipSuggestion, (Long) -> Unit) -> Unit,
@@ -323,6 +331,8 @@ data class StudioProjectActions(
     val onShowStudioNotification: (String, StudioNotificationType) -> Unit,
     val onStartMp4Export: (ExportRenderProfile) -> Unit,
     val onCancelMp4Export: () -> Unit,
+    val onStartBatchMp4Export: (List<AspectRatioPreset>, ExportRenderProfile) -> Unit = { _, _ -> },
+    val onCancelBatchMp4Export: () -> Unit = {},
     val onResetExportState: () -> Unit,
     val onSaveExportToGallery: (String) -> Unit,
     val onBuildShareIntent: (String) -> Intent?,
@@ -332,6 +342,7 @@ data class StudioProjectActions(
     val onOpenVisionModelDownload: () -> Unit = {},
     val onOpenThumbnailStudio: (Long) -> Unit = {},
     val onCaptureCoverAtPlayhead: (Long) -> Unit = {},
+    val onGenerateAiCutoutCover: (String?, Boolean) -> Unit = { _, _ -> },
     val onImportGalleryCover: (Uri) -> Unit = {},
     val onSaveCoverMeta: (String, String, Long, Long) -> Unit = { _, _, _, _ -> },
     val onImportUrisToLibrary: (List<Uri>) -> Unit = {},

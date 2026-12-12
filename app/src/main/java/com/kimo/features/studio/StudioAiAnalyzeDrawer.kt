@@ -71,6 +71,8 @@ fun StudioAiAnalyzeDrawer(
     onRunCanvasAiEditDirector: (String) -> Unit = {},
     onAiStyleDepthTypography: () -> Unit = {},
     onAiPolishCaptions: () -> Unit = {},
+    onRunAiBeatSync: () -> Unit = {},
+    onRunAiBrollPunchIn: () -> Unit = {},
     onOpenVisionModelDownload: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
@@ -176,6 +178,26 @@ fun StudioAiAnalyzeDrawer(
                         },
                         hapticsEnabled = hapticsEnabled,
                         testTag = "ai_director_quick_reel"
+                    )
+                    StudioBorderlessButton(
+                        text = "AI Beat-Sync",
+                        selected = false,
+                        onClick = {
+                            onDismiss()
+                            onRunAiBeatSync()
+                        },
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "ai_director_quick_beat_sync"
+                    )
+                    StudioBorderlessButton(
+                        text = "AI Punch-In & B-Roll",
+                        selected = false,
+                        onClick = {
+                            onDismiss()
+                            onRunAiBrollPunchIn()
+                        },
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "ai_director_quick_broll_punch_in"
                     )
                     StudioBorderlessButton(
                         text = "Polish Captions",

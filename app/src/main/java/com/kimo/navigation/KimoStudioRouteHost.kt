@@ -39,6 +39,7 @@ internal fun StudioRouteHost(
     val timelineZoom by viewModel.timelineZoom.collectAsStateWithLifecycle()
     val studioNotification by viewModel.studioNotification.collectAsStateWithLifecycle()
     val exportState by viewModel.exportState.collectAsStateWithLifecycle()
+    val batchExportState by viewModel.batchExportState.collectAsStateWithLifecycle()
     val defaultBrandKit by viewModel.defaultBrandKit.collectAsStateWithLifecycle()
     val aiAnalysisMode by viewModel.aiAnalysisMode.collectAsStateWithLifecycle()
     val aiAnalysisState by viewModel.aiAnalysisState.collectAsStateWithLifecycle()
@@ -64,6 +65,7 @@ internal fun StudioRouteHost(
     val slipPreviewState by viewModel.slipPreviewState.collectAsStateWithLifecycle()
     val slidePreviewState by viewModel.slidePreviewState.collectAsStateWithLifecycle()
     val canvasAiOverlayState by viewModel.canvasAiOverlayState.collectAsStateWithLifecycle()
+    val beatSnapEnabled by viewModel.beatSnapEnabled.collectAsStateWithLifecycle()
 
     val timelineActions = remember(viewModel) { buildStudioTimelineActions(viewModel) }
     val projectActions = remember(viewModel, projectId, navController, onOpenUploadContext) {
@@ -93,6 +95,7 @@ internal fun StudioRouteHost(
             showTimelineWaveforms = settings.showTimelineWaveforms,
             notification = studioNotification,
             exportState = exportState,
+            batchExportState = batchExportState,
             deviceCodecProfile = viewModel.deviceCodecProfile,
             aiAnalysisMode = aiAnalysisMode,
             aiAnalysisState = aiAnalysisState,
@@ -133,7 +136,8 @@ internal fun StudioRouteHost(
             compoundEditPath = compoundEditPath,
             slipPreviewState = slipPreviewState,
             slidePreviewState = slidePreviewState,
-            canvasAiOverlayState = canvasAiOverlayState
+            canvasAiOverlayState = canvasAiOverlayState,
+            beatSnapEnabled = beatSnapEnabled
         ),
         timelineActions = timelineActions,
         projectActions = projectActions
@@ -237,6 +241,9 @@ private fun buildStudioTimelineActions(viewModel: MainViewModel): StudioTimeline
         onToggleSelectedClipMirror = viewModel::toggleSelectedClipMirror,
         onDetectBeatsForSelectedClip = viewModel::detectBeatsForSelectedClip,
         onSplitClipAtNextBeat = viewModel::splitClipAtNextBeat,
+        onToggleBeatSnap = viewModel::setBeatSnapEnabled,
+        onToggleBeatMarkerAtPlayhead = viewModel::toggleBeatMarkerAtPlayhead,
+        onMoveBeatMarker = viewModel::moveBeatMarker,
         onUpdateClipBlendMode = viewModel::updateSelectedClipBlendMode,
         onUpdateClipVideoMask = viewModel::updateSelectedClipVideoMask,
         onToggleClipMaskKeyframe = viewModel::toggleSelectedClipMaskKeyframe,
@@ -311,6 +318,9 @@ private fun buildStudioProjectActions(
         onRunCanvasAiEditDirector = viewModel::runCanvasAiEditDirector,
         onAiStyleDepthTypography = viewModel::aiStyleDepthTypography,
         onAiPolishCaptions = viewModel::aiPolishCaptions,
+        onRunAiBeatSync = viewModel::runAiBeatSyncAutoPace,
+        onRunAiBrollPunchIn = viewModel::runAiBrollAndPunchInDirector,
+        onSaveAsCustomTemplate = viewModel::saveActiveProjectAsCustomTemplate,
         onCancelCanvasAiJob = viewModel::cancelCanvasAiJob,
         onApplyAiSmartFraming = viewModel::applyAiSmartFramingAndMotion,
         onApplyAiSmartCut = viewModel::applyAiSmartCut,
@@ -333,6 +343,8 @@ private fun buildStudioProjectActions(
         onShowStudioNotification = viewModel::showStudioNotification,
         onStartMp4Export = viewModel::startMp4Export,
         onCancelMp4Export = viewModel::cancelMp4Export,
+        onStartBatchMp4Export = viewModel::startBatchMp4Export,
+        onCancelBatchMp4Export = viewModel::cancelBatchMp4Export,
         onResetExportState = viewModel::resetExportState,
         onSaveExportToGallery = viewModel::saveLastExportToGallery,
         onBuildShareIntent = viewModel::buildShareExportIntent,
@@ -348,6 +360,7 @@ private fun buildStudioProjectActions(
             navController.navigate(ThumbnailStudioRoute(projectId = projectId, playheadUs = playheadUs))
         },
         onCaptureCoverAtPlayhead = viewModel::captureAndSetProjectCover,
+        onGenerateAiCutoutCover = viewModel::generateAiCutoutCover,
         onImportGalleryCover = viewModel::importGalleryImageAsProjectCover,
         onSaveCoverMeta = viewModel::updateProjectCoverMetadata,
         onImportUrisToLibrary = viewModel::importPickedUrisToProjectLibrary,

@@ -1,0 +1,154 @@
+{
+  "entities": {
+    "CloudCustomTemplate": {
+      "title": "CloudCustomTemplate",
+      "description": "User-authored behind-subject typography and style template synced to the cloud.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "name": { "type": "string", "description": "Display name of the custom template." },
+        "category": { "type": "string", "description": "Template category label." },
+        "headline": { "type": "string", "description": "Default behind-subject headline." },
+        "kicker": { "type": "string", "description": "Default editorial kicker text." },
+        "fontId": { "type": "string", "description": "Typography font preset key." },
+        "revealAnimation": { "type": "string", "description": "Subject reveal animation identifier." },
+        "gradientStyleId": { "type": "string", "description": "Text gradient preset key." },
+        "primaryColorHex": { "type": "integer", "description": "ARGB hex color for primary text." },
+        "accentColorHex": { "type": "integer", "description": "ARGB hex color for accent glow/kicker." },
+        "glowEnabled": { "type": "boolean", "description": "Whether soft glow is enabled." },
+        "subtitleTemplateId": { "type": "string", "description": "Paired subtitle style template ID." },
+        "motionPresetId": { "type": "string", "description": "Paired clip motion preset ID." },
+        "aspectRatio": {
+          "type": "string",
+          "enum": ["PORTRAIT_9_16", "SOCIAL_4_5", "SQUARE_1_1", "LANDSCAPE_16_9"]
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "name",
+        "category",
+        "headline",
+        "kicker",
+        "fontId",
+        "revealAnimation",
+        "gradientStyleId",
+        "primaryColorHex",
+        "accentColorHex",
+        "glowEnabled",
+        "subtitleTemplateId",
+        "motionPresetId",
+        "aspectRatio",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudBrandKit": {
+      "title": "CloudBrandKit",
+      "description": "Creator brand kit colors, typography, and watermark preferences.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "brandName": { "type": "string", "description": "Brand or channel name." },
+        "tagline": { "type": "string", "description": "Optional tagline or handle." },
+        "fontKey": { "type": "string", "description": "Default brand font key." },
+        "primaryColorHex": { "type": "integer", "description": "Brand primary ARGB color." },
+        "accentColorHex": { "type": "integer", "description": "Brand accent ARGB color." },
+        "watermarkPosition": { "type": "string", "description": "Watermark corner key." },
+        "watermarkOpacity": { "type": "number", "description": "Watermark opacity from 0.0 to 1.0." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "brandName",
+        "tagline",
+        "fontKey",
+        "primaryColorHex",
+        "accentColorHex",
+        "watermarkPosition",
+        "watermarkOpacity",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudCreatorNote": {
+      "title": "CloudCreatorNote",
+      "description": "Creator sticky note script or shot list synced across devices.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "title": { "type": "string", "description": "Note heading." },
+        "body": { "type": "string", "description": "Script or shot-list content." },
+        "tag": { "type": "string", "description": "Category tag." },
+        "pinned": { "type": "boolean", "description": "Whether pinned to top." },
+        "colorHex": { "type": "integer", "description": "Sticky note accent color." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "title",
+        "body",
+        "tag",
+        "pinned",
+        "colorHex",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudProjectSummary": {
+      "title": "CloudProjectSummary",
+      "description": "Cloud backup metadata for a Kimo video editing project.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "name": { "type": "string", "description": "Project title." },
+        "aspectRatio": {
+          "type": "string",
+          "enum": ["PORTRAIT_9_16", "SOCIAL_4_5", "SQUARE_1_1", "LANDSCAPE_16_9"]
+        },
+        "durationMs": { "type": "integer", "description": "Total project duration in milliseconds." },
+        "clipCount": { "type": "integer", "description": "Number of timeline clips." },
+        "subtitleCount": { "type": "integer", "description": "Number of caption cues." },
+        "coverHeadline": { "type": "string", "description": "Cover title text." },
+        "depthHeadline": { "type": "string", "description": "Behind-subject typography headline." },
+        "depthFontId": { "type": "string", "description": "Behind-subject font preset." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "name",
+        "aspectRatio",
+        "durationMs",
+        "clipCount",
+        "subtitleCount",
+        "coverHeadline",
+        "depthHeadline",
+        "depthFontId",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/customTemplates/{templateId}": {
+      "schema": { "$ref": "#/entities/CloudCustomTemplate" },
+      "description": "User's synced custom editorial templates."
+    },
+    "/users/{userId}/brandKits/{kitId}": {
+      "schema": { "$ref": "#/entities/CloudBrandKit" },
+      "description": "User's synced brand kit configurations."
+    },
+    "/users/{userId}/creatorNotes/{noteId}": {
+      "schema": { "$ref": "#/entities/CloudCreatorNote" },
+      "description": "User's synced sticky-note scripts and ideas."
+    },
+    "/users/{userId}/projectSummaries/{projectId}": {
+      "schema": { "$ref": "#/entities/CloudProjectSummary" },
+      "description": "User's synced project summaries and behind-subject typography presets."
+    }
+  }
+}

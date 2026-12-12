@@ -1,7 +1,10 @@
 package com.kimo.features.studio
 
 import android.graphics.Bitmap
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -9,9 +12,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
@@ -22,7 +30,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
@@ -35,6 +46,8 @@ import androidx.compose.ui.unit.sp
 import com.kimo.R
 import com.kimo.core.model.DepthRevealAnimation
 import com.kimo.core.model.DepthTypographySpec
+import com.kimo.design.tokens.KimoHaptics
+import kotlin.math.abs
 
 /**
  * Resolves bundled editorial display fonts from `res/font/` for behind-subject cutout typography.
@@ -51,33 +64,63 @@ fun resolveEditorialDisplayFont(fontId: String): FontFamily = when (fontId.lower
 }
 
 /**
+ * Resolves the gradient color stops for a behind-subject editorial title.
+ */
+fun resolveDepthGradientColors(
+    gradientStyleId: String,
+    primaryColor: Color,
+    accentColor: Color
+): List<Color> = when (gradientStyleId.lowercase()) {
+    "sunset" -> listOf(Color(0xFFFFE082), Color(0xFFFF8A65), Color(0xFFEC4899))
+    "cyber" -> listOf(Color(0xFFE0F2FE), Color(0xFF38BDF8), Color(0xFFA855F7))
+    "gold" -> listOf(Color(0xFFFFFBEB), Color(0xFFFDE047), Color(0xFFD97706))
+    "solid" -> listOf(primaryColor, primaryColor, primaryColor)
+    else -> listOf(
+        primaryColor,
+        primaryColor.copy(alpha = 0.92f),
+        accentColor.copy(alpha = 0.86f)
+    )
+}
+
+/**
  * Renders Layer 2 (Animated Editorial Display Typography) and Layer 3 (Segmented Foreground
  * Subject Cutout Bitmap) directly over Layer 1 (Base Video Surface).
  *
- * Because Layer 3 contains only the segmented person/subject pixels with transparent background,
- * the typography appears cleanly occluded *behind* the speaker's head and shoulders.
- *
- * @param revealProgress Normalized 0f..1f reveal progress (driven by playhead or looping preview).
- * @param foregroundCutout Optional ML Kit segmented subject RGBA bitmap drawn on top of the text.
+ * When [interactiveEditEnabled] is true and [onUpdateSpec] is provided, users can directly drag,
+ * pinch-scale, and two-finger rotate the title right on the canvas with magnetic center snap guides.
  */
 @Composable
 fun BehindSubjectTypographyOverlay(
     spec: DepthTypographySpec,
     revealProgress: Float,
     foregroundCutout: Bitmap?,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    interactiveEditEnabled: Boolean = false,
+    hapticsEnabled: Boolean = true,
+    onUpdateSpec: ((DepthTypographySpec) -> Unit)? = null
 ) {
     if (!spec.enabled || spec.headline.isBlank()) return
 
+    val view = LocalView.current
+    val density = LocalDensity.current
+    val latestSpec by rememberUpdatedState(spec)
+    val latestOnUpdate by rememberUpdatedState(onUpdateSpec)
+
     val p = revealProgress.coerceIn(0f, 1f)
-    // Smooth ease-out cubic for tactile cinematic settle
     val eased = 1f - (1f - p) * (1f - p) * (1f - p)
 
     val fontFamily = remember(spec.fontId) { resolveEditorialDisplayFont(spec.fontId) }
     val primaryColor = Color(spec.primaryColorHex)
     val accentColor = Color(spec.accentColorHex)
+    val gradientColors = remember(spec.gradientStyleId, spec.primaryColorHex, spec.accentColorHex) {
+        resolveDepthGradientColors(spec.gradientStyleId, primaryColor, accentColor)
+    }
 
-    val verticalBias = ((spec.verticalBias.coerceIn(0.10f, 0.82f) - 0.5f) * 2f)
+    val horizontalBias = ((spec.horizontalBias.coerceIn(0.14f, 0.86f) - 0.5f) * 2f)
+    val verticalBias = ((spec.verticalBias.coerceIn(0.10f, 0.84f) - 0.5f) * 2f)
+
+    var showCenterXGuide by remember { mutableStateOf(false) }
+    var showCenterYGuide by remember { mutableStateOf(false) }
 
     BoxWithConstraints(
         modifier = modifier
@@ -85,16 +128,18 @@ fun BehindSubjectTypographyOverlay(
             .clipToBounds()
             .testTag("behind_subject_typography_overlay")
     ) {
-        val baseHeadlineSp = (maxWidth.value * 0.21f * spec.scaleFactor.coerceIn(0.75f, 1.45f))
-            .coerceIn(28f, 112f)
-        val kickerSp = (baseHeadlineSp * 0.24f).coerceIn(10f, 20f)
+        val widthPx = with(density) { maxWidth.toPx().coerceAtLeast(1f) }
+        val heightPx = with(density) { maxHeight.toPx().coerceAtLeast(1f) }
+        val baseHeadlineSp = (maxWidth.value * 0.21f * spec.scaleFactor.coerceIn(0.65f, 1.65f))
+            .coerceIn(26f, 128f)
+        val kickerSp = (baseHeadlineSp * 0.24f).coerceIn(10f, 22f)
         val words = remember(spec.headline) {
             spec.headline.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
         }
 
         // LAYER 2: Animated Editorial Typography (sits behind foreground subject)
         Box(
-            contentAlignment = BiasAlignment(0f, verticalBias),
+            contentAlignment = BiasAlignment(horizontalBias, verticalBias),
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = 10.dp)
@@ -105,6 +150,7 @@ fun BehindSubjectTypographyOverlay(
                 modifier = Modifier
                     .fillMaxWidth()
                     .graphicsLayer {
+                        rotationZ = spec.rotationDegrees
                         when (spec.revealAnimation) {
                             DepthRevealAnimation.RISE_BEHIND -> {
                                 translationY = (1f - eased) * 84f
@@ -127,6 +173,19 @@ fun BehindSubjectTypographyOverlay(
                             }
                         }
                     }
+                    .then(
+                        if (interactiveEditEnabled) {
+                            Modifier
+                                .border(
+                                    width = 1.dp,
+                                    color = accentColor.copy(alpha = 0.65f),
+                                    shape = RoundedCornerShape(12.dp)
+                                )
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        } else {
+                            Modifier
+                        }
+                    )
             ) {
                 if (spec.kicker.isNotBlank()) {
                     Text(
@@ -142,6 +201,26 @@ fun BehindSubjectTypographyOverlay(
                     )
                 }
 
+                val headlineStyle = remember(
+                    fontFamily,
+                    baseHeadlineSp,
+                    spec.letterSpacingEm,
+                    gradientColors,
+                    spec.glowEnabled,
+                    spec.glowIntensity,
+                    accentColor
+                ) {
+                    editorialHeadlineStyle(
+                        fontFamily = fontFamily,
+                        sizeSp = baseHeadlineSp,
+                        letterSpacingEm = spec.letterSpacingEm,
+                        gradientColors = gradientColors,
+                        accentColor = accentColor,
+                        glowEnabled = spec.glowEnabled,
+                        glowIntensity = spec.glowIntensity
+                    )
+                }
+
                 if (spec.revealAnimation == DepthRevealAnimation.SPLIT_HORIZON && words.size >= 2) {
                     val splitIdx = (words.size + 1) / 2
                     val line1 = words.take(splitIdx).joinToString(" ")
@@ -149,13 +228,7 @@ fun BehindSubjectTypographyOverlay(
                     val spread = (1f - eased) * 78f
                     Text(
                         text = line1.uppercase(),
-                        style = editorialHeadlineStyle(
-                            fontFamily = fontFamily,
-                            sizeSp = baseHeadlineSp,
-                            letterSpacingEm = spec.letterSpacingEm,
-                            primaryColor = primaryColor,
-                            accentColor = accentColor
-                        ),
+                        style = headlineStyle,
                         textAlign = TextAlign.Center,
                         maxLines = 1,
                         softWrap = false,
@@ -163,13 +236,7 @@ fun BehindSubjectTypographyOverlay(
                     )
                     Text(
                         text = line2.uppercase(),
-                        style = editorialHeadlineStyle(
-                            fontFamily = fontFamily,
-                            sizeSp = baseHeadlineSp,
-                            letterSpacingEm = spec.letterSpacingEm,
-                            primaryColor = primaryColor,
-                            accentColor = accentColor
-                        ),
+                        style = headlineStyle,
                         textAlign = TextAlign.Center,
                         maxLines = 1,
                         softWrap = false,
@@ -178,13 +245,7 @@ fun BehindSubjectTypographyOverlay(
                 } else {
                     Text(
                         text = spec.headline.uppercase(),
-                        style = editorialHeadlineStyle(
-                            fontFamily = fontFamily,
-                            sizeSp = baseHeadlineSp,
-                            letterSpacingEm = spec.letterSpacingEm,
-                            primaryColor = primaryColor,
-                            accentColor = accentColor
-                        ),
+                        style = headlineStyle,
                         textAlign = TextAlign.Center,
                         maxLines = 2,
                         overflow = TextOverflow.Clip
@@ -203,6 +264,78 @@ fun BehindSubjectTypographyOverlay(
                 modifier = Modifier.fillMaxSize()
             )
         }
+
+        // Direct manipulation layer (drag, pinch-scale, two-finger rotate) when editing cutouts/title
+        if (interactiveEditEnabled && latestOnUpdate != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("behind_subject_typography_gesture_layer")
+                    .pointerInput(widthPx, heightPx) {
+                        detectTransformGestures { _, pan, zoom, rotation ->
+                            val current = latestSpec
+                            var nextX = (current.horizontalBias + pan.x / widthPx).coerceIn(0.14f, 0.86f)
+                            var nextY = (current.verticalBias + pan.y / heightPx).coerceIn(0.10f, 0.84f)
+                            val nextScale = (current.scaleFactor * zoom).coerceIn(0.65f, 1.65f)
+                            var nextRot = (current.rotationDegrees + rotation).coerceIn(-35f, 35f)
+
+                            val snappedX = abs(nextX - 0.5f) < 0.022f
+                            if (snappedX) {
+                                if (!showCenterXGuide) KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                nextX = 0.5f
+                            }
+                            showCenterXGuide = snappedX
+
+                            val snappedY = abs(nextY - 0.5f) < 0.022f || abs(nextY - 0.28f) < 0.022f
+                            if (snappedY) {
+                                if (!showCenterYGuide) KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                nextY = if (abs(nextY - 0.28f) < 0.022f) 0.28f else 0.5f
+                            }
+                            showCenterYGuide = snappedY
+
+                            if (abs(nextRot) < 2.2f) {
+                                nextRot = 0f
+                            }
+
+                            latestOnUpdate?.invoke(
+                                current.copy(
+                                    horizontalBias = nextX,
+                                    verticalBias = nextY,
+                                    scaleFactor = nextScale,
+                                    rotationDegrees = nextRot
+                                )
+                            )
+                        }
+                    }
+            ) {
+                if (showCenterXGuide || showCenterYGuide) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val guideColor = Color(0xFF38BDF8).copy(alpha = 0.85f)
+                        if (showCenterXGuide) {
+                            drawLine(
+                                color = guideColor,
+                                start = Offset(size.width * 0.5f, 0f),
+                                end = Offset(size.width * 0.5f, size.height),
+                                strokeWidth = 2.5f
+                            )
+                        }
+                        if (showCenterYGuide) {
+                            val yLine = if (abs(spec.verticalBias - 0.28f) < 0.03f) {
+                                size.height * 0.28f
+                            } else {
+                                size.height * 0.5f
+                            }
+                            drawLine(
+                                color = guideColor,
+                                start = Offset(0f, yLine),
+                                end = Offset(size.width, yLine),
+                                strokeWidth = 2.5f
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -210,26 +343,34 @@ private fun editorialHeadlineStyle(
     fontFamily: FontFamily,
     sizeSp: Float,
     letterSpacingEm: Float,
-    primaryColor: Color,
-    accentColor: Color
+    gradientColors: List<Color>,
+    accentColor: Color,
+    glowEnabled: Boolean,
+    glowIntensity: Float
 ): TextStyle {
+    val shadow = if (glowEnabled) {
+        val alpha = (0.35f + glowIntensity.coerceIn(0f, 1f) * 0.55f).coerceIn(0.25f, 0.92f)
+        val radius = 16f + glowIntensity.coerceIn(0f, 1f) * 30f
+        Shadow(
+            color = accentColor.copy(alpha = alpha),
+            offset = Offset(0f, 0f),
+            blurRadius = radius
+        )
+    } else {
+        Shadow(
+            color = Color.Black.copy(alpha = 0.42f),
+            offset = Offset(0f, 6f),
+            blurRadius = 18f
+        )
+    }
+
     return TextStyle(
         fontFamily = fontFamily,
         fontWeight = FontWeight.Black,
         fontSize = sizeSp.sp,
         lineHeight = (sizeSp * 0.94f).sp,
         letterSpacing = (sizeSp * letterSpacingEm).sp,
-        brush = Brush.verticalGradient(
-            colors = listOf(
-                primaryColor,
-                primaryColor.copy(alpha = 0.92f),
-                accentColor.copy(alpha = 0.85f)
-            )
-        ),
-        shadow = Shadow(
-            color = Color.Black.copy(alpha = 0.42f),
-            offset = Offset(0f, 6f),
-            blurRadius = 18f
-        )
+        brush = Brush.verticalGradient(colors = gradientColors),
+        shadow = shadow
     )
 }

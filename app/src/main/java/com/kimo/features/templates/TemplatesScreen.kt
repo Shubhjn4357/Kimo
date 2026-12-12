@@ -272,6 +272,9 @@ fun TemplatesScreen(
     onUseStoryboardPack: (StoryboardTemplatePack) -> Unit = {},
     onUseColorPreset: (String) -> Unit = {},
     onRefresh: suspend () -> Unit = { delay(280L) },
+    customTemplateIds: Set<String> = emptySet(),
+    customDepthByPresetId: Map<String, com.kimo.core.model.DepthTypographySpec> = emptyMap(),
+    onDeleteCustomTemplate: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
@@ -711,6 +714,9 @@ fun TemplatesScreen(
                             hapticsEnabled = hapticsEnabled,
                             onUsePresetWithDepth = onUsePresetWithDepth,
                             onInspectPreset = { inspectedPreset = it },
+                            customTemplateIds = customTemplateIds,
+                            customDepthByPresetId = customDepthByPresetId,
+                            onDeleteCustomTemplate = onDeleteCustomTemplate,
                             modifier = Modifier.weight(1f)
                         )
                     } else {

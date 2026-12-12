@@ -115,6 +115,7 @@ fun StudioCoverStudioDrawer(
     onCaptureFrameAtUs: (Long) -> Unit,
     onPickGalleryPhoto: () -> Unit,
     onOpenCoverDesigner: () -> Unit,
+    onGenerateAiCutoutCover: (customHeadline: String?, saveToGallery: Boolean) -> Unit = { _, _ -> },
     onSaveCoverMeta: (title: String, styleId: String, accentColorHex: Long, frameUs: Long) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -393,6 +394,94 @@ fun StudioCoverStudioDrawer(
                                     color = Color.White,
                                     maxLines = 1
                                 )
+                            }
+                        }
+                    }
+
+                    // AI Cutout Cover Studio Hero Action
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color(0xFF141B29),
+                        border = BorderStroke(1.dp, Color(0xFF38BDF8).copy(alpha = 0.36f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = AppIcons.Sparkle,
+                                    contentDescription = "AI Cutout Cover",
+                                    tint = Color(0xFF38BDF8),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "AI Cutout Cover Generator",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                            }
+                            Text(
+                                text = "Auto-picks the sharpest expressive frame and composites your behind-subject title + foreground cutout.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.72f)
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Surface(
+                                    onClick = {
+                                        KimoHaptics.performPrimaryAction(view, hapticsEnabled)
+                                        onGenerateAiCutoutCover(coverTitle.trim().takeIf { it.isNotBlank() }, false)
+                                        onDismiss()
+                                    },
+                                    shape = RoundedCornerShape(11.dp),
+                                    color = Color(0xFF38BDF8),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(44.dp)
+                                        .testTag("cover_ai_cutout_generate_btn")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = "Auto AI Cover",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFF06111B)
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    onClick = {
+                                        KimoHaptics.performPrimaryAction(view, hapticsEnabled)
+                                        onGenerateAiCutoutCover(coverTitle.trim().takeIf { it.isNotBlank() }, true)
+                                        onDismiss()
+                                    },
+                                    shape = RoundedCornerShape(11.dp),
+                                    color = Color(0xFF1E293B),
+                                    border = BorderStroke(1.dp, Color(0xFF38BDF8).copy(alpha = 0.45f)),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(44.dp)
+                                        .testTag("cover_ai_cutout_gallery_btn")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = "AI + Save Gallery",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color(0xFFE0F2FE)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

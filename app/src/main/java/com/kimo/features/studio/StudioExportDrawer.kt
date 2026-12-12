@@ -109,6 +109,9 @@ fun StudioExportDrawer(
     onToggleSubtitleBurnIn: (Boolean) -> Unit,
     onStartExport: (ExportRenderProfile) -> Unit,
     onCancelExport: () -> Unit,
+    batchExportState: com.kimo.core.export.BatchExportState = com.kimo.core.export.BatchExportState.Idle,
+    onStartBatchExport: (List<AspectRatioPreset>, ExportRenderProfile) -> Unit = { _, _ -> },
+    onCancelBatchExport: () -> Unit = {},
     onSaveToGallery: (String) -> Unit,
     onShareExport: (String) -> Unit,
     onShowNotification: (String, StudioNotificationType) -> Unit,
@@ -117,6 +120,15 @@ fun StudioExportDrawer(
     val context = LocalContext.current
     val view = LocalView.current
     var showAdvancedOptions by remember { mutableStateOf(false) }
+    var selectedBatchRatios by remember(project.id) {
+        mutableStateOf(
+            setOf(
+                AspectRatioPreset.PORTRAIT_9_16,
+                AspectRatioPreset.SQUARE_1_1,
+                AspectRatioPreset.LANDSCAPE_16_9
+            )
+        )
+    }
 
     androidx.compose.runtime.LaunchedEffect(exportState) {
         if (exportState is ExportState.Completed) {
@@ -218,7 +230,8 @@ fun StudioExportDrawer(
         }
     }
 
-    val isExporting = exportState is ExportState.Exporting
+    val isBatchRunning = batchExportState is com.kimo.core.export.BatchExportState.Running
+    val isExporting = exportState is ExportState.Exporting || isBatchRunning
 
     StudioBottomDrawer(onDismiss = { if (!isExporting) onDismiss() }) {
         Column(
@@ -643,6 +656,106 @@ fun StudioExportDrawer(
                         modifier = Modifier.fillMaxWidth(),
                         testTag = "export_drawer_start_button"
                     )
+
+                    Spacer(modifier = Modifier.height(KimoSpacing.md))
+
+                    // Batch Multi-Ratio Export & Auto-Adapt Card
+                    StudioSurfaceCard(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("export_batch_ratio_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = EditorIcons.AspectRatio,
+                                    contentDescription = "Batch multi-ratio export",
+                                    tint = KimoDesign.colors.info,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "Batch Multi-Ratio Auto-Adapt",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            Text(
+                                text = "Auto-reframes behind-subject titles & captions across selected formats in one run.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            val batchPresets = listOf(
+                                AspectRatioPreset.PORTRAIT_9_16 to "9:16 Reels",
+                                AspectRatioPreset.SQUARE_1_1 to "1:1 Square",
+                                AspectRatioPreset.LANDSCAPE_16_9 to "16:9 Wide",
+                                AspectRatioPreset.SOCIAL_4_5 to "4:5 Feed"
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                batchPresets.forEach { (preset, chipLabel) ->
+                                    val chosen = preset in selectedBatchRatios
+                                    Surface(
+                                        onClick = {
+                                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                            selectedBatchRatios = if (chosen && selectedBatchRatios.size > 1) {
+                                                selectedBatchRatios - preset
+                                            } else {
+                                                selectedBatchRatios + preset
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (chosen) {
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceContainerHigh
+                                        },
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (chosen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(40.dp)
+                                            .testTag("batch_ratio_chip_${preset.name.lowercase()}")
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                text = chipLabel.substringBefore(" "),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (chosen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            StudioSecondaryButton(
+                                text = "Batch Export ${selectedBatchRatios.size} Formats",
+                                leadingIcon = MediaIcons.FilmStrip,
+                                onClick = {
+                                    val ordered = listOf(
+                                        AspectRatioPreset.PORTRAIT_9_16,
+                                        AspectRatioPreset.SQUARE_1_1,
+                                        AspectRatioPreset.LANDSCAPE_16_9,
+                                        AspectRatioPreset.SOCIAL_4_5
+                                    ).filter { it in selectedBatchRatios }
+                                    onStartBatchExport(ordered, safePreviewProfile)
+                                },
+                                hapticsEnabled = hapticsEnabled,
+                                modifier = Modifier.fillMaxWidth(),
+                                testTag = "export_batch_start_button"
+                            )
+                        }
+                    }
                 }
 
                 is ExportState.Exporting -> {
@@ -818,6 +931,112 @@ fun StudioExportDrawer(
                     }
                 }
             }
+
+            // Live Batch Export Progress & Multi-File Output Cards
+            when (batchExportState) {
+                is com.kimo.core.export.BatchExportState.Running -> {
+                    Spacer(modifier = Modifier.height(KimoSpacing.md))
+                    StudioSurfaceCard(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("export_batch_running_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Batch ${batchExportState.currentIndex}/${batchExportState.totalCount}: Exporting ${batchExportState.currentRatio.label} (${batchExportState.currentProgressPercent}%)",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            StudioProgressBar(
+                                progress = (batchExportState.currentProgressPercent / 100f).coerceIn(0f, 1f),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            StudioBorderlessButton(
+                                text = "Cancel Batch Export",
+                                leadingIcon = AppIcons.Close,
+                                tint = KimoDesign.colors.destructive,
+                                onClick = onCancelBatchExport,
+                                hapticsEnabled = hapticsEnabled,
+                                modifier = Modifier.fillMaxWidth(),
+                                testTag = "export_batch_cancel_button"
+                            )
+                        }
+                    }
+                }
+
+                is com.kimo.core.export.BatchExportState.Completed -> {
+                    Spacer(modifier = Modifier.height(KimoSpacing.md))
+                    StudioSurfaceCard(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("export_batch_completed_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Batch Export Ready (${batchExportState.outputs.size} MP4s)",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = KimoDesign.colors.success
+                            )
+                            batchExportState.outputs.forEach { item ->
+                                val mb = item.fileSizeBytes / (1024.0 * 1024.0)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "${item.aspectRatio.label} • ${String.format("%.1f MB", mb)}",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = if (item.savedToGallery) "Saved to Movies/Kimo Editor" else "Ready to save or share",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        StudioBorderlessButton(
+                                            text = "Save",
+                                            onClick = { onSaveToGallery(item.outputFilePath) },
+                                            hapticsEnabled = hapticsEnabled,
+                                            testTag = "batch_save_${item.aspectRatio.name.lowercase()}"
+                                        )
+                                        StudioBorderlessButton(
+                                            text = "Share",
+                                            onClick = { onShareExport(item.outputFilePath) },
+                                            hapticsEnabled = hapticsEnabled,
+                                            testTag = "batch_share_${item.aspectRatio.name.lowercase()}"
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                is com.kimo.core.export.BatchExportState.Failed -> {
+                    Spacer(modifier = Modifier.height(KimoSpacing.sm))
+                    Text(
+                        text = batchExportState.message,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = KimoDesign.colors.destructive
+                    )
+                }
+
+                com.kimo.core.export.BatchExportState.Idle -> Unit
+            }
+
             Spacer(modifier = Modifier.height(KimoSpacing.md))
         }
     }

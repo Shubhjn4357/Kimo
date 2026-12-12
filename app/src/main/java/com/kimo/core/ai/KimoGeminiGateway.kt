@@ -142,6 +142,35 @@ data class GeneratedScriptPayload(
     val scenes: List<GeneratedScriptScene> = emptyList()
 )
 
+@Serializable
+data class BeatSyncCutPlan(
+    val summary: String = "Snapped pacing and transitions to your audio beat drops.",
+    val transitionType: String = "cross_dissolve",
+    val transitionDurationMs: Int = 360,
+    val primaryDropSec: Double = 1.2,
+    val speedRampStyle: String = "PULSE_DROP",
+    val motionPreset: String = MotionPresetId.KEN_BURNS.name,
+    val accentBeatSecs: List<Double> = emptyList(),
+    val depthTitleStartSec: Double = 0.25
+)
+
+@Serializable
+data class PunchInBrollSuggestion(
+    val timeSec: Double = 1.5,
+    val durationSec: Double = 1.6,
+    val actionType: String = "PUNCH_IN",
+    val zoomScale: Double = 1.14,
+    val calloutText: String = "",
+    val brollAssetId: String = "",
+    val rationale: String = "Emphasizes key spoken hook."
+)
+
+@Serializable
+data class BrollPunchInPlan(
+    val summary: String = "Added dynamic punch-ins and editorial callouts on key beats.",
+    val items: List<PunchInBrollSuggestion> = emptyList()
+)
+
 /**
  * Unified Firebase AI Logic gateway for Kimo Editor.
  * - Primary model: `gemini-4-hydrogen` with `ThinkingLevel.LOW`
@@ -629,6 +658,149 @@ class KimoGeminiGateway(
             }.getOrElse {
                 Log.e(TAG, "Failed to parse GeneratedScriptPayload JSON", it)
                 GeminiGatewayOutcome.Unavailable("Could not parse generated script.")
+            }
+            is GeminiGatewayOutcome.Unavailable -> outcome
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 5. AI Beat-Sync & Auto-Pacing Planner
+    // -------------------------------------------------------------------------
+
+    private val beatSyncPlanSchema by lazy {
+        Schema.obj(
+            properties = mapOf(
+                "summary" to Schema.string(description = "One-sentence explanation of how cuts and energy were synced to beats"),
+                "transitionType" to Schema.enumeration(
+                    values = listOf("cross_dissolve", "zoom_in", "slide_left", "flash", "whip_pan"),
+                    description = "Best transition style for the beat energy"
+                ),
+                "transitionDurationMs" to Schema.integer(description = "Transition duration in ms (180 to 520)"),
+                "primaryDropSec" to Schema.double(description = "Main energy drop timestamp in seconds"),
+                "speedRampStyle" to Schema.enumeration(
+                    values = listOf("PULSE_DROP", "SMOOTH_SURGE", "HERO_SLOWMO", "NONE"),
+                    description = "Speed ramp energy curve to pair with the beat"
+                ),
+                "motionPreset" to Schema.enumeration(
+                    values = MotionPresetId.entries.map { it.name },
+                    description = "Camera motion preset aligned with the tempo"
+                ),
+                "accentBeatSecs" to Schema.array(
+                    items = Schema.double(description = "Key beat drop timestamp in seconds"),
+                    description = "Up to 6 strongest beat drop moments to accent"
+                ),
+                "depthTitleStartSec" to Schema.double(description = "Best timestamp in seconds to trigger the behind-subject title reveal")
+            )
+        )
+    }
+
+    suspend fun planBeatSyncedEdit(
+        beatTimesSec: List<Double>,
+        totalDurationSec: Double,
+        clipCount: Int,
+        projectName: String,
+        onStatusUpdate: ((String) -> Unit)? = null
+    ): GeminiGatewayOutcome<BeatSyncCutPlan> {
+        val beatList = beatTimesSec.take(32).joinToString(", ") { String.format("%.2fs", it) }
+        val instruction = buildString {
+            append("You are Kimo Editor's AI Beat-Sync & Pacing Director. ")
+            append("Project: \"$projectName\" (${String.format("%.1f", totalDurationSec)}s across $clipCount clip(s)). ")
+            append("Detected audio beat timestamps: [$beatList]. ")
+            append("Pick the strongest drop moments, a crisp transition style and duration, a tasteful speedRampStyle, ")
+            append("a motionPreset that matches the rhythm, and the ideal depthTitleStartSec right before or on the first punchy beat.")
+        }
+        val outcome = streamStructuredJson(
+            schema = beatSyncPlanSchema,
+            requestContent = content { text(instruction) },
+            maxOutputTokens = 2048,
+            onStatusUpdate = onStatusUpdate
+        )
+        return when (outcome) {
+            is GeminiGatewayOutcome.Success -> runCatching {
+                GeminiGatewayOutcome.Success(
+                    data = json.decodeFromString<BeatSyncCutPlan>(outcome.data),
+                    modelUsed = outcome.modelUsed
+                )
+            }.getOrElse {
+                Log.e(TAG, "Failed to parse BeatSyncCutPlan JSON", it)
+                GeminiGatewayOutcome.Unavailable("Could not parse Beat-Sync pacing plan.")
+            }
+            is GeminiGatewayOutcome.Unavailable -> outcome
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 6. Smart AI B-Roll & Punch-In Director
+    // -------------------------------------------------------------------------
+
+    private val brollPunchInSchema by lazy {
+        Schema.obj(
+            properties = mapOf(
+                "summary" to Schema.string(description = "One-sentence overview of inserted punch-ins, callouts, and B-roll"),
+                "items" to Schema.array(
+                    items = Schema.obj(
+                        properties = mapOf(
+                            "timeSec" to Schema.double(description = "Timeline start time in seconds"),
+                            "durationSec" to Schema.double(description = "Duration in seconds (1.0 to 3.0)"),
+                            "actionType" to Schema.enumeration(
+                                values = listOf("PUNCH_IN", "CALLOUT", "BROLL_CUTAWAY"),
+                                description = "PUNCH_IN zooms main clip subtly; CALLOUT adds a punchy text overlay; BROLL_CUTAWAY overlays an unused library clip"
+                            ),
+                            "zoomScale" to Schema.double(description = "Zoom multiplier for PUNCH_IN (1.08 to 1.22)"),
+                            "calloutText" to Schema.string(description = "2-4 word crisp uppercase callout text if CALLOUT, else empty"),
+                            "brollAssetId" to Schema.string(description = "Exact assetId from available B-roll list if BROLL_CUTAWAY, else empty"),
+                            "rationale" to Schema.string(description = "Short reason this emphasis boosts retention")
+                        )
+                    ),
+                    description = "2 to 5 well-spaced retention moments across the timeline"
+                )
+            )
+        )
+    }
+
+    suspend fun planPunchInsAndCallouts(
+        cues: List<SubtitleCue>,
+        notes: String,
+        totalDurationSec: Double,
+        availableBrollAssets: List<Pair<String, String>>,
+        projectName: String,
+        onStatusUpdate: ((String) -> Unit)? = null
+    ): GeminiGatewayOutcome<BrollPunchInPlan> {
+        val transcriptLines = cues.take(28).joinToString("\n") { cue ->
+            "${String.format("%.1fs", cue.startUs / 1_000_000.0)}-${String.format("%.1fs", cue.endUs / 1_000_000.0)}: ${cue.originalText}"
+        }
+        val brollList = availableBrollAssets.take(8).joinToString(", ") { (id, name) -> "$id ($name)" }
+        val instruction = buildString {
+            append("You are Kimo Editor's Smart B-Roll & Punch-In Retention Director. ")
+            append("Project: \"$projectName\" (duration ${String.format("%.1f", totalDurationSec)}s). ")
+            if (transcriptLines.isNotBlank()) {
+                append("Timed spoken cues:\n$transcriptLines\n")
+            } else if (notes.isNotBlank()) {
+                append("Creator notes: ${notes.take(320)}\n")
+            }
+            if (brollList.isNotBlank()) {
+                append("Available unused B-roll assets you MAY reference for BROLL_CUTAWAY: $brollList\n")
+            } else {
+                append("No unused B-roll assets exist — focus on PUNCH_IN and CALLOUT moments.\n")
+            }
+            append("Plan 2 to 5 well-spaced moments within 0.4s..${String.format("%.1f", (totalDurationSec - 0.8).coerceAtLeast(1.5))}s ")
+            append("that combine subtle 1.12x-1.18x PUNCH_IN zooms with crisp 2-4 word CALLOUTs (and BROLL_CUTAWAY only if assetIds were listed).")
+        }
+        val outcome = streamStructuredJson(
+            schema = brollPunchInSchema,
+            requestContent = content { text(instruction) },
+            maxOutputTokens = 4096,
+            onStatusUpdate = onStatusUpdate
+        )
+        return when (outcome) {
+            is GeminiGatewayOutcome.Success -> runCatching {
+                GeminiGatewayOutcome.Success(
+                    data = json.decodeFromString<BrollPunchInPlan>(outcome.data),
+                    modelUsed = outcome.modelUsed
+                )
+            }.getOrElse {
+                Log.e(TAG, "Failed to parse BrollPunchInPlan JSON", it)
+                GeminiGatewayOutcome.Unavailable("Could not parse B-Roll & Punch-In plan.")
             }
             is GeminiGatewayOutcome.Unavailable -> outcome
         }

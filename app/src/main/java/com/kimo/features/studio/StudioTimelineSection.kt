@@ -361,6 +361,10 @@ fun StudioTimelineSection(
     onReplaceSelectedClip: (() -> Unit)? = null,
     onShiftClipLayerOrder: ((Boolean) -> Unit)? = null,
     onDeleteSelectedClip: (() -> Unit)? = null,
+    beatSnapEnabled: Boolean = true,
+    onToggleBeatSnap: ((Boolean) -> Unit)? = null,
+    onToggleBeatMarkerAtPlayhead: ((Long) -> Unit)? = null,
+    onMoveBeatMarker: ((String, String, Int, Long) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
@@ -627,6 +631,25 @@ fun StudioTimelineSection(
                     },
                     onDeleteSelectedClip = onDeleteSelectedClip
                 )
+                val projectBeatEntries = remember(project.tracks) {
+                    collectProjectBeatMarkers(project)
+                }
+                if (onToggleBeatSnap != null || onToggleBeatMarkerAtPlayhead != null || projectBeatEntries.isNotEmpty()) {
+                    StudioBeatSnapStrip(
+                        beatEntries = projectBeatEntries,
+                        playheadUs = playheadUs,
+                        beatSnapEnabled = beatSnapEnabled,
+                        hapticsEnabled = hapticsEnabled,
+                        onToggleBeatSnap = { enabled -> onToggleBeatSnap?.invoke(enabled) },
+                        onToggleBeatPinAtPlayhead = {
+                            onToggleBeatMarkerAtPlayhead?.invoke(playheadUs)
+                        },
+                        onJumpToBeatUs = { targetBeatUs ->
+                            onPauseForScrub()
+                            onSeekToUs(targetBeatUs)
+                        }
+                    )
+                }
             }
 
             // Full-bleed Multi-Track Grid (Vertically & Horizontally Centered like Instagram Edits Ref 2)
@@ -1379,6 +1402,33 @@ fun StudioTimelineSection(
                                     }
                                 }
                             }
+                        }
+
+                        // INTERACTIVE AUDIO WAVEFORM BEAT-DROP PINS & MAGNETIC SNAP LASER
+                        val interactiveBeats = remember(project.tracks) {
+                            collectProjectBeatMarkers(project)
+                        }
+                        if (interactiveBeats.isNotEmpty()) {
+                            val viewportWidthPx = with(density) { viewportWidthDp.toPx() }
+                            InteractiveTimelineBeatPinsOverlay(
+                                beatEntries = interactiveBeats,
+                                playheadUs = playheadUs,
+                                beatSnapEnabled = beatSnapEnabled,
+                                halfViewportPx = halfViewportPx,
+                                viewportWidthPx = viewportWidthPx,
+                                pxPerSecPx = pxPerSecPx,
+                                scrollXPx = timelineScrollState.value,
+                                topPaddingDp = verticalCenterPadDp,
+                                hapticsEnabled = hapticsEnabled,
+                                onSeekToUs = { targetUs ->
+                                    onPauseForScrub()
+                                    onSeekToUs(targetUs)
+                                },
+                                onMoveBeatMarker = { trackId, clipId, beatIdx, nextOffsetUs ->
+                                    onMoveBeatMarker?.invoke(trackId, clipId, beatIdx, nextOffsetUs)
+                                },
+                                modifier = Modifier.align(Alignment.TopCenter)
+                            )
                         }
 
                         // FIXED ALWAYS-CENTERED PLAYHEAD LINE + DIRECT-DRAG & LONG-PRESS 1F HANDLE OVERLAY

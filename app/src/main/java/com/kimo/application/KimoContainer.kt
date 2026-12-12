@@ -48,6 +48,21 @@ class KimoContainer(context: Context) {
     val brandKitRepository: BrandKitRepository by lazy {
         BrandKitRepository(appContext)
     }
+    val customTemplateRepository: com.kimo.core.storage.CustomTemplateRepository by lazy {
+        com.kimo.core.storage.CustomTemplateRepository(appContext)
+    }
+    val cloudSyncRepository: com.kimo.core.cloud.CloudSyncRepository by lazy {
+        com.kimo.core.cloud.CloudSyncRepository(appContext)
+    }
+    val cloudSyncCoordinator: com.kimo.core.cloud.CloudSyncCoordinator by lazy {
+        com.kimo.core.cloud.CloudSyncCoordinator(
+            cloudRepo = cloudSyncRepository,
+            customTemplateRepository = customTemplateRepository,
+            brandKitRepository = brandKitRepository,
+            projectRepository = projectRepository,
+            creatorIdeaDao = database.creatorIdeaDao()
+        )
+    }
     val fontCatalogRepository: com.kimo.core.fonts.FontCatalogRepository by lazy {
         com.kimo.core.fonts.FontCatalogRepository(appContext)
     }
@@ -59,6 +74,9 @@ class KimoContainer(context: Context) {
     }
     val basicMediaExporter: BasicMediaExporter by lazy {
         BasicMediaExporter(appContext)
+    }
+    val batchAspectAdaptExporter: com.kimo.core.export.BatchAspectAdaptExporter by lazy {
+        com.kimo.core.export.BatchAspectAdaptExporter(basicMediaExporter)
     }
     val modelDownloadManager: ModelDownloadManager by lazy {
         ModelDownloadManager(appContext, database.modelRegistryDao())
@@ -134,6 +152,13 @@ class KimoContainer(context: Context) {
     }
     val subjectCutoutMaskEngine: com.kimo.core.rendering.SubjectCutoutMaskEngine by lazy {
         com.kimo.core.rendering.SubjectCutoutMaskEngine(appContext)
+    }
+    val aiThumbnailGenerator: com.kimo.core.rendering.AiThumbnailGenerator by lazy {
+        com.kimo.core.rendering.AiThumbnailGenerator(
+            context = appContext,
+            cutoutMaskEngine = subjectCutoutMaskEngine,
+            geminiGateway = kimoGeminiGateway
+        )
     }
     val firebaseGeminiMediaAnalyzer: FirebaseGeminiMediaAnalyzer by lazy {
         FirebaseGeminiMediaAnalyzer(appContext, kimoGeminiGateway)

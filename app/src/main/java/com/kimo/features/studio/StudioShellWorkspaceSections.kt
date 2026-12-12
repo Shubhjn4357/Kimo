@@ -659,7 +659,12 @@ internal fun StudioMainWorkspacePane(
     onResetAudioEnvelope: (() -> Unit)? = null,
     onResetCompoundMultiSelect: (() -> Unit)? = null,
     aiOverlayState: CanvasAiOverlayState = CanvasAiOverlayState(),
-    onCancelAiOverlay: () -> Unit = {}
+    onCancelAiOverlay: () -> Unit = {},
+    onUpdateProjectDepthTypography: ((com.kimo.core.model.DepthTypographySpec) -> Unit)? = null,
+    beatSnapEnabled: Boolean = true,
+    onToggleBeatSnap: ((Boolean) -> Unit)? = null,
+    onToggleBeatMarkerAtPlayhead: ((Long) -> Unit)? = null,
+    onMoveBeatMarker: ((String, String, Int, Long) -> Unit)? = null
 ) {
     val isTimelineHidden = timelineHeightFraction <= 0.01f
     val timelineWeight = timelineHeightFraction.coerceIn(0.14f, TIMELINE_MAX_FRACTION)
@@ -789,6 +794,8 @@ internal fun StudioMainWorkspacePane(
                 onDismissCompoundMultiSelect = { onToggleCompoundMultiSelectMode?.invoke(false) },
                 aiOverlayState = aiOverlayState,
                 onCancelAiOverlay = onCancelAiOverlay,
+                isDepthTitleEditMode = activeTool == StudioToolOption.CUTOUTS && project.depthTypography.enabled,
+                onUpdateDepthTypography = onUpdateProjectDepthTypography,
                 modifier = canvasModifier
             )
         }
@@ -1009,6 +1016,10 @@ internal fun StudioMainWorkspacePane(
                 onSlideDragPreview = onSlideDragPreview,
                 onSlideDragCommit = onSlideDragCommit,
                 onSlideDragCancel = onSlideDragCancel,
+                beatSnapEnabled = beatSnapEnabled,
+                onToggleBeatSnap = onToggleBeatSnap,
+                onToggleBeatMarkerAtPlayhead = onToggleBeatMarkerAtPlayhead,
+                onMoveBeatMarker = onMoveBeatMarker,
                 modifier = timelineModifier
             )
         }
@@ -1345,6 +1356,7 @@ internal fun StudioDialogsAndDrawersHost(
     activeAudioSpec: AudioEnhancementSpec,
     defaultBrandKit: BrandKitSpec,
     exportState: ExportState,
+    batchExportState: com.kimo.core.export.BatchExportState = com.kimo.core.export.BatchExportState.Idle,
     deviceCodecProfile: DeviceCodecProfile,
     aiAnalysisMode: AiAnalysisMode,
     aiAnalysisState: AiAnalysisUiState,
@@ -1418,6 +1430,8 @@ internal fun StudioDialogsAndDrawersHost(
     onSaveExportCopyToUri: (String, Uri) -> Unit,
     onStartMp4Export: (ExportRenderProfile) -> Unit,
     onCancelMp4Export: () -> Unit,
+    onStartBatchMp4Export: (List<AspectRatioPreset>, ExportRenderProfile) -> Unit = { _, _ -> },
+    onCancelBatchMp4Export: () -> Unit = {},
     onSaveExportToGallery: (String) -> Unit,
     onBuildShareIntent: (String) -> Intent?,
     onShowStudioNotification: (String, StudioNotificationType) -> Unit,
@@ -1430,11 +1444,14 @@ internal fun StudioDialogsAndDrawersHost(
     onRunCanvasAiEditDirector: (String) -> Unit = {},
     onAiStyleDepthTypography: () -> Unit = {},
     onAiPolishCaptions: () -> Unit = {},
+    onRunAiBeatSync: () -> Unit = {},
+    onRunAiBrollPunchIn: () -> Unit = {},
     onApplyAiSmartFraming: (MediaAnalysisResult) -> Unit,
     onApplyAiSmartCut: (SmartClipSuggestion, (Long) -> Unit) -> Unit,
     onOpenVisionModelDownload: () -> Unit,
     onDismissAiAnalyzeDrawer: () -> Unit,
     onCaptureCoverAtPlayhead: (Long) -> Unit,
+    onGenerateAiCutoutCover: (String?, Boolean) -> Unit = { _, _ -> },
     onLaunchGalleryCoverPicker: () -> Unit,
     onOpenThumbnailStudio: (Long) -> Unit,
     onSaveCoverMeta: (String, String, Long, Long) -> Unit,
@@ -1641,6 +1658,7 @@ internal fun StudioDialogsAndDrawersHost(
         StudioExportDrawer(
             project = project,
             exportState = exportState,
+            batchExportState = batchExportState,
             deviceCapabilities = deviceCodecProfile,
             subtitleDisplayMode = subtitleDisplayMode,
             leadPreviewModel = leadPreviewModel,
@@ -1653,6 +1671,8 @@ internal fun StudioDialogsAndDrawersHost(
             },
             onStartExport = onStartMp4Export,
             onCancelExport = onCancelMp4Export,
+            onStartBatchExport = onStartBatchMp4Export,
+            onCancelBatchExport = onCancelBatchMp4Export,
             onSaveToGallery = onSaveExportToGallery,
             onShareExport = { path ->
                 val intent = onBuildShareIntent(path)
@@ -1688,6 +1708,8 @@ internal fun StudioDialogsAndDrawersHost(
             onRunCanvasAiEditDirector = onRunCanvasAiEditDirector,
             onAiStyleDepthTypography = onAiStyleDepthTypography,
             onAiPolishCaptions = onAiPolishCaptions,
+            onRunAiBeatSync = onRunAiBeatSync,
+            onRunAiBrollPunchIn = onRunAiBrollPunchIn,
             onApplySmartFramingAndMotion = { result ->
                 onApplyAiSmartFraming(result)
                 onDismissAiAnalyzeDrawer()
@@ -1726,6 +1748,7 @@ internal fun StudioDialogsAndDrawersHost(
             filmstripThumbPaths = allFilmstripThumbs,
             hapticsEnabled = hapticsEnabled,
             onCaptureFrameAtUs = onCaptureCoverAtPlayhead,
+            onGenerateAiCutoutCover = onGenerateAiCutoutCover,
             onPickGalleryPhoto = {
                 onDismissCoverOptionsSheet()
                 onLaunchGalleryCoverPicker()
