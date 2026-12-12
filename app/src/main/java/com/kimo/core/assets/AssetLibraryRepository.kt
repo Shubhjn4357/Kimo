@@ -115,9 +115,8 @@ object AssetLibraryRepository {
             }
         } else emptyList()
 
-        // For Favorites or Recent, check cached remote items too without network hit
         if (sourceFilter == AssetSourceFilter.FAVORITES || sourceFilter == AssetSourceFilter.RECENT) {
-            val pool = (BuiltInAssetsCatalog.items + prefs.cachedRemoteItems + OpenSourceStickerClient.offlineFallbackItems(""))
+            val pool = (BuiltInAssetsCatalog.items + OpenSourceAnimatedStickerClient.curatedSeedAnimatedItems() + prefs.cachedRemoteItems + OpenSourceStickerClient.offlineFallbackItems(""))
                 .distinctBy { it.id }
             val filtered = pool.filter { item ->
                 val catOk = category == AssetCategory.ALL || item.category == category
@@ -140,6 +139,30 @@ object AssetLibraryRepository {
             )
         }
 
+        if (category == AssetCategory.ANIMATED) {
+            val animated = OpenSourceAnimatedStickerClient.searchAnimatedStickers(
+                context = context,
+                query = query
+            )
+            return@withContext AssetQueryResult(
+                items = animated,
+                hasMoreRemote = false,
+                nextRemoteOffset = 0
+            )
+        }
+
+        if (category == AssetCategory.GIFS) {
+            val gifs = OpenSourceAnimatedStickerClient.searchWikimediaGifs(
+                context = context,
+                query = query
+            )
+            return@withContext AssetQueryResult(
+                items = gifs,
+                hasMoreRemote = false,
+                nextRemoteOffset = 0
+            )
+        }
+
         val remotePage = if (includeRemote) {
             OpenSourceStickerClient.searchRemoteAssets(
                 context = context,
@@ -151,10 +174,18 @@ object AssetLibraryRepository {
             OpenSourceAssetPage(emptyList(), 0, 0, hasMore = false)
         }
 
+        val animatedSeedMatches = if (category == AssetCategory.ALL && sourceFilter == AssetSourceFilter.ALL && remoteOffset == 0) {
+            OpenSourceAnimatedStickerClient.curatedSeedAnimatedItems().filter { item ->
+                q.isEmpty() || item.title.lowercase().contains(q) || item.subtitle.lowercase().contains(q)
+            }.take(8)
+        } else {
+            emptyList()
+        }
+
         val combined = if (remoteOffset > 0) {
             remotePage.items
         } else {
-            (builtInMatches + remotePage.items).distinctBy { it.id }
+            (builtInMatches + animatedSeedMatches + remotePage.items).distinctBy { it.id }
         }
 
         AssetQueryResult(
@@ -170,6 +201,7 @@ object AssetLibraryRepository {
         item: StudioAssetItem,
         customization: AssetStyleCustomization = AssetStyleCustomization()
     ): Bitmap? = withContext(Dispatchers.IO) {
+        if (item.isAnimated) return@withContext null
         if (!item.isOpenSource) {
             BuiltInAssetsCatalog.renderBuiltInBitmap(item, customization)
         } else {
@@ -197,7 +229,14 @@ object AssetLibraryRepository {
         customization: AssetStyleCustomization,
         insertAtUs: Long
     ): Pair<EditorProject, Pair<String, String>> = withContext(Dispatchers.IO) {
-        val pngFile = if (item.isOpenSource) {
+        val pngFile = if (item.isAnimated) {
+            OpenSourceAnimatedStickerClient.ensureLocalAnimatedFile(context, item)
+                ?: BuiltInAssetsCatalog.ensureBuiltInPngFile(
+                    context,
+                    BuiltInAssetsCatalog.items.first(),
+                    customization
+                )
+        } else if (item.isOpenSource) {
             OpenSourceStickerClient.materializeRemoteAssetPng(context, item, customization)
                 ?: BuiltInAssetsCatalog.ensureBuiltInPngFile(
                     context,

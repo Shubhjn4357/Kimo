@@ -61,11 +61,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.kimo.core.assets.AssetCategory
 import com.kimo.core.assets.AssetLibraryRepository
 import com.kimo.core.assets.AssetSourceFilter
 import com.kimo.core.assets.AssetStyleCustomization
 import com.kimo.core.assets.BuiltInAssetsCatalog
+import com.kimo.core.assets.OpenSourceAnimatedStickerClient
 import com.kimo.core.assets.StudioAssetItem
 import com.kimo.core.ui.icons.AppIcons
 import com.kimo.core.ui.icons.EditorIcons
@@ -137,7 +139,12 @@ fun AssetsStickerPickerDrawer(
 
     LaunchedEffect(selectedCategory, sourceFilter, searchQuery, reloadNonce) {
         val q = searchQuery.trim().lowercase()
-        val immediateBuiltIns = BuiltInAssetsCatalog.items.filter { item ->
+        val seedPool = if (selectedCategory == AssetCategory.ANIMATED) {
+            OpenSourceAnimatedStickerClient.curatedSeedAnimatedItems()
+        } else {
+            BuiltInAssetsCatalog.items
+        }
+        val immediateBuiltIns = seedPool.filter { item ->
             val catOk = selectedCategory == AssetCategory.ALL || item.category == selectedCategory
             val favOk = !showFavoritesOnly || item.id in prefs.favoriteIds
             val queryOk = q.isEmpty() ||
@@ -433,7 +440,7 @@ private fun StickerPreviewGridTile(
         key1 = item.id,
         key2 = customization
     ) {
-        value = AssetLibraryRepository.loadPreviewBitmap(context, item, customization)
+        value = if (item.isAnimated) null else AssetLibraryRepository.loadPreviewBitmap(context, item, customization)
     }
 
     Surface(
@@ -468,21 +475,31 @@ private fun StickerPreviewGridTile(
                 .padding(8.dp),
             contentAlignment = Alignment.Center
         ) {
-            previewBitmap?.let { bmp ->
-                Image(
-                    bitmap = bmp.asImageBitmap(),
+            val remoteAnimUrl = if (item.isAnimated) item.remotePreviewUrl ?: item.remoteMediaUrl else null
+            if (remoteAnimUrl != null) {
+                AsyncImage(
+                    model = remoteAnimUrl,
                     contentDescription = item.title,
                     contentScale = ContentScale.Fit,
                     modifier = Modifier.fillMaxSize()
                 )
-            } ?: run {
-                Text(
-                    text = item.title,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
+            } else {
+                previewBitmap?.let { bmp ->
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = item.title,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } ?: run {
+                    Text(
+                        text = item.title,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
             if (isFavorite) {
                 Icon(

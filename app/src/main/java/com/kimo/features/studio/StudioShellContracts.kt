@@ -352,6 +352,7 @@ data class StudioProjectActions(
     val onImportGalleryCover: (Uri) -> Unit = {},
     val onSaveCoverMeta: (String, String, Long, Long) -> Unit = { _, _, _, _ -> },
     val onImportUrisToLibrary: (List<Uri>) -> Unit = {},
+    val onAddDownloadedBrollToTimeline: (java.io.File, String, Boolean, Long) -> Unit = { _, _, _, _ -> },
     val onToggleMediaAssetSelection: (String) -> Unit = {},
     val onSelectAllMediaAssets: () -> Unit = {},
     val onClearMediaAssetSelection: () -> Unit = {},

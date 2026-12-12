@@ -239,7 +239,10 @@ object StudioCompositionFactory {
             val clips = track.clips
                 .filter { clip ->
                     val asset = assetMap[clip.assetId]
-                    asset != null && asset.id !in missingAssetIds && asset.mediaType != MediaType.AUDIO
+                    asset != null &&
+                        asset.id !in missingAssetIds &&
+                        asset.mediaType != MediaType.AUDIO &&
+                        (skipVideoEffects || !com.kimo.core.rendering.AnimatedOverlayRenderer.isAnimatedGifAsset(asset))
                 }
                 .sortedBy { it.timelineStartUs }
             if (clips.isNotEmpty()) {
@@ -611,6 +614,7 @@ object StudioCompositionFactory {
         return when {
             candidate.endsWith(".png") -> MimeTypes.IMAGE_PNG
             candidate.endsWith(".webp") -> MimeTypes.IMAGE_WEBP
+            candidate.endsWith(".gif") -> MimeTypes.IMAGE_PNG
             candidate.endsWith(".bmp") -> MimeTypes.IMAGE_BMP
             candidate.endsWith(".heic") || candidate.endsWith(".heif") -> MimeTypes.IMAGE_HEIF
             else -> MimeTypes.IMAGE_JPEG

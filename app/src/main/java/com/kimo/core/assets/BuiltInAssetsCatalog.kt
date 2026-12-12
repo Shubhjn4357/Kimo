@@ -20,6 +20,8 @@ import kotlin.math.sin
 @Serializable
 enum class AssetCategory(val label: String) {
     ALL("All"),
+    ANIMATED("Animated"),
+    GIFS("GIFs"),
     ARROWS("Arrows"),
     DOODLES("Doodles"),
     CENSORED("Censored"),
@@ -53,6 +55,7 @@ data class StudioAssetItem(
     val subtitle: String,
     val category: AssetCategory,
     val isOpenSource: Boolean = false,
+    val isAnimated: Boolean = false,
     val trackType: TrackType = TrackType.STICKER,
     val widthPx: Int = 512,
     val heightPx: Int = 512,
@@ -61,6 +64,8 @@ data class StudioAssetItem(
     val licenseAttribution: String = "Kimo Studio Pack • CC0 1.0",
     val remotePrefix: String? = null,
     val remoteName: String? = null,
+    val remotePreviewUrl: String? = null,
+    val remoteMediaUrl: String? = null,
     val inlineSvgXml: String? = null
 )
 

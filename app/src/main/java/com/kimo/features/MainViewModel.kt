@@ -2258,6 +2258,58 @@ class MainViewModel(
         return true
     }
 
+    fun importLocalFileToProjectAndTimeline(
+        file: java.io.File,
+        displayName: String,
+        stackAsOverlay: Boolean,
+        playheadUs: Long
+    ) {
+        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
+        viewModelScope.launch {
+            _isImportingMedia.value = true
+            try {
+                val importedAsset = withContext(container.dispatchers.io) {
+                    val uri = Uri.fromFile(file)
+                    val staged = container.mediaImportEngine.inspectUriForStaging(uri)
+                        ?: return@withContext null
+                    container.mediaImportEngine.materializeAsset(staged)?.copy(displayName = displayName)
+                }
+                if (importedAsset == null) {
+                    showStudioNotification("Could not import downloaded B-Roll clip.", StudioNotificationType.WARNING)
+                    return@launch
+                }
+                val latest = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: current
+                val withAsset = latest.copy(assets = (latest.assets + importedAsset).distinctBy { it.id })
+                val updated = MediaImportEngine.applyImportedAssetsToProject(
+                    project = withAsset,
+                    newAssets = listOf(importedAsset),
+                    autoEditMode = false,
+                    noiseCleanPreset = settings.value.defaultNoiseCleanPreset,
+                    targetTrackId = null,
+                    stackAsNewLayer = stackAsOverlay,
+                    insertAtUs = if (stackAsOverlay) playheadUs else null
+                )
+                commandStack.pushBeforeEdit(latest)
+                syncUndoRedoFlags()
+                _activeProjectState.value = ProjectLoadState.Ready(updated)
+                pruneStaleTimelineSelection(updated)
+                container.projectRepository.saveProject(updated)
+                refreshAssetsAndThumbnails(updated)
+                scheduleAudioExtractionAndWaveforms(updated.id)
+                enqueueProxyGenerationForProject(updated.id)
+                showStudioNotification(
+                    message = if (stackAsOverlay) "Stacked B-Roll \"$displayName\" onto timeline." else "Added B-Roll \"$displayName\" to timeline.",
+                    type = StudioNotificationType.SUCCESS
+                )
+            } catch (err: Throwable) {
+                if (err is CancellationException) throw err
+                showStudioNotification(err.localizedMessage ?: "Failed to add Stock B-Roll.", StudioNotificationType.WARNING)
+            } finally {
+                _isImportingMedia.value = false
+            }
+        }
+    }
+
     fun replaceSelectedTimelineClipWithLibraryAsset(
         assetId: String,
         targetTrackId: String? = _selectedTrackId.value,

@@ -4,20 +4,25 @@ import android.media.MediaPlayer
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -30,9 +35,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.kimo.core.audio.OpenSourceSfxClient
 import com.kimo.core.audio.SoundCategory
 import com.kimo.core.audio.SoundLibraryCatalog
 import com.kimo.core.audio.SoundLibraryItem
+import com.kimo.core.audio.VideoAudioExtractor
 import com.kimo.core.model.TrackType
 import com.kimo.core.ui.icons.AppIcons
 import com.kimo.core.ui.icons.AudioIcons
@@ -44,12 +51,14 @@ import com.kimo.design.components.EditsUnderlineTabRow
 import com.kimo.design.components.StudioBorderlessButton
 import com.kimo.design.components.StudioBottomDrawer
 import com.kimo.design.tokens.KimoSpacing
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
 
 private enum class SfxTab(val label: String) {
     SAVED("Saved"),
     FOR_YOU("For you"),
+    FOLEY("Free Foley"),
     TRANSITIONS("Transitions"),
     CINEMATIC("Cinematic"),
     IMPACTS("Action"),
@@ -77,6 +86,10 @@ fun StudioSoundLibraryDrawer(
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var selectedTab by rememberSaveable { mutableStateOf(SfxTab.FOR_YOU) }
     var previewingSoundId by remember { mutableStateOf<String?>(null) }
+    var remoteFoleyItems by remember { mutableStateOf<List<SoundLibraryItem>>(emptyList()) }
+    var isLoadingFoley by remember { mutableStateOf(false) }
+    var busyAddId by remember { mutableStateOf<String?>(null) }
+    var isExtractingAudio by remember { mutableStateOf(false) }
 
     val mediaPlayer = remember { MediaPlayer() }
     var isPlayerReleased by remember { mutableStateOf(false) }
@@ -150,10 +163,60 @@ fun StudioSoundLibraryDrawer(
         }
     }
 
-    // Focus strictly on Sound FX + imported clips (Music beds live in StudioMusicLibraryDrawer)
-    val allSfxItems = remember(prefs.userImportedItems) {
+    val extractVideoAudioLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            scope.launch {
+                isExtractingAudio = true
+                val extracted = VideoAudioExtractor.extractAudioFromVideoUri(
+                    context = context,
+                    videoUri = uri,
+                    targetTrackType = TrackType.SFX
+                )
+                isExtractingAudio = false
+                if (extracted != null) {
+                    prefs = SoundLibraryCatalog.loadPrefs(context)
+                    selectedTab = SfxTab.FOR_YOU
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(selectedTab, searchQuery) {
+        val shouldFetchRemote = selectedTab == SfxTab.FOLEY ||
+            (selectedTab != SfxTab.SAVED && searchQuery.trim().length >= 2)
+        if (!shouldFetchRemote) {
+            if (selectedTab != SfxTab.FOLEY) remoteFoleyItems = emptyList()
+            isLoadingFoley = false
+            return@LaunchedEffect
+        }
+        if (searchQuery.isNotBlank()) delay(260L)
+        isLoadingFoley = true
+        val hint = when (selectedTab) {
+            SfxTab.TRANSITIONS -> SoundCategory.TRANSITIONS
+            SfxTab.CINEMATIC -> SoundCategory.CINEMATIC
+            SfxTab.IMPACTS -> SoundCategory.IMPACTS
+            SfxTab.AMBIENT -> SoundCategory.AMBIENT
+            SfxTab.UI -> SoundCategory.UI_SOUNDS
+            else -> SoundCategory.TRANSITIONS
+        }
+        remoteFoleyItems = OpenSourceSfxClient.searchFreeFoley(
+            context = context,
+            query = searchQuery,
+            categoryHint = hint
+        )
+        isLoadingFoley = false
+    }
+
+    // Focus strictly on Sound FX + imported clips + free CC0 Foley (Music beds live in StudioMusicLibraryDrawer)
+    val allSfxItems = remember(prefs.userImportedItems, remoteFoleyItems, selectedTab) {
         val builtInSfx = SoundLibraryCatalog.builtInSounds.filter { it.category != SoundCategory.MUSIC }
-        prefs.userImportedItems + builtInSfx
+        if (selectedTab == SfxTab.FOLEY) {
+            remoteFoleyItems
+        } else {
+            (prefs.userImportedItems + builtInSfx + remoteFoleyItems).distinctBy { it.id }
+        }
     }
 
     val filteredItems = remember(allSfxItems, searchQuery, selectedTab, prefs.favoriteIds) {
@@ -161,10 +224,12 @@ fun StudioSoundLibraryDrawer(
         allSfxItems.filter { item ->
             val matchesQuery = q.isEmpty() ||
                 item.name.lowercase(Locale.getDefault()).contains(q) ||
-                item.category.label.lowercase(Locale.getDefault()).contains(q)
+                item.category.label.lowercase(Locale.getDefault()).contains(q) ||
+                item.licenseAttribution.lowercase(Locale.getDefault()).contains(q)
             val matchesTab = when (selectedTab) {
                 SfxTab.SAVED -> item.id in prefs.favoriteIds
                 SfxTab.FOR_YOU -> true
+                SfxTab.FOLEY -> true
                 SfxTab.TRANSITIONS -> item.category == SoundCategory.TRANSITIONS ||
                     item.category == SoundCategory.WHOOSHES
                 SfxTab.CINEMATIC -> item.category == SoundCategory.CINEMATIC
@@ -193,13 +258,27 @@ fun StudioSoundLibraryDrawer(
             EditsSheetHeader(
                 title = if (replaceTargetLabel != null) "Replace: $replaceTargetLabel" else "Sound effects",
                 trailingContent = {
-                    StudioBorderlessButton(
-                        text = "Import",
-                        leadingIcon = MediaIcons.FolderOpen,
-                        onClick = { importSoundLauncher.launch(arrayOf("audio/*")) },
-                        hapticsEnabled = hapticsEnabled,
-                        testTag = "sound_library_import_button"
-                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+                        StudioBorderlessButton(
+                            text = if (isExtractingAudio) "Extracting…" else "Extract",
+                            leadingIcon = MediaIcons.VideoFile,
+                            enabled = !isExtractingAudio,
+                            onClick = {
+                                extractVideoAudioLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                                )
+                            },
+                            hapticsEnabled = hapticsEnabled,
+                            testTag = "sound_library_extract_button"
+                        )
+                        StudioBorderlessButton(
+                            text = "Import",
+                            leadingIcon = MediaIcons.FolderOpen,
+                            onClick = { importSoundLauncher.launch(arrayOf("audio/*")) },
+                            hapticsEnabled = hapticsEnabled,
+                            testTag = "sound_library_import_button"
+                        )
+                    }
                 },
                 confirmIcon = AppIcons.Close,
                 confirmContentDescription = "Close sound effects",
@@ -214,7 +293,7 @@ fun StudioSoundLibraryDrawer(
             EditsSearchPill(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
-                placeholder = "Search sound effects",
+                placeholder = if (selectedTab == SfxTab.FOLEY) "Search free CC0 Foley SFX…" else "Search sound effects",
                 testTag = "sound_library_search"
             )
 
@@ -227,7 +306,16 @@ fun StudioSoundLibraryDrawer(
                 testTagPrefix = "sfx_tab"
             )
 
-            if (filteredItems.isEmpty()) {
+            if (isLoadingFoley && filteredItems.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(170.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator(strokeWidth = 2.4.dp, modifier = Modifier.size(26.dp))
+                }
+            } else if (filteredItems.isEmpty()) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -255,7 +343,11 @@ fun StudioSoundLibraryDrawer(
                         val isSaved = item.id in prefs.favoriteIds
                         val isRecent = item.id in prefs.recentIds
                         val isPlayingItem = previewingSoundId == item.id
-                        val metaLabel = if (isRecent) "${item.category.label} • Recents" else item.category.label
+                        val metaLabel = when {
+                            isRecent -> "${item.category.label} • Recents"
+                            item.id.startsWith("foley_") -> item.licenseAttribution
+                            else -> item.category.label
+                        }
                         EditsMediaPreviewRow(
                             title = item.name,
                             subtitle = metaLabel,
@@ -264,6 +356,7 @@ fun StudioSoundLibraryDrawer(
                             badgeIcon = AudioIcons.Waveform,
                             isPlaying = isPlayingItem,
                             isSaved = isSaved,
+                            isLoading = busyAddId == item.id,
                             leadingFrameless = true,
                             leadingArtwork = {
                                 SfxUniqueArtworkBadge(
@@ -278,10 +371,13 @@ fun StudioSoundLibraryDrawer(
                                 SoundLibraryCatalog.savePrefs(context, prefs)
                             },
                             onAdd = {
+                                if (busyAddId != null) return@EditsMediaPreviewRow
                                 scope.launch {
+                                    busyAddId = item.id
                                     stopPreview()
                                     val ready = SoundLibraryCatalog.ensureSoundFileReady(context, item)
                                         .copy(targetTrackType = TrackType.SFX)
+                                    busyAddId = null
                                     val nextRecent = (listOf(ready.id) + prefs.recentIds).distinct().take(20)
                                     prefs = prefs.copy(recentIds = nextRecent)
                                     SoundLibraryCatalog.savePrefs(context, prefs)

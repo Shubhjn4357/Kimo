@@ -55,6 +55,15 @@ class SubtitleBurnInOverlay(
         .flatMap { it.clips }
         .filter { !it.motionRecipeId.isNullOrBlank() }
 
+    private val assetById = project.assets.associateBy { it.id }
+
+    private val animatedStickerClips = project.tracks
+        .filter { it.type.isOverlayVisualTrack && it.visible }
+        .flatMap { it.clips }
+        .filter { clip -> AnimatedOverlayRenderer.isAnimatedGifAsset(assetById[clip.assetId]) }
+
+    private val animatedOverlayRenderer by lazy { AnimatedOverlayRenderer() }
+
     private val subtitleTypeface: Typeface by lazy {
         com.kimo.core.fonts.FontCatalogRepository.resolveTypeface(context, project.subtitleStyle.fontKey)
     }
@@ -119,6 +128,10 @@ class SubtitleBurnInOverlay(
             val end = clip.timelineStartUs + TimelineEngine.clipDurationUs(clip)
             presentationTimeUs in clip.timelineStartUs until end
         }
+        val activeAnimatedStickers = animatedStickerClips.filter { clip ->
+            val end = clip.timelineStartUs + TimelineEngine.clipDurationUs(clip)
+            presentationTimeUs in clip.timelineStartUs until end
+        }
 
         // Quantize animation ticks to ~40ms buckets so static/steady frames skip redundant Canvas redraws
         val animBucket = presentationTimeUs / 40_000L
@@ -139,6 +152,8 @@ class SubtitleBurnInOverlay(
             append(':')
             append(if (activeRecipes.isEmpty()) "norecipe" else "${activeRecipes.size}_$animBucket")
             append(':')
+            append(if (activeAnimatedStickers.isEmpty()) "noanim" else "${activeAnimatedStickers.size}_$animBucket")
+            append(':')
             append(logoBitmap != null)
             append(':')
             append(project.activeFrame?.frameId?.name ?: "noframe")
@@ -153,6 +168,17 @@ class SubtitleBurnInOverlay(
 
         canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
         drawBrandWatermark()
+        activeAnimatedStickers.forEach { clip ->
+            val asset = assetById[clip.assetId] ?: return@forEach
+            animatedOverlayRenderer.drawAnimatedClipFrame(
+                targetCanvas = canvas,
+                canvasWidth = targetWidth.toFloat(),
+                canvasHeight = targetHeight.toFloat(),
+                clip = clip,
+                asset = asset,
+                presentationTimeUs = presentationTimeUs
+            )
+        }
         activeRecipes.forEach { clip ->
             val recipeId = clip.motionRecipeId ?: return@forEach
             val localUs = (presentationTimeUs - clip.timelineStartUs).coerceAtLeast(0L)
@@ -583,6 +609,7 @@ class SubtitleBurnInOverlay(
 
     override fun release() {
         super.release()
+        animatedOverlayRenderer.release()
         if (!frameBitmap.isRecycled) {
             frameBitmap.recycle()
         }
@@ -604,9 +631,15 @@ class SubtitleBurnInOverlay(
             val hasTextClips = project.tracks.any { it.type == TrackType.TEXT && it.visible && it.clips.isNotEmpty() }
             val hasDoodles = project.tracks.any { it.visible && it.clips.any { c -> c.doodleSpec != null && c.doodleSpec.strokes.isNotEmpty() } }
             val hasMotionRecipes = project.tracks.any { it.visible && it.clips.any { c -> !c.motionRecipeId.isNullOrBlank() } }
+            val assetMap = project.assets.associateBy { it.id }
+            val hasAnimatedStickers = project.tracks.any { track ->
+                track.type.isOverlayVisualTrack && track.visible && track.clips.any { c ->
+                    AnimatedOverlayRenderer.isAnimatedGifAsset(assetMap[c.assetId])
+                }
+            }
             val hasLogo = project.brandKit.logoAssetId?.let { File(it).exists() } == true
             val hasActiveFrame = project.activeFrame?.isActive == true
-            if (!hasSubtitles && !hasTextClips && !hasDoodles && !hasMotionRecipes && !hasLogo && !hasActiveFrame) return null
+            if (!hasSubtitles && !hasTextClips && !hasDoodles && !hasMotionRecipes && !hasAnimatedStickers && !hasLogo && !hasActiveFrame) return null
 
             val overlay = SubtitleBurnInOverlay(
                 context = context,

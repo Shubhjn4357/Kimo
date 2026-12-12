@@ -26,7 +26,7 @@ enum class MusicMoodFilter(val label: String, val searchQuery: String) {
     FEATURED("Featured", "cinematic upbeat background music"),
     CINEMATIC("Cinematic", "cinematic epic orchestral"),
     LOFI("Lo-Fi", "lofi chill beats"),
-    UPBEAT("Upbeat", "upbeat electronic pop vlog"),
+    UPBEAT("Trending", "electronic pop synth beat"),
     AMBIENT("Ambient", "ambient atmospheric calm"),
     ACOUSTIC("Acoustic", "acoustic guitar indie"),
     SFX("Sound FX", "sound effect transition whoosh")

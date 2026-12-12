@@ -370,6 +370,7 @@ private fun buildStudioProjectActions(
         onImportGalleryCover = viewModel::importGalleryImageAsProjectCover,
         onSaveCoverMeta = viewModel::updateProjectCoverMetadata,
         onImportUrisToLibrary = viewModel::importPickedUrisToProjectLibrary,
+        onAddDownloadedBrollToTimeline = viewModel::importLocalFileToProjectAndTimeline,
         onToggleMediaAssetSelection = viewModel::toggleMediaAssetSelection,
         onSelectAllMediaAssets = viewModel::selectAllMediaAssets,
         onClearMediaAssetSelection = viewModel::clearMediaAssetSelection,

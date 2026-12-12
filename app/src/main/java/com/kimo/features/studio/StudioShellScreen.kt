@@ -1396,6 +1396,7 @@ private fun StudioDialogsHostWrapper(
         onGenerateVoiceover = timelineActions.onGenerateVoiceover,
         onDismissAudioVoiceoverDrawer = { ui.showAudioVoiceoverDrawer = false },
         onImportUrisToLibrary = projectActions.onImportUrisToLibrary,
+        onAddDownloadedBrollToTimeline = projectActions.onAddDownloadedBrollToTimeline,
         onToggleMediaAssetSelection = projectActions.onToggleMediaAssetSelection,
         onSelectAllMediaAssets = projectActions.onSelectAllMediaAssets,
         onClearMediaAssetSelection = projectActions.onClearMediaAssetSelection,

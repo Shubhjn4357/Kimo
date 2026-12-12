@@ -3,6 +3,7 @@ package com.kimo.features.studio
 import android.media.MediaPlayer
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -41,6 +42,7 @@ import com.kimo.core.audio.SoundCategory
 import com.kimo.core.audio.SoundLibraryCatalog
 import com.kimo.core.audio.SoundLibraryItem
 import com.kimo.core.audio.StudioMusicTrack
+import com.kimo.core.audio.VideoAudioExtractor
 import com.kimo.core.model.TrackType
 import com.kimo.core.ui.icons.AppIcons
 import com.kimo.core.ui.icons.AudioIcons
@@ -91,6 +93,7 @@ fun StudioMusicLibraryDrawer(
     var isLoading by remember { mutableStateOf(false) }
     var previewingId by remember { mutableStateOf<String?>(null) }
     var busyAddId by remember { mutableStateOf<String?>(null) }
+    var isExtractingAudio by remember { mutableStateOf(false) }
 
     val mediaPlayer = remember { MediaPlayer() }
     var playerReleased by remember { mutableStateOf(false) }
@@ -163,6 +166,26 @@ fun StudioMusicLibraryDrawer(
         }
     }
 
+    val extractVideoAudioLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            scope.launch {
+                isExtractingAudio = true
+                val extracted = VideoAudioExtractor.extractAudioFromVideoUri(
+                    context = context,
+                    videoUri = uri,
+                    targetTrackType = TrackType.MUSIC
+                )
+                isExtractingAudio = false
+                if (extracted != null) {
+                    prefs = SoundLibraryCatalog.loadPrefs(context)
+                    selectedTab = MusicLibraryTab.DEVICE
+                }
+            }
+        }
+    }
+
     LaunchedEffect(selectedTab, searchQuery, prefs.userImportedItems.size) {
         if (selectedTab == MusicLibraryTab.DEVICE) {
             val q = searchQuery.trim().lowercase()
@@ -217,13 +240,27 @@ fun StudioMusicLibraryDrawer(
             EditsSheetHeader(
                 title = "Music",
                 trailingContent = {
-                    StudioBorderlessButton(
-                        text = "Import",
-                        leadingIcon = MediaIcons.FolderOpen,
-                        onClick = { importAudioLauncher.launch(arrayOf("audio/*")) },
-                        hapticsEnabled = hapticsEnabled,
-                        testTag = "music_library_import_button"
-                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+                        StudioBorderlessButton(
+                            text = if (isExtractingAudio) "Extracting…" else "Extract",
+                            leadingIcon = MediaIcons.VideoFile,
+                            enabled = !isExtractingAudio,
+                            onClick = {
+                                extractVideoAudioLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                                )
+                            },
+                            hapticsEnabled = hapticsEnabled,
+                            testTag = "music_library_extract_button"
+                        )
+                        StudioBorderlessButton(
+                            text = "Import",
+                            leadingIcon = MediaIcons.FolderOpen,
+                            onClick = { importAudioLauncher.launch(arrayOf("audio/*")) },
+                            hapticsEnabled = hapticsEnabled,
+                            testTag = "music_library_import_button"
+                        )
+                    }
                 },
                 confirmIcon = AppIcons.Close,
                 confirmContentDescription = "Close music library",
@@ -281,13 +318,26 @@ fun StudioMusicLibraryDrawer(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         if (selectedTab == MusicLibraryTab.DEVICE) {
-                            StudioBorderlessButton(
-                                text = "Import from Device",
-                                leadingIcon = MediaIcons.FolderOpen,
-                                onClick = { importAudioLauncher.launch(arrayOf("audio/*")) },
-                                hapticsEnabled = hapticsEnabled,
-                                testTag = "music_library_empty_import"
-                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                StudioBorderlessButton(
+                                    text = "Import Audio",
+                                    leadingIcon = MediaIcons.FolderOpen,
+                                    onClick = { importAudioLauncher.launch(arrayOf("audio/*")) },
+                                    hapticsEnabled = hapticsEnabled,
+                                    testTag = "music_library_empty_import"
+                                )
+                                StudioBorderlessButton(
+                                    text = "Extract Video",
+                                    leadingIcon = MediaIcons.VideoFile,
+                                    onClick = {
+                                        extractVideoAudioLauncher.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                                        )
+                                    },
+                                    hapticsEnabled = hapticsEnabled,
+                                    testTag = "music_library_empty_extract"
+                                )
+                            }
                         }
                     }
                 }

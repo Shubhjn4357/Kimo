@@ -102,7 +102,8 @@ private enum class MediaKindTab(val label: String) {
     ALL("All"),
     VIDEO("Videos"),
     PHOTOS("Photos"),
-    AUDIO("Audio")
+    AUDIO("Audio"),
+    STOCK_BROLL("Stock B-Roll")
 }
 
 private enum class MediaSortMode(val label: String) {
@@ -128,6 +129,7 @@ fun StudioMediaLibraryDrawer(
     onAddSelectedToTimeline: (stackAsNewLayer: Boolean) -> Unit,
     onReplaceSelectedClip: (assetId: String) -> Unit,
     onRemoveAssets: (assetIds: Set<String>, alsoRemoveClips: Boolean) -> Unit,
+    onAddDownloadedBrollToTimeline: (file: File, displayName: String, stackAsOverlay: Boolean) -> Unit = { _, _, _ -> },
     onAddStickerGraphic: (String) -> Unit = {},
     onOpenAssetsPicker: () -> Unit = {},
     onOpenDoodleStudio: () -> Unit = {},
@@ -152,6 +154,7 @@ fun StudioMediaLibraryDrawer(
                 MediaKindTab.VIDEO -> asset.mediaType == MediaType.VIDEO
                 MediaKindTab.PHOTOS -> asset.mediaType == MediaType.IMAGE
                 MediaKindTab.AUDIO -> asset.mediaType == MediaType.AUDIO
+                MediaKindTab.STOCK_BROLL -> false
             }
             val queryOk = q.isEmpty() ||
                 asset.displayName.lowercase().contains(q) ||
@@ -256,7 +259,11 @@ fun StudioMediaLibraryDrawer(
             EditsSearchPill(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
-                placeholder = "Search project media…",
+                placeholder = if (selectedKindTab == MediaKindTab.STOCK_BROLL) {
+                    "Search free Stock B-Roll…"
+                } else {
+                    "Search project media…"
+                },
                 testTag = "media_library_search_input"
             )
 
@@ -313,6 +320,15 @@ fun StudioMediaLibraryDrawer(
                         testTag = "media_library_import_sd_usb_button"
                     )
                     MediaStartQuickTile(
+                        label = "Stock B-Roll",
+                        icon = MediaIcons.FilmStrip,
+                        onClick = {
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            selectedKindTab = MediaKindTab.STOCK_BROLL
+                        },
+                        testTag = "media_start_stock_broll_tile"
+                    )
+                    MediaStartQuickTile(
                         label = "Assets",
                         icon = MediaIcons.Sticker,
                         onClick = {
@@ -344,35 +360,46 @@ fun StudioMediaLibraryDrawer(
                 testTagPrefix = "media_kind_tab"
             )
 
-            // Compact selection controls row (only shown when project has assets)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Spacer(modifier = Modifier.weight(1f))
-                if (mediaLibraryState.assets.isNotEmpty()) {
-                    if (selectedIds.size < mediaLibraryState.assets.size) {
-                        StudioBorderlessButton(
-                            text = "All",
-                            leadingIcon = AppIcons.SelectAll,
-                            onClick = onSelectAll,
-                            hapticsEnabled = hapticsEnabled,
-                            testTag = "media_library_select_all"
-                        )
-                    }
-                    if (selectedIds.isNotEmpty()) {
-                        StudioBorderlessButton(
-                            text = "Clear",
-                            onClick = onClearSelection,
-                            hapticsEnabled = hapticsEnabled,
-                            testTag = "media_library_clear_selection"
-                        )
+            if (selectedKindTab == MediaKindTab.STOCK_BROLL) {
+                StudioStockBrollBrowser(
+                    searchQuery = searchQuery,
+                    hapticsEnabled = hapticsEnabled,
+                    onInsertDownloadedBroll = { file, title, stack ->
+                        onAddDownloadedBrollToTimeline(file, title, stack)
+                        onDismiss()
+                    },
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+            } else {
+                // Compact selection controls row (only shown when project has assets)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Spacer(modifier = Modifier.weight(1f))
+                    if (mediaLibraryState.assets.isNotEmpty()) {
+                        if (selectedIds.size < mediaLibraryState.assets.size) {
+                            StudioBorderlessButton(
+                                text = "All",
+                                leadingIcon = AppIcons.SelectAll,
+                                onClick = onSelectAll,
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "media_library_select_all"
+                            )
+                        }
+                        if (selectedIds.isNotEmpty()) {
+                            StudioBorderlessButton(
+                                text = "Clear",
+                                onClick = onClearSelection,
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "media_library_clear_selection"
+                            )
+                        }
                     }
                 }
-            }
 
-            if (filteredAssets.isEmpty()) {
+                if (filteredAssets.isEmpty()) {
                 Surface(
                     shape = RoundedCornerShape(18.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -563,6 +590,7 @@ fun StudioMediaLibraryDrawer(
                     hapticsEnabled = hapticsEnabled,
                     testTag = "media_library_remove_button"
                 )
+            }
             }
             Spacer(modifier = Modifier.height(KimoSpacing.sm))
         }

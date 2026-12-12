@@ -1674,6 +1674,7 @@ internal fun StudioDialogsAndDrawersHost(
     onGenerateVoiceover: (String, VoiceoverLanguage, Float, Float, Long, Boolean, VoiceCharacterPreset) -> Unit,
     onDismissAudioVoiceoverDrawer: () -> Unit,
     onImportUrisToLibrary: (List<Uri>) -> Unit,
+    onAddDownloadedBrollToTimeline: (java.io.File, String, Boolean, Long) -> Unit = { _, _, _, _ -> },
     onToggleMediaAssetSelection: (String) -> Unit,
     onSelectAllMediaAssets: () -> Unit,
     onClearMediaAssetSelection: () -> Unit,
@@ -2114,6 +2115,9 @@ internal fun StudioDialogsAndDrawersHost(
             thumbnailsByAssetId = thumbnailsByAssetId,
             hapticsEnabled = hapticsEnabled,
             onImportUrisToLibrary = onImportUrisToLibrary,
+            onAddDownloadedBrollToTimeline = { file, title, stack ->
+                onAddDownloadedBrollToTimeline(file, title, stack, playheadUs)
+            },
             onToggleSelectAsset = onToggleMediaAssetSelection,
             onSelectAll = onSelectAllMediaAssets,
             onClearSelection = onClearMediaAssetSelection,

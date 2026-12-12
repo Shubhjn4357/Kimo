@@ -159,6 +159,11 @@ object SoundLibraryCatalog {
         if (!existingPath.isNullOrBlank() && File(existingPath).exists()) {
             return@withContext item
         }
+        if (item.uriString?.startsWith("http", ignoreCase = true) == true) {
+            OpenSourceSfxClient.ensureRemoteSfxDownloaded(context, item)?.let { downloaded ->
+                return@withContext downloaded
+            }
+        }
         val dir = File(context.filesDir, "sound_library").apply { mkdirs() }
         val targetFile = File(dir, "${item.id}.wav")
         if (!targetFile.exists() || targetFile.length() < 128L) {
