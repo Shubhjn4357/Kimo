@@ -24,7 +24,9 @@ import kotlin.math.sqrt
  */
 class SpectralVoiceIsolationEngine(
     sampleRateHz: Int = 48_000,
-    initialAttenuationLimitDb: Float = 32f
+    initialAttenuationLimitDb: Float = 36f,
+    initialDeReverbStrength: Float = 0.65f,
+    initialDeClickSmoothEnabled: Boolean = true
 ) {
     companion object {
         const val FFT_SIZE = 512
@@ -38,6 +40,12 @@ class SpectralVoiceIsolationEngine(
 
     @Volatile
     private var attenuationLimitDb: Float = initialAttenuationLimitDb.coerceIn(6f, 48f)
+
+    @Volatile
+    private var deReverbStrength: Float = initialDeReverbStrength.coerceIn(0f, 1f)
+
+    @Volatile
+    private var deClickSmoothEnabled: Boolean = initialDeClickSmoothEnabled
 
     // Pre-computed sine analysis/synthesis window (exact COLA for 50% overlap)
     private val window = FloatArray(FFT_SIZE) { n ->
@@ -76,13 +84,23 @@ class SpectralVoiceIsolationEngine(
     private val binPower = FloatArray(HALF_BINS)
     private val binGain = FloatArray(HALF_BINS) { 1f }
 
-    // Per-band noise tracker & Decision-Directed Ideal Ratio Mask state
+    // Per-band noise tracker, late-reverb echo tracker & Decision-Directed Ideal Ratio Mask state
     private val bandPower = FloatArray(NUM_BARK_BANDS)
+    private val prevBandPower = FloatArray(NUM_BARK_BANDS)
+    private val echoTailPower = FloatArray(NUM_BARK_BANDS)
     private val noiseFloor = FloatArray(NUM_BARK_BANDS) { 1e-6f }
     private val prevBandGain = FloatArray(NUM_BARK_BANDS) { 1f }
     private val prevPostSnr = FloatArray(NUM_BARK_BANDS) { 1f }
     private val bandGain = FloatArray(NUM_BARK_BANDS) { 1f }
     private var framesProcessed = 0
+    private var speechHangoverFrames = 0
+
+    // Buffer-dropout & click concealment state
+    private var dropoutEnergyEnv = 0f
+    private var lastValidSample = 0f
+    private var prevRawSample = 0f
+    private var zeroDropoutCount = 0
+    private var dropoutRecoverySamples = 0
 
     init {
         // Bit-reversal table for N = 512 (log2N = 9)
@@ -140,6 +158,14 @@ class SpectralVoiceIsolationEngine(
         attenuationLimitDb = attenuationDb.coerceIn(6f, 48f)
     }
 
+    fun setDeReverbStrength(strength: Float) {
+        deReverbStrength = strength.coerceIn(0f, 1f)
+    }
+
+    fun setDeClickSmoothEnabled(enabled: Boolean) {
+        deClickSmoothEnabled = enabled
+    }
+
     fun reset() {
         hpfZ1 = 0f
         hpfZ2 = 0f
@@ -149,11 +175,20 @@ class SpectralVoiceIsolationEngine(
         hopFillCount = 0
         outputReadIdx = HOP_SIZE
         binGain.fill(1f)
+        bandPower.fill(0f)
+        prevBandPower.fill(0f)
+        echoTailPower.fill(0f)
         noiseFloor.fill(1e-6f)
         prevBandGain.fill(1f)
         prevPostSnr.fill(1f)
         bandGain.fill(1f)
         framesProcessed = 0
+        speechHangoverFrames = 0
+        dropoutEnergyEnv = 0f
+        lastValidSample = 0f
+        prevRawSample = 0f
+        zeroDropoutCount = 0
+        dropoutRecoverySamples = 0
     }
 
     /**
@@ -192,10 +227,42 @@ class SpectralVoiceIsolationEngine(
      * Introduces exactly [HOP_SIZE] samples (5.33 ms @ 48 kHz) of deterministic algorithmic latency.
      */
     fun processSample(inputSample: Float): Float {
+        var cleanInput = if (inputSample.isFinite()) inputSample.coerceIn(-1f, 1f) else 0f
+
+        // Stage 0: Buffering dropout & impulsive click concealment
+        if (deClickSmoothEnabled) {
+            val absIn = kotlin.math.abs(cleanInput)
+            if (dropoutEnergyEnv > 0.012f && absIn < 1.2e-4f) {
+                zeroDropoutCount++
+                if (zeroDropoutCount in 2..160) {
+                    // Gently decay held sample rather than dropping to dead digital zero (kills buffer clicks)
+                    lastValidSample *= 0.94f
+                    cleanInput = lastValidSample
+                    dropoutRecoverySamples = 16
+                } else {
+                    dropoutEnergyEnv *= 0.95f
+                }
+            } else {
+                if (zeroDropoutCount in 2..160 && dropoutRecoverySamples > 0) {
+                    // Cross-fade smoothly back to live stream when buffered packet resumes
+                    val mix = 1f - (dropoutRecoverySamples / 16f)
+                    cleanInput = lastValidSample * (1f - mix) + cleanInput * mix
+                    dropoutRecoverySamples--
+                } else if (kotlin.math.abs(cleanInput - prevRawSample) > 0.55f && dropoutEnergyEnv < 0.08f) {
+                    // Suppress isolated digital glitch / pop impulse
+                    cleanInput = prevRawSample * 0.85f + cleanInput * 0.15f
+                }
+                zeroDropoutCount = 0
+                dropoutEnergyEnv = dropoutEnergyEnv * 0.992f + absIn * 0.008f
+                lastValidSample = cleanInput
+            }
+            prevRawSample = cleanInput
+        }
+
         // Stage 1: 80 Hz Butterworth High-Pass Filter (Direct Form II Transposed)
-        val filtered = hpfB0 * inputSample + hpfZ1
-        hpfZ1 = hpfB1 * inputSample - hpfA1 * filtered + hpfZ2
-        hpfZ2 = hpfB2 * inputSample - hpfA2 * filtered
+        val filtered = hpfB0 * cleanInput + hpfZ1
+        hpfZ1 = hpfB1 * cleanInput - hpfA1 * filtered + hpfZ2
+        hpfZ2 = hpfB2 * cleanInput - hpfA2 * filtered
 
         // Shift into second half of 512-sample analysis ring as current hop accumulates
         inputRing[HOP_SIZE + hopFillCount] = filtered
@@ -247,20 +314,26 @@ class SpectralVoiceIsolationEngine(
             val count = (e - s).coerceAtLeast(1)
             val meanP = sum / count
             bandPower[b] = meanP
+            val peakiness = (peakBin / max(meanP, EPS)).coerceIn(1f, 8f)
 
             if (framesProcessed < 6) {
-                // Rapid initial noise floor lock while preventing loud speech burst overshoot
-                noiseFloor[b] = if (framesProcessed == 0) {
-                    max(meanP, 1e-7f)
+                // Rapid initial noise floor lock while preventing loud harmonic speech burst overshoot
+                val isStrongNarrowVocalBand = bandIsVocalFormant[b] && count <= 2 && meanP > 250f
+                val cappedStartP = if (bandIsVocalFormant[b] && (peakiness > 2.2f || isStrongNarrowVocalBand)) {
+                    min(meanP * 0.12f, 150f)
                 } else {
-                    min(noiseFloor[b] * 0.72f + meanP * 0.28f, max(meanP * 1.15f, 1e-7f))
+                    meanP
+                }
+                noiseFloor[b] = if (framesProcessed == 0) {
+                    max(cappedStartP, 1e-7f)
+                } else {
+                    min(noiseFloor[b] * 0.72f + cappedStartP * 0.28f, max(cappedStartP * 1.15f, 1e-7f))
                 }
             } else {
                 val nf = max(noiseFloor[b], EPS)
                 val postSnr = meanP / nf
                 // Spectral peakiness (harmonicity): voiced speech concentrates energy in harmonic peaks
-                val peakiness = (peakBin / max(meanP, EPS)).coerceIn(1f, 8f)
-                val likelySpeech = postSnr > 2.4f && (bandIsVocalFormant[b] && peakiness > 1.75f || postSnr > 4.5f)
+                val likelySpeech = postSnr > 2.4f && (bandIsVocalFormant[b] && (peakiness > 1.75f || count <= 2) || postSnr > 4.5f)
                 if (meanP < nf) {
                     // Fast downward tracking when noise drops
                     noiseFloor[b] = nf * 0.74f + meanP * 0.26f
@@ -284,37 +357,64 @@ class SpectralVoiceIsolationEngine(
         } else {
             0f
         }
+        if (globalSpeechProb > 0.25f) {
+            speechHangoverFrames = 10
+        } else if (speechHangoverFrames > 0) {
+            speechHangoverFrames--
+        }
 
-        // Convert attenuationLimitDb (6..48 dB) -> noise floor gain & suppression aggressiveness
-        val minGain = 10.0.pow(-attenuationLimitDb.toDouble() / 20.0).toFloat().coerceIn(0.004f, 0.5f)
+        // Convert attenuationLimitDb (6..48 dB) -> deep noise floor gain & spectral suppression aggressiveness
+        val minGain = 10.0.pow(-attenuationLimitDb.toDouble() / 20.0).toFloat().coerceIn(0.002f, 0.5f)
         val strengthNorm = ((attenuationLimitDb - 10f) / 36f).coerceIn(0f, 1f)
-        val overSubtractionBeta = 0.85f + strengthNorm * 1.35f
-        val alphaDD = 0.88f
+        val overSubtractionBeta = 1.15f + strengthNorm * 2.10f
+        val deReverbAmt = deReverbStrength.coerceIn(0f, 1f)
+        val alphaDD = 0.86f
+        val postClampFactor = if (globalSpeechProb < 0.16f && speechHangoverFrames == 0) 0.42f else 1.0f
 
         for (b in 0 until NUM_BARK_BANDS) {
             val nf = max(noiseFloor[b], EPS)
-            val gamma = (bandPower[b] / nf).coerceIn(0.05f, 200f)
+            // Track exponentially smoothed late-reverb room tail from prior frames
+            val prevP = prevBandPower[b]
+            echoTailPower[b] = echoTailPower[b] * 0.78f + prevP * 0.22f
+            prevBandPower[b] = bandPower[b]
+
+            // Estimate residual echo/reverb leakage inside decaying tails (preserve sharp speech onsets)
+            val isEchoDecay = bandPower[b] < echoTailPower[b] * 0.72f
+            val reverbResidual = if (deReverbAmt > 0.05f && isEchoDecay) {
+                echoTailPower[b] * (0.24f + 0.56f * deReverbAmt)
+            } else {
+                0f
+            }
+            val effectiveInterference = nf + reverbResidual
+
+            val gamma = (bandPower[b] / max(effectiveInterference, EPS)).coerceIn(0.04f, 200f)
             val prevG = prevBandGain[b]
             // Ephraim-Malah decision-directed a priori SNR estimate
             val xi = (alphaDD * (prevG * prevG * prevPostSnr[b]) +
                 (1f - alphaDD) * max(gamma - 1f, 0f)).coerceAtLeast(0f)
 
-            // Vocal formant protection vs out-of-band noise suppression
+            // Strong vocal formant preservation vs aggressive out-of-band / echo suppression
             val bandBeta = when {
-                bandIsVocalFormant[b] -> overSubtractionBeta * (1.0f - 0.35f * globalSpeechProb)
-                b == 0 -> overSubtractionBeta * 1.45f // extra sub-bass rumble trim
-                else -> overSubtractionBeta * (1.25f - 0.25f * globalSpeechProb) // high hiss trim
+                bandIsVocalFormant[b] -> overSubtractionBeta * (1.0f - 0.30f * globalSpeechProb)
+                b <= 1 -> overSubtractionBeta * 1.65f // extra rumble & room-boom suppression
+                else -> overSubtractionBeta * (1.35f - 0.22f * globalSpeechProb) // high hiss & chatter cut
             }
 
-            // Smooth Ideal Ratio Mask (Wiener/IRM curve)
+            // Smooth Ideal Ratio Mask (Wiener/IRM curve) with non-speech clamp & slight formant clarity
             val irmGain = sqrt((xi / (xi + bandBeta + EPS)).coerceIn(0f, 1f))
-            val targetGain = max(irmGain, minGain).coerceIn(minGain, 1f)
+            val gatedIrm = if (!bandIsVocalFormant[b]) irmGain * postClampFactor else irmGain
+            val clarityBoost = if (bandIsVocalFormant[b] && globalSpeechProb > 0.42f && strengthNorm > 0.2f) {
+                1.0f + 0.14f * strengthNorm * globalSpeechProb
+            } else {
+                1.0f
+            }
+            val targetGain = max(gatedIrm * clarityBoost, minGain).coerceIn(minGain, 1.18f)
 
-            // Temporal gain smoothing eliminates musical-noise birdies
-            val smoothAlpha = if (targetGain > bandGain[b]) 0.62f else 0.38f
+            // Temporal gain smoothing eliminates musical-noise birdies while clamping echoes quickly
+            val smoothAlpha = if (targetGain > bandGain[b]) 0.65f else 0.44f
             val smoothed = bandGain[b] * (1f - smoothAlpha) + targetGain * smoothAlpha
             bandGain[b] = smoothed
-            prevBandGain[b] = smoothed
+            prevBandGain[b] = smoothed.coerceAtMost(1f)
             prevPostSnr[b] = gamma
         }
 

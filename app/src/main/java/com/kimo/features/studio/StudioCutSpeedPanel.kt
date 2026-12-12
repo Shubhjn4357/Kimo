@@ -1,15 +1,14 @@
 package com.kimo.features.studio
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -17,10 +16,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -30,9 +27,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -49,10 +46,12 @@ import com.kimo.core.ui.icons.AppIcons
 import com.kimo.core.ui.icons.AudioIcons
 import com.kimo.core.ui.icons.EditorIcons
 import com.kimo.core.ui.icons.MediaIcons
+import com.kimo.design.components.EditsCustomActionPill
+import com.kimo.design.components.EditsCustomChip
+import com.kimo.design.components.EditsCustomDivider
+import com.kimo.design.components.EditsCustomSectionContainer
+import com.kimo.design.components.EditsCustomSegmentedBar
 import com.kimo.design.components.EditsUnderlineTabRow
-import com.kimo.design.components.StudioBorderlessButton
-import com.kimo.design.components.StudioExpressiveButtonGroup
-import com.kimo.design.components.StudioSelectableChip
 import com.kimo.design.tokens.KimoHaptics
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -159,7 +158,7 @@ fun StudioCutSpeedPanel(
 
                 if (selectedClip != null) {
                     val speedOptions = listOf(0.5f, 1.0f, 1.5f, 2.0f)
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    EditsCustomSectionContainer {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -179,7 +178,7 @@ fun StudioCutSpeedPanel(
                                 )
                             }
                         }
-                        StudioExpressiveButtonGroup(
+                        EditsCustomSegmentedBar(
                             items = speedOptions,
                             selectedItem = speedOptions.minByOrNull { abs(it - selectedClip.speed) } ?: 1.0f,
                             labelFor = { "${it}x" },
@@ -204,7 +203,7 @@ fun StudioCutSpeedPanel(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    StudioBorderlessButton(
+                    EditsCustomActionPill(
                         text = "Freeze",
                         leadingIcon = MediaIcons.Image,
                         enabled = totalDurationUs > 0L,
@@ -215,7 +214,7 @@ fun StudioCutSpeedPanel(
                         hapticsEnabled = hapticsEnabled,
                         testTag = "studio_action_freeze_frame"
                     )
-                    StudioBorderlessButton(
+                    EditsCustomActionPill(
                         text = reverseBtnLabel,
                         leadingIcon = AppIcons.Refresh,
                         selected = selectedClip?.isReversed == true || activeRevProgress != null,
@@ -227,7 +226,7 @@ fun StudioCutSpeedPanel(
                         hapticsEnabled = hapticsEnabled,
                         testTag = "studio_action_reverse_clip"
                     )
-                    StudioBorderlessButton(
+                    EditsCustomActionPill(
                         text = "Mirror H",
                         leadingIcon = EditorIcons.Flip,
                         selected = selectedClip?.transform?.flipHorizontal == true,
@@ -236,7 +235,7 @@ fun StudioCutSpeedPanel(
                         hapticsEnabled = hapticsEnabled,
                         testTag = "studio_action_mirror_h"
                     )
-                    StudioBorderlessButton(
+                    EditsCustomActionPill(
                         text = "Mirror V",
                         leadingIcon = EditorIcons.Flip,
                         selected = selectedClip?.transform?.flipVertical == true,
@@ -245,7 +244,7 @@ fun StudioCutSpeedPanel(
                         hapticsEnabled = hapticsEnabled,
                         testTag = "studio_action_mirror_v"
                     )
-                    StudioBorderlessButton(
+                    EditsCustomActionPill(
                         text = "-1F",
                         leadingIcon = AppIcons.ChevronLeft,
                         onClick = {
@@ -255,7 +254,7 @@ fun StudioCutSpeedPanel(
                         hapticsEnabled = hapticsEnabled,
                         testTag = "studio_step_back_button"
                     )
-                    StudioBorderlessButton(
+                    EditsCustomActionPill(
                         text = "+1F",
                         leadingIcon = AppIcons.ChevronRight,
                         onClick = {
@@ -265,7 +264,7 @@ fun StudioCutSpeedPanel(
                         hapticsEnabled = hapticsEnabled,
                         testTag = "studio_step_forward_button"
                     )
-                    StudioBorderlessButton(
+                    EditsCustomActionPill(
                         text = "Slip -0.25s",
                         leadingIcon = EditorIcons.Rewind,
                         enabled = selectedClip != null,
@@ -273,7 +272,7 @@ fun StudioCutSpeedPanel(
                         hapticsEnabled = hapticsEnabled,
                         testTag = "studio_action_slip_back"
                     )
-                    StudioBorderlessButton(
+                    EditsCustomActionPill(
                         text = "Slip +0.25s",
                         leadingIcon = EditorIcons.FastForward,
                         enabled = selectedClip != null,
@@ -281,31 +280,31 @@ fun StudioCutSpeedPanel(
                         hapticsEnabled = hapticsEnabled,
                         testTag = "studio_action_slip_forward"
                     )
-                    StudioBorderlessButton(
+                    EditsCustomActionPill(
                         text = "Nudge -0.5s",
                         leadingIcon = EditorIcons.Rewind,
                         enabled = selectedClip != null && selectedTrackId != null,
                         onClick = {
-                            val clip = selectedClip ?: return@StudioBorderlessButton
-                            val trackId = selectedTrackId ?: return@StudioBorderlessButton
+                            val clip = selectedClip ?: return@EditsCustomActionPill
+                            val trackId = selectedTrackId ?: return@EditsCustomActionPill
                             onMoveClip(trackId, clip.id, (clip.timelineStartUs - 500_000L).coerceAtLeast(0L), playheadUs)
                         },
                         hapticsEnabled = hapticsEnabled,
                         testTag = "studio_action_nudge_back"
                     )
-                    StudioBorderlessButton(
+                    EditsCustomActionPill(
                         text = "Nudge +0.5s",
                         leadingIcon = EditorIcons.FastForward,
                         enabled = selectedClip != null && selectedTrackId != null,
                         onClick = {
-                            val clip = selectedClip ?: return@StudioBorderlessButton
-                            val trackId = selectedTrackId ?: return@StudioBorderlessButton
+                            val clip = selectedClip ?: return@EditsCustomActionPill
+                            val trackId = selectedTrackId ?: return@EditsCustomActionPill
                             onMoveClip(trackId, clip.id, clip.timelineStartUs + 500_000L, playheadUs)
                         },
                         hapticsEnabled = hapticsEnabled,
                         testTag = "studio_action_nudge_forward"
                     )
-                    StudioBorderlessButton(
+                    EditsCustomActionPill(
                         text = "Copy FX",
                         leadingIcon = AppIcons.Copy,
                         enabled = selectedClip != null || effectiveVisualClip != null,
@@ -314,7 +313,7 @@ fun StudioCutSpeedPanel(
                         testTag = "studio_cut_copy_fx_button"
                     )
                     if (hasCopiedAttributes) {
-                        StudioBorderlessButton(
+                        EditsCustomActionPill(
                             text = "Paste FX",
                             leadingIcon = AppIcons.Sparkle,
                             selected = true,
@@ -324,7 +323,7 @@ fun StudioCutSpeedPanel(
                         )
                     }
                     if (canExtractAudio) {
-                        StudioBorderlessButton(
+                        EditsCustomActionPill(
                             text = "Extract Audio",
                             leadingIcon = AudioIcons.MusicNote,
                             onClick = {
@@ -335,7 +334,7 @@ fun StudioCutSpeedPanel(
                             testTag = "studio_action_extract_audio"
                         )
                     }
-                    StudioBorderlessButton(
+                    EditsCustomActionPill(
                         text = "Detect Beats",
                         leadingIcon = AudioIcons.Waveform,
                         enabled = selectedClip != null || totalDurationUs > 0L,
@@ -343,7 +342,7 @@ fun StudioCutSpeedPanel(
                         hapticsEnabled = hapticsEnabled,
                         testTag = "studio_action_detect_beats"
                     )
-                    StudioBorderlessButton(
+                    EditsCustomActionPill(
                         text = "Split Beat",
                         leadingIcon = EditorIcons.Split,
                         enabled = totalDurationUs > 0L,
@@ -354,7 +353,7 @@ fun StudioCutSpeedPanel(
                         hapticsEnabled = hapticsEnabled,
                         testTag = "studio_action_split_next_beat"
                     )
-                    StudioBorderlessButton(
+                    EditsCustomActionPill(
                         text = "Smart Cuts",
                         leadingIcon = AppIcons.Sparkle,
                         onClick = {
@@ -368,7 +367,7 @@ fun StudioCutSpeedPanel(
                 }
 
                 if (selectedClip != null) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
+                    EditsCustomDivider()
                     val rampPresets = remember {
                         listOf(
                             "Normal" to emptyList(),
@@ -398,8 +397,7 @@ fun StudioCutSpeedPanel(
                         )
                     }
                     val activeRampName = selectedClip.speedRampPresetName ?: "Normal"
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    EditsCustomSectionContainer(
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("studio_speed_ramp_card")
@@ -415,7 +413,7 @@ fun StudioCutSpeedPanel(
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
-                            StudioSelectableChip(
+                            EditsCustomChip(
                                 label = if (selectedClip.speedRampOpticalBlend) "Smooth Blend: ON" else "Smooth Blend: OFF",
                                 selected = selectedClip.speedRampOpticalBlend,
                                 onClick = {
@@ -436,7 +434,7 @@ fun StudioCutSpeedPanel(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             rampPresets.forEachIndexed { idx, (label, pts) ->
-                                StudioSelectableChip(
+                                EditsCustomChip(
                                     label = label,
                                     selected = activeRampName == label,
                                     onClick = {
@@ -463,7 +461,7 @@ fun StudioCutSpeedPanel(
                                 .fillMaxWidth()
                                 .height(46.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                                .background(MaterialTheme.colorScheme.surfaceContainerLowest)
                                 .padding(horizontal = 10.dp, vertical = 8.dp)
                         ) {
                             val midY = size.height * (1f - (1f - 0.25f) / 3.75f)
@@ -512,55 +510,44 @@ private fun CutPrimaryTile(
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
-    val tintColor = when {
-        !enabled -> Color.White.copy(alpha = 0.32f)
-        isDestructive -> MaterialTheme.colorScheme.error
-        selected -> MaterialTheme.colorScheme.primary
-        else -> Color.White
+    val bgColor = when {
+        isDestructive && enabled -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f)
+        selected && enabled -> MaterialTheme.colorScheme.onSurface
+        else -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.78f)
     }
-    Surface(
-        onClick = {
-            KimoHaptics.performSegmentSelect(view, hapticsEnabled)
-            onClick()
-        },
-        enabled = enabled,
-        shape = RoundedCornerShape(14.dp),
-        color = when {
-            isDestructive && enabled -> MaterialTheme.colorScheme.error.copy(alpha = 0.14f)
-            selected && enabled -> MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-            else -> Color(0xFF171C26)
-        },
-        border = BorderStroke(
-            width = 0.8.dp,
-            color = when {
-                isDestructive && enabled -> MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
-                selected && enabled -> MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
-                else -> Color(0xFF2B3344)
-            }
-        ),
+    val fgColor = when {
+        isDestructive && enabled -> MaterialTheme.colorScheme.onErrorContainer
+        selected && enabled -> MaterialTheme.colorScheme.surface
+        else -> MaterialTheme.colorScheme.onSurface
+    }
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterVertically),
         modifier = modifier
             .defaultMinSize(minHeight = 56.dp)
+            .alpha(if (enabled) 1f else 0.42f)
+            .clip(RoundedCornerShape(14.dp))
+            .background(bgColor)
+            .clickable(enabled = enabled) {
+                KimoHaptics.performSegmentSelect(view, hapticsEnabled)
+                onClick()
+            }
+            .padding(horizontal = 8.dp, vertical = 10.dp)
             .testTag(testTag)
     ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(5.dp),
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = tintColor,
-                modifier = Modifier.size(20.dp)
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = if (isDestructive && enabled) MaterialTheme.colorScheme.error else Color.White.copy(alpha = if (enabled) 1f else 0.4f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = fgColor,
+            modifier = Modifier.size(20.dp)
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = fgColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }

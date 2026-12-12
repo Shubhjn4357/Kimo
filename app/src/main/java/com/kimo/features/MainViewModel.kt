@@ -3877,7 +3877,9 @@ class MainViewModel(
                             noiseCleanEnabled = enabled,
                             preset = preset,
                             suppressionStrength = preset.suppressionStrength,
-                            voiceIsolationLevel = preset.voiceIsolation
+                            voiceIsolationLevel = preset.voiceIsolation,
+                            deReverbStrength = preset.deReverbStrength,
+                            deClickSmoothEnabled = enabled
                         )
                     )
                 }

@@ -2975,6 +2975,28 @@ class CameraViewModel(
     }
 
     private fun beginHardwareRecording() {
+        if (!cameraController.isVideoCaptureReady) {
+            _uiState.update { it.copy(statusBanner = "Preparing video camera…") }
+            cameraController.ensureVideoCaptureReady { ready ->
+                if (ready) {
+                    startHardwareRecordingInternal()
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            recordingPhase = RecordingPhase.IDLE,
+                            recordingDurationMs = 0L,
+                            statusBanner = null,
+                            errorBanner = "Video recording is not available on this camera."
+                        )
+                    }
+                }
+            }
+            return
+        }
+        startHardwareRecordingInternal()
+    }
+
+    private fun startHardwareRecordingInternal() {
         val state = _uiState.value
         // Yield idle AudioRecord cleanly so CameraX VideoCapture has exclusive hardware mic access
         audioLevelMonitor.stop()

@@ -11,6 +11,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,6 +19,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -26,6 +28,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -46,13 +49,18 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
@@ -432,6 +440,11 @@ fun StudioTransportBar(
     keyframeCount: Int = 0,
     onToggleKeyframe: () -> Unit = {},
     onOpenKeyframeCurves: () -> Unit = {},
+    workspaceHeightPx: Float = 0f,
+    timelineHeightFraction: Float = TIMELINE_DEFAULT_FRACTION,
+    onTimelineHeightFractionChange: ((Float) -> Unit)? = null,
+    onCommitTimelineHeightFraction: ((Float) -> Unit)? = null,
+    onSeekToUs: ((Long) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
@@ -439,318 +452,431 @@ fun StudioTransportBar(
     val undoWhipRot = remember { Animatable(0f) }
     val redoWhipRot = remember { Animatable(0f) }
     val playInteraction = remember { MutableInteractionSource() }
-    // Minimalist Instagram Edits-style flat transport strip (zero borders/chrome):
-    // LEFT: Crisp white Morphing Play/Pause + Stack Layer icon
-    // CENTER: Stacked 00:00 / 00:28 timecode aligned right above the vertical playhead
-    // RIGHT: Borderless Undo (CCW whip) + Redo (CW whip) + More menu
-    Row(
-        modifier = modifier
+
+    val latestFraction = androidx.compose.runtime.rememberUpdatedState(timelineHeightFraction)
+    val latestOnFractionChange = androidx.compose.runtime.rememberUpdatedState(onTimelineHeightFractionChange)
+    val latestOnCommitFraction = androidx.compose.runtime.rememberUpdatedState(onCommitTimelineHeightFraction)
+    val latestTotalDurationUs = androidx.compose.runtime.rememberUpdatedState(totalDurationUs)
+    val latestOnSeekToUs = androidx.compose.runtime.rememberUpdatedState(onSeekToUs)
+    val isTimelineHidden = timelineHeightFraction <= 0.01f
+    val progressFrac = if (totalDurationUs > 0L) {
+        (playheadUs.toDouble() / totalDurationUs.toDouble()).toFloat().coerceIn(0f, 1f)
+    } else 0f
+
+    val resizeEnabled = workspaceHeightPx > 0f && onTimelineHeightFractionChange != null && onCommitTimelineHeightFraction != null
+
+    val dividerModifier = if (resizeEnabled) {
+        modifier
             .fillMaxWidth()
-            .height(44.dp)
-            .padding(horizontal = 8.dp)
-            .testTag("studio_transport_bar"),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        // LEFT: Clean borderless Morphing Play/Pause + Stack/Layers icon
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .kimoPressScale(playInteraction, pressedScale = 0.88f)
-                    .minimumInteractiveComponentSize()
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .semantics {
-                        contentDescription = if (isPlaying) "Pause" else "Play"
-                    }
-                    .clickable(
-                        interactionSource = playInteraction,
-                        indication = androidx.compose.material3.ripple(bounded = true, color = Color.White),
-                        onClick = {
-                            KimoHaptics.performPrimaryAction(view, hapticsEnabled)
-                            onTogglePlayPause()
-                        }
-                    )
-                    .testTag("studio_play_pause_button")
-            ) {
-                StudioMorphingPlayPauseIcon(
-                    isPlaying = isPlaying,
-                    tint = Color.White,
-                    modifier = Modifier.size(21.dp)
-                )
-            }
-            StudioIconButton(
-                icon = EditorIcons.Layers,
-                contentDescription = "Stack media layer on top",
-                onClick = {
-                    KimoHaptics.performSnapTick(view, hapticsEnabled)
-                    onStackMediaLayer()
-                },
-                containerColor = Color.Transparent,
-                tint = Color.White.copy(alpha = 0.88f),
-                hapticsEnabled = hapticsEnabled,
-                testTag = "timeline_add_stack_layer"
-            )
-            StudioIconButton(
-                icon = EditorIcons.SafeZone,
-                contentDescription = if (showSafeZoneOverlay) "Hide Reels safe zone guides" else "Show Reels safe zone guides",
-                onClick = {
-                    KimoHaptics.performSnapTick(view, hapticsEnabled)
-                    onToggleSafeZoneOverlay()
-                },
-                containerColor = Color.Transparent,
-                tint = if (showSafeZoneOverlay) Color(0xFFEF232C) else Color.White.copy(alpha = 0.76f),
-                hapticsEnabled = hapticsEnabled,
-                testTag = "studio_safe_zone_toggle"
-            )
-        }
+            .pointerInput(workspaceHeightPx) {
+                val safeHeight = workspaceHeightPx.coerceAtLeast(240f)
+                val slop = viewConfiguration.touchSlop
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    var activeAxis = 0 // 0=undecided, 1=vertical video/timeline split drag, 2=horizontal seek
+                    var totalDx = 0f
+                    var totalDy = 0f
+                    var workingFraction = latestFraction.value
+                    var lastDragDeltaY = 0f
+                    var crossedHiddenDetent = workingFraction <= 0.01f
+                    var prevPos = down.position
 
-        // CENTER: Crisp two-line stacked odometer timecode aligned over the center playhead
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.testTag("studio_transport_timecode")
-        ) {
-            StudioOdometerText(
-                text = formatClockUs(playheadUs),
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = Color.White
-            )
-            Text(
-                text = formatClockUs(totalDurationUs),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
-                maxLines = 1
-            )
-        }
-
-        // RIGHT: Easy 1-tap Keyframe Pin (when a clip is selected) + Undo/Redo + More
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (showKeyframeButton) {
-                val isPinnedHere = keyframeButtonState == KeyframeButtonState.KEYFRAME_AT_CURRENT_TIME
-                val hasKeys = keyframeCount > 0 || keyframeButtonState != KeyframeButtonState.NO_KEYFRAME
-                val pinTint = when {
-                    isPinnedHere -> Color(0xFFFFC107)
-                    hasKeys -> Color(0xFFFFE082)
-                    else -> Color.White.copy(alpha = 0.86f)
-                }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(
-                            if (isPinnedHere) Color(0xFFFFC107).copy(alpha = 0.20f)
-                            else Color.White.copy(alpha = 0.08f)
-                        )
-                        .clickable {
-                            KimoHaptics.performSnapTick(view, hapticsEnabled)
-                            onToggleKeyframe()
-                        }
-                        .padding(horizontal = 8.dp, vertical = 5.dp)
-                        .testTag("studio_transport_keyframe_btn")
-                ) {
-                    Text(
-                        text = if (isPinnedHere) "◆" else "◇",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = pinTint
-                    )
-                    Text(
-                        text = when {
-                            isPinnedHere -> "Pinned"
-                            keyframeCount > 0 -> "Pin ($keyframeCount)"
-                            else -> "Pin"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = pinTint,
-                        maxLines = 1
-                    )
-                }
-                if (keyframeCount > 0) {
-                    Text(
-                        text = "Curve",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color(0xFF90CAF9),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable {
-                                KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                onOpenKeyframeCurves()
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) {
+                            if (activeAxis == 1) {
+                                val momentumBoost = when {
+                                    lastDragDeltaY > 14f -> -0.10f
+                                    lastDragDeltaY < -14f -> 0.10f
+                                    else -> 0f
+                                }
+                                val snapped = snapTimelineHeightFraction(
+                                    (workingFraction + momentumBoost).coerceIn(TIMELINE_COLLAPSED_FRACTION, TIMELINE_MAX_FRACTION)
+                                )
+                                latestOnFractionChange.value?.invoke(snapped)
+                                latestOnCommitFraction.value?.invoke(snapped)
                             }
-                            .padding(horizontal = 6.dp, vertical = 5.dp)
-                            .testTag("studio_transport_keyframe_curve_btn")
-                    )
+                            break
+                        }
+
+                        val delta = change.position - prevPos
+                        prevPos = change.position
+                        if (activeAxis == 0) {
+                            totalDx += delta.x
+                            totalDy += delta.y
+                            val canHorizontalScrub = latestOnSeekToUs.value != null && latestTotalDurationUs.value > 0L
+                            if (kotlin.math.abs(totalDy) > slop && kotlin.math.abs(totalDy) >= kotlin.math.abs(totalDx)) {
+                                activeAxis = 1
+                                workingFraction = latestFraction.value
+                                crossedHiddenDetent = workingFraction <= 0.01f
+                                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            } else if (canHorizontalScrub && kotlin.math.abs(totalDx) > slop * 1.4f) {
+                                activeAxis = 2
+                                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            }
+                        }
+
+                        if (activeAxis == 1) {
+                            change.consume()
+                            lastDragDeltaY = delta.y
+                            val deltaFraction = -delta.y / safeHeight
+                            workingFraction = (workingFraction + deltaFraction)
+                                .coerceIn(TIMELINE_COLLAPSED_FRACTION, TIMELINE_MAX_FRACTION)
+                            val nowNearHidden = workingFraction < 0.14f
+                            if (nowNearHidden != crossedHiddenDetent) {
+                                crossedHiddenDetent = nowNearHidden
+                                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            }
+                            latestOnFractionChange.value?.invoke(workingFraction)
+                        } else if (activeAxis == 2) {
+                            change.consume()
+                            val widthPx = size.width.toFloat().coerceAtLeast(1f)
+                            val frac = (change.position.x / widthPx).coerceIn(0f, 1f)
+                            val targetUs = (frac * latestTotalDurationUs.value.toDouble()).toLong()
+                            latestOnSeekToUs.value?.invoke(targetUs)
+                        }
+                    }
                 }
             }
-            StudioIconButton(
-                icon = EditorIcons.Undo,
-                contentDescription = stringResource(R.string.studio_undo),
-                enabled = canUndo,
-                iconRotation = undoWhipRot.value,
-                onClick = {
-                    scope.launch {
-                        undoWhipRot.snapTo(-35f)
-                        undoWhipRot.animateTo(
-                            targetValue = 0f,
-                            animationSpec = spring(dampingRatio = 0.52f, stiffness = Spring.StiffnessMedium)
-                        )
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onDoubleTap = {
+                        val next = if (kotlin.math.abs(latestFraction.value - TIMELINE_DEFAULT_FRACTION) > 0.04f) {
+                            TIMELINE_DEFAULT_FRACTION
+                        } else {
+                            TIMELINE_MAX_FRACTION
+                        }
+                        latestOnFractionChange.value?.invoke(next)
+                        latestOnCommitFraction.value?.invoke(next)
+                        KimoHaptics.performSnapTick(view, hapticsEnabled)
                     }
-                    onUndo()
-                },
-                containerColor = Color.Transparent,
-                tint = if (canUndo) Color.White else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.42f),
-                hapticsEnabled = hapticsEnabled,
-                testTag = "studio_undo_button"
-            )
-            StudioIconButton(
-                icon = EditorIcons.Redo,
-                contentDescription = "Redo",
-                enabled = canRedo,
-                iconRotation = redoWhipRot.value,
-                onClick = {
-                    scope.launch {
-                        redoWhipRot.snapTo(35f)
-                        redoWhipRot.animateTo(
-                            targetValue = 0f,
-                            animationSpec = spring(dampingRatio = 0.52f, stiffness = Spring.StiffnessMedium)
-                        )
-                    }
-                    onRedo()
-                },
-                containerColor = Color.Transparent,
-                tint = if (canRedo) Color.White else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.42f),
-                hapticsEnabled = hapticsEnabled,
-                testTag = "studio_redo_button"
-            )
-            Box {
-                StudioIconButton(
-                    icon = AppIcons.More,
-                    contentDescription = "More studio actions",
-                    onClick = { onSetShowMoreMenu(true) },
-                    containerColor = Color.Transparent,
-                    tint = Color.White.copy(alpha = 0.78f),
-                    hapticsEnabled = hapticsEnabled,
-                    testTag = "studio_more_menu_button"
                 )
-                DropdownMenu(
-                    expanded = showMoreMenu,
-                    onDismissRequest = { onSetShowMoreMenu(false) }
+            }
+            .testTag("studio_video_timeline_divider")
+    } else {
+        modifier.fillMaxWidth()
+    }
+
+    // Minimalist integrated Edits-style transport bar — NO bulky handle bar, NO duplicate ruler overlay:
+    // Dragging vertically anywhere on this divider moves the video height smoothly.
+    Column(modifier = dividerModifier) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(44.dp)
+                .padding(horizontal = 8.dp)
+                .testTag("studio_transport_bar")
+        ) {
+            // LEFT: Morphing Play/Pause + Stack/Layers icon
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.align(Alignment.CenterStart)
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .kimoPressScale(playInteraction, pressedScale = 0.88f)
+                        .minimumInteractiveComponentSize()
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .semantics {
+                            contentDescription = if (isPlaying) "Pause" else "Play"
+                        }
+                        .clickable(
+                            interactionSource = playInteraction,
+                            indication = androidx.compose.material3.ripple(bounded = true, color = Color.White),
+                            onClick = {
+                                KimoHaptics.performPrimaryAction(view, hapticsEnabled)
+                                onTogglePlayPause()
+                            }
+                        )
+                        .testTag("studio_play_pause_button")
                 ) {
-                    DropdownMenuItem(
-                        text = { Text(if (isFullscreenPreview) "Exit Fullscreen" else "Fullscreen Preview") },
-                        leadingIcon = { Icon(if (isFullscreenPreview) EditorIcons.FullscreenExit else EditorIcons.Fullscreen, contentDescription = null) },
-                        onClick = {
-                            onSetShowMoreMenu(false)
-                            onToggleFullscreen()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text(if (showSafeZoneOverlay) "Hide Reels Safe Zones" else "Show Reels Safe Zones") },
-                        leadingIcon = { Icon(EditorIcons.SafeZone, contentDescription = null) },
-                        onClick = {
-                            onSetShowMoreMenu(false)
-                            onToggleSafeZoneOverlay()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Previous Clip") },
-                        leadingIcon = { Icon(EditorIcons.SkipPrevious, contentDescription = null) },
-                        onClick = {
-                            onSetShowMoreMenu(false)
-                            onPrevClip()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Next Clip") },
-                        leadingIcon = { Icon(EditorIcons.SkipNext, contentDescription = null) },
-                        onClick = {
-                            onSetShowMoreMenu(false)
-                            onNextClip()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Add Media Inline") },
-                        leadingIcon = { Icon(MediaIcons.Gallery, contentDescription = null) },
-                        onClick = {
-                            onSetShowMoreMenu(false)
-                            onAddMediaInline()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Stack Media Layer on Top") },
-                        leadingIcon = { Icon(EditorIcons.Layers, contentDescription = null) },
-                        onClick = {
-                            onSetShowMoreMenu(false)
-                            onStackMediaLayer()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.studio_ai_analyze_title)) },
-                        leadingIcon = { Icon(AppIcons.Sparkle, contentDescription = null) },
-                        onClick = {
-                            onSetShowMoreMenu(false)
-                            onOpenAiAnalyze()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.studio_subtitles_title)) },
-                        leadingIcon = { Icon(EditorIcons.Subtitles, contentDescription = null) },
-                        onClick = {
-                            onSetShowMoreMenu(false)
-                            onOpenSubtitles()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Remove Filler Words") },
-                        leadingIcon = { Icon(EditorIcons.Effects, contentDescription = null) },
-                        onClick = {
-                            onSetShowMoreMenu(false)
-                            onOpenFillerRemoval()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Sound & SFX Library") },
-                        leadingIcon = { Icon(AudioIcons.MusicNote, contentDescription = null) },
-                        onClick = {
-                            onSetShowMoreMenu(false)
-                            onOpenSoundLibrary()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.studio_brand_kit)) },
-                        leadingIcon = { Icon(EditorIcons.ColorPalette, contentDescription = null) },
-                        onClick = {
-                            onSetShowMoreMenu(false)
-                            onOpenBrandKit()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Thumbnail & Cover Studio") },
-                        leadingIcon = { Icon(MediaIcons.Image, contentDescription = null) },
-                        onClick = {
-                            onSetShowMoreMenu(false)
-                            onOpenThumbnailStudio()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Edit History") },
-                        leadingIcon = { Icon(AppIcons.History, contentDescription = null) },
-                        onClick = {
-                            onSetShowMoreMenu(false)
-                            onOpenEditHistory()
-                        }
+                    StudioMorphingPlayPauseIcon(
+                        isPlaying = isPlaying,
+                        tint = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.size(21.dp)
                     )
                 }
+                StudioIconButton(
+                    icon = EditorIcons.Layers,
+                    contentDescription = "Stack media layer on top",
+                    onClick = {
+                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                        onStackMediaLayer()
+                    },
+                    containerColor = Color.Transparent,
+                    tint = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.88f),
+                    hapticsEnabled = hapticsEnabled,
+                    testTag = "timeline_add_stack_layer"
+                )
+            }
+
+            // CENTER: Clean stacked timecode centered independently so left/right controls never collide
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .testTag("studio_transport_timecode")
+            ) {
+                StudioOdometerText(
+                    text = formatClockUs(playheadUs),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Text(
+                    text = formatClockUs(totalDurationUs),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                    maxLines = 1
+                )
+            }
+
+            // RIGHT: Optional restore-timeline pill when collapsed + Undo/Redo + More menu
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.align(Alignment.CenterEnd)
+            ) {
+                if (isTimelineHidden && resizeEnabled) {
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f))
+                            .clickable {
+                                latestOnFractionChange.value?.invoke(TIMELINE_DEFAULT_FRACTION)
+                                latestOnCommitFraction.value?.invoke(TIMELINE_DEFAULT_FRACTION)
+                                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            }
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                            .testTag("studio_restore_timeline_pill")
+                    ) {
+                        Text(
+                            text = "Timeline",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1
+                        )
+                    }
+                }
+                StudioIconButton(
+                    icon = EditorIcons.Undo,
+                    contentDescription = stringResource(R.string.studio_undo),
+                    enabled = canUndo,
+                    iconRotation = undoWhipRot.value,
+                    onClick = {
+                        scope.launch {
+                            undoWhipRot.snapTo(-35f)
+                            undoWhipRot.animateTo(
+                                targetValue = 0f,
+                                animationSpec = spring(dampingRatio = 0.52f, stiffness = Spring.StiffnessMedium)
+                            )
+                        }
+                        onUndo()
+                    },
+                    containerColor = Color.Transparent,
+                    tint = if (canUndo) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.42f),
+                    hapticsEnabled = hapticsEnabled,
+                    testTag = "studio_undo_button"
+                )
+                StudioIconButton(
+                    icon = EditorIcons.Redo,
+                    contentDescription = "Redo",
+                    enabled = canRedo,
+                    iconRotation = redoWhipRot.value,
+                    onClick = {
+                        scope.launch {
+                            redoWhipRot.snapTo(35f)
+                            redoWhipRot.animateTo(
+                                targetValue = 0f,
+                                animationSpec = spring(dampingRatio = 0.52f, stiffness = Spring.StiffnessMedium)
+                            )
+                        }
+                        onRedo()
+                    },
+                    containerColor = Color.Transparent,
+                    tint = if (canRedo) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.42f),
+                    hapticsEnabled = hapticsEnabled,
+                    testTag = "studio_redo_button"
+                )
+                Box {
+                    StudioIconButton(
+                        icon = AppIcons.More,
+                        contentDescription = "More studio actions",
+                        onClick = { onSetShowMoreMenu(true) },
+                        containerColor = Color.Transparent,
+                        tint = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.78f),
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "studio_more_menu_button"
+                    )
+                    DropdownMenu(
+                        expanded = showMoreMenu,
+                        onDismissRequest = { onSetShowMoreMenu(false) }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(if (isFullscreenPreview) "Exit Fullscreen" else "Fullscreen Preview") },
+                            leadingIcon = { Icon(if (isFullscreenPreview) EditorIcons.FullscreenExit else EditorIcons.Fullscreen, contentDescription = null) },
+                            onClick = {
+                                onSetShowMoreMenu(false)
+                                onToggleFullscreen()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(if (showSafeZoneOverlay) "Hide Reels Safe Zones" else "Show Reels Safe Zones") },
+                            leadingIcon = { Icon(EditorIcons.SafeZone, contentDescription = null) },
+                            onClick = {
+                                onSetShowMoreMenu(false)
+                                onToggleSafeZoneOverlay()
+                            }
+                        )
+                        if (showKeyframeButton) {
+                            val isPinnedHere = keyframeButtonState == KeyframeButtonState.KEYFRAME_AT_CURRENT_TIME
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        when {
+                                            isPinnedHere -> "Remove Keyframe Here"
+                                            keyframeCount > 0 -> "Add Keyframe ($keyframeCount)"
+                                            else -> "Add Keyframe"
+                                        }
+                                    )
+                                },
+                                leadingIcon = { Icon(EditorIcons.KeyframeFilled, contentDescription = null) },
+                                onClick = {
+                                    onSetShowMoreMenu(false)
+                                    onToggleKeyframe()
+                                }
+                            )
+                            if (keyframeCount > 0) {
+                                DropdownMenuItem(
+                                    text = { Text("Keyframe Curves") },
+                                    leadingIcon = { Icon(EditorIcons.Speed, contentDescription = null) },
+                                    onClick = {
+                                        onSetShowMoreMenu(false)
+                                        onOpenKeyframeCurves()
+                                    }
+                                )
+                            }
+                        }
+                        DropdownMenuItem(
+                            text = { Text("Previous Clip") },
+                            leadingIcon = { Icon(EditorIcons.SkipPrevious, contentDescription = null) },
+                            onClick = {
+                                onSetShowMoreMenu(false)
+                                onPrevClip()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Next Clip") },
+                            leadingIcon = { Icon(EditorIcons.SkipNext, contentDescription = null) },
+                            onClick = {
+                                onSetShowMoreMenu(false)
+                                onNextClip()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Add Media Inline") },
+                            leadingIcon = { Icon(MediaIcons.Gallery, contentDescription = null) },
+                            onClick = {
+                                onSetShowMoreMenu(false)
+                                onAddMediaInline()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Stack Media Layer on Top") },
+                            leadingIcon = { Icon(EditorIcons.Layers, contentDescription = null) },
+                            onClick = {
+                                onSetShowMoreMenu(false)
+                                onStackMediaLayer()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.studio_ai_analyze_title)) },
+                            leadingIcon = { Icon(AppIcons.Sparkle, contentDescription = null) },
+                            onClick = {
+                                onSetShowMoreMenu(false)
+                                onOpenAiAnalyze()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.studio_subtitles_title)) },
+                            leadingIcon = { Icon(EditorIcons.Subtitles, contentDescription = null) },
+                            onClick = {
+                                onSetShowMoreMenu(false)
+                                onOpenSubtitles()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Remove Filler Words") },
+                            leadingIcon = { Icon(EditorIcons.Effects, contentDescription = null) },
+                            onClick = {
+                                onSetShowMoreMenu(false)
+                                onOpenFillerRemoval()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Sound & SFX Library") },
+                            leadingIcon = { Icon(AudioIcons.MusicNote, contentDescription = null) },
+                            onClick = {
+                                onSetShowMoreMenu(false)
+                                onOpenSoundLibrary()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.studio_brand_kit)) },
+                            leadingIcon = { Icon(EditorIcons.ColorPalette, contentDescription = null) },
+                            onClick = {
+                                onSetShowMoreMenu(false)
+                                onOpenBrandKit()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Thumbnail & Cover Studio") },
+                            leadingIcon = { Icon(MediaIcons.Image, contentDescription = null) },
+                            onClick = {
+                                onSetShowMoreMenu(false)
+                                onOpenThumbnailStudio()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Edit History") },
+                            leadingIcon = { Icon(AppIcons.History, contentDescription = null) },
+                            onClick = {
+                                onSetShowMoreMenu(false)
+                                onOpenEditHistory()
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        // Sleek integrated 1.5dp progress seam between video stage & timeline (zero duplicate ruler/numbers)
+        val seamTrackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.24f)
+        val seamFillColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.72f)
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(2.dp)
+        ) {
+            drawLine(
+                color = seamTrackColor,
+                start = Offset(0f, size.height * 0.5f),
+                end = Offset(size.width, size.height * 0.5f),
+                strokeWidth = 1.5f
+            )
+            if (totalDurationUs > 0L) {
+                val px = (progressFrac * size.width).coerceIn(0f, size.width)
+                drawLine(
+                    color = seamFillColor,
+                    start = Offset(0f, size.height * 0.5f),
+                    end = Offset(px, size.height * 0.5f),
+                    strokeWidth = 2f
+                )
             }
         }
     }
@@ -990,152 +1116,4 @@ internal fun snapTimelineHeightFraction(rawFraction: Float): Float = when {
     else -> rawFraction.coerceIn(TIMELINE_MIN_OPEN_FRACTION, TIMELINE_MAX_FRACTION)
 }
 
-/**
- * Tactile horizontal drag handle docked directly between the Preview Canvas and Timeline.
- * - Drag DOWN past 14% -> smoothly collapses/hides the timeline so canvas fills the screen.
- * - Drag UP -> smoothly expands the timeline up to 70% of the workspace height.
- * - Tap when hidden -> restores the timeline cleanly to 46%.
- * - Double-tap when open -> toggles between balanced (46%) and expanded (70%).
- */
-@Composable
-fun StudioTimelineResizeHandle(
-    workspaceHeightPx: Float,
-    currentFraction: Float,
-    hapticsEnabled: Boolean,
-    onFractionChange: (Float) -> Unit,
-    onCommitFraction: (Float) -> Unit,
-    modifier: Modifier = Modifier,
-    testTag: String = "studio_timeline_resize_handle"
-) {
-    val view = LocalView.current
-    val latestFraction = androidx.compose.runtime.rememberUpdatedState(currentFraction)
-    val latestOnFractionChange = androidx.compose.runtime.rememberUpdatedState(onFractionChange)
-    val latestOnCommitFraction = androidx.compose.runtime.rememberUpdatedState(onCommitFraction)
-    val isHidden = currentFraction <= 0.01f
-    var isDraggingHandle by remember { mutableStateOf(false) }
-    val pillWidth by animateDpAsState(
-        targetValue = if (isDraggingHandle) 72.dp else 44.dp,
-        animationSpec = spring(dampingRatio = 0.70f, stiffness = Spring.StiffnessMedium),
-        label = "resize_pill_width"
-    )
-    val pillColor by animateColorAsState(
-        targetValue = when {
-            isDraggingHandle -> MaterialTheme.colorScheme.primary
-            isHidden -> Color.White.copy(alpha = 0.56f)
-            else -> Color.White.copy(alpha = 0.42f)
-        },
-        label = "resize_pill_color"
-    )
-
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = modifier
-            .fillMaxWidth()
-            .height(34.dp)
-            .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
-            .background(Color(0xFF101319))
-            .border(
-                width = 0.8.dp,
-                color = when {
-                    isDraggingHandle -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-                    isHidden -> Color.White.copy(alpha = 0.16f)
-                    else -> Color.White.copy(alpha = 0.08f)
-                },
-                shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
-            )
-            .semantics {
-                contentDescription = if (isHidden) "Show timeline" else "Drag to resize or hide timeline"
-            }
-            .pointerInput(workspaceHeightPx) {
-                val safeHeight = workspaceHeightPx.coerceAtLeast(240f)
-                var workingFraction = latestFraction.value
-                var lastDragDeltaY = 0f
-                var crossedHiddenDetent = workingFraction <= 0.01f
-                detectVerticalDragGestures(
-                    onDragStart = {
-                        isDraggingHandle = true
-                        workingFraction = latestFraction.value
-                        lastDragDeltaY = 0f
-                        crossedHiddenDetent = workingFraction <= 0.01f
-                        KimoHaptics.performSnapTick(view, hapticsEnabled)
-                    },
-                    onVerticalDrag = { change, dragAmount ->
-                        change.consume()
-                        lastDragDeltaY = dragAmount
-                        val deltaFraction = -dragAmount / safeHeight
-                        workingFraction = (workingFraction + deltaFraction)
-                            .coerceIn(TIMELINE_COLLAPSED_FRACTION, TIMELINE_MAX_FRACTION)
-                        val nowNearHidden = workingFraction < 0.14f
-                        if (nowNearHidden != crossedHiddenDetent) {
-                            crossedHiddenDetent = nowNearHidden
-                            KimoHaptics.performSnapTick(view, hapticsEnabled)
-                        }
-                        latestOnFractionChange.value(workingFraction)
-                    },
-                    onDragEnd = {
-                        isDraggingHandle = false
-                        val momentumBoost = when {
-                            lastDragDeltaY > 14f -> -0.10f
-                            lastDragDeltaY < -14f -> 0.10f
-                            else -> 0f
-                        }
-                        val snapped = snapTimelineHeightFraction(
-                            (workingFraction + momentumBoost).coerceIn(TIMELINE_COLLAPSED_FRACTION, TIMELINE_MAX_FRACTION)
-                        )
-                        latestOnFractionChange.value(snapped)
-                        latestOnCommitFraction.value(snapped)
-                    },
-                    onDragCancel = {
-                        isDraggingHandle = false
-                        val snapped = snapTimelineHeightFraction(workingFraction)
-                        latestOnFractionChange.value(snapped)
-                        latestOnCommitFraction.value(snapped)
-                    }
-                )
-            }
-            .pointerInput(Unit) {
-                detectTapGestures(
-                    onTap = {
-                        if (latestFraction.value <= 0.01f) {
-                            latestOnFractionChange.value(TIMELINE_DEFAULT_FRACTION)
-                            latestOnCommitFraction.value(TIMELINE_DEFAULT_FRACTION)
-                            KimoHaptics.performSnapTick(view, hapticsEnabled)
-                        }
-                    },
-                    onDoubleTap = {
-                        val next = if (kotlin.math.abs(latestFraction.value - TIMELINE_DEFAULT_FRACTION) > 0.04f) {
-                            TIMELINE_DEFAULT_FRACTION
-                        } else {
-                            TIMELINE_MAX_FRACTION
-                        }
-                        latestOnFractionChange.value(next)
-                        latestOnCommitFraction.value(next)
-                        KimoHaptics.performSnapTick(view, hapticsEnabled)
-                    }
-                )
-            }
-            .testTag(testTag)
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .width(pillWidth)
-                    .height(4.dp)
-                    .clip(CircleShape)
-                    .background(pillColor)
-            )
-            if (isHidden) {
-                Text(
-                    text = "Timeline",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.White.copy(alpha = 0.72f),
-                    maxLines = 1
-                )
-            }
-        }
-    }
-}
 

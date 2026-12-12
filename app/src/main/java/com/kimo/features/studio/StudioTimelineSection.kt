@@ -63,6 +63,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
@@ -569,6 +570,7 @@ fun StudioTimelineSection(
     Box(
         modifier = modifier
             .fillMaxWidth()
+            .clipToBounds()
             .background(Color(0xFF0A0B0E))
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -632,6 +634,7 @@ fun StudioTimelineSection(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f, fill = true)
+                    .clipToBounds()
                     .background(Color(0xFF0E1014))
             ) {
                 val viewportHeightDp = maxHeight.coerceAtLeast(156.dp)
@@ -726,7 +729,11 @@ fun StudioTimelineSection(
                     // Time 0.0s sits dead-center at scroll=0; during playback the entire strip slides beneath the fixed center white playhead.
                     val latestDynamicTracks by rememberUpdatedState(dynamicTracks)
                     val latestGestureOwner by rememberUpdatedState(gestureOwner)
-                    BoxWithConstraints(modifier = Modifier.weight(1f)) {
+                    BoxWithConstraints(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clipToBounds()
+                    ) {
                         val viewportWidthDp = maxWidth.coerceAtLeast(220.dp)
                         val halfViewportDp = viewportWidthDp / 2f
                         val leadOffsetDp = halfViewportDp
@@ -837,18 +844,20 @@ fun StudioTimelineSection(
                                                     } else {
                                                         Box(
                                                             modifier = Modifier
-                                                                .size(2.5.dp)
-                                                                .clip(CircleShape)
-                                                                .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f))
+                                                                .width(1.5.dp)
+                                                                .height(7.dp)
+                                                                .clip(RoundedCornerShape(1.dp))
+                                                                .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.50f))
                                                         )
                                                     }
                                                     if (!isLastTick && showHalfTicks && sec + 0.5f <= totalSec + 0.15f) {
                                                         Box(
                                                             modifier = Modifier
                                                                 .align(Alignment.Center)
-                                                                .size(2.dp)
-                                                                .clip(CircleShape)
-                                                                .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.32f))
+                                                                .width(1.dp)
+                                                                .height(4.dp)
+                                                                .clip(RoundedCornerShape(1.dp))
+                                                                .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.34f))
                                                         )
                                                     }
                                                 }
@@ -1407,7 +1416,7 @@ fun StudioTimelineSection(
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
-                                    .size(width = 48.dp, height = 28.dp)
+                                    .size(width = 48.dp, height = 20.dp)
                                     .pointerInput(frameRate) {
                                         val touchSlop = viewConfiguration.touchSlop
                                         val frameStepPx = with(density) { 14.dp.toPx() }.coerceAtLeast(8f)
@@ -1597,7 +1606,7 @@ fun StudioTimelineSection(
                                 contentAlignment = Alignment.TopCenter,
                                 modifier = Modifier
                                     .width(12.dp)
-                                    .height((fullViewportTrackHeightDp - 22.dp).coerceAtLeast(120.dp))
+                                    .height((fullViewportTrackHeightDp - 20.dp).coerceAtLeast(120.dp))
                             ) {
                                 // Magnetic snap & split-cut laser glow seam behind playhead
                                 val seamGlowAlpha = maxOf(

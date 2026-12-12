@@ -587,12 +587,20 @@ class CameraXController(
                     ?.toList()
                     .orEmpty()
             }.getOrDefault(emptyList())
-            val hasHardwareVideoEncoderProfiles = hasNativeCamcorderProfiles(c2ForBind, recorderOutputSizesForBind)
+            val hasHardwareVideoEncoderProfiles = hasNativeCamcorderProfiles(
+                c2Info = c2ForBind,
+                outputSizes = recorderOutputSizesForBind,
+                cameraInfo = cameraInfo
+            ) || !captureMode.isStillCaptureMode
 
             val boundVideoCapture: VideoCapture<Recorder>? = if (hasHardwareVideoEncoderProfiles) {
                 val targetBitrateBps = computeTargetVideoBitrateBps(resolvedResolution, targetFps, useHdr)
+                val safeQualitySelector = QualitySelector.fromOrderedList(
+                    listOf(targetQuality, Quality.FHD, Quality.HD, Quality.SD, Quality.LOWEST),
+                    FallbackStrategy.lowerQualityOrHigherThan(Quality.LOWEST)
+                )
                 val recorder = Recorder.Builder()
-                    .setQualitySelector(qualitySelector)
+                    .setQualitySelector(safeQualitySelector)
                     .setTargetVideoEncodingBitRate(targetBitrateBps)
                     .build()
 
@@ -765,9 +773,13 @@ class CameraXController(
                 }
 
                 fun buildDirectSdrVideoCapture(): VideoCapture<Recorder>? {
-                    if (!hasHardwareVideoEncoderProfiles) return null
+                    if (!hasHardwareVideoEncoderProfiles && captureMode.isStillCaptureMode) return null
+                    val fallbackSelector = QualitySelector.fromOrderedList(
+                        listOf(Quality.HD, Quality.FHD, Quality.SD, Quality.LOWEST),
+                        FallbackStrategy.lowerQualityOrHigherThan(Quality.LOWEST)
+                    )
                     val plainRecorder = Recorder.Builder()
-                        .setQualitySelector(qualitySelector)
+                        .setQualitySelector(fallbackSelector)
                         .build()
                     return VideoCapture.Builder(plainRecorder).build()
                 }
@@ -1984,7 +1996,7 @@ class CameraXController(
             streamMap?.getOutputSizes(android.media.MediaRecorder::class.java)?.toList() ?: emptyList()
         }.getOrDefault(emptyList())
 
-        val canQueryRecorder = hasNativeCamcorderProfiles(c2Info, outputSizes)
+        val canQueryRecorder = hasNativeCamcorderProfiles(c2Info, outputSizes, cameraInfo)
         val videoCaps = if (canQueryRecorder) {
             runCatching { Recorder.getVideoCapabilities(cameraInfo) }.getOrNull()
         } else null
@@ -2308,6 +2320,44 @@ class CameraXController(
 
     val isImageCaptureReady: Boolean
         get() = imageCapture != null
+
+    fun ensureVideoCaptureReady(onResult: (Boolean) -> Unit) {
+        if (videoCapture != null) {
+            onResult(true)
+            return
+        }
+        val req = lastBindRequest
+        if (req == null) {
+            onResult(false)
+            return
+        }
+        val targetMode = if (req.captureMode.isStillCaptureMode) CameraCaptureMode.VIDEO else req.captureMode
+        lastBindSignature = null
+        bindCamera(
+            lifecycleOwner = req.lifecycleOwner,
+            previewView = req.previewView,
+            lensFacing = req.lensFacing,
+            qualityConfig = req.qualityConfig,
+            flashMode = req.flashMode,
+            captureMode = targetMode,
+            nightBoostEnabled = req.nightBoostEnabled,
+            hasCustomGpuLook = req.hasCustomGpuLook,
+            zoomRatio = req.zoomRatio,
+            enableFrameAnalysis = false,
+            onAnalysisFrame = req.onAnalysisFrame,
+            onCapabilitiesReady = req.onCapabilitiesReady,
+            onZoomChanged = req.onZoomChanged,
+            onGlProcessorActiveChanged = req.onGlProcessorActiveChanged,
+            onReady = {
+                req.onReady()
+                onResult(videoCapture != null)
+            },
+            onError = { err ->
+                req.onError(err)
+                onResult(false)
+            }
+        )
+    }
 
     @SuppressLint("MissingPermission")
     fun startRecording(
@@ -2748,9 +2798,16 @@ class CameraXController(
         @OptIn(ExperimentalCamera2Interop::class)
         internal fun hasNativeCamcorderProfiles(
             c2Info: Camera2CameraInfo?,
-            outputSizes: List<AndroidSize>
+            outputSizes: List<AndroidSize>,
+            cameraInfo: CameraInfo? = null
         ): Boolean {
-            if (isEmulatorDevice()) return false
+            val hasRecorderCaps = cameraInfo?.let { info ->
+                runCatching {
+                    Recorder.getVideoCapabilities(info).getSupportedQualities(DynamicRange.SDR).isNotEmpty()
+                }.getOrDefault(false)
+            } ?: false
+            if (hasRecorderCaps) return true
+
             if (outputSizes.isEmpty()) return false
             val camIdInt = runCatching { c2Info?.cameraId?.toIntOrNull() }.getOrNull() ?: return true
             val candidateQualities = intArrayOf(
@@ -2759,7 +2816,7 @@ class CameraXController(
                 android.media.CamcorderProfile.QUALITY_720P,
                 android.media.CamcorderProfile.QUALITY_480P
             )
-            return candidateQualities.any { q ->
+            val matchesCamcorderProfile = candidateQualities.any { q ->
                 val has = runCatching { android.media.CamcorderProfile.hasProfile(camIdInt, q) }.getOrDefault(false)
                 if (!has) {
                     false
@@ -2771,6 +2828,11 @@ class CameraXController(
                     }
                 }
             }
+            if (matchesCamcorderProfile) return true
+
+            // Fallback for Android emulators & HALs that expose standard 480p+ MediaRecorder output streams
+            // without matching CamcorderProfile entries.
+            return outputSizes.any { maxOf(it.width, it.height) >= 640 && minOf(it.width, it.height) >= 480 }
         }
 
         internal fun shouldUseFastSnap(

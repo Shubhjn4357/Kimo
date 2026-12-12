@@ -51,8 +51,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.test.doubleClick
 import com.kimo.features.studio.StudioLinksPanel
 import com.kimo.features.studio.StudioRestylePanel
-import com.kimo.features.studio.StudioTimelineResizeHandle
 import com.kimo.features.studio.StudioToolOption
+import com.kimo.features.studio.StudioTransportBar
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -529,24 +529,44 @@ class Phase17FullWorkflowVerificationTest {
                             .fillMaxWidth()
                             .weight(1f)
                     )
-                    StudioTimelineResizeHandle(
-                        workspaceHeightPx = 640f,
-                        currentFraction = fractionState.floatValue,
+                    StudioTransportBar(
+                        isPlaying = false,
+                        canUndo = false,
+                        canRedo = false,
+                        isFullscreenPreview = false,
+                        showMoreMenu = false,
                         hapticsEnabled = false,
-                        onFractionChange = { fractionState.floatValue = it },
-                        onCommitFraction = { committedFraction = it }
+                        playheadUs = 0L,
+                        totalDurationUs = 10_000_000L,
+                        onUndo = {},
+                        onRedo = {},
+                        onPrevClip = {},
+                        onTogglePlayPause = {},
+                        onNextClip = {},
+                        onToggleFullscreen = {},
+                        onSetShowMoreMenu = {},
+                        onAddMediaInline = {},
+                        onStackMediaLayer = {},
+                        onOpenAiAnalyze = {},
+                        onOpenSubtitles = {},
+                        onOpenBrandKit = {},
+                        workspaceHeightPx = 640f,
+                        timelineHeightFraction = fractionState.floatValue,
+                        onTimelineHeightFractionChange = { fractionState.floatValue = it },
+                        onCommitTimelineHeightFraction = { committedFraction = it }
                     )
                 }
             }
         }
         composeRule.waitForIdle()
 
-        // Ensure separate preview-collapse chevron toggle was cleanly removed
+        // Ensure separate preview-collapse chevron toggle and old handle bar were cleanly removed
         composeRule.onNodeWithTag("studio_toggle_preview_collapse_button").assertDoesNotExist()
-        composeRule.onNodeWithTag("studio_timeline_resize_handle").assertIsDisplayed()
+        composeRule.onNodeWithTag("studio_timeline_resize_handle").assertDoesNotExist()
+        composeRule.onNodeWithTag("studio_video_timeline_divider").assertIsDisplayed()
 
         // Drag upward -> timeline expands (> 0.46f)
-        composeRule.onNodeWithTag("studio_timeline_resize_handle").performTouchInput {
+        composeRule.onNodeWithTag("studio_video_timeline_divider").performTouchInput {
             down(center)
             moveBy(Offset(0f, -150f))
             up()
@@ -555,7 +575,7 @@ class Phase17FullWorkflowVerificationTest {
         assertTrue("Expected upward drag to expand timeline fraction, got $committedFraction", committedFraction > 0.55f)
 
         // Drag downward -> timeline collapses (< 0.46f)
-        composeRule.onNodeWithTag("studio_timeline_resize_handle").performTouchInput {
+        composeRule.onNodeWithTag("studio_video_timeline_divider").performTouchInput {
             down(center)
             moveBy(Offset(0f, 300f))
             up()
@@ -564,7 +584,7 @@ class Phase17FullWorkflowVerificationTest {
         assertTrue("Expected downward drag to collapse timeline fraction, got $committedFraction", committedFraction < 0.40f)
 
         // Double-tap -> resets smoothly to 0.46f
-        composeRule.onNodeWithTag("studio_timeline_resize_handle").performTouchInput {
+        composeRule.onNodeWithTag("studio_video_timeline_divider").performTouchInput {
             doubleClick(center)
         }
         composeRule.waitForIdle()

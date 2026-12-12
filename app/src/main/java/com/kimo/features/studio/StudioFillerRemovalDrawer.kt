@@ -1,27 +1,24 @@
 package com.kimo.features.studio
-import com.kimo.core.ui.icons.AppIcons
-import com.kimo.core.ui.icons.EditorIcons
 
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -31,6 +28,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -39,17 +37,21 @@ import com.kimo.core.asr.CaptionSourceTarget
 import com.kimo.core.asr.FillerCandidate
 import com.kimo.core.asr.FillerCandidateKind
 import com.kimo.core.asr.FillerRemovalMode
-import com.kimo.design.components.StudioBorderlessButton
+import com.kimo.core.ui.icons.AppIcons
+import com.kimo.core.ui.icons.EditorIcons
+import com.kimo.design.components.EditsCustomActionPill
+import com.kimo.design.components.EditsCustomChip
+import com.kimo.design.components.EditsCustomDrawerHeader
+import com.kimo.design.components.EditsCustomPrimaryCta
+import com.kimo.design.components.EditsCustomSectionContainer
+import com.kimo.design.components.EditsCustomSegmentedBar
+import com.kimo.design.components.EditsCustomSlider
+import com.kimo.design.components.EditsCustomToggleRow
 import com.kimo.design.components.StudioBottomDrawer
-import com.kimo.design.components.StudioExpressiveButtonGroup
 import com.kimo.design.components.StudioIconButton
+import com.kimo.design.components.StudioLoadingSpinner
 import com.kimo.design.components.StudioNotificationBanner
 import com.kimo.design.components.StudioNotificationType
-import com.kimo.design.components.StudioPrimaryPillButton
-import com.kimo.design.components.StudioSelectableChip
-import com.kimo.design.components.StudioSettingSwitchRow
-import com.kimo.design.components.StudioSlider
-import com.kimo.design.components.StudioSurfaceCard
 import com.kimo.design.tokens.KimoSpacing
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -96,110 +98,99 @@ fun StudioFillerRemovalDrawer(
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(bottom = KimoSpacing.lg),
-            verticalArrangement = Arrangement.spacedBy(KimoSpacing.sm)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = EditorIcons.Effects,
-                        contentDescription = "Filler Word Removal",
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                    Column {
-                        Text(
-                            text = "Filler & Pause Removal",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
+            EditsCustomDrawerHeader(
+                title = "Filler & Pause Removal",
+                isSubPage = false,
+                onBack = onDismiss,
+                onClose = onDismiss,
+                trailingContent = if (uiState.hasAppliedFillerCuts) {
+                    {
+                        EditsCustomActionPill(
+                            text = "Undo All",
+                            leadingIcon = EditorIcons.Undo,
+                            onClick = onUndoAllFillerCuts,
+                            hapticsEnabled = hapticsEnabled,
+                            testTag = "filler_undo_all_button"
                         )
-                        Text(
-                            text = "English + Hindi/Hinglish fillers • Non-destructive ripple cuts",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                } else null,
+                hapticsEnabled = hapticsEnabled,
+                closeTestTag = "filler_drawer_close"
+            )
+
+            Text(
+                text = "English + Hindi/Hinglish fillers • Non-destructive ripple cuts",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 4.dp)
+            )
+
+            EditsCustomSectionContainer {
+                Text(
+                    text = "Audio Source",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf(
+                        CaptionSourceTarget.SELECTED_VIDEO,
+                        CaptionSourceTarget.ALL_TIMELINE_VIDEOS,
+                        CaptionSourceTarget.ALL_VIDEO_AUDIO_TRACKS,
+                        CaptionSourceTarget.SELECTED_AUDIO_TRACK,
+                        CaptionSourceTarget.VOICEOVER_TRACK,
+                        CaptionSourceTarget.ENTIRE_TIMELINE_MIX
+                    ).forEach { target ->
+                        EditsCustomChip(
+                            label = target.label,
+                            selected = selectedSource == target,
+                            onClick = { selectedSource = target },
+                            hapticsEnabled = hapticsEnabled,
+                            testTag = "filler_source_${target.name.lowercase()}"
                         )
                     }
                 }
-                if (uiState.hasAppliedFillerCuts) {
-                    StudioBorderlessButton(
-                        text = "Undo All",
-                        leadingIcon = EditorIcons.Undo,
-                        onClick = onUndoAllFillerCuts,
-                        hapticsEnabled = hapticsEnabled,
-                        testTag = "filler_undo_all_button"
-                    )
-                }
-            }
 
-            // Source target selector
-            Text(
-                text = "Audio Source",
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                listOf(
-                    CaptionSourceTarget.SELECTED_VIDEO,
-                    CaptionSourceTarget.ALL_TIMELINE_VIDEOS,
-                    CaptionSourceTarget.ALL_VIDEO_AUDIO_TRACKS,
-                    CaptionSourceTarget.SELECTED_AUDIO_TRACK,
-                    CaptionSourceTarget.VOICEOVER_TRACK,
-                    CaptionSourceTarget.ENTIRE_TIMELINE_MIX
-                ).forEach { target ->
-                    StudioSelectableChip(
-                        label = target.label,
-                        selected = selectedSource == target,
-                        onClick = { selectedSource = target },
-                        hapticsEnabled = hapticsEnabled,
-                        testTag = "filler_source_${target.name.lowercase()}"
-                    )
-                }
-            }
-
-            // Mode selector
-            Text(
-                text = "Cleanup Mode",
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            StudioExpressiveButtonGroup(
-                items = FillerRemovalMode.entries,
-                selectedItem = selectedMode,
-                labelFor = { it.label },
-                onSelect = { selectedMode = it },
-                hapticsEnabled = hapticsEnabled,
-                testTagPrefix = "filler_mode"
-            )
-            Text(
-                text = selectedMode.description,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            if (selectedMode != FillerRemovalMode.FILLERS_ONLY) {
-                StudioSlider(
-                    label = "Minimum Pause Duration",
-                    valueText = "${minPauseMs}ms",
-                    value = minPauseMs.toFloat(),
-                    onValueChange = { minPauseMs = it.roundToInt().toLong() },
-                    valueRange = 400f..1800f,
-                    compact = true,
-                    hapticsEnabled = hapticsEnabled,
-                    testTag = "filler_pause_threshold_slider"
+                Text(
+                    text = "Cleanup Mode",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
                 )
+                EditsCustomSegmentedBar(
+                    items = FillerRemovalMode.entries,
+                    selectedItem = selectedMode,
+                    labelFor = { it.label },
+                    onSelect = { selectedMode = it },
+                    scrollable = true,
+                    hapticsEnabled = hapticsEnabled,
+                    testTagPrefix = "filler_mode"
+                )
+                Text(
+                    text = selectedMode.description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                if (selectedMode != FillerRemovalMode.FILLERS_ONLY) {
+                    EditsCustomSlider(
+                        label = "Minimum Pause Duration",
+                        valueText = "${minPauseMs}ms",
+                        value = minPauseMs.toFloat(),
+                        onValueChange = { minPauseMs = it.roundToInt().toLong() },
+                        valueRange = 400f..1800f,
+                        compact = true,
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "filler_pause_threshold_slider"
+                    )
+                }
             }
 
             OutlinedTextField(
@@ -208,20 +199,22 @@ fun StudioFillerRemovalDrawer(
                 label = { Text("Custom Filler Words (comma-separated)") },
                 placeholder = { Text("e.g. literally, matlab ki, sort of, haan toh") },
                 singleLine = true,
+                shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("filler_custom_dictionary_input")
             )
 
-            StudioSettingSwitchRow(
+            EditsCustomToggleRow(
                 title = "Preserve Independent Music & Voiceover Tracks",
                 checked = uiState.preserveMusicAndVoiceover,
                 onCheckedChange = onTogglePreserveIndependentAudio,
                 hapticsEnabled = hapticsEnabled,
+                showBottomDivider = false,
                 testTag = "filler_preserve_music_vo_switch"
             )
 
-            StudioPrimaryPillButton(
+            EditsCustomPrimaryCta(
                 text = if (uiState.isAnalyzing) "Analyzing Audio & Transcripts…" else "Detect Fillers & Pauses",
                 leadingIcon = if (uiState.isAnalyzing) null else EditorIcons.Effects,
                 enabled = !uiState.isAnalyzing,
@@ -229,9 +222,7 @@ fun StudioFillerRemovalDrawer(
                     onAnalyzeFillers(selectedSource, selectedMode, customDictionary, minPauseMs)
                 },
                 hapticsEnabled = hapticsEnabled,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("filler_analyze_button")
+                modifier = Modifier.testTag("filler_analyze_button")
             )
 
             if (uiState.isAnalyzing) {
@@ -240,7 +231,7 @@ fun StudioFillerRemovalDrawer(
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    com.kimo.design.components.StudioLoadingSpinner(size = 20.dp, strokeWidth = 2.dp)
+                    StudioLoadingSpinner(size = 20.dp, strokeWidth = 2.dp)
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = "Scanning speech windows and pauses…",
@@ -273,13 +264,13 @@ fun StudioFillerRemovalDrawer(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        StudioBorderlessButton(
+                        EditsCustomActionPill(
                             text = "All",
                             onClick = { onSetAllCandidatesAccepted(true) },
                             hapticsEnabled = hapticsEnabled,
                             testTag = "filler_accept_all"
                         )
-                        StudioBorderlessButton(
+                        EditsCustomActionPill(
                             text = "None",
                             onClick = { onSetAllCandidatesAccepted(false) },
                             hapticsEnabled = hapticsEnabled,
@@ -298,15 +289,13 @@ fun StudioFillerRemovalDrawer(
                 }
 
                 if (selectedMode != FillerRemovalMode.MANUAL_REVIEW_ONLY || acceptedCount > 0) {
-                    StudioPrimaryPillButton(
+                    EditsCustomPrimaryCta(
                         text = "Apply $acceptedCount Synchronized Cuts",
                         leadingIcon = EditorIcons.Split,
                         enabled = acceptedCount > 0,
                         onClick = onApplyAcceptedCuts,
                         hapticsEnabled = hapticsEnabled,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("filler_apply_cuts_button")
+                        modifier = Modifier.testTag("filler_apply_cuts_button")
                     )
                 }
             }
@@ -323,20 +312,13 @@ private fun FillerCandidateRowCard(
 ) {
     val startSec = candidate.startTimelineUs / 1_000_000f
     val confPct = (candidate.confidence * 100f).roundToInt()
-    val borderColor = if (candidate.accepted) {
-        MaterialTheme.colorScheme.primary
-    } else {
-        MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
-    }
-    StudioSurfaceCard(
+    EditsCustomSectionContainer(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("filler_candidate_${candidate.id}")
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 4.dp, vertical = 2.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -360,12 +342,16 @@ private fun FillerCandidateRowCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = when (candidate.kind) {
-                            FillerCandidateKind.LONG_PAUSE -> MaterialTheme.colorScheme.secondaryContainer
-                            else -> MaterialTheme.colorScheme.primaryContainer
-                        }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(
+                                when (candidate.kind) {
+                                    FillerCandidateKind.LONG_PAUSE -> MaterialTheme.colorScheme.secondaryContainer
+                                    else -> MaterialTheme.colorScheme.primaryContainer
+                                }
+                            )
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
                     ) {
                         Text(
                             text = "${candidate.kind.label} • ${confPct}%",
@@ -373,8 +359,7 @@ private fun FillerCandidateRowCard(
                             color = when (candidate.kind) {
                                 FillerCandidateKind.LONG_PAUSE -> MaterialTheme.colorScheme.onSecondaryContainer
                                 else -> MaterialTheme.colorScheme.onPrimaryContainer
-                            },
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            }
                         )
                     }
                 }
@@ -386,39 +371,14 @@ private fun FillerCandidateRowCard(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Surface(
+            EditsCustomChip(
+                label = if (candidate.accepted) "Cut" else "Keep",
+                leadingIcon = if (candidate.accepted) AppIcons.Check else AppIcons.Close,
+                selected = candidate.accepted,
                 onClick = onToggleAccept,
-                shape = RoundedCornerShape(12.dp),
-                color = if (candidate.accepted) {
-                    MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-                } else {
-                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                },
-                border = BorderStroke(1.dp, borderColor),
-                modifier = Modifier.testTag("filler_toggle_${candidate.id}")
-            ) {
-                Box(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = if (candidate.accepted) AppIcons.Check else AppIcons.Close,
-                            contentDescription = if (candidate.accepted) "Accepted" else "Rejected",
-                            tint = if (candidate.accepted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = if (candidate.accepted) "Cut" else "Keep",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (candidate.accepted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
+                hapticsEnabled = hapticsEnabled,
+                testTag = "filler_toggle_${candidate.id}"
+            )
         }
     }
 }

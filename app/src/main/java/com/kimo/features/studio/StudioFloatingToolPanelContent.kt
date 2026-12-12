@@ -95,14 +95,10 @@ import com.kimo.core.ui.icons.AppIcons
 import com.kimo.core.ui.icons.AudioIcons
 import com.kimo.core.ui.icons.EditorIcons
 import com.kimo.core.ui.icons.MediaIcons
-import com.kimo.design.components.StudioBorderlessButton
-import com.kimo.design.components.StudioExpressiveButtonGroup
-import com.kimo.design.components.StudioPrimaryPillButton
-import com.kimo.design.components.StudioSecondaryButton
-import com.kimo.design.components.StudioSelectableChip
-import com.kimo.design.components.StudioSettingSwitchRow
-import com.kimo.design.components.StudioSlider
-import com.kimo.design.components.StudioSurfaceCard
+import com.kimo.design.components.EditsCustomActionPill
+import com.kimo.design.components.EditsCustomPrimaryCta
+import com.kimo.design.components.EditsCustomSectionContainer
+import com.kimo.design.components.EditsCustomSlider
 import com.kimo.design.components.StudioTactileRotaryDial
 import com.kimo.design.tokens.KimoDesign
 import com.kimo.design.tokens.KimoHaptics
@@ -128,7 +124,7 @@ internal fun StudioMediaRequiredGate(
             .padding(KimoSpacing.lg),
         contentAlignment = Alignment.Center
     ) {
-        StudioSurfaceCard(
+        EditsCustomSectionContainer(
             modifier = Modifier
                 .widthIn(max = 460.dp)
                 .fillMaxWidth()
@@ -160,7 +156,7 @@ internal fun StudioMediaRequiredGate(
                     textAlign = TextAlign.Center
                 )
                 Spacer(modifier = Modifier.height(4.dp))
-                StudioPrimaryPillButton(
+                EditsCustomPrimaryCta(
                     text = "Upload Media Files",
                     leadingIcon = MediaIcons.Gallery,
                     onClick = onUploadMediaClick,
@@ -168,7 +164,7 @@ internal fun StudioMediaRequiredGate(
                     modifier = Modifier.fillMaxWidth(),
                     testTag = "studio_gate_upload_button"
                 )
-                StudioSecondaryButton(
+                EditsCustomActionPill(
                     text = "Back to Create Hub",
                     leadingIcon = AppIcons.Back,
                     onClick = onBack,
@@ -401,7 +397,7 @@ internal fun StudioFloatingToolPanelBody(
                         )
                     }
                 }
-                StudioSlider(
+                EditsCustomSlider(
                     label = "",
                     valueText = "",
                     value = latestT.scaleX.coerceIn(0.25f, 3.0f),
@@ -477,7 +473,7 @@ internal fun StudioFloatingToolPanelBody(
                         )
                     }
                 }
-                StudioSlider(
+                EditsCustomSlider(
                     label = "",
                     valueText = "",
                     value = latestT.opacity.coerceIn(0f, 1f),
@@ -515,7 +511,7 @@ internal fun StudioFloatingToolPanelBody(
                         )
                     }
                 }
-                StudioSlider(
+                EditsCustomSlider(
                     label = "",
                     valueText = "",
                     value = latestT.cropLeft.coerceIn(0f, 0.4f),
@@ -541,7 +537,7 @@ internal fun StudioFloatingToolPanelBody(
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    StudioBorderlessButton(
+                    EditsCustomActionPill(
                         text = "Flip H",
                         leadingIcon = EditorIcons.Flip,
                         selected = latestT.flipHorizontal,
@@ -552,14 +548,14 @@ internal fun StudioFloatingToolPanelBody(
                         hapticsEnabled = hapticsEnabled,
                         testTag = "transform_flip_h"
                     )
-                    StudioBorderlessButton(
+                    EditsCustomActionPill(
                         text = "Reset Position",
                         leadingIcon = EditorIcons.FocusCenter,
                         onClick = { onResetTransformProperty("position") },
                         hapticsEnabled = hapticsEnabled,
                         testTag = "transform_reset_position"
                     )
-                    StudioBorderlessButton(
+                    EditsCustomActionPill(
                         text = "Reset All",
                         leadingIcon = AppIcons.Reset,
                         onClick = onResetSelectedTransform,
@@ -567,7 +563,7 @@ internal fun StudioFloatingToolPanelBody(
                         testTag = "studio_action_reset_transform"
                     )
                     if (clip.effects.any { it.enabled }) {
-                        StudioBorderlessButton(
+                        EditsCustomActionPill(
                             text = "Clear Filters",
                             leadingIcon = EditorIcons.EffectsOff,
                             onClick = onResetClipEffects,
@@ -575,10 +571,10 @@ internal fun StudioFloatingToolPanelBody(
                             testTag = "transform_clear_filters"
                         )
                     }
-                    StudioBorderlessButton(
+                    EditsCustomActionPill(
                         text = stringResource(R.string.studio_delete),
                         leadingIcon = AppIcons.Delete,
-                        tint = KimoDesign.colors.destructive,
+                        destructive = true,
                         onClick = onRequestDeleteClip,
                         hapticsEnabled = hapticsEnabled,
                         testTag = "transform_delete_clip"
@@ -622,7 +618,7 @@ internal fun StudioFloatingToolPanelBody(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    StudioPrimaryPillButton(
+                    EditsCustomPrimaryCta(
                         text = stringResource(R.string.studio_add_text),
                         leadingIcon = EditorIcons.Text,
                         onClick = onOpenAddTextDialog,
@@ -674,7 +670,7 @@ internal fun StudioFloatingToolPanelBody(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.End
                     ) {
-                        StudioBorderlessButton(
+                        EditsCustomActionPill(
                             text = stringResource(R.string.studio_ai_analyze_title),
                             leadingIcon = AppIcons.Sparkle,
                             selected = true,
@@ -823,7 +819,7 @@ internal fun StudioFloatingToolPanelBody(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                StudioBorderlessButton(
+                EditsCustomActionPill(
                     text = stringResource(R.string.studio_brand_kit),
                     selected = true,
                     onClick = {
@@ -1079,7 +1075,7 @@ internal fun StudioFloatingToolPanelBody(
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                StudioBorderlessButton(
+                EditsCustomActionPill(
                     text = "+ Stack Media on Top",
                     leadingIcon = EditorIcons.Layers,
                     selected = true,
@@ -1090,7 +1086,7 @@ internal fun StudioFloatingToolPanelBody(
                     hapticsEnabled = hapticsEnabled,
                     testTag = "layers_stack_media_button"
                 )
-                StudioBorderlessButton(
+                EditsCustomActionPill(
                     text = "+ Inline on Row",
                     leadingIcon = MediaIcons.Gallery,
                     onClick = {
@@ -1100,7 +1096,7 @@ internal fun StudioFloatingToolPanelBody(
                     hapticsEnabled = hapticsEnabled,
                     testTag = "layers_import_media_button"
                 )
-                StudioBorderlessButton(
+                EditsCustomActionPill(
                     text = stringResource(R.string.studio_add_text),
                     leadingIcon = EditorIcons.Text,
                     onClick = {
@@ -1229,7 +1225,7 @@ internal fun StudioFloatingToolPanelBody(
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (!shrutiModelInstalled) {
-                        StudioBorderlessButton(
+                        EditsCustomActionPill(
                             text = "Models",
                             leadingIcon = MediaIcons.Download,
                             selected = true,
@@ -1238,7 +1234,7 @@ internal fun StudioFloatingToolPanelBody(
                             testTag = "quick_subtitles_download_model"
                         )
                     }
-                    StudioBorderlessButton(
+                    EditsCustomActionPill(
                         text = "Captions",
                         leadingIcon = EditorIcons.Subtitles,
                         onClick = {

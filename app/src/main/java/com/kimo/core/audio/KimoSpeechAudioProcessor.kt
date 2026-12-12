@@ -210,7 +210,8 @@ class KimoSpeechAudioProcessor(
                 spec.voiceClarityBoost > 0.02f ||
                 spec.humReduction > 0.05f ||
                 spec.hissReduction > 0.05f ||
-                spec.windReduction > 0.05f
+                spec.windReduction > 0.05f ||
+                spec.deReverbStrength > 0.05f
             )
         return (spec.noiseCleanEnabled && !cfg.bypassNoiseClean) ||
             hasDspToneOrDynamics ||

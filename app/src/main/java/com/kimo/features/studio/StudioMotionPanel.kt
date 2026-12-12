@@ -82,13 +82,15 @@ import com.kimo.core.motion.TimelineTransitionType
 import com.kimo.core.motion.VisualEffectPresetId
 import com.kimo.core.timeline.TimelineEngine
 import com.kimo.core.ui.icons.AppIcons
+import com.kimo.design.components.EditsCustomActionPill
+import com.kimo.design.components.EditsCustomChip
+import com.kimo.design.components.EditsCustomSectionContainer
+import com.kimo.design.components.EditsCustomSegmentedBar
+import com.kimo.design.components.EditsCustomSlider
 import com.kimo.design.components.EditsUnderlineTabRow
 import com.kimo.design.components.KimoGpuFilteredPreviewFrame
 import com.kimo.design.components.KimoLiveFilterTile
-import com.kimo.design.components.StudioBorderlessButton
-import com.kimo.design.components.StudioExpressiveButtonGroup
 import com.kimo.design.components.StudioIconButton
-import com.kimo.design.components.StudioSlider
 import com.kimo.design.components.kimoPressScale
 import com.kimo.design.components.resolveOnboardingPreviewDrawable
 import com.kimo.design.tokens.KimoDesign
@@ -290,40 +292,14 @@ fun StudioMotionPanel(
 
                         Box {
                             val hasFilter = activeFilter != MotionBrowserFilter.ALL
-                            Surface(
-                                onClick = {
-                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                    showFilterMenu = true
-                                },
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (hasFilter) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (hasFilter) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
-                                ),
-                                modifier = Modifier
-                                    .defaultMinSize(minWidth = 48.dp, minHeight = 40.dp)
-                                    .testTag("motion_filter_menu_button")
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = AppIcons.Filter,
-                                        contentDescription = "Filter motion effects",
-                                        tint = if (hasFilter) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Text(
-                                        text = if (hasFilter) activeFilter.label else "Filter",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = if (hasFilter) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                            }
+                            EditsCustomActionPill(
+                                text = if (hasFilter) activeFilter.label else "Filter",
+                                leadingIcon = AppIcons.Filter,
+                                selected = hasFilter,
+                                onClick = { showFilterMenu = true },
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "motion_filter_menu_button"
+                            )
 
                             DropdownMenu(
                                 expanded = showFilterMenu,
@@ -383,80 +359,70 @@ fun StudioMotionPanel(
 
                     // Active recipe quick customization sliders upfront
                     if (activeRecipeSpec != null) {
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                        EditsCustomSectionContainer {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "${activeRecipeSpec.name} • ${activeRecipeSpec.category.label}",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    StudioBorderlessButton(
-                                        text = "Clear",
-                                        onClick = { onApplyMotionRecipe(null) },
-                                        hapticsEnabled = hapticsEnabled,
-                                        testTag = "motion_recipe_clear_button"
-                                    )
-                                }
-                                var draftRecipeIntensity by remember(selectedClip.id, selectedClip.motionRecipeIntensity) {
-                                    mutableFloatStateOf(selectedClip.motionRecipeIntensity.coerceIn(0.15f, 1.5f))
-                                }
-                                var draftRecipeSpeed by remember(selectedClip.id, selectedClip.motionRecipeSpeed) {
-                                    mutableFloatStateOf(selectedClip.motionRecipeSpeed.coerceIn(0.35f, 2.5f))
-                                }
-                                StudioSlider(
-                                    label = "Intensity",
-                                    valueText = "${(draftRecipeIntensity * 100).toInt()}%",
-                                    value = draftRecipeIntensity,
-                                    valueRange = 0.15f..1.5f,
-                                    compact = true,
-                                    onValueChange = { nextIntensity ->
-                                        draftRecipeIntensity = nextIntensity
-                                        (onPreviewMotionRecipeParams ?: onUpdateMotionRecipeParams)(nextIntensity, draftRecipeSpeed)
-                                    },
-                                    onValueChangeFinished = {
-                                        if (onPreviewMotionRecipeParams != null) {
-                                            onUpdateMotionRecipeParams(draftRecipeIntensity, draftRecipeSpeed)
-                                        }
-                                    },
-                                    hapticsEnabled = hapticsEnabled,
-                                    testTag = "motion_recipe_intensity_slider"
+                                Text(
+                                    text = "${activeRecipeSpec.name} • ${activeRecipeSpec.category.label}",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
                                 )
-                                StudioSlider(
-                                    label = "Speed",
-                                    valueText = String.format(Locale.US, "%.2fx", draftRecipeSpeed),
-                                    value = draftRecipeSpeed,
-                                    valueRange = 0.35f..2.5f,
-                                    compact = true,
-                                    onValueChange = { nextSpeed ->
-                                        draftRecipeSpeed = nextSpeed
-                                        (onPreviewMotionRecipeParams ?: onUpdateMotionRecipeParams)(draftRecipeIntensity, nextSpeed)
-                                    },
-                                    onValueChangeFinished = {
-                                        if (onPreviewMotionRecipeParams != null) {
-                                            onUpdateMotionRecipeParams(draftRecipeIntensity, draftRecipeSpeed)
-                                        }
-                                    },
+                                EditsCustomActionPill(
+                                    text = "Clear",
+                                    onClick = { onApplyMotionRecipe(null) },
                                     hapticsEnabled = hapticsEnabled,
-                                    testTag = "motion_recipe_speed_slider"
+                                    testTag = "motion_recipe_clear_button"
                                 )
                             }
+                            var draftRecipeIntensity by remember(selectedClip.id, selectedClip.motionRecipeIntensity) {
+                                mutableFloatStateOf(selectedClip.motionRecipeIntensity.coerceIn(0.15f, 1.5f))
+                            }
+                            var draftRecipeSpeed by remember(selectedClip.id, selectedClip.motionRecipeSpeed) {
+                                mutableFloatStateOf(selectedClip.motionRecipeSpeed.coerceIn(0.35f, 2.5f))
+                            }
+                            EditsCustomSlider(
+                                label = "Intensity",
+                                valueText = "${(draftRecipeIntensity * 100).toInt()}%",
+                                value = draftRecipeIntensity,
+                                valueRange = 0.15f..1.5f,
+                                compact = true,
+                                onValueChange = { nextIntensity ->
+                                    draftRecipeIntensity = nextIntensity
+                                    (onPreviewMotionRecipeParams ?: onUpdateMotionRecipeParams)(nextIntensity, draftRecipeSpeed)
+                                },
+                                onValueChangeFinished = {
+                                    if (onPreviewMotionRecipeParams != null) {
+                                        onUpdateMotionRecipeParams(draftRecipeIntensity, draftRecipeSpeed)
+                                    }
+                                },
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "motion_recipe_intensity_slider"
+                            )
+                            EditsCustomSlider(
+                                label = "Speed",
+                                valueText = String.format(Locale.US, "%.2fx", draftRecipeSpeed),
+                                value = draftRecipeSpeed,
+                                valueRange = 0.35f..2.5f,
+                                compact = true,
+                                onValueChange = { nextSpeed ->
+                                    draftRecipeSpeed = nextSpeed
+                                    (onPreviewMotionRecipeParams ?: onUpdateMotionRecipeParams)(draftRecipeIntensity, nextSpeed)
+                                },
+                                onValueChangeFinished = {
+                                    if (onPreviewMotionRecipeParams != null) {
+                                        onUpdateMotionRecipeParams(draftRecipeIntensity, draftRecipeSpeed)
+                                    }
+                                },
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "motion_recipe_speed_slider"
+                            )
                         }
                     }
 
@@ -608,14 +574,14 @@ fun StudioMotionPanel(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                StudioBorderlessButton(
+                                EditsCustomActionPill(
                                     text = "In",
                                     selected = !editingOutTransition,
                                     onClick = { editingOutTransition = false },
                                     hapticsEnabled = hapticsEnabled,
                                     testTag = "transition_mode_in"
                                 )
-                                StudioBorderlessButton(
+                                EditsCustomActionPill(
                                     text = "Out",
                                     selected = editingOutTransition,
                                     onClick = { editingOutTransition = true },
@@ -672,7 +638,7 @@ fun StudioMotionPanel(
                             var draftTransitionMs by remember(selectedClip.id, editingOutTransition, activeSpec.durationMs) {
                                 mutableLongStateOf(activeSpec.durationMs.coerceIn(150L, 1500L))
                             }
-                            StudioSlider(
+                            EditsCustomSlider(
                                 label = "Duration",
                                 valueText = "$draftTransitionMs ms",
                                 value = draftTransitionMs.toFloat().coerceIn(150f, 1500f),
@@ -748,22 +714,22 @@ fun StudioMotionPanel(
                         )
                     }
 
-                    StudioExpressiveButtonGroup(
+                    EditsCustomSegmentedBar(
                         items = KEYFRAME_PROPERTY_CHOICES,
                         selectedItem = selectedPropertyChoice,
                         labelFor = { it.label },
                         onSelect = { selectedPropertyChoice = it },
+                        scrollable = true,
                         hapticsEnabled = hapticsEnabled,
                         testTagPrefix = "kf_property"
                     )
 
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(34.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainerLow)
                             .testTag("motion_kf_mini_timeline")
                     ) {
                         Box(
@@ -877,7 +843,7 @@ fun StudioMotionPanel(
                         KeyframeProperty.ANCHOR_X, KeyframeProperty.ANCHOR_Y -> "${(draftKfValue * 100).toInt()}%"
                         else -> String.format("%.2f", draftKfValue)
                     }
-                    StudioSlider(
+                    EditsCustomSlider(
                         label = "${selectedPropertyChoice.label} Value",
                         valueText = formattedValue,
                         value = draftKfValue,
@@ -890,6 +856,7 @@ fun StudioMotionPanel(
                                 selectedCurve.easing
                             )
                         },
+                        hapticsEnabled = hapticsEnabled,
                         testTag = "motion_kf_value_slider"
                     )
 
@@ -908,11 +875,11 @@ fun StudioMotionPanel(
                             hapticsEnabled = hapticsEnabled,
                             testTag = "motion_kf_prev_button"
                         )
-                        StudioBorderlessButton(
+                        EditsCustomActionPill(
                             text = if (kfState == KeyframeButtonState.KEYFRAME_AT_CURRENT_TIME) "Remove ◆" else "+ Keyframe",
                             leadingIcon = if (kfState == KeyframeButtonState.KEYFRAME_AT_CURRENT_TIME) AppIcons.Sweep else AppIcons.Add,
-                            selected = true,
-                            tint = if (kfState == KeyframeButtonState.KEYFRAME_AT_CURRENT_TIME) KimoDesign.colors.destructive else null,
+                            selected = kfState != KeyframeButtonState.KEYFRAME_AT_CURRENT_TIME,
+                            destructive = kfState == KeyframeButtonState.KEYFRAME_AT_CURRENT_TIME,
                             onClick = {
                                 if (kfState == KeyframeButtonState.KEYFRAME_AT_CURRENT_TIME) {
                                     onRemoveKeyframesNearPlayhead()
@@ -938,7 +905,7 @@ fun StudioMotionPanel(
                             testTag = "motion_kf_next_button"
                         )
                         if (onCopyKeyframesAtPlayhead != null) {
-                            StudioBorderlessButton(
+                            EditsCustomActionPill(
                                 text = "Copy",
                                 leadingIcon = AppIcons.Copy,
                                 enabled = hasKeyframeNearPlayhead,
@@ -948,7 +915,7 @@ fun StudioMotionPanel(
                             )
                         }
                         if (onPasteKeyframesAtPlayhead != null) {
-                            StudioBorderlessButton(
+                            EditsCustomActionPill(
                                 text = if (copiedKeyframesCount > 0) "Paste ($copiedKeyframesCount)" else "Paste",
                                 leadingIcon = AppIcons.Paste,
                                 enabled = copiedKeyframesCount > 0,
@@ -958,10 +925,10 @@ fun StudioMotionPanel(
                             )
                         }
                         if (activeSelectedKf != null && onDeleteKeyframeById != null) {
-                            StudioBorderlessButton(
+                            EditsCustomActionPill(
                                 text = "Delete",
                                 leadingIcon = AppIcons.Delete,
-                                tint = KimoDesign.colors.destructive,
+                                destructive = true,
                                 onClick = {
                                     onDeleteKeyframeById(activeSelectedKf.id)
                                     selectedKfId = null
@@ -971,7 +938,7 @@ fun StudioMotionPanel(
                             )
                         }
                         if (onResetKeyframeProperty != null) {
-                            StudioBorderlessButton(
+                            EditsCustomActionPill(
                                 text = "Reset ${selectedPropertyChoice.label}",
                                 leadingIcon = AppIcons.Reset,
                                 onClick = { onResetKeyframeProperty(selectedPropertyChoice.property) },
@@ -992,7 +959,7 @@ fun StudioMotionPanel(
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface
                         )
-                        StudioBorderlessButton(
+                        EditsCustomActionPill(
                             text = if (showAdvancedCurve) "Hide Graph" else "Edit Curve",
                             leadingIcon = if (showAdvancedCurve) AppIcons.ExpandLess else AppIcons.ExpandMore,
                             onClick = { showAdvancedCurve = !showAdvancedCurve },
@@ -1018,7 +985,7 @@ fun StudioMotionPanel(
                     ) {
                         friendlyPresets.forEach { (label, spec, tag) ->
                             val isSelected = activeEasingLabel.equals(label, ignoreCase = true)
-                            com.kimo.design.components.StudioSelectableChip(
+                            EditsCustomChip(
                                 label = label,
                                 selected = isSelected,
                                 onClick = {
@@ -1078,40 +1045,14 @@ fun StudioMotionPanel(
 
                 Box {
                     val hasFilter = looksFilter != LooksFilterMode.ALL
-                    Surface(
-                        onClick = {
-                            KimoHaptics.performSnapTick(view, hapticsEnabled)
-                            showLooksFilterMenu = true
-                        },
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (hasFilter) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-                        border = BorderStroke(
-                            1.dp,
-                            if (hasFilter) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
-                        ),
-                        modifier = Modifier
-                            .defaultMinSize(minWidth = 48.dp, minHeight = 40.dp)
-                            .testTag("effects_filter_menu_button")
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
-                        ) {
-                            Icon(
-                                imageVector = AppIcons.Filter,
-                                contentDescription = "Filter looks",
-                                tint = if (hasFilter) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = if (hasFilter) looksFilter.label else "Filter",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (hasFilter) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                    }
+                    EditsCustomActionPill(
+                        text = if (hasFilter) looksFilter.label else "Filter",
+                        leadingIcon = AppIcons.Filter,
+                        selected = hasFilter,
+                        onClick = { showLooksFilterMenu = true },
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "effects_filter_menu_button"
+                    )
 
                     DropdownMenu(
                         expanded = showLooksFilterMenu,
@@ -1195,7 +1136,7 @@ fun StudioMotionPanel(
                     ) {
                         activePresetEffects.forEach { eff ->
                             val label = VisualEffectPresetId.entries.firstOrNull { it.effectType == eff.effectType }?.label ?: eff.effectType
-                            com.kimo.design.components.StudioSelectableChip(
+                            EditsCustomChip(
                                 label = label,
                                 selected = eff.effectType == focusedEffect.effectType,
                                 onClick = { selectedEffectType = eff.effectType },
@@ -1212,7 +1153,7 @@ fun StudioMotionPanel(
                 var draftEffectIntensity by remember(selectedClip.id, focusedEffect.effectType, focusedEffect.intensity) {
                     mutableFloatStateOf(focusedEffect.intensity.coerceIn(0.05f, 1f))
                 }
-                StudioSlider(
+                EditsCustomSlider(
                     label = "$presetName Strength",
                     valueText = "${(draftEffectIntensity * 100).toInt()}%",
                     value = draftEffectIntensity,
@@ -1226,6 +1167,7 @@ fun StudioMotionPanel(
                             onUpdateEffectIntensity(focusedEffect.effectType, draftEffectIntensity)
                         }
                     },
+                    hapticsEnabled = hapticsEnabled,
                     testTag = "effect_slider_${focusedEffect.effectType}"
                 )
             }

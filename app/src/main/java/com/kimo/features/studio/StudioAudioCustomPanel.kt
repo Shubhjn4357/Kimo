@@ -1,7 +1,6 @@
 package com.kimo.features.studio
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -12,7 +11,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,10 +19,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -40,7 +36,6 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -60,13 +55,15 @@ import com.kimo.core.playback.StudioCompositionFactory
 import com.kimo.core.ui.icons.AppIcons
 import com.kimo.core.ui.icons.AudioIcons
 import com.kimo.core.ui.icons.EditorIcons
+import com.kimo.design.components.EditsCustomActionPill
+import com.kimo.design.components.EditsCustomChip
+import com.kimo.design.components.EditsCustomDivider
+import com.kimo.design.components.EditsCustomSectionContainer
+import com.kimo.design.components.EditsCustomSegmentedBar
+import com.kimo.design.components.EditsCustomSlider
+import com.kimo.design.components.EditsCustomToggleRow
 import com.kimo.design.components.EditsUnderlineTabRow
-import com.kimo.design.components.StudioBorderlessButton
-import com.kimo.design.components.StudioExpressiveButtonGroup
 import com.kimo.design.components.StudioOdometerText
-import com.kimo.design.components.StudioSelectableChip
-import com.kimo.design.components.StudioSettingSwitchRow
-import com.kimo.design.components.StudioSlider
 import com.kimo.design.tokens.KimoDesign
 import com.kimo.design.tokens.KimoHaptics
 import java.util.Locale
@@ -101,21 +98,23 @@ fun StudioAudioGlobalQuickPanel(
             .testTag("studio_audio_global_panel"),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        StudioSettingSwitchRow(
+        EditsCustomToggleRow(
             title = "Auto Voice Clean",
             leadingIcon = AudioIcons.Waveform,
             leadingIconTint = KimoDesign.colors.trackAudio,
             checked = noiseCleanEnabled,
             onCheckedChange = { checked -> onNoiseCleanChange(checked, noisePreset) },
+            showBottomDivider = false,
             hapticsEnabled = hapticsEnabled,
             testTag = "studio_noise_clean_switch"
         )
         AnimatedVisibility(visible = noiseCleanEnabled) {
-            StudioExpressiveButtonGroup(
+            EditsCustomSegmentedBar(
                 items = NoiseCleanPreset.entries,
                 selectedItem = noisePreset,
                 labelFor = { it.label },
                 onSelect = { preset -> onNoiseCleanChange(true, preset) },
+                scrollable = true,
                 hapticsEnabled = hapticsEnabled,
                 testTagPrefix = "studio_noise_preset"
             )
@@ -133,7 +132,7 @@ fun StudioAudioGlobalQuickPanel(
                 .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            StudioBorderlessButton(
+            EditsCustomActionPill(
                 text = "Mixer & AI",
                 leadingIcon = AudioIcons.Waveform,
                 selected = true,
@@ -141,7 +140,7 @@ fun StudioAudioGlobalQuickPanel(
                 hapticsEnabled = hapticsEnabled,
                 testTag = "audio_open_mixer_voiceover_button"
             )
-            StudioBorderlessButton(
+            EditsCustomActionPill(
                 text = "Remove Fillers",
                 leadingIcon = EditorIcons.Effects,
                 onClick = onOpenFillerRemovalDrawer,
@@ -149,7 +148,7 @@ fun StudioAudioGlobalQuickPanel(
                 testTag = "audio_open_filler_removal_button"
             )
             if (canExtractAudio) {
-                StudioBorderlessButton(
+                EditsCustomActionPill(
                     text = "Extract Audio",
                     leadingIcon = AudioIcons.MusicNote,
                     onClick = onExtractAudioFromVideo,
@@ -226,7 +225,6 @@ fun StudioAudioCustomPanel(
             .testTag("studio_audio_clean_panel"),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Clean clip header & quick mute/reset
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -253,8 +251,8 @@ fun StudioAudioCustomPanel(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                StudioBorderlessButton(
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                EditsCustomActionPill(
                     text = if (spec.muted) "Muted" else "Mute",
                     leadingIcon = if (spec.muted) AudioIcons.VolumeMute else AudioIcons.VolumeOn,
                     selected = spec.muted,
@@ -265,7 +263,7 @@ fun StudioAudioCustomPanel(
                     hapticsEnabled = hapticsEnabled,
                     testTag = "audio_custom_mute_button"
                 )
-                StudioBorderlessButton(
+                EditsCustomActionPill(
                     text = "Reset",
                     leadingIcon = AppIcons.Reset,
                     onClick = onResetAudioFx,
@@ -275,7 +273,6 @@ fun StudioAudioCustomPanel(
             }
         }
 
-        // Visual waveform card with live fade envelope, volume keyframes & playhead
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -348,7 +345,6 @@ fun StudioAudioCustomPanel(
             }
         }
 
-        // Clean 2-tab switch: Essentials (default) vs Tone & Pro
         EditsUnderlineTabRow(
             items = AudioSimpleTab.entries,
             selectedItem = activeTab,
@@ -360,8 +356,7 @@ fun StudioAudioCustomPanel(
 
         when (activeTab) {
             AudioSimpleTab.ESSENTIALS -> {
-                // 1. Core Volume Slider + Keyframe Pill
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                EditsCustomSectionContainer {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -384,36 +379,16 @@ fun StudioAudioCustomPanel(
                                 color = MaterialTheme.colorScheme.primary
                             )
                         }
-                        Surface(
-                            onClick = {
-                                KimoHaptics.performPrimaryAction(view, hapticsEnabled)
-                                onAddVolumeKeyframeAtPlayhead(spec.volume)
-                            },
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier.testTag("audio_custom_add_vol_keyframe")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = EditorIcons.KeyframeFilled,
-                                    contentDescription = "Add Volume Keyframe",
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.size(13.dp)
-                                )
-                                Text(
-                                    text = "+ Keyframe",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                            }
-                        }
+                        EditsCustomChip(
+                            label = "+ Keyframe",
+                            leadingIcon = EditorIcons.KeyframeFilled,
+                            selected = true,
+                            onClick = { onAddVolumeKeyframeAtPlayhead(spec.volume) },
+                            hapticsEnabled = hapticsEnabled,
+                            testTag = "audio_custom_add_vol_keyframe"
+                        )
                     }
-                    StudioSlider(
+                    EditsCustomSlider(
                         label = "",
                         valueText = "",
                         value = spec.volume.coerceIn(0f, 1.5f),
@@ -426,7 +401,6 @@ fun StudioAudioCustomPanel(
                     )
                 }
 
-                // 2. Fade In/Out Crossfade Chips
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -441,7 +415,7 @@ fun StudioAudioCustomPanel(
                     )
                     listOf(0L to "Off", 300L to "0.3s", 600L to "0.6s", 1000L to "1.0s").forEach { (ms, label) ->
                         val targetUs = ms * 1000L
-                        StudioSelectableChip(
+                        EditsCustomChip(
                             label = label,
                             selected = spec.fadeInUs == targetUs && spec.fadeOutUs == targetUs,
                             onClick = {
@@ -454,46 +428,90 @@ fun StudioAudioCustomPanel(
                     }
                 }
 
-                // 3. Auto Voice Clean Switch (+ optional strength slider when enabled)
-                StudioSettingSwitchRow(
-                    title = "Auto Voice Clean",
+                EditsCustomToggleRow(
+                    title = "Pro Voice Clean & De-Echo",
                     leadingIcon = AudioIcons.Waveform,
                     leadingIconTint = KimoDesign.colors.trackAudio,
                     checked = effectiveNoiseClean,
                     onCheckedChange = { checked ->
                         onBeginEdit()
-                        onUpdateAudioSpec(spec.copy(noiseCleanEnabled = checked))
+                        onUpdateAudioSpec(
+                            spec.copy(
+                                noiseCleanEnabled = checked,
+                                deClickSmoothEnabled = checked
+                            )
+                        )
                         onNoiseCleanChange?.invoke(checked, noisePreset)
                     },
+                    showBottomDivider = effectiveNoiseClean,
                     hapticsEnabled = hapticsEnabled,
                     testTag = "studio_noise_clean_switch"
                 )
                 AnimatedVisibility(visible = effectiveNoiseClean) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    EditsCustomSectionContainer {
                         if (onNoiseCleanChange != null) {
-                            StudioExpressiveButtonGroup(
+                            EditsCustomSegmentedBar(
                                 items = NoiseCleanPreset.entries,
                                 selectedItem = noisePreset,
                                 labelFor = { it.label },
-                                onSelect = { preset -> onNoiseCleanChange(true, preset) },
+                                onSelect = { preset ->
+                                    onBeginEdit()
+                                    onUpdateAudioSpec(
+                                        spec.copy(
+                                            noiseCleanEnabled = true,
+                                            preset = preset,
+                                            suppressionStrength = preset.suppressionStrength,
+                                            voiceIsolationLevel = preset.voiceIsolation,
+                                            deReverbStrength = preset.deReverbStrength,
+                                            deClickSmoothEnabled = true
+                                        )
+                                    )
+                                    onNoiseCleanChange(true, preset)
+                                },
+                                scrollable = true,
                                 hapticsEnabled = hapticsEnabled,
                                 testTagPrefix = "studio_noise_preset"
                             )
                         }
-                        StudioSlider(
-                            label = "Cleanup Strength",
+                        EditsCustomSlider(
+                            label = "Voice Clean Strength",
                             valueText = "${(spec.suppressionStrength * 100f).roundToInt()}%",
                             value = spec.suppressionStrength.coerceIn(0f, 1f),
-                            onValueChange = { onUpdateAudioSpec(spec.copy(suppressionStrength = it)) },
+                            onValueChange = { strength ->
+                                onUpdateAudioSpec(
+                                    spec.copy(
+                                        noiseCleanEnabled = true,
+                                        suppressionStrength = strength,
+                                        voiceIsolationLevel = (strength * 0.96f).coerceIn(0f, 1f),
+                                        deReverbStrength = (strength * 0.85f).coerceIn(0f, 1f),
+                                        deClickSmoothEnabled = true
+                                    )
+                                )
+                            },
                             valueRange = 0f..1f,
                             compact = true,
                             hapticsEnabled = hapticsEnabled,
                             testTag = "audio_custom_suppression_slider"
                         )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            EditsCustomChip(
+                                label = "Smooth Buffer & Clicks",
+                                selected = spec.deClickSmoothEnabled,
+                                onClick = {
+                                    onBeginEdit()
+                                    onUpdateAudioSpec(spec.copy(deClickSmoothEnabled = !spec.deClickSmoothEnabled))
+                                },
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "audio_custom_debuffer_chip"
+                            )
+                        }
                     }
                 }
 
-                // 4. 3 Big Action Tiles: Music & SFX | Voiceover | Captions
                 if (onOpenSoundLibrary != null && onOpenVoiceoverRecordBar != null && onOpenSubtitlesDrawer != null) {
                     AudioStudioActionTilesRow(
                         subtitlesCount = subtitlesCount,
@@ -506,7 +524,6 @@ fun StudioAudioCustomPanel(
             }
 
             AudioSimpleTab.TONE_PRO -> {
-                // 1. Pro Audio Actions (Mixer & AI, Remove Fillers, Extract Audio, Link/Unlink, Beat Detect, Split Beat)
                 if (onOpenAudioMixerDrawer != null || onOpenFillerRemovalDrawer != null ||
                     canExtractAudio || canToggleAudioLink || onDetectBeats != null
                 ) {
@@ -522,7 +539,7 @@ fun StudioAudioCustomPanel(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         if (onOpenAudioMixerDrawer != null) {
-                            StudioBorderlessButton(
+                            EditsCustomActionPill(
                                 text = "Mixer & AI",
                                 leadingIcon = AudioIcons.Waveform,
                                 selected = true,
@@ -532,7 +549,7 @@ fun StudioAudioCustomPanel(
                             )
                         }
                         if (onOpenFillerRemovalDrawer != null) {
-                            StudioBorderlessButton(
+                            EditsCustomActionPill(
                                 text = "Remove Fillers",
                                 leadingIcon = EditorIcons.Effects,
                                 onClick = onOpenFillerRemovalDrawer,
@@ -541,7 +558,7 @@ fun StudioAudioCustomPanel(
                             )
                         }
                         if (canExtractAudio && onExtractAudioFromVideo != null) {
-                            StudioBorderlessButton(
+                            EditsCustomActionPill(
                                 text = "Extract Audio",
                                 leadingIcon = AudioIcons.Waveform,
                                 onClick = onExtractAudioFromVideo,
@@ -550,7 +567,7 @@ fun StudioAudioCustomPanel(
                             )
                         }
                         if (canToggleAudioLink && onRelinkOrDetachAudio != null) {
-                            StudioBorderlessButton(
+                            EditsCustomActionPill(
                                 text = if (isAudioLinked) "Unlink Audio" else "Link Audio",
                                 leadingIcon = if (isAudioLinked) AppIcons.LinkOff else AppIcons.Link,
                                 selected = isAudioLinked,
@@ -560,7 +577,7 @@ fun StudioAudioCustomPanel(
                             )
                         }
                         if (onDetectBeats != null) {
-                            StudioBorderlessButton(
+                            EditsCustomActionPill(
                                 text = "Detect Beats",
                                 leadingIcon = AudioIcons.Waveform,
                                 selected = clip.beatMarkersUs.isNotEmpty(),
@@ -570,7 +587,7 @@ fun StudioAudioCustomPanel(
                             )
                         }
                         if (onSplitClipAtNextBeat != null) {
-                            StudioBorderlessButton(
+                            EditsCustomActionPill(
                                 text = "Split Beat",
                                 leadingIcon = EditorIcons.Split,
                                 onClick = onSplitClipAtNextBeat,
@@ -579,10 +596,9 @@ fun StudioAudioCustomPanel(
                             )
                         }
                     }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
+                    EditsCustomDivider()
                 }
 
-                // 2. Voice Tone Presets
                 Text(
                     text = "Voice Tone",
                     style = MaterialTheme.typography.labelMedium,
@@ -596,7 +612,7 @@ fun StudioAudioCustomPanel(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     VoiceCharacterPreset.entries.forEach { preset ->
-                        StudioSelectableChip(
+                        EditsCustomChip(
                             label = preset.label,
                             selected = spec.voiceProfile == preset,
                             onClick = {
@@ -609,12 +625,11 @@ fun StudioAudioCustomPanel(
                     }
                 }
 
-                // 3. Precision Fade, Speed & Pitch + Loudness Normalize
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    StudioSlider(
+                    EditsCustomSlider(
                         label = "Fade In",
                         valueText = "${spec.fadeInUs / 1000L}ms",
                         value = (spec.fadeInUs / 1000L).toFloat().coerceIn(0f, 3000f),
@@ -626,7 +641,7 @@ fun StudioAudioCustomPanel(
                         modifier = Modifier.weight(1f),
                         testTag = "audio_custom_fade_in_slider"
                     )
-                    StudioSlider(
+                    EditsCustomSlider(
                         label = "Fade Out",
                         valueText = "${spec.fadeOutUs / 1000L}ms",
                         value = (spec.fadeOutUs / 1000L).toFloat().coerceIn(0f, 3000f),
@@ -643,7 +658,7 @@ fun StudioAudioCustomPanel(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    StudioSlider(
+                    EditsCustomSlider(
                         label = "Speed",
                         valueText = String.format(Locale.US, "%.2fx", clip.speed),
                         value = clip.speed.coerceIn(0.25f, 4.0f),
@@ -654,7 +669,7 @@ fun StudioAudioCustomPanel(
                         modifier = Modifier.weight(1f),
                         testTag = "audio_custom_speed_slider"
                     )
-                    StudioSlider(
+                    EditsCustomSlider(
                         label = "Pitch",
                         valueText = String.format(Locale.US, "%.2fx", spec.pitchFactor),
                         value = spec.pitchFactor.coerceIn(0.65f, 1.45f),
@@ -667,7 +682,7 @@ fun StudioAudioCustomPanel(
                         testTag = "audio_custom_pitch_slider"
                     )
                 }
-                StudioSettingSwitchRow(
+                EditsCustomToggleRow(
                     title = "Normalize Loudness (-16 LUFS)",
                     leadingIcon = EditorIcons.Tune,
                     leadingIconTint = MaterialTheme.colorScheme.primary,
@@ -680,7 +695,7 @@ fun StudioAudioCustomPanel(
                     testTag = "audio_custom_normalize_switch"
                 )
                 if (effectiveNoiseClean) {
-                    StudioSlider(
+                    EditsCustomSlider(
                         label = "Voice Clarity",
                         valueText = "${(spec.voiceClarityBoost * 100f).roundToInt()}%",
                         value = spec.voiceClarityBoost.coerceIn(0f, 1f),
@@ -692,7 +707,6 @@ fun StudioAudioCustomPanel(
                     )
                 }
 
-                // 4. 3-Band EQ + Live Curve
                 val eqCurveColor = MaterialTheme.colorScheme.primary
                 val eqGuideColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
                 Box(
@@ -731,34 +745,37 @@ fun StudioAudioCustomPanel(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    StudioSlider(
+                    EditsCustomSlider(
                         label = "Low",
                         valueText = "${spec.eqLowDb.roundToInt()}dB",
                         value = spec.eqLowDb.coerceIn(-12f, 12f),
                         onValueChange = { onUpdateAudioSpec(spec.copy(eqLowDb = it)) },
                         valueRange = -12f..12f,
+                        bipolar = true,
                         compact = true,
                         hapticsEnabled = hapticsEnabled,
                         modifier = Modifier.weight(1f),
                         testTag = "audio_custom_eq_low_slider"
                     )
-                    StudioSlider(
+                    EditsCustomSlider(
                         label = "Mid",
                         valueText = "${spec.eqMidDb.roundToInt()}dB",
                         value = spec.eqMidDb.coerceIn(-12f, 12f),
                         onValueChange = { onUpdateAudioSpec(spec.copy(eqMidDb = it)) },
                         valueRange = -12f..12f,
+                        bipolar = true,
                         compact = true,
                         hapticsEnabled = hapticsEnabled,
                         modifier = Modifier.weight(1f),
                         testTag = "audio_custom_eq_mid_slider"
                     )
-                    StudioSlider(
+                    EditsCustomSlider(
                         label = "High",
                         valueText = "${spec.eqHighDb.roundToInt()}dB",
                         value = spec.eqHighDb.coerceIn(-12f, 12f),
                         onValueChange = { onUpdateAudioSpec(spec.copy(eqHighDb = it)) },
                         valueRange = -12f..12f,
+                        bipolar = true,
                         compact = true,
                         hapticsEnabled = hapticsEnabled,
                         modifier = Modifier.weight(1f),
@@ -766,12 +783,11 @@ fun StudioAudioCustomPanel(
                     )
                 }
 
-                // 5. Dynamics, Reverb, Pan & Channels
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    StudioSlider(
+                    EditsCustomSlider(
                         label = "Compressor",
                         valueText = "${(spec.compressionAmount * 100f).roundToInt()}%",
                         value = spec.compressionAmount.coerceIn(0f, 1f),
@@ -782,7 +798,7 @@ fun StudioAudioCustomPanel(
                         modifier = Modifier.weight(1f),
                         testTag = "audio_custom_compressor_slider"
                     )
-                    StudioSlider(
+                    EditsCustomSlider(
                         label = "Room Reverb",
                         valueText = "${(spec.reverbWetMix * 100f).roundToInt()}%",
                         value = spec.reverbWetMix.coerceIn(0f, 0.75f),
@@ -801,19 +817,20 @@ fun StudioAudioCustomPanel(
                     panPct > 3 -> "R ${panPct}%"
                     else -> "Center"
                 }
-                StudioSlider(
+                EditsCustomSlider(
                     label = "Stereo Pan",
                     valueText = panLabel,
                     value = spec.pan.coerceIn(-1f, 1f),
                     onValueChange = { onUpdateAudioSpec(spec.copy(pan = it)) },
                     onValueChangeFinished = onBeginEdit,
                     valueRange = -1f..1f,
+                    bipolar = true,
                     compact = true,
                     hapticsEnabled = hapticsEnabled,
                     testTag = "audio_custom_pan_slider"
                 )
 
-                StudioExpressiveButtonGroup(
+                EditsCustomSegmentedBar(
                     items = AudioChannelMode.entries,
                     selectedItem = spec.channelMode,
                     labelFor = { it.label },
@@ -821,11 +838,12 @@ fun StudioAudioCustomPanel(
                         onBeginEdit()
                         onUpdateAudioSpec(spec.copy(channelMode = mode))
                     },
+                    scrollable = true,
                     hapticsEnabled = hapticsEnabled,
                     testTagPrefix = "audio_custom_channel"
                 )
 
-                StudioSettingSwitchRow(
+                EditsCustomToggleRow(
                     title = "Auto-Duck Music under Voice",
                     leadingIcon = AudioIcons.VolumeOn,
                     leadingIconTint = KimoDesign.colors.trackAudio,
@@ -841,7 +859,7 @@ fun StudioAudioCustomPanel(
                     val hasEnvelopePoints = remember(clip.keyframes) {
                         clip.keyframes.any { it.enabled && it.property == KeyframeProperty.VOLUME }
                     }
-                    StudioSlider(
+                    EditsCustomSlider(
                         label = "Duck Depth",
                         valueText = "${spec.autoDuckDepthDb.roundToInt()} dB",
                         value = spec.autoDuckDepthDb.coerceIn(-24f, -4f),
@@ -862,7 +880,7 @@ fun StudioAudioCustomPanel(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         if (onApplyAutoDuckingEnvelope != null) {
-                            StudioBorderlessButton(
+                            EditsCustomActionPill(
                                 text = "Apply Speech Duck",
                                 leadingIcon = AppIcons.Sparkle,
                                 selected = spec.autoDuckEnabled && hasEnvelopePoints,
@@ -872,7 +890,7 @@ fun StudioAudioCustomPanel(
                             )
                         }
                         if (onToggleEnvelopeEditMode != null) {
-                            StudioBorderlessButton(
+                            EditsCustomActionPill(
                                 text = if (isEnvelopeEditMode) "Envelope ON" else "Edit Curve",
                                 leadingIcon = AudioIcons.VolumeOn,
                                 selected = isEnvelopeEditMode,
@@ -882,7 +900,7 @@ fun StudioAudioCustomPanel(
                             )
                         }
                         if (onClearVolumeEnvelope != null && hasEnvelopePoints) {
-                            StudioBorderlessButton(
+                            EditsCustomActionPill(
                                 text = "Clear Curve",
                                 leadingIcon = AppIcons.Refresh,
                                 onClick = onClearVolumeEnvelope,
@@ -892,7 +910,7 @@ fun StudioAudioCustomPanel(
                         }
                     }
                 }
-                StudioSettingSwitchRow(
+                EditsCustomToggleRow(
                     title = "Loop Clip",
                     leadingIcon = AppIcons.Refresh,
                     leadingIconTint = MaterialTheme.colorScheme.primary,
@@ -901,11 +919,12 @@ fun StudioAudioCustomPanel(
                         onBeginEdit()
                         onUpdateAudioSpec(spec.copy(loopEnabled = it))
                     },
+                    showBottomDivider = effectiveNoiseClean,
                     hapticsEnabled = hapticsEnabled,
                     testTag = "audio_custom_loop_switch"
                 )
                 if (effectiveNoiseClean) {
-                    StudioSettingSwitchRow(
+                    EditsCustomToggleRow(
                         title = "DeepFilterNet AI Echo & Noise",
                         leadingIcon = AppIcons.Sparkle,
                         leadingIconTint = KimoDesign.colors.info,
@@ -914,12 +933,12 @@ fun StudioAudioCustomPanel(
                             onBeginEdit()
                             onUpdateAudioSpec(spec.copy(deepFilterEnabled = it))
                         },
+                        showBottomDivider = false,
                         hapticsEnabled = hapticsEnabled,
                         testTag = "audio_custom_deepfilter_switch"
                     )
                 }
 
-                // 6. Collapsible J/L-Cut & Fine Trim
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -967,7 +986,7 @@ fun StudioAudioCustomPanel(
                                 Triple("L-Cut 0.8s", 0L, 800L),
                                 Triple("Both 0.6s", 600L, 600L)
                             ).forEachIndexed { idx, (label, jMs, lMs) ->
-                                StudioSelectableChip(
+                                EditsCustomChip(
                                     label = label,
                                     selected = spec.jCutLeadMs == jMs && spec.lCutTrailMs == lMs,
                                     onClick = {
@@ -985,22 +1004,22 @@ fun StudioAudioCustomPanel(
                                 .horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            StudioBorderlessButton(
+                            EditsCustomActionPill(
                                 text = "Start -0.25s",
                                 onClick = { onTrimStartDeltaMs(-250L) },
                                 hapticsEnabled = hapticsEnabled
                             )
-                            StudioBorderlessButton(
+                            EditsCustomActionPill(
                                 text = "Start +0.25s",
                                 onClick = { onTrimStartDeltaMs(250L) },
                                 hapticsEnabled = hapticsEnabled
                             )
-                            StudioBorderlessButton(
+                            EditsCustomActionPill(
                                 text = "End -0.25s",
                                 onClick = { onTrimEndDeltaMs(-250L) },
                                 hapticsEnabled = hapticsEnabled
                             )
-                            StudioBorderlessButton(
+                            EditsCustomActionPill(
                                 text = "End +0.25s",
                                 onClick = { onTrimEndDeltaMs(250L) },
                                 hapticsEnabled = hapticsEnabled
@@ -1010,7 +1029,7 @@ fun StudioAudioCustomPanel(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            StudioBorderlessButton(
+                            EditsCustomActionPill(
                                 text = "Split at Playhead",
                                 leadingIcon = EditorIcons.Split,
                                 onClick = onSplitAtPlayhead,
@@ -1018,7 +1037,7 @@ fun StudioAudioCustomPanel(
                                 modifier = Modifier.weight(1f),
                                 testTag = "audio_custom_split_button"
                             )
-                            StudioBorderlessButton(
+                            EditsCustomActionPill(
                                 text = "Replace Audio",
                                 leadingIcon = AudioIcons.MusicNote,
                                 selected = true,
@@ -1088,48 +1107,43 @@ private fun AudioBigTile(
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
-    Surface(
-        onClick = {
-            KimoHaptics.performSegmentSelect(view, hapticsEnabled)
-            onClick()
-        },
-        shape = RoundedCornerShape(14.dp),
-        color = if (active) {
-            MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-        } else {
-            Color(0xFF171C26)
-        },
-        border = BorderStroke(
-            width = 0.8.dp,
-            color = if (active) {
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
-            } else {
-                Color(0xFF2B3344)
-            }
-        ),
+    val bgColor = if (active) {
+        MaterialTheme.colorScheme.onSurface
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.78f)
+    }
+    val fgColor = if (active) {
+        MaterialTheme.colorScheme.surface
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterVertically),
         modifier = modifier
             .defaultMinSize(minHeight = 56.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(bgColor)
+            .clickable {
+                KimoHaptics.performSegmentSelect(view, hapticsEnabled)
+                onClick()
+            }
+            .padding(horizontal = 8.dp, vertical = 10.dp)
             .testTag(testTag)
     ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(5.dp),
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = if (active) MaterialTheme.colorScheme.primary else Color.White,
-                modifier = Modifier.size(20.dp)
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = Color.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = fgColor,
+            modifier = Modifier.size(20.dp)
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = fgColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }

@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -34,7 +33,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
@@ -51,11 +49,12 @@ import com.kimo.core.model.VideoMaskShape
 import com.kimo.core.model.VideoMaskSpec
 import com.kimo.core.rendering.StudioCompositingEngine.toComposeBlendMode
 import com.kimo.core.ui.icons.AppIcons
-import com.kimo.core.ui.icons.EditorIcons
+import com.kimo.design.components.EditsCustomActionPill
+import com.kimo.design.components.EditsCustomChip
+import com.kimo.design.components.EditsCustomSegmentedBar
+import com.kimo.design.components.EditsCustomSlider
 import com.kimo.design.components.EditsUnderlineTabRow
-import com.kimo.design.components.StudioExpressiveButtonGroup
-import com.kimo.design.components.StudioSelectableChip
-import com.kimo.design.components.StudioSlider
+import com.kimo.design.tokens.KimoDesign
 import com.kimo.design.tokens.KimoHaptics
 import kotlin.math.PI
 import kotlin.math.cos
@@ -82,11 +81,11 @@ private val CHROMA_PRESET_COLORS = listOf(
 )
 
 /**
- * CapCut + LumaFusion hybrid Phase 1 Pro Compositing Panel:
+ * Integrated Edits-style Pro Compositing Panel:
  * - Blend tab: visual dual-circle blend preview cards + live opacity scrub
- * - Mask tab: 6 parametric shapes + Invert + Keyframe + Feather/Rotation/Corner sliders (synced live with canvas)
- * - Chroma tab: 4x on-canvas eyedropper loupe toggle + preset swatches + Strength/Feather/Spill + B&W Matte view
- * - Global "+ Adjust Layer" quick button to drop an Adjustment Layer across all tracks below
+ * - Mask tab: 6 parametric shapes + Invert + Keyframe + Feather/Rotation/Corner sliders
+ * - Chroma tab: on-canvas eyedropper loupe toggle + preset swatches + Strength/Feather/Spill + B&W Matte view
+ * - Global "+ Adjust" quick pill to drop an Adjustment Layer across all tracks below
  */
 @Composable
 fun StudioCompositingPanel(
@@ -125,13 +124,12 @@ fun StudioCompositingPanel(
             .fillMaxWidth()
             .testTag("studio_compositing_panel")
     ) {
-        // Header row: 4-way segmented pill + "+ Adjust" Global Adjustment Layer shortcut
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            StudioExpressiveButtonGroup(
+            EditsCustomSegmentedBar(
                 items = StudioCompositeTab.entries,
                 selectedItem = activeTab,
                 labelFor = { it.label },
@@ -147,37 +145,17 @@ fun StudioCompositingPanel(
                 testTagPrefix = "composite_tab"
             )
 
-            Surface(
+            EditsCustomActionPill(
+                text = "Adjust",
+                leadingIcon = AppIcons.Add,
+                selected = true,
                 onClick = {
                     KimoHaptics.performConfirm(view, hapticsEnabled)
                     onAddAdjustmentLayer()
                 },
-                shape = CircleShape,
-                color = Color(0xFF4F46E5).copy(alpha = 0.24f),
-                border = BorderStroke(1.dp, Color(0xFF818CF8)),
-                modifier = Modifier
-                    .defaultMinSize(minHeight = 36.dp)
-                    .testTag("composite_add_adjustment_layer_btn")
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                ) {
-                    Icon(
-                        imageVector = AppIcons.Add,
-                        contentDescription = "Add adjustment layer",
-                        tint = Color(0xFFA5B4FC),
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Text(
-                        text = "Adjust",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color(0xFFE0E7FF)
-                    )
-                }
-            }
+                hapticsEnabled = hapticsEnabled,
+                testTag = "composite_add_adjustment_layer_btn"
+            )
         }
 
         if (selectedClip == null) {
@@ -259,6 +237,8 @@ private fun BlendModeSubPanel(
     onUpdateBlendMode: (ClipBlendMode, Float?) -> Unit
 ) {
     val view = LocalView.current
+    val blendCircleA = MaterialTheme.colorScheme.primary
+    val blendCircleB = MaterialTheme.colorScheme.tertiary
     Row(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier
@@ -267,64 +247,62 @@ private fun BlendModeSubPanel(
     ) {
         ClipBlendMode.entries.forEach { mode ->
             val selected = mode == currentMode
-            Surface(
-                onClick = {
-                    KimoHaptics.performSnapTick(view, hapticsEnabled)
-                    onUpdateBlendMode(mode, null)
-                },
-                shape = RoundedCornerShape(12.dp),
-                color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f) else Color(0xFF171A21),
-                border = BorderStroke(
-                    width = if (selected) 1.4.dp else 0.7.dp,
-                    color = if (selected) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.12f)
-                ),
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier
                     .width(68.dp)
+                    .defaultMinSize(minHeight = 56.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(
+                        if (selected) MaterialTheme.colorScheme.onSurface
+                        else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f)
+                    )
+                    .clickable {
+                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                        onUpdateBlendMode(mode, null)
+                    }
+                    .padding(vertical = 7.dp, horizontal = 4.dp)
                     .testTag("blend_mode_card_${mode.name.lowercase()}")
             ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier.padding(vertical = 7.dp, horizontal = 4.dp)
+                Canvas(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                 ) {
-                    Canvas(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0xFF0E1118))
-                            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                    ) {
-                        val r = size.minDimension * 0.34f
-                        drawCircle(
-                            color = Color(0xFF38BDF8),
-                            radius = r,
-                            center = Offset(size.width * 0.38f, size.height * 0.52f)
-                        )
-                        drawCircle(
-                            color = Color(0xFFF59E0B),
-                            radius = r,
-                            center = Offset(size.width * 0.64f, size.height * 0.48f),
-                            blendMode = mode.toComposeBlendMode()
-                        )
-                    }
-                    Text(
-                        text = mode.label,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        color = if (selected) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.85f),
-                        maxLines = 1
+                    val r = size.minDimension * 0.34f
+                    drawCircle(
+                        color = blendCircleA,
+                        radius = r,
+                        center = Offset(size.width * 0.38f, size.height * 0.52f)
+                    )
+                    drawCircle(
+                        color = blendCircleB,
+                        radius = r,
+                        center = Offset(size.width * 0.64f, size.height * 0.48f),
+                        blendMode = mode.toComposeBlendMode()
                     )
                 }
+                Text(
+                    text = mode.label,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    color = if (selected) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1
+                )
             }
         }
     }
 
-    StudioSlider(
+    EditsCustomSlider(
         label = "Layer Opacity",
         value = currentOpacity,
         valueRange = 0f..1f,
         valueText = "${(currentOpacity * 100f).roundToInt()}%",
         onValueChange = { next -> onUpdateBlendMode(currentMode, next) },
+        hapticsEnabled = hapticsEnabled,
         testTag = "composite_blend_opacity_slider"
     )
 }
@@ -347,93 +325,90 @@ private fun VideoMaskSubPanel(
     ) {
         VideoMaskShape.entries.forEach { shape ->
             val selected = mask.shape == shape
-            Surface(
-                onClick = {
-                    KimoHaptics.performSnapTick(view, hapticsEnabled)
-                    val next = if (shape == VideoMaskShape.NONE) {
-                        VideoMaskSpec(shape = VideoMaskShape.NONE)
-                    } else if (!mask.isActive) {
-                        VideoMaskSpec(shape = shape)
-                    } else {
-                        mask.copy(shape = shape)
-                    }
-                    onUpdateVideoMask(next, true)
-                },
-                shape = RoundedCornerShape(12.dp),
-                color = if (selected) Color(0xFFF5C451).copy(alpha = 0.18f) else Color(0xFF171A21),
-                border = BorderStroke(
-                    width = if (selected) 1.4.dp else 0.7.dp,
-                    color = if (selected) Color(0xFFF5C451) else Color.White.copy(alpha = 0.12f)
-                ),
+            val fgColor = if (selected) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.onSurface
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier
                     .width(62.dp)
+                    .defaultMinSize(minHeight = 52.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(
+                        if (selected) MaterialTheme.colorScheme.onSurface
+                        else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f)
+                    )
+                    .clickable {
+                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                        val next = if (shape == VideoMaskShape.NONE) {
+                            VideoMaskSpec(shape = VideoMaskShape.NONE)
+                        } else if (!mask.isActive) {
+                            VideoMaskSpec(shape = shape)
+                        } else {
+                            mask.copy(shape = shape)
+                        }
+                        onUpdateVideoMask(next, true)
+                    }
+                    .padding(vertical = 7.dp, horizontal = 4.dp)
                     .testTag("video_mask_shape_${shape.name.lowercase()}")
             ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier.padding(vertical = 7.dp, horizontal = 4.dp)
-                ) {
-                    Canvas(modifier = Modifier.size(22.dp)) {
-                        val stroke = Stroke(width = 1.8.dp.toPx())
-                        val tint = if (selected) Color(0xFFF5C451) else Color.White.copy(alpha = 0.78f)
-                        when (shape) {
-                            VideoMaskShape.NONE -> {
-                                drawCircle(color = tint.copy(alpha = 0.6f), radius = size.minDimension * 0.4f, style = stroke)
-                                drawLine(color = tint, start = Offset(4f, size.height - 4f), end = Offset(size.width - 4f, 4f), strokeWidth = 1.8.dp.toPx())
-                            }
-                            VideoMaskShape.LINEAR -> {
-                                drawLine(color = tint, start = Offset(2f, size.height * 0.5f), end = Offset(size.width - 2f, size.height * 0.5f), strokeWidth = 2.dp.toPx())
-                                drawRect(color = tint.copy(alpha = 0.25f), topLeft = Offset(2f, 2f), size = Size(size.width - 4f, size.height * 0.5f - 2f))
-                            }
-                            VideoMaskShape.MIRROR -> {
-                                drawLine(color = tint, start = Offset(2f, size.height * 0.28f), end = Offset(size.width - 2f, size.height * 0.28f), strokeWidth = 1.8.dp.toPx())
-                                drawLine(color = tint, start = Offset(2f, size.height * 0.72f), end = Offset(size.width - 2f, size.height * 0.72f), strokeWidth = 1.8.dp.toPx())
-                            }
-                            VideoMaskShape.CIRCLE -> {
-                                drawCircle(color = tint, radius = size.minDimension * 0.42f, style = stroke)
-                            }
-                            VideoMaskShape.RECTANGLE -> {
-                                drawRoundRect(color = tint, topLeft = Offset(3f, 5f), size = Size(size.width - 6f, size.height - 10f), cornerRadius = CornerRadius(4f, 4f), style = stroke)
-                            }
-                            VideoMaskShape.HEART -> {
-                                val p = Path().apply {
-                                    val steps = 24
-                                    for (i in 0..steps) {
-                                        val t = (i.toFloat() / steps) * 2.0 * PI
-                                        val hx = (16.0 * sin(t) * sin(t) * sin(t)) / 18.0
-                                        val hy = -(13.0 * cos(t) - 5.0 * cos(2.0 * t) - 2.0 * cos(3.0 * t) - cos(4.0 * t)) / 18.0
-                                        val px = size.width * 0.5f + (hx * size.width * 0.44f).toFloat()
-                                        val py = size.height * 0.5f + (hy * size.height * 0.44f).toFloat()
-                                        if (i == 0) moveTo(px, py) else lineTo(px, py)
-                                    }
-                                    close()
+                Canvas(modifier = Modifier.size(22.dp)) {
+                    val stroke = Stroke(width = 1.8.dp.toPx())
+                    when (shape) {
+                        VideoMaskShape.NONE -> {
+                            drawCircle(color = fgColor.copy(alpha = 0.6f), radius = size.minDimension * 0.4f, style = stroke)
+                            drawLine(color = fgColor, start = Offset(4f, size.height - 4f), end = Offset(size.width - 4f, 4f), strokeWidth = 1.8.dp.toPx())
+                        }
+                        VideoMaskShape.LINEAR -> {
+                            drawLine(color = fgColor, start = Offset(2f, size.height * 0.5f), end = Offset(size.width - 2f, size.height * 0.5f), strokeWidth = 2.dp.toPx())
+                            drawRect(color = fgColor.copy(alpha = 0.25f), topLeft = Offset(2f, 2f), size = Size(size.width - 4f, size.height * 0.5f - 2f))
+                        }
+                        VideoMaskShape.MIRROR -> {
+                            drawLine(color = fgColor, start = Offset(2f, size.height * 0.28f), end = Offset(size.width - 2f, size.height * 0.28f), strokeWidth = 1.8.dp.toPx())
+                            drawLine(color = fgColor, start = Offset(2f, size.height * 0.72f), end = Offset(size.width - 2f, size.height * 0.72f), strokeWidth = 1.8.dp.toPx())
+                        }
+                        VideoMaskShape.CIRCLE -> {
+                            drawCircle(color = fgColor, radius = size.minDimension * 0.42f, style = stroke)
+                        }
+                        VideoMaskShape.RECTANGLE -> {
+                            drawRoundRect(color = fgColor, topLeft = Offset(3f, 5f), size = Size(size.width - 6f, size.height - 10f), cornerRadius = CornerRadius(4f, 4f), style = stroke)
+                        }
+                        VideoMaskShape.HEART -> {
+                            val p = Path().apply {
+                                val steps = 24
+                                for (i in 0..steps) {
+                                    val t = (i.toFloat() / steps) * 2.0 * PI
+                                    val hx = (16.0 * sin(t) * sin(t) * sin(t)) / 18.0
+                                    val hy = -(13.0 * cos(t) - 5.0 * cos(2.0 * t) - 2.0 * cos(3.0 * t) - cos(4.0 * t)) / 18.0
+                                    val px = size.width * 0.5f + (hx * size.width * 0.44f).toFloat()
+                                    val py = size.height * 0.5f + (hy * size.height * 0.44f).toFloat()
+                                    if (i == 0) moveTo(px, py) else lineTo(px, py)
                                 }
-                                drawPath(path = p, color = tint, style = stroke)
+                                close()
                             }
-                            VideoMaskShape.STAR -> {
-                                val p = Path().apply {
-                                    for (i in 0 until 10) {
-                                        val a = -PI / 2.0 + i * (PI / 5.0)
-                                        val r = if (i % 2 == 0) 0.46f else 0.2f
-                                        val px = size.width * 0.5f + (cos(a) * r * size.width).toFloat()
-                                        val py = size.height * 0.5f + (sin(a) * r * size.height).toFloat()
-                                        if (i == 0) moveTo(px, py) else lineTo(px, py)
-                                    }
-                                    close()
+                            drawPath(path = p, color = fgColor, style = stroke)
+                        }
+                        VideoMaskShape.STAR -> {
+                            val p = Path().apply {
+                                for (i in 0 until 10) {
+                                    val a = -PI / 2.0 + i * (PI / 5.0)
+                                    val r = if (i % 2 == 0) 0.46f else 0.2f
+                                    val px = size.width * 0.5f + (cos(a) * r * size.width).toFloat()
+                                    val py = size.height * 0.5f + (sin(a) * r * size.height).toFloat()
+                                    if (i == 0) moveTo(px, py) else lineTo(px, py)
                                 }
-                                drawPath(path = p, color = tint, style = stroke)
+                                close()
                             }
+                            drawPath(path = p, color = fgColor, style = stroke)
                         }
                     }
-                    Text(
-                        text = shape.label,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        color = if (selected) Color(0xFFF5C451) else Color.White.copy(alpha = 0.82f),
-                        maxLines = 1
-                    )
                 }
+                Text(
+                    text = shape.label,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    color = fgColor,
+                    maxLines = 1
+                )
             }
         }
     }
@@ -444,62 +419,60 @@ private fun VideoMaskSubPanel(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth()
         ) {
-            StudioSelectableChip(
+            EditsCustomChip(
                 label = if (mask.inverted) "Invert: ON" else "Invert",
                 selected = mask.inverted,
-                onClick = {
-                    KimoHaptics.performSnapTick(view, hapticsEnabled)
-                    onUpdateVideoMask(mask.copy(inverted = !mask.inverted), true)
-                },
+                onClick = { onUpdateVideoMask(mask.copy(inverted = !mask.inverted), true) },
+                hapticsEnabled = hapticsEnabled,
                 testTag = "mask_panel_invert_chip"
             )
             if (showFineTune) {
-                StudioSelectableChip(
+                EditsCustomChip(
                     label = if (hasMaskKeyframeAtPlayhead) "Keyed ◆" else "Keyframe ◇",
                     selected = hasMaskKeyframeAtPlayhead,
-                    onClick = {
-                        KimoHaptics.performConfirm(view, hapticsEnabled)
-                        onToggleMaskKeyframe()
-                    },
+                    onClick = onToggleMaskKeyframe,
+                    hapticsEnabled = hapticsEnabled,
                     testTag = "mask_panel_keyframe_chip"
                 )
             }
             Spacer(modifier = Modifier.weight(1f))
-            StudioSelectableChip(
+            EditsCustomChip(
                 label = "Reset",
                 selected = false,
-                onClick = {
-                    KimoHaptics.performSnapTick(view, hapticsEnabled)
-                    onUpdateVideoMask(VideoMaskSpec(shape = mask.shape), true)
-                },
+                onClick = { onUpdateVideoMask(VideoMaskSpec(shape = mask.shape), true) },
+                hapticsEnabled = hapticsEnabled,
                 testTag = "mask_panel_reset_chip"
             )
         }
 
-        StudioSlider(
+        EditsCustomSlider(
             label = "Feather",
             value = mask.feather,
             valueRange = 0f..1f,
             valueText = "${(mask.feather * 100f).roundToInt()}%",
             onValueChange = { next -> onUpdateVideoMask(mask.copy(feather = next), true) },
+            hapticsEnabled = hapticsEnabled,
             testTag = "mask_panel_feather_slider"
         )
         if (showFineTune) {
-            StudioSlider(
+            EditsCustomSlider(
                 label = "Rotation",
                 value = mask.rotationDegrees,
                 valueRange = -180f..180f,
+                bipolar = true,
                 valueText = "${mask.rotationDegrees.roundToInt()}°",
                 onValueChange = { next -> onUpdateVideoMask(mask.copy(rotationDegrees = next), true) },
+                hapticsEnabled = hapticsEnabled,
                 testTag = "mask_panel_rotation_slider"
             )
             if (mask.shape == VideoMaskShape.RECTANGLE) {
-                StudioSlider(
+                EditsCustomSlider(
                     label = "Corner Radius",
                     value = mask.cornerRadius,
                     valueRange = 0f..0.5f,
                     valueText = "${(mask.cornerRadius * 200f).roundToInt()}%",
                     onValueChange = { next -> onUpdateVideoMask(mask.copy(cornerRadius = next), true) },
+                    hapticsEnabled = hapticsEnabled,
                     testTag = "mask_panel_corner_slider"
                 )
             }
@@ -524,44 +497,41 @@ private fun ChromaKeySubPanel(
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState())
     ) {
-        StudioSelectableChip(
+        EditsCustomChip(
             label = if (chromaKey.enabled) "Chroma ON" else "Chroma OFF",
             selected = chromaKey.enabled,
-            onClick = {
-                KimoHaptics.performConfirm(view, hapticsEnabled)
-                onUpdateChromaKey(chromaKey.copy(enabled = !chromaKey.enabled), true)
-            },
+            onClick = { onUpdateChromaKey(chromaKey.copy(enabled = !chromaKey.enabled), true) },
+            hapticsEnabled = hapticsEnabled,
             testTag = "chroma_enable_chip"
         )
-        StudioSelectableChip(
+        EditsCustomChip(
             label = if (isEyedropperActive) "Picking…" else "Pick Color",
             selected = isEyedropperActive,
             onClick = {
-                KimoHaptics.performSnapTick(view, hapticsEnabled)
                 if (!chromaKey.enabled) {
                     onUpdateChromaKey(chromaKey.copy(enabled = true), true)
                 }
                 onToggleEyedropper(!isEyedropperActive)
             },
+            hapticsEnabled = hapticsEnabled,
             testTag = "chroma_eyedropper_chip"
         )
         if (showFineTune) {
-            StudioSelectableChip(
+            EditsCustomChip(
                 label = if (chromaKey.showAlphaMatte) "Matte: B&W" else "Matte View",
                 selected = chromaKey.showAlphaMatte,
                 onClick = {
-                    KimoHaptics.performSnapTick(view, hapticsEnabled)
                     onUpdateChromaKey(
                         chromaKey.copy(enabled = true, showAlphaMatte = !chromaKey.showAlphaMatte),
                         true
                     )
                 },
+                hapticsEnabled = hapticsEnabled,
                 testTag = "chroma_matte_view_chip"
             )
         }
     }
 
-    // Swatch strip: current sampled color + quick Green/Blue/Magenta/Amber presets
     Row(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -595,7 +565,7 @@ private fun ChromaKeySubPanel(
                 color = Color(hex),
                 border = BorderStroke(
                     width = if (selected) 2.dp else 1.dp,
-                    color = if (selected) Color.White else Color.White.copy(alpha = 0.25f)
+                    color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
                 ),
                 modifier = Modifier
                     .size(26.dp)
@@ -605,29 +575,32 @@ private fun ChromaKeySubPanel(
     }
 
     if (chromaKey.enabled) {
-        StudioSlider(
+        EditsCustomSlider(
             label = "Strength",
             value = chromaKey.strength,
             valueRange = 0.02f..1f,
             valueText = "${(chromaKey.strength * 100f).roundToInt()}%",
             onValueChange = { next -> onUpdateChromaKey(chromaKey.copy(strength = next), true) },
+            hapticsEnabled = hapticsEnabled,
             testTag = "chroma_strength_slider"
         )
         if (showFineTune) {
-            StudioSlider(
+            EditsCustomSlider(
                 label = "Edge Feather",
                 value = chromaKey.feather,
                 valueRange = 0f..1f,
                 valueText = "${(chromaKey.feather * 100f).roundToInt()}%",
                 onValueChange = { next -> onUpdateChromaKey(chromaKey.copy(feather = next), true) },
+                hapticsEnabled = hapticsEnabled,
                 testTag = "chroma_feather_slider"
             )
-            StudioSlider(
+            EditsCustomSlider(
                 label = "Spill Suppress",
                 value = chromaKey.spillSuppression,
                 valueRange = 0f..1f,
                 valueText = "${(chromaKey.spillSuppression * 100f).roundToInt()}%",
                 onValueChange = { next -> onUpdateChromaKey(chromaKey.copy(spillSuppression = next), true) },
+                hapticsEnabled = hapticsEnabled,
                 testTag = "chroma_spill_slider"
             )
         }

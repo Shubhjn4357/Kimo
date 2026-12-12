@@ -121,12 +121,24 @@ class SpeechNoiseCleanDsp(
     private val notchZ1 = FloatArray(safeChannels)
     private val notchZ2 = FloatArray(safeChannels)
 
-    // Stage 2: Adaptive Noise Floor + Symmetric Short-Window Speech Envelope (VAD Gate)
+    // Stage 0: Buffering dropout & impulsive click concealment per channel
+    private val prevRawPerCh = FloatArray(safeChannels)
+    private val lastGoodPerCh = FloatArray(safeChannels)
+    private val chEnergyEnv = FloatArray(safeChannels)
+    private val zeroDropRunPerCh = IntArray(safeChannels)
+    private val recoverRampPerCh = IntArray(safeChannels)
+
+    // Stage 2: Adaptive Noise Floor, Late-Reverb De-Echo & Symmetric Short-Window Speech Envelope (VAD Gate)
     private var noiseFloorInitialized = false
+    private var warmupFramesRemaining = 0
     private var noiseFloorRms = spec.capturedNoiseFloorRms ?: 0.0045f
     private var speechEnvelope = 0.0f
+    private var fastVoiceEnv = 0.0f
+    private var lateEchoEnv = 0.0f
     private var gateGain = 1.0f
     private val envAlpha: Float
+    private val fastVoiceAlpha: Float
+    private val lateEchoReleaseAlpha: Float
     private val gateAttackAlpha: Float
     private val gateReleaseAlpha: Float
 
@@ -157,8 +169,10 @@ class SpeechNoiseCleanDsp(
 
     init {
         envAlpha = (1f / (0.012f * safeSampleRate)).coerceIn(0.0005f, 0.05f)
-        gateAttackAlpha = (1f / (0.006f * safeSampleRate)).coerceIn(0.002f, 0.15f)
-        gateReleaseAlpha = (1f / (0.045f * safeSampleRate)).coerceIn(0.0005f, 0.04f)
+        fastVoiceAlpha = (1f / (0.004f * safeSampleRate)).coerceIn(0.001f, 0.1f)
+        lateEchoReleaseAlpha = (1f / (0.110f * safeSampleRate)).coerceIn(0.0001f, 0.01f)
+        gateAttackAlpha = (1f / (0.004f * safeSampleRate)).coerceIn(0.002f, 0.15f)
+        gateReleaseAlpha = (1f / (0.032f * safeSampleRate)).coerceIn(0.0005f, 0.04f)
         recomputeFilters()
     }
 
@@ -177,11 +191,17 @@ class SpeechNoiseCleanDsp(
         newSpec.capturedNoiseFloorRms?.let { captured ->
             noiseFloorRms = captured.coerceIn(0.001f, 0.14f)
             noiseFloorInitialized = true
+            warmupFramesRemaining = 0
         }
         recomputeFilters()
     }
 
     fun reset() {
+        prevRawPerCh.fill(0f)
+        lastGoodPerCh.fill(0f)
+        chEnergyEnv.fill(0f)
+        zeroDropRunPerCh.fill(0)
+        recoverRampPerCh.fill(0)
         hpfZ1.fill(0f)
         hpfZ2.fill(0f)
         notchZ1.fill(0f)
@@ -196,8 +216,11 @@ class SpeechNoiseCleanDsp(
         reverbRing.fill(0f)
         reverbCursor = 0
         noiseFloorInitialized = spec.capturedNoiseFloorRms != null
+        warmupFramesRemaining = 0
         noiseFloorRms = spec.capturedNoiseFloorRms ?: 0.0045f
         speechEnvelope = 0f
+        fastVoiceEnv = 0f
+        lateEchoEnv = 0f
         gateGain = 1f
         loudnessGain = 1f
         processedFrames = 0L
@@ -334,7 +357,9 @@ class SpeechNoiseCleanDsp(
 
         val suppression = spec.suppressionStrength.coerceIn(0f, 1f)
         val voiceIso = spec.voiceIsolationLevel.coerceIn(0f, 1f)
-        val minGateAttenuation = (1f - (0.55f * suppression + 0.37f * voiceIso)).coerceIn(0.05f, 0.95f)
+        val deReverb = spec.deReverbStrength.coerceIn(0f, 1f)
+        val deClickSmooth = runClean && spec.deClickSmoothEnabled
+        val minGateAttenuation = (1f - (0.62f * suppression + 0.35f * voiceIso)).coerceIn(0.02f, 0.92f)
         val targetRms = dbToLinear(spec.loudnessTargetLufs.coerceIn(-24f, -10f))
         val manualFloorLocked = !spec.denoiseModeAuto && spec.capturedNoiseFloorRms != null
 
@@ -377,6 +402,31 @@ class SpeechNoiseCleanDsp(
             var monoAbsSum = 0f
             for (ch in 0 until safeChannels) {
                 var raw = sanitize(buffer[baseIdx + ch])
+                if (deClickSmooth) {
+                    val absRaw = abs(raw)
+                    if (chEnergyEnv[ch] > 0.012f && absRaw < 1.2e-4f) {
+                        zeroDropRunPerCh[ch]++
+                        if (zeroDropRunPerCh[ch] in 2..160) {
+                            lastGoodPerCh[ch] *= 0.94f
+                            raw = lastGoodPerCh[ch]
+                            recoverRampPerCh[ch] = 16
+                        } else {
+                            chEnergyEnv[ch] *= 0.95f
+                        }
+                    } else {
+                        if (zeroDropRunPerCh[ch] in 2..160 && recoverRampPerCh[ch] > 0) {
+                            val mix = 1f - (recoverRampPerCh[ch] / 16f)
+                            raw = lastGoodPerCh[ch] * (1f - mix) + raw * mix
+                            recoverRampPerCh[ch]--
+                        } else if (abs(raw - prevRawPerCh[ch]) > 0.55f && chEnergyEnv[ch] < 0.08f) {
+                            raw = prevRawPerCh[ch] * 0.85f + raw * 0.15f
+                        }
+                        zeroDropRunPerCh[ch] = 0
+                        chEnergyEnv[ch] = chEnergyEnv[ch] * 0.992f + absRaw * 0.008f
+                        lastGoodPerCh[ch] = raw
+                    }
+                    prevRawPerCh[ch] = raw
+                }
                 if (runWindHpf) {
                     // Stage 1: 2nd-order Butterworth De-Reverb / Wind & Room-Boom HPF
                     val hOut = hpfB0 * raw + hpfZ1[ch]
@@ -400,35 +450,62 @@ class SpeechNoiseCleanDsp(
             if (runClean || runNormalize) {
                 if (!noiseFloorInitialized) {
                     speechEnvelope = monoLevel.coerceAtLeast(0.002f)
+                    fastVoiceEnv = monoLevel
+                    lateEchoEnv = monoLevel
                     noiseFloorRms = spec.capturedNoiseFloorRms ?: speechEnvelope.coerceIn(0.002f, 0.10f)
                     noiseFloorInitialized = true
+                    warmupFramesRemaining = if (spec.capturedNoiseFloorRms != null) {
+                        0
+                    } else {
+                        (safeSampleRate * 0.045f).roundToInt().coerceIn(256, 4096)
+                    }
                 } else {
                     speechEnvelope += envAlpha * (monoLevel - speechEnvelope)
+                    fastVoiceEnv += fastVoiceAlpha * (monoLevel - fastVoiceEnv)
+                    val echoAlpha = if (monoLevel > lateEchoEnv) envAlpha * 0.55f else lateEchoReleaseAlpha
+                    lateEchoEnv += echoAlpha * (monoLevel - lateEchoEnv)
                 }
             }
 
             if (runClean) {
                 if (!manualFloorLocked) {
-                    val floorCoeff = when {
-                        speechEnvelope < noiseFloorRms -> (envAlpha * 1.4f).coerceAtMost(0.06f)
-                        speechEnvelope < noiseFloorRms * 1.9f -> (envAlpha * 0.65f).coerceAtMost(0.03f)
-                        else -> 0.000015f
+                    if (warmupFramesRemaining > 0) {
+                        warmupFramesRemaining--
+                        if (speechEnvelope < 0.11f) {
+                            val warmupCoeff = (envAlpha * 2.5f).coerceIn(0.008f, 0.08f)
+                            noiseFloorRms = (noiseFloorRms + warmupCoeff * (speechEnvelope.coerceAtMost(0.10f) - noiseFloorRms))
+                                .coerceIn(0.001f, 0.14f)
+                        }
+                    } else {
+                        val floorCoeff = when {
+                            speechEnvelope < noiseFloorRms -> (envAlpha * 1.6f).coerceAtMost(0.07f)
+                            speechEnvelope < noiseFloorRms * 1.9f -> (envAlpha * 0.65f).coerceAtMost(0.03f)
+                            else -> 0.000012f
+                        }
+                        noiseFloorRms = (noiseFloorRms + floorCoeff * (speechEnvelope - noiseFloorRms))
+                            .coerceIn(0.001f, 0.14f)
                     }
-                    noiseFloorRms = (noiseFloorRms + floorCoeff * (speechEnvelope - noiseFloorRms))
-                        .coerceIn(0.001f, 0.14f)
                 }
 
-                val threshold = noiseFloorRms * (1.75f + 1.85f * voiceIso)
+                val threshold = noiseFloorRms * (1.85f + 2.05f * voiceIso)
                 val snrRatio = (speechEnvelope / threshold.coerceAtLeast(0.0005f))
-                val targetGate = when {
-                    snrRatio >= 1.25f -> 1.0f
-                    snrRatio <= 0.55f -> minGateAttenuation
+                val baseGate = when {
+                    snrRatio >= 1.35f -> 1.0f
+                    snrRatio <= 0.65f -> minGateAttenuation
                     else -> {
-                        val t = ((snrRatio - 0.55f) / 0.70f).coerceIn(0f, 1f)
+                        val t = ((snrRatio - 0.65f) / 0.70f).coerceIn(0f, 1f)
                         val smooth = t * t * (3f - 2f * t)
                         minGateAttenuation + (1f - minGateAttenuation) * smooth
                     }
                 }
+                // Time-domain De-Echo / De-Reverb clamp during hollow room decay tails
+                val echoAttenuation = if (deReverb > 0.05f && lateEchoEnv > noiseFloorRms * 1.8f && fastVoiceEnv < lateEchoEnv * 0.85f) {
+                    val tailFraction = ((lateEchoEnv - fastVoiceEnv) / lateEchoEnv.coerceAtLeast(1e-4f)).coerceIn(0f, 1f)
+                    (1f - deReverb * 0.72f * tailFraction).coerceIn(0.24f, 1f)
+                } else {
+                    1.0f
+                }
+                val targetGate = (baseGate * echoAttenuation).coerceIn(minGateAttenuation, 1.0f)
                 val gateSpeed = if (targetGate > gateGain) gateAttackAlpha else gateReleaseAlpha
                 gateGain += gateSpeed * (targetGate - gateGain)
 

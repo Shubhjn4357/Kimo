@@ -237,6 +237,14 @@ jobs:
           BUILD_TOOLS_DIR=$(ls -d "${ANDROID_SDK_ROOT}/build-tools/"* | sort -V | tail -n 1)
           "${BUILD_TOOLS_DIR}/apksigner" verify --verbose "$APK_SOURCE"
 
+          # Verify APK native libraries contain arm64-v8a only (64-bit stripped binary)
+          NON_ARM64_LIBS=$(unzip -Z1 "$APK_SOURCE" | grep '^lib/' | grep -v '^lib/arm64-v8a/' || true)
+          if [ -n "$NON_ARM64_LIBS" ]; then
+            echo "::error::Unexpected non-arm64-v8a native libraries detected:"
+            printf '%s\n' "$NON_ARM64_LIBS"
+            exit 1
+          fi
+
           # Determine release tag aligned with version.properties (v1.0.43+) & CI run number
           FILE_PATCH=$(awk -F= '/^VERSION_PATCH=/{print $2}' version.properties | tr -d '[:space:]')
           FILE_MAJOR=$(awk -F= '/^VERSION_MAJOR=/{print $2}' version.properties | tr -d '[:space:]')
@@ -286,7 +294,8 @@ jobs:
           body: |
             ## Kimo Editor Android Release (`arm64-v8a`)
 
-            - **Target ABI:** `arm64-v8a`
+            - **Architecture:** `arm64-v8a` only (native 64-bit stripped binary)
+            - **Optimization:** R8 Full Mode code minification, dead-code elimination, PNG crunching, and resource shrinking enabled
             - **Artifact:** `${{ steps.package.outputs.apk_name }}`
             - **Consistent Signing Key Alias:** `upload`
             - **Signing Certificate SHA-256:** `${{ steps.keystore.outputs.sha256_fingerprint }}`

@@ -1,36 +1,43 @@
 package com.kimo.features.studio
-import com.kimo.core.ui.icons.AppIcons
-import com.kimo.core.ui.icons.EditorIcons
-import com.kimo.core.ui.icons.MediaIcons
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import com.kimo.design.components.StudioSlider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -42,24 +49,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import kotlinx.coroutines.delay
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.kimo.R
 import com.kimo.core.asr.AsrEngineMode
 import com.kimo.core.asr.AsrLanguage
@@ -71,7 +72,6 @@ import com.kimo.core.model.BrandKitSpec
 import com.kimo.core.model.SubtitleAnimationStyle
 import com.kimo.core.model.SubtitleCue
 import com.kimo.core.model.SubtitleStyleSpec
-import com.kimo.core.storage.BrandKitRepository
 import com.kimo.core.subtitles.SubtitleStyleEngine
 import com.kimo.core.subtitles.SubtitleTemplatePreset
 import com.kimo.core.subtitles.SubtitleVerticalPlacement
@@ -79,28 +79,39 @@ import com.kimo.core.translation.SubtitleDisplayMode
 import com.kimo.core.translation.TranslationEngineMode
 import com.kimo.core.translation.TranslationLanguage
 import com.kimo.core.translation.TranslationUiState
-import com.kimo.design.components.EditsSheetHeader
-import com.kimo.design.components.EditsUnderlineTabRow
+import com.kimo.core.ui.icons.AppIcons
+import com.kimo.core.ui.icons.AudioIcons
+import com.kimo.core.ui.icons.EditorIcons
+import com.kimo.core.ui.icons.MediaIcons
+import com.kimo.design.components.EditsCustomActionPill
+import com.kimo.design.components.EditsCustomCategoryRow
+import com.kimo.design.components.EditsCustomDivider
+import com.kimo.design.components.EditsCustomDrawerHeader
+import com.kimo.design.components.EditsCustomPrimaryCta
+import com.kimo.design.components.EditsCustomSectionContainer
+import com.kimo.design.components.EditsCustomSegmentedBar
+import com.kimo.design.components.EditsCustomSlider
+import com.kimo.design.components.EditsCustomToggleRow
+import com.kimo.design.components.KimoEditsColorPanel
 import com.kimo.design.components.StudioAlertDialog
-import com.kimo.design.components.StudioBorderlessButton
 import com.kimo.design.components.StudioBottomDrawer
-import com.kimo.design.components.StudioExpressiveButtonGroup
 import com.kimo.design.components.StudioIconButton
+import com.kimo.design.components.StudioLoadingSpinner
 import com.kimo.design.components.StudioNotificationBanner
 import com.kimo.design.components.StudioNotificationType
-import com.kimo.design.components.StudioPrimaryPillButton
-import com.kimo.design.components.StudioSegmentedCapsule
-import com.kimo.design.components.StudioSettingSwitchRow
-import com.kimo.design.components.StudioSurfaceCard
 import com.kimo.design.tokens.KimoDesign
+import com.kimo.design.tokens.KimoHaptics
 import com.kimo.design.tokens.KimoSpacing
+import kotlinx.coroutines.delay
 import java.util.Locale
 import kotlin.math.roundToInt
 
-private enum class SubtitlesDrawerTab(val label: String) {
-    CAPTIONS("Captions"),
-    TRANSLATE("Translate"),
-    STYLE("Style")
+private enum class SubtitlesSheetPage(val title: String) {
+    MAIN("Captions"),
+    LANGUAGE("Spoken language"),
+    STYLES("Styles"),
+    CONTROLS("Transcription controls"),
+    CUES_TRANSLATE("Cues & translate")
 }
 
 @Composable
@@ -145,13 +156,18 @@ fun StudioAutoSubtitlesDrawer(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    var activeTab by rememberSaveable { mutableStateOf(SubtitlesDrawerTab.CAPTIONS) }
+    var currentPage by rememberSaveable { mutableStateOf(SubtitlesSheetPage.MAIN) }
+    var showMoreStyleOptions by rememberSaveable { mutableStateOf(false) }
     var editingCue by remember { mutableStateOf<SubtitleCue?>(null) }
     var showAddDialog by remember { mutableStateOf(false) }
     var editTextInput by rememberSaveable { mutableStateOf("") }
     var editTranslationInput by rememberSaveable { mutableStateOf("") }
     var editStartSecInput by rememberSaveable { mutableStateOf("0.0") }
     var editEndSecInput by rememberSaveable { mutableStateOf("2.5") }
+
+    BackHandler(enabled = currentPage != SubtitlesSheetPage.MAIN) {
+        currentPage = SubtitlesSheetPage.MAIN
+    }
 
     val hasAnyTranslation = remember(subtitles) {
         subtitles.any { !it.translatedText.isNullOrBlank() }
@@ -237,767 +253,139 @@ fun StudioAutoSubtitlesDrawer(
         }
     }
 
+    val openAddCueDialog = {
+        val startSec = playheadUs.coerceAtLeast(0L) / 1_000_000.0
+        editTextInput = ""
+        editTranslationInput = ""
+        editStartSecInput = String.format(Locale.US, "%.1f", startSec)
+        editEndSecInput = String.format(Locale.US, "%.1f", startSec + 2.5)
+        showAddDialog = true
+    }
+
     StudioBottomDrawer(onDismiss = onDismiss) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(bottom = KimoSpacing.lg),
-            verticalArrangement = Arrangement.spacedBy(KimoSpacing.sm)
+            modifier = Modifier.fillMaxWidth()
         ) {
-            EditsSheetHeader(
-                title = "Captions",
-                subtitle = if (subtitles.isEmpty()) "Auto-transcribe or add captions" else "${subtitles.size} cues",
-                confirmIcon = AppIcons.Close,
-                confirmContentDescription = "Close captions",
-                onConfirmOrDismiss = onDismiss,
+            EditsCustomDrawerHeader(
+                title = currentPage.title,
+                isSubPage = currentPage != SubtitlesSheetPage.MAIN,
+                onBack = { currentPage = SubtitlesSheetPage.MAIN },
+                onClose = onDismiss,
                 hapticsEnabled = hapticsEnabled,
-                confirmTestTag = "subtitles_drawer_close"
+                backTestTag = "subtitles_subpage_back",
+                closeTestTag = "subtitles_drawer_close"
             )
 
-            EditsUnderlineTabRow(
-                items = SubtitlesDrawerTab.entries,
-                selectedItem = activeTab,
-                labelProvider = { tab ->
-                    if (tab == SubtitlesDrawerTab.TRANSLATE && hasAnyTranslation) {
-                        "${tab.label} •"
-                    } else {
-                        tab.label
-                    }
-                },
-                onSelect = { activeTab = it },
-                hapticsEnabled = hapticsEnabled,
-                testTagPrefix = "subtitles_tab"
-            )
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                StudioBorderlessButton(
-                    text = "Import .SRT / .VTT",
-                    leadingIcon = AppIcons.Add,
-                    onClick = { importSubtitleLauncher.launch(arrayOf("text/*", "application/x-subrip", "application/octet-stream")) },
-                    hapticsEnabled = hapticsEnabled,
-                    testTag = "subtitles_import_file_button"
-                )
-                if (subtitles.isNotEmpty()) {
-                    StudioBorderlessButton(
-                        text = "Export .SRT",
-                        leadingIcon = MediaIcons.Download,
-                        onClick = { srtSaveLauncher.launch("$safeBaseName.srt") },
-                        hapticsEnabled = hapticsEnabled,
-                        testTag = "subtitles_export_srt_button"
-                    )
-                    StudioBorderlessButton(
-                        text = stringResource(R.string.studio_subtitles_export_vtt),
-                        leadingIcon = MediaIcons.Download,
-                        onClick = { vttSaveLauncher.launch("$safeBaseName.vtt") },
-                        hapticsEnabled = hapticsEnabled,
-                        testTag = "subtitles_export_vtt_button"
-                    )
-                }
-            }
-
-            when (activeTab) {
-                SubtitlesDrawerTab.CAPTIONS -> {
-                    StudioSegmentedCapsule(
-                        items = AsrEngineMode.entries,
-                        selectedItem = asrMode,
-                        labelFor = { it.label },
-                        onSelect = onModeChange,
-                        hapticsEnabled = hapticsEnabled,
-                        testTagFor = { "asr_mode_${it.name.lowercase()}" }
-                    )
-
-                    StudioExpressiveButtonGroup(
-                        items = AsrLanguage.entries,
-                        selectedItem = asrLanguage,
-                        labelFor = { it.label },
-                        onSelect = onLanguageChange,
-                        hapticsEnabled = hapticsEnabled,
-                        testTagPrefix = "asr_lang"
-                    )
-
-                    // Phase 8.1 Explicit Transcription Source Selector (never silently overrides user choice)
-                    StudioSurfaceCard(modifier = Modifier.fillMaxWidth()) {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(
-                                text = "Audio / Video Source",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = captionConfig.sourceTarget.description,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            StudioExpressiveButtonGroup(
-                                items = CaptionSourceTarget.entries,
-                                selectedItem = captionConfig.sourceTarget,
-                                labelFor = { it.label },
-                                onSelect = { target ->
-                                    onCaptionConfigChange(captionConfig.copy(sourceTarget = target))
-                                },
-                                hapticsEnabled = hapticsEnabled,
-                                testTagPrefix = "caption_source"
-                            )
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                StudioBorderlessButton(
-                                    text = if (captionConfig.wordLevelCaptions) "Word-Level ON" else "Sentence-Level",
-                                    selected = captionConfig.wordLevelCaptions,
-                                    onClick = {
-                                        onCaptionConfigChange(
-                                            captionConfig.copy(wordLevelCaptions = !captionConfig.wordLevelCaptions)
-                                        )
-                                    },
-                                    hapticsEnabled = hapticsEnabled,
-                                    testTag = "caption_word_level_toggle"
-                                )
-                                StudioBorderlessButton(
-                                    text = "Speakers",
-                                    selected = captionConfig.includeSpeakerLabels,
-                                    onClick = {
-                                        onCaptionConfigChange(
-                                            captionConfig.copy(includeSpeakerLabels = !captionConfig.includeSpeakerLabels)
-                                        )
-                                    },
-                                    hapticsEnabled = hapticsEnabled,
-                                    testTag = "caption_speaker_labels_toggle"
-                                )
-                                StudioBorderlessButton(
-                                    text = "Punctuation",
-                                    selected = captionConfig.autoPunctuation,
-                                    onClick = {
-                                        onCaptionConfigChange(
-                                            captionConfig.copy(autoPunctuation = !captionConfig.autoPunctuation)
-                                        )
-                                    },
-                                    hapticsEnabled = hapticsEnabled,
-                                    testTag = "caption_punctuation_toggle"
-                                )
-                            }
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        StudioPrimaryPillButton(
-                            text = if (subtitles.isEmpty()) {
-                                stringResource(R.string.studio_subtitles_generate)
-                            } else {
-                                "Regenerate Cues"
-                            },
-                            leadingIcon = AppIcons.Sparkle,
-                            enabled = asrState !is AsrUiState.Transcribing,
-                            onClick = { onGenerateSubtitles(subtitles.isNotEmpty()) },
+            AnimatedContent(
+                targetState = currentPage,
+                transitionSpec = { fadeIn() togetherWith fadeOut() },
+                label = "captions_sheet_page"
+            ) { page ->
+                when (page) {
+                    SubtitlesSheetPage.MAIN -> {
+                        CaptionsMainPage(
+                            subtitles = subtitles,
+                            subtitleStyle = subtitleStyle,
+                            asrMode = asrMode,
+                            asrLanguage = asrLanguage,
+                            asrState = asrState,
+                            hasAnyTranslation = hasAnyTranslation,
+                            captionConfig = captionConfig,
                             hapticsEnabled = hapticsEnabled,
-                            modifier = Modifier.weight(1f),
-                            testTag = "subtitles_generate_button"
-                        )
-                        StudioBorderlessButton(
-                            text = "+ Cue",
-                            leadingIcon = AppIcons.Add,
-                            onClick = {
-                                val startSec = playheadUs.coerceAtLeast(0L) / 1_000_000.0
-                                editTextInput = ""
-                                editTranslationInput = ""
-                                editStartSecInput = String.format(Locale.US, "%.1f", startSec)
-                                editEndSecInput = String.format(Locale.US, "%.1f", startSec + 2.5)
-                                showAddDialog = true
+                            onCycleSourceTarget = {
+                                val entries = CaptionSourceTarget.entries
+                                val nextIndex = (entries.indexOf(captionConfig.sourceTarget) + 1) % entries.size
+                                onCaptionConfigChange(captionConfig.copy(sourceTarget = entries[nextIndex]))
                             },
-                            hapticsEnabled = hapticsEnabled,
-                            testTag = "subtitles_add_manual_button"
+                            onOpenLanguage = { currentPage = SubtitlesSheetPage.LANGUAGE },
+                            onOpenStyles = { currentPage = SubtitlesSheetPage.STYLES },
+                            onOpenControls = { currentPage = SubtitlesSheetPage.CONTROLS },
+                            onOpenCuesAndTranslate = { currentPage = SubtitlesSheetPage.CUES_TRANSLATE },
+                            onOpenAsrModelDownload = onOpenAsrModelDownload,
+                            onGenerateSubtitles = { onGenerateSubtitles(subtitles.isNotEmpty()) }
                         )
                     }
 
-                    if (asrMode == AsrEngineMode.LOCAL_OFFLINE) {
-                        Surface(
-                            onClick = onOpenAsrModelDownload,
-                            color = if (shrutiModelInstalled) {
-                                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerHigh
+                    SubtitlesSheetPage.LANGUAGE -> {
+                        CaptionsLanguagePage(
+                            asrMode = asrMode,
+                            asrLanguage = asrLanguage,
+                            shrutiModelInstalled = shrutiModelInstalled,
+                            selectedAsrModelName = selectedAsrModelName,
+                            hapticsEnabled = hapticsEnabled,
+                            onLanguageChange = { selected ->
+                                onLanguageChange(selected)
+                                currentPage = SubtitlesSheetPage.MAIN
                             },
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("subtitles_download_asr_model")
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Icon(
-                                        imageVector = if (shrutiModelInstalled) AppIcons.CheckCircleFilled else MediaIcons.Download,
-                                        contentDescription = "Speech models",
-                                        tint = if (shrutiModelInstalled) KimoDesign.colors.success else MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Column {
-                                        Text(
-                                            text = when {
-                                                selectedAsrModelName == null -> "No Speech Model Selected"
-                                                shrutiModelInstalled -> "Speech Ready"
-                                                else -> "Download Selected Model"
-                                            },
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
-                                        Text(
-                                            text = selectedAsrModelName ?: "Oriserve Hinglish • Whisper • Indic Packs",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                                Surface(
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
-                                ) {
-                                    Text(
-                                        text = when {
-                                            selectedAsrModelName == null -> "Choose"
-                                            shrutiModelInstalled -> "Change"
-                                            else -> "Get Pack"
-                                        },
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    when (asrState) {
-                        is AsrUiState.Transcribing -> {
-                            StudioSurfaceCard(modifier = Modifier.fillMaxWidth()) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(KimoSpacing.sm)
-                                ) {
-                                    com.kimo.design.components.StudioLoadingSpinner(
-                                        color = MaterialTheme.colorScheme.primary,
-                                        strokeWidth = 2.5.dp,
-                                        size = 22.dp
-                                    )
-                                    Text(
-                                        text = asrState.message,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                            }
-                        }
-                        is AsrUiState.ModelRequired -> {
-                            StudioNotificationBanner(
-                                visible = true,
-                                message = asrState.message,
-                                type = StudioNotificationType.WARNING,
-                                actionLabel = "Download Model",
-                                onAction = onOpenAsrModelDownload,
-                                onDismiss = {}
-                            )
-                        }
-                        is AsrUiState.Error -> {
-                            StudioNotificationBanner(
-                                visible = true,
-                                message = asrState.message,
-                                type = StudioNotificationType.WARNING,
-                                actionLabel = "Retry",
-                                onAction = { onGenerateSubtitles(true) },
-                                onDismiss = {}
-                            )
-                        }
-                        is AsrUiState.Ready -> {
-                            val res = asrState.result
-                            if (!res.notice.isNullOrBlank()) {
-                                StudioNotificationBanner(
-                                    visible = true,
-                                    message = res.notice,
-                                    type = StudioNotificationType.INFO,
-                                    onDismiss = {}
-                                )
-                            }
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (res.usedCloudGemini) MediaIcons.CloudDone else MediaIcons.OfflineBolt,
-                                    contentDescription = null,
-                                    tint = if (res.usedCloudGemini) KimoDesign.colors.info else KimoDesign.colors.success,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = "${res.engineLabel} • ${res.cues.size} cues (${res.detectedLanguage})",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        AsrUiState.Idle -> Unit
-                    }
-                }
-
-                SubtitlesDrawerTab.TRANSLATE -> {
-                    StudioSegmentedCapsule(
-                        items = TranslationEngineMode.entries,
-                        selectedItem = translationMode,
-                        labelFor = { it.label },
-                        onSelect = onTranslationModeChange,
-                        hapticsEnabled = hapticsEnabled,
-                        testTagFor = { "translate_mode_${it.name.lowercase()}" }
-                    )
-
-                    StudioExpressiveButtonGroup(
-                        items = TranslationLanguage.entries,
-                        selectedItem = targetTranslationLanguage,
-                        labelFor = { it.label },
-                        onSelect = onTargetTranslationLanguageChange,
-                        hapticsEnabled = hapticsEnabled,
-                        testTagPrefix = "translate_lang"
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        StudioPrimaryPillButton(
-                            text = stringResource(R.string.studio_translate_cta),
-                            leadingIcon = EditorIcons.Translate,
-                            enabled = subtitles.isNotEmpty() && translationState !is TranslationUiState.Translating,
-                            onClick = { onTranslateSubtitles(hasAnyTranslation) },
-                            hapticsEnabled = hapticsEnabled,
-                            modifier = Modifier.weight(1f),
-                            testTag = "subtitles_translate_all_button"
+                            onOpenAsrModelDownload = onOpenAsrModelDownload
                         )
-                        if (hasAnyTranslation) {
-                            StudioBorderlessButton(
-                                text = "Clear",
-                                leadingIcon = AppIcons.Delete,
-                                tint = KimoDesign.colors.destructive,
-                                onClick = onClearTranslations,
-                                hapticsEnabled = hapticsEnabled,
-                                testTag = "subtitles_clear_translations_button"
-                            )
-                        }
                     }
 
-                    if (translationMode == TranslationEngineMode.LOCAL_OFFLINE && !translationModelInstalled) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "OPUS-MT Pack Recommended",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = "Download offline translation pack (48 MB) for accurate bilingual captions.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                StudioBorderlessButton(
-                                    text = "Download",
-                                    leadingIcon = MediaIcons.Download,
-                                    onClick = onOpenTranslationModelDownload,
-                                    hapticsEnabled = hapticsEnabled,
-                                    testTag = "subtitles_download_translation_model"
-                                )
-                            }
-                        }
+                    SubtitlesSheetPage.STYLES -> {
+                        CaptionsStylesPage(
+                            subtitles = subtitles,
+                            subtitleStyle = subtitleStyle,
+                            subtitleDisplayMode = subtitleDisplayMode,
+                            brandKit = brandKit,
+                            hapticsEnabled = hapticsEnabled,
+                            showMoreOptions = showMoreStyleOptions,
+                            onToggleMoreOptions = { showMoreStyleOptions = !showMoreStyleOptions },
+                            onUpdateSubtitleStyle = onUpdateSubtitleStyle,
+                            onApplySubtitlePreset = onApplySubtitlePreset
+                        )
                     }
 
-                    Text(
-                        text = stringResource(R.string.studio_bilingual_display_label),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    StudioSegmentedCapsule(
-                        items = SubtitleDisplayMode.entries,
-                        selectedItem = subtitleDisplayMode,
-                        labelFor = { it.label },
-                        onSelect = onSubtitleDisplayModeChange,
-                        hapticsEnabled = hapticsEnabled,
-                        testTagFor = { "subtitle_display_mode_${it.name.lowercase()}" }
-                    )
-
-                    when (translationState) {
-                        is TranslationUiState.Translating -> {
-                            StudioSurfaceCard(modifier = Modifier.fillMaxWidth()) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(KimoSpacing.sm)
-                                ) {
-                                    com.kimo.design.components.StudioLoadingSpinner(
-                                        color = MaterialTheme.colorScheme.primary,
-                                        strokeWidth = 2.5.dp,
-                                        size = 22.dp
-                                    )
-                                    Text(
-                                        text = translationState.message,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                            }
-                        }
-                        is TranslationUiState.Error -> {
-                            StudioNotificationBanner(
-                                visible = true,
-                                message = translationState.message,
-                                type = StudioNotificationType.WARNING,
-                                actionLabel = if (subtitles.isNotEmpty()) "Retry" else null,
-                                onAction = { onTranslateSubtitles(true) },
-                                onDismiss = {}
-                            )
-                        }
-                        is TranslationUiState.Ready -> {
-                            val res = translationState.result
-                            if (!res.notice.isNullOrBlank()) {
-                                StudioNotificationBanner(
-                                    visible = true,
-                                    message = res.notice,
-                                    type = StudioNotificationType.INFO,
-                                    onDismiss = {}
+                    SubtitlesSheetPage.CONTROLS -> {
+                        CaptionsControlsPage(
+                            subtitles = subtitles,
+                            asrMode = asrMode,
+                            captionConfig = captionConfig,
+                            shrutiModelInstalled = shrutiModelInstalled,
+                            selectedAsrModelName = selectedAsrModelName,
+                            hapticsEnabled = hapticsEnabled,
+                            onModeChange = onModeChange,
+                            onCaptionConfigChange = onCaptionConfigChange,
+                            onOpenAsrModelDownload = onOpenAsrModelDownload,
+                            onOpenAddCue = openAddCueDialog,
+                            onImportFile = {
+                                importSubtitleLauncher.launch(
+                                    arrayOf("text/*", "application/x-subrip", "application/octet-stream")
                                 )
-                            }
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (res.usedCloudGemini) MediaIcons.CloudDone else MediaIcons.OfflineBolt,
-                                    contentDescription = null,
-                                    tint = if (res.usedCloudGemini) KimoDesign.colors.info else KimoDesign.colors.success,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = "${res.engineLabel} • ${res.translatedCues.size} cues → ${res.targetLanguage.label}",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        TranslationUiState.Idle -> Unit
-                    }
-                }
-
-                SubtitlesDrawerTab.STYLE -> {
-                    SubtitleStylePreviewCard(
-                        sampleCue = subtitles.firstOrNull(),
-                        style = subtitleStyle,
-                        displayMode = subtitleDisplayMode
-                    )
-
-                    Text(
-                        text = "Live Animated Caption Templates",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    AnimatedSubtitleTemplateCarousel(
-                        selectedTemplateId = subtitleStyle.templateId,
-                        brandKit = brandKit,
-                        sampleText = subtitles.firstOrNull()?.originalText ?: "Clean cuts flow fast",
-                        onSelectPreset = onApplySubtitlePreset
-                    )
-
-                    Text(
-                        text = "Animation",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    StudioSegmentedCapsule(
-                        items = SubtitleAnimationStyle.entries,
-                        selectedItem = subtitleStyle.animationStyle,
-                        labelFor = { it.label },
-                        onSelect = { anim ->
-                            onUpdateSubtitleStyle(subtitleStyle.copy(animationStyle = anim))
-                        },
-                        hapticsEnabled = hapticsEnabled,
-                        testTagFor = { "subtitle_anim_${it.name.lowercase()}" }
-                    )
-
-                    Text(
-                        text = "Typography",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    FontSelectorButtonRow(
-                        selectedFontKey = subtitleStyle.fontKey,
-                        hapticsEnabled = hapticsEnabled,
-                        label = "Caption Typography",
-                        sampleText = subtitles.firstOrNull()?.originalText ?: "Clean cuts flow fast",
-                        onSelectFontKey = { key ->
-                            onUpdateSubtitleStyle(subtitleStyle.copy(fontKey = key))
-                        },
-                        testTagPrefix = "subtitle_font"
-                    )
-
-                    Text(
-                        text = "Canvas Placement",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    StudioSegmentedCapsule(
-                        items = SubtitleVerticalPlacement.entries,
-                        selectedItem = SubtitleStyleEngine.resolvePlacement(subtitleStyle.verticalPosition),
-                        labelFor = { it.label },
-                        onSelect = { placement ->
-                            onUpdateSubtitleStyle(subtitleStyle.copy(verticalPosition = placement.normalizedY))
-                        },
-                        hapticsEnabled = hapticsEnabled,
-                        testTagFor = { "subtitle_pos_${it.name.lowercase()}" }
-                    )
-
-                    // Font Size & Pill Opacity Sliders
-                    StudioSurfaceCard(modifier = Modifier.fillMaxWidth()) {
-                        StudioSlider(
-                            label = "Size",
-                            valueText = "${subtitleStyle.fontSizeSp.roundToInt()}",
-                            value = subtitleStyle.fontSizeSp.coerceIn(10f, 34f),
-                            onValueChange = { size ->
-                                onUpdateSubtitleStyle(subtitleStyle.copy(fontSizeSp = size))
                             },
-                            valueRange = 10f..34f,
-                            compact = true,
-                            hapticsEnabled = hapticsEnabled,
-                            testTag = "subtitle_size_slider"
+                            onExportSrt = { srtSaveLauncher.launch("$safeBaseName.srt") },
+                            onExportVtt = { vttSaveLauncher.launch("$safeBaseName.vtt") }
                         )
+                    }
 
-                        StudioSlider(
-                            label = "Backdrop",
-                            valueText = "${(subtitleStyle.backgroundAlpha * 100f).roundToInt()}%",
-                            value = subtitleStyle.backgroundAlpha.coerceIn(0f, 1f),
-                            onValueChange = { alpha ->
-                                onUpdateSubtitleStyle(subtitleStyle.copy(backgroundAlpha = alpha))
+                    SubtitlesSheetPage.CUES_TRANSLATE -> {
+                        CaptionsCuesAndTranslatePage(
+                            subtitles = subtitles,
+                            hasAnyTranslation = hasAnyTranslation,
+                            translationMode = translationMode,
+                            targetTranslationLanguage = targetTranslationLanguage,
+                            subtitleDisplayMode = subtitleDisplayMode,
+                            translationState = translationState,
+                            translationModelInstalled = translationModelInstalled,
+                            hapticsEnabled = hapticsEnabled,
+                            onTranslationModeChange = onTranslationModeChange,
+                            onTargetTranslationLanguageChange = onTargetTranslationLanguageChange,
+                            onSubtitleDisplayModeChange = onSubtitleDisplayModeChange,
+                            onTranslateSubtitles = { onTranslateSubtitles(hasAnyTranslation) },
+                            onClearTranslations = onClearTranslations,
+                            onOpenTranslationModelDownload = onOpenTranslationModelDownload,
+                            onOpenAddCue = openAddCueDialog,
+                            onExportSrt = { srtSaveLauncher.launch("$safeBaseName.srt") },
+                            onExportVtt = { vttSaveLauncher.launch("$safeBaseName.vtt") },
+                            onSeekToUs = onSeekToUs,
+                            onEditCue = { cue ->
+                                editingCue = cue
+                                editTextInput = cue.originalText
+                                editTranslationInput = cue.translatedText.orEmpty()
+                                editStartSecInput = String.format(Locale.US, "%.2f", cue.startUs / 1_000_000.0)
+                                editEndSecInput = String.format(Locale.US, "%.2f", cue.endUs / 1_000_000.0)
                             },
-                            valueRange = 0f..1f,
-                            compact = true,
-                            hapticsEnabled = hapticsEnabled,
-                            testTag = "subtitle_bg_alpha_slider"
+                            onDeleteCue = onDeleteCue
                         )
-                    }
-
-                    // Ref-4 Unified Edits Color Picker (Text | Accent | Backdrop)
-                    var subColorTargetIdx by rememberSaveable { mutableStateOf(1) }
-                    val subActiveHex = when (subColorTargetIdx) {
-                        0 -> subtitleStyle.textColorHex
-                        1 -> subtitleStyle.accentColorHex
-                        else -> subtitleStyle.backgroundColorHex
-                    }
-                    com.kimo.design.components.KimoEditsColorPanel(
-                        selectedHex = subActiveHex,
-                        onSelectHex = { hex ->
-                            when (subColorTargetIdx) {
-                                0 -> onUpdateSubtitleStyle(subtitleStyle.copy(textColorHex = hex))
-                                1 -> onUpdateSubtitleStyle(subtitleStyle.copy(accentColorHex = hex))
-                                else -> onUpdateSubtitleStyle(
-                                    subtitleStyle.copy(
-                                        backgroundColorHex = hex,
-                                        backgroundAlpha = if (subtitleStyle.backgroundAlpha < 0.08f) 0.72f else subtitleStyle.backgroundAlpha
-                                    )
-                                )
-                            }
-                        },
-                        targets = listOf("Text", "Accent", "Backdrop"),
-                        selectedTargetIndex = subColorTargetIdx,
-                        onSelectTarget = { subColorTargetIdx = it },
-                        darkChrome = true,
-                        hapticsEnabled = hapticsEnabled,
-                        pickerTitle = "Subtitle Color",
-                        testTagPrefix = "subtitle_accent"
-                    )
-
-                    StudioSettingSwitchRow(
-                        title = "All Caps Typography",
-                        leadingIcon = EditorIcons.TextStyle,
-                        leadingIconTint = KimoDesign.colors.warning,
-                        checked = subtitleStyle.uppercase,
-                        onCheckedChange = { enabled ->
-                            onUpdateSubtitleStyle(subtitleStyle.copy(uppercase = enabled))
-                        },
-                        hapticsEnabled = hapticsEnabled,
-                        testTag = "subtitle_uppercase_switch"
-                    )
-
-                    StudioSettingSwitchRow(
-                        title = "Active Word Highlight Pill",
-                        leadingIcon = EditorIcons.ColorPalette,
-                        leadingIconTint = KimoDesign.colors.success,
-                        checked = subtitleStyle.wordHighlightBoxColorHex != null,
-                        onCheckedChange = { enabled ->
-                            onUpdateSubtitleStyle(
-                                subtitleStyle.copy(
-                                    wordHighlightBoxColorHex = if (enabled) 0xFF00BF49 else null
-                                )
-                            )
-                        },
-                        hapticsEnabled = hapticsEnabled,
-                        testTag = "subtitle_word_box_switch"
-                    )
-
-                    StudioSettingSwitchRow(
-                        title = "Neon Text Glow",
-                        leadingIcon = AppIcons.Sparkle,
-                        leadingIconTint = KimoDesign.colors.info,
-                        checked = subtitleStyle.glowEnabled,
-                        onCheckedChange = { enabled ->
-                            onUpdateSubtitleStyle(subtitleStyle.copy(glowEnabled = enabled))
-                        },
-                        hapticsEnabled = hapticsEnabled,
-                        testTag = "subtitle_glow_switch"
-                    )
-
-                    StudioSettingSwitchRow(
-                        title = stringResource(R.string.studio_subtitles_stroke_label),
-                        leadingIcon = EditorIcons.TextStyle,
-                        leadingIconTint = KimoDesign.colors.info,
-                        checked = subtitleStyle.strokeEnabled,
-                        onCheckedChange = { enabled ->
-                            onUpdateSubtitleStyle(subtitleStyle.copy(strokeEnabled = enabled))
-                        },
-                        hapticsEnabled = hapticsEnabled,
-                        testTag = "subtitle_stroke_switch"
-                    )
-
-                    StudioSettingSwitchRow(
-                        title = stringResource(R.string.studio_subtitles_burn_in_label),
-                        leadingIcon = MediaIcons.FilmSlate,
-                        leadingIconTint = KimoDesign.colors.trackAudio,
-                        checked = subtitleStyle.burnInOnExport,
-                        onCheckedChange = { enabled ->
-                            onUpdateSubtitleStyle(subtitleStyle.copy(burnInOnExport = enabled))
-                        },
-                        hapticsEnabled = hapticsEnabled,
-                        testTag = "subtitle_burn_in_switch"
-                    )
-                }
-            }
-
-            // Shared Editable Cue List (shown on Captions & Translate tabs)
-            if (activeTab != SubtitlesDrawerTab.STYLE) {
-                if (subtitles.isEmpty()) {
-                    StudioSurfaceCard(modifier = Modifier.fillMaxWidth()) {
-                        Text(
-                            text = "No subtitles on timeline yet. Tap Auto Subtitles to detect speech windows offline or add a manual caption at the playhead.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                } else {
-                    Text(
-                        text = "Timeline Captions (${subtitles.size})",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    subtitles.sortedBy { it.startUs }.forEach { cue ->
-                        StudioSurfaceCard(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("subtitle_cue_card_${cue.id}"),
-                            onClick = { onSeekToUs(cue.startUs) }
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    val langTag = if (!cue.targetLanguage.isNullOrBlank()) {
-                                        "${cue.sourceLanguage} → ${cue.targetLanguage}"
-                                    } else {
-                                        cue.sourceLanguage
-                                    }
-                                    Text(
-                                        text = "${formatCueSec(cue.startUs)} – ${formatCueSec(cue.endUs)} • $langTag",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    Text(
-                                        text = cue.originalText,
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 3,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    if (!cue.translatedText.isNullOrBlank()) {
-                                        Spacer(modifier = Modifier.height(2.dp))
-                                        Text(
-                                            text = cue.translatedText,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = KimoDesign.colors.trackAudio,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    StudioIconButton(
-                                        icon = AppIcons.Edit,
-                                        contentDescription = "Edit subtitle cue",
-                                        onClick = {
-                                            editingCue = cue
-                                            editTextInput = cue.originalText
-                                            editTranslationInput = cue.translatedText.orEmpty()
-                                            editStartSecInput = String.format(Locale.US, "%.2f", cue.startUs / 1_000_000.0)
-                                            editEndSecInput = String.format(Locale.US, "%.2f", cue.endUs / 1_000_000.0)
-                                        },
-                                        hapticsEnabled = hapticsEnabled,
-                                        testTag = "subtitle_edit_${cue.id}"
-                                    )
-                                    StudioIconButton(
-                                        icon = AppIcons.Delete,
-                                        contentDescription = "Delete subtitle cue",
-                                        tint = KimoDesign.colors.destructive,
-                                        onClick = { onDeleteCue(cue.id) },
-                                        hapticsEnabled = hapticsEnabled,
-                                        testTag = "subtitle_delete_${cue.id}"
-                                    )
-                                }
-                            }
-                        }
                     }
                 }
             }
@@ -1126,6 +514,994 @@ fun StudioAutoSubtitlesDrawer(
 }
 
 @Composable
+private fun CaptionsMainPage(
+    subtitles: List<SubtitleCue>,
+    subtitleStyle: SubtitleStyleSpec,
+    asrMode: AsrEngineMode,
+    asrLanguage: AsrLanguage,
+    asrState: AsrUiState,
+    hasAnyTranslation: Boolean,
+    captionConfig: CaptionGenerationConfig,
+    hapticsEnabled: Boolean,
+    onCycleSourceTarget: () -> Unit,
+    onOpenLanguage: () -> Unit,
+    onOpenStyles: () -> Unit,
+    onOpenControls: () -> Unit,
+    onOpenCuesAndTranslate: () -> Unit,
+    onOpenAsrModelDownload: () -> Unit,
+    onGenerateSubtitles: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f, fill = false)
+                .verticalScroll(rememberScrollState())
+        ) {
+            EditsCustomCategoryRow(
+                title = "Generate from",
+                valueText = captionConfig.sourceTarget.label,
+                leadingIcon = EditorIcons.CaptionTrack,
+                showChevron = false,
+                hapticsEnabled = hapticsEnabled,
+                onClick = onCycleSourceTarget,
+                testTag = "subtitles_source_row"
+            )
+
+            EditsCustomCategoryRow(
+                title = "Spoken language",
+                valueText = asrLanguage.label,
+                leadingIcon = AudioIcons.Waveform,
+                showChevron = true,
+                hapticsEnabled = hapticsEnabled,
+                onClick = onOpenLanguage,
+                testTag = "subtitles_open_language_row"
+            )
+
+            EditsCustomCategoryRow(
+                title = "Styles",
+                swatchColorHex = subtitleStyle.accentColorHex,
+                leadingIcon = EditorIcons.TextStyle,
+                showChevron = true,
+                hapticsEnabled = hapticsEnabled,
+                onClick = onOpenStyles,
+                testTag = "subtitles_open_styles_row"
+            )
+
+            EditsCustomCategoryRow(
+                title = "Transcription controls",
+                valueText = if (asrMode == AsrEngineMode.LOCAL_OFFLINE) null else asrMode.label,
+                leadingIcon = EditorIcons.Tune,
+                showChevron = true,
+                showBottomDivider = subtitles.isNotEmpty(),
+                hapticsEnabled = hapticsEnabled,
+                onClick = onOpenControls,
+                testTag = "subtitles_open_controls_row"
+            )
+
+            if (subtitles.isNotEmpty()) {
+                EditsCustomCategoryRow(
+                    title = if (hasAnyTranslation) "Cues & translate •" else "Cues & translate",
+                    valueText = "${subtitles.size} cues",
+                    leadingIcon = EditorIcons.Translate,
+                    showChevron = true,
+                    showBottomDivider = false,
+                    hapticsEnabled = hapticsEnabled,
+                    onClick = onOpenCuesAndTranslate,
+                    testTag = "subtitles_open_cues_row"
+                )
+            }
+
+            if (asrState !is AsrUiState.Idle) {
+                Spacer(modifier = Modifier.height(6.dp))
+                AsrStateStatusCard(
+                    asrState = asrState,
+                    onOpenAsrModelDownload = onOpenAsrModelDownload,
+                    onRetry = onGenerateSubtitles
+                )
+            }
+        }
+
+        val ctaEnabled = asrState !is AsrUiState.Transcribing
+        val ctaLabel = when {
+            asrState is AsrUiState.Transcribing -> "Generating captions…"
+            subtitles.isEmpty() -> "Generate captions"
+            else -> "Regenerate captions"
+        }
+        EditsCustomPrimaryCta(
+            text = ctaLabel,
+            enabled = ctaEnabled,
+            hapticsEnabled = hapticsEnabled,
+            onClick = onGenerateSubtitles,
+            testTag = "subtitles_generate_button"
+        )
+    }
+}
+
+@Composable
+private fun CaptionsLanguagePage(
+    asrMode: AsrEngineMode,
+    asrLanguage: AsrLanguage,
+    shrutiModelInstalled: Boolean,
+    selectedAsrModelName: String?,
+    hapticsEnabled: Boolean,
+    onLanguageChange: (AsrLanguage) -> Unit,
+    onOpenAsrModelDownload: () -> Unit
+) {
+    val view = LocalView.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(bottom = KimoSpacing.lg),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        if (asrMode == AsrEngineMode.LOCAL_OFFLINE) {
+            OfflineSpeechModelBanner(
+                shrutiModelInstalled = shrutiModelInstalled,
+                selectedAsrModelName = selectedAsrModelName,
+                onOpenAsrModelDownload = onOpenAsrModelDownload
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+        }
+
+        AsrLanguage.entries.forEachIndexed { index, lang ->
+            val selected = lang == asrLanguage
+            Surface(
+                onClick = {
+                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                    onLanguageChange(lang)
+                },
+                shape = RoundedCornerShape(14.dp),
+                color = if (selected) {
+                    MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
+                } else {
+                    Color.Transparent
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 50.dp)
+                    .testTag("asr_lang_$index")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = lang.label,
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    if (selected) {
+                        Icon(
+                            imageVector = AppIcons.Check,
+                            contentDescription = "Selected language",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CaptionsStylesPage(
+    subtitles: List<SubtitleCue>,
+    subtitleStyle: SubtitleStyleSpec,
+    subtitleDisplayMode: SubtitleDisplayMode,
+    brandKit: BrandKitSpec,
+    hapticsEnabled: Boolean,
+    showMoreOptions: Boolean,
+    onToggleMoreOptions: () -> Unit,
+    onUpdateSubtitleStyle: (SubtitleStyleSpec) -> Unit,
+    onApplySubtitlePreset: (SubtitleTemplatePreset) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(bottom = KimoSpacing.lg),
+        verticalArrangement = Arrangement.spacedBy(KimoSpacing.sm)
+    ) {
+        SubtitleStylePreviewCard(
+            sampleCue = subtitles.firstOrNull(),
+            style = subtitleStyle,
+            displayMode = subtitleDisplayMode
+        )
+
+        Text(
+            text = "Caption Styles",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        AnimatedSubtitleTemplateCarousel(
+            selectedTemplateId = subtitleStyle.templateId,
+            brandKit = brandKit,
+            sampleText = subtitles.firstOrNull()?.originalText ?: "Clean cuts flow fast",
+            onSelectPreset = onApplySubtitlePreset
+        )
+
+        EditsCustomSectionContainer {
+            EditsCustomSlider(
+                label = "Size",
+                valueText = "${subtitleStyle.fontSizeSp.roundToInt()}",
+                value = subtitleStyle.fontSizeSp.coerceIn(10f, 34f),
+                onValueChange = { size ->
+                    onUpdateSubtitleStyle(subtitleStyle.copy(fontSizeSp = size))
+                },
+                valueRange = 10f..34f,
+                compact = true,
+                hapticsEnabled = hapticsEnabled,
+                testTag = "subtitle_size_slider"
+            )
+            EditsCustomSegmentedBar(
+                items = SubtitleVerticalPlacement.entries,
+                selectedItem = SubtitleStyleEngine.resolvePlacement(subtitleStyle.verticalPosition),
+                labelFor = { it.label },
+                onSelect = { placement ->
+                    onUpdateSubtitleStyle(subtitleStyle.copy(verticalPosition = placement.normalizedY))
+                },
+                hapticsEnabled = hapticsEnabled,
+                testTagPrefix = "subtitle_pos"
+            )
+        }
+
+        var subColorTargetIdx by rememberSaveable { mutableStateOf(1) }
+        val subActiveHex = when (subColorTargetIdx) {
+            0 -> subtitleStyle.textColorHex
+            1 -> subtitleStyle.accentColorHex
+            else -> subtitleStyle.backgroundColorHex
+        }
+        KimoEditsColorPanel(
+            selectedHex = subActiveHex,
+            onSelectHex = { hex ->
+                when (subColorTargetIdx) {
+                    0 -> onUpdateSubtitleStyle(subtitleStyle.copy(textColorHex = hex))
+                    1 -> onUpdateSubtitleStyle(subtitleStyle.copy(accentColorHex = hex))
+                    else -> onUpdateSubtitleStyle(
+                        subtitleStyle.copy(
+                            backgroundColorHex = hex,
+                            backgroundAlpha = if (subtitleStyle.backgroundAlpha < 0.08f) 0.72f else subtitleStyle.backgroundAlpha
+                        )
+                    )
+                }
+            },
+            targets = listOf("Text", "Accent", "Backdrop"),
+            selectedTargetIndex = subColorTargetIdx,
+            onSelectTarget = { subColorTargetIdx = it },
+            darkChrome = true,
+            hapticsEnabled = hapticsEnabled,
+            pickerTitle = "Color",
+            testTagPrefix = "subtitle_accent"
+        )
+
+        Text(
+            text = "Font",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        FontSelectorButtonRow(
+            selectedFontKey = subtitleStyle.fontKey,
+            hapticsEnabled = hapticsEnabled,
+            label = "Caption Typography",
+            sampleText = subtitles.firstOrNull()?.originalText ?: "Clean cuts flow fast",
+            onSelectFontKey = { key ->
+                onUpdateSubtitleStyle(subtitleStyle.copy(fontKey = key))
+            },
+            testTagPrefix = "subtitle_font"
+        )
+
+        EditsCustomCategoryRow(
+            title = if (showMoreOptions) "Hide advanced options" else "More style options",
+            valueText = if (showMoreOptions) "Less" else "Animation & outline",
+            leadingIcon = EditorIcons.Tune,
+            showChevron = true,
+            showBottomDivider = showMoreOptions,
+            onClick = onToggleMoreOptions,
+            hapticsEnabled = hapticsEnabled,
+            testTag = "subtitles_more_style_options_toggle"
+        )
+
+        AnimatedVisibility(visible = showMoreOptions) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Animation",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                EditsCustomSegmentedBar(
+                    items = SubtitleAnimationStyle.entries,
+                    selectedItem = subtitleStyle.animationStyle,
+                    labelFor = { it.label },
+                    onSelect = { anim ->
+                        onUpdateSubtitleStyle(subtitleStyle.copy(animationStyle = anim))
+                    },
+                    hapticsEnabled = hapticsEnabled,
+                    testTagPrefix = "subtitle_anim"
+                )
+
+                EditsCustomSectionContainer {
+                    EditsCustomSlider(
+                        label = "Backdrop",
+                        valueText = "${(subtitleStyle.backgroundAlpha * 100f).roundToInt()}%",
+                        value = subtitleStyle.backgroundAlpha.coerceIn(0f, 1f),
+                        onValueChange = { alpha ->
+                            onUpdateSubtitleStyle(subtitleStyle.copy(backgroundAlpha = alpha))
+                        },
+                        valueRange = 0f..1f,
+                        compact = true,
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "subtitle_bg_alpha_slider"
+                    )
+                }
+
+                EditsCustomToggleRow(
+                    title = "All Caps Typography",
+                    leadingIcon = EditorIcons.TextStyle,
+                    leadingIconTint = KimoDesign.colors.warning,
+                    checked = subtitleStyle.uppercase,
+                    onCheckedChange = { enabled ->
+                        onUpdateSubtitleStyle(subtitleStyle.copy(uppercase = enabled))
+                    },
+                    hapticsEnabled = hapticsEnabled,
+                    testTag = "subtitle_uppercase_switch"
+                )
+
+                EditsCustomToggleRow(
+                    title = "Active Word Highlight Pill",
+                    leadingIcon = EditorIcons.ColorPalette,
+                    leadingIconTint = KimoDesign.colors.success,
+                    checked = subtitleStyle.wordHighlightBoxColorHex != null,
+                    onCheckedChange = { enabled ->
+                        onUpdateSubtitleStyle(
+                            subtitleStyle.copy(
+                                wordHighlightBoxColorHex = if (enabled) 0xFF00BF49 else null
+                            )
+                        )
+                    },
+                    hapticsEnabled = hapticsEnabled,
+                    testTag = "subtitle_word_box_switch"
+                )
+
+                EditsCustomToggleRow(
+                    title = "Neon Text Glow",
+                    leadingIcon = AppIcons.Sparkle,
+                    leadingIconTint = KimoDesign.colors.info,
+                    checked = subtitleStyle.glowEnabled,
+                    onCheckedChange = { enabled ->
+                        onUpdateSubtitleStyle(subtitleStyle.copy(glowEnabled = enabled))
+                    },
+                    hapticsEnabled = hapticsEnabled,
+                    testTag = "subtitle_glow_switch"
+                )
+
+                EditsCustomToggleRow(
+                    title = stringResource(R.string.studio_subtitles_stroke_label),
+                    leadingIcon = EditorIcons.TextStyle,
+                    leadingIconTint = KimoDesign.colors.info,
+                    checked = subtitleStyle.strokeEnabled,
+                    onCheckedChange = { enabled ->
+                        onUpdateSubtitleStyle(subtitleStyle.copy(strokeEnabled = enabled))
+                    },
+                    hapticsEnabled = hapticsEnabled,
+                    testTag = "subtitle_stroke_switch"
+                )
+
+                EditsCustomToggleRow(
+                    title = stringResource(R.string.studio_subtitles_burn_in_label),
+                    leadingIcon = MediaIcons.FilmSlate,
+                    leadingIconTint = KimoDesign.colors.trackAudio,
+                    checked = subtitleStyle.burnInOnExport,
+                    onCheckedChange = { enabled ->
+                        onUpdateSubtitleStyle(subtitleStyle.copy(burnInOnExport = enabled))
+                    },
+                    hapticsEnabled = hapticsEnabled,
+                    showBottomDivider = false,
+                    testTag = "subtitle_burn_in_switch"
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CaptionsControlsPage(
+    subtitles: List<SubtitleCue>,
+    asrMode: AsrEngineMode,
+    captionConfig: CaptionGenerationConfig,
+    shrutiModelInstalled: Boolean,
+    selectedAsrModelName: String?,
+    hapticsEnabled: Boolean,
+    onModeChange: (AsrEngineMode) -> Unit,
+    onCaptionConfigChange: (CaptionGenerationConfig) -> Unit,
+    onOpenAsrModelDownload: () -> Unit,
+    onOpenAddCue: () -> Unit,
+    onImportFile: () -> Unit,
+    onExportSrt: () -> Unit,
+    onExportVtt: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(bottom = KimoSpacing.lg),
+        verticalArrangement = Arrangement.spacedBy(KimoSpacing.sm)
+    ) {
+        Text(
+            text = "Speech Engine",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        EditsCustomSegmentedBar(
+            items = AsrEngineMode.entries,
+            selectedItem = asrMode,
+            labelFor = { it.label },
+            onSelect = onModeChange,
+            hapticsEnabled = hapticsEnabled,
+            testTagPrefix = "asr_mode"
+        )
+
+        if (asrMode == AsrEngineMode.LOCAL_OFFLINE) {
+            OfflineSpeechModelBanner(
+                shrutiModelInstalled = shrutiModelInstalled,
+                selectedAsrModelName = selectedAsrModelName,
+                onOpenAsrModelDownload = onOpenAsrModelDownload
+            )
+        }
+
+        EditsCustomSectionContainer {
+            Text(
+                text = "Audio / Video Source",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = captionConfig.sourceTarget.description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            EditsCustomSegmentedBar(
+                items = CaptionSourceTarget.entries,
+                selectedItem = captionConfig.sourceTarget,
+                labelFor = { it.label },
+                onSelect = { target ->
+                    onCaptionConfigChange(captionConfig.copy(sourceTarget = target))
+                },
+                scrollable = true,
+                hapticsEnabled = hapticsEnabled,
+                testTagPrefix = "caption_source"
+            )
+        }
+
+        EditsCustomToggleRow(
+            title = "Word-level highlight timing",
+            leadingIcon = EditorIcons.CaptionTrack,
+            leadingIconTint = MaterialTheme.colorScheme.primary,
+            checked = captionConfig.wordLevelCaptions,
+            onCheckedChange = { enabled ->
+                onCaptionConfigChange(captionConfig.copy(wordLevelCaptions = enabled))
+            },
+            hapticsEnabled = hapticsEnabled,
+            testTag = "caption_word_level_toggle"
+        )
+
+        EditsCustomToggleRow(
+            title = "Speaker labels",
+            leadingIcon = AudioIcons.Waveform,
+            leadingIconTint = KimoDesign.colors.info,
+            checked = captionConfig.includeSpeakerLabels,
+            onCheckedChange = { enabled ->
+                onCaptionConfigChange(captionConfig.copy(includeSpeakerLabels = enabled))
+            },
+            hapticsEnabled = hapticsEnabled,
+            testTag = "caption_speaker_labels_toggle"
+        )
+
+        EditsCustomToggleRow(
+            title = "Auto punctuation",
+            leadingIcon = EditorIcons.TextStyle,
+            leadingIconTint = KimoDesign.colors.success,
+            checked = captionConfig.autoPunctuation,
+            onCheckedChange = { enabled ->
+                onCaptionConfigChange(captionConfig.copy(autoPunctuation = enabled))
+            },
+            hapticsEnabled = hapticsEnabled,
+            showBottomDivider = false,
+            testTag = "caption_punctuation_toggle"
+        )
+
+        EditsCustomDivider()
+
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            EditsCustomActionPill(
+                text = "+ Add Cue",
+                leadingIcon = AppIcons.Add,
+                onClick = onOpenAddCue,
+                hapticsEnabled = hapticsEnabled,
+                testTag = "subtitles_add_manual_button"
+            )
+            EditsCustomActionPill(
+                text = "Import .SRT / .VTT",
+                leadingIcon = AppIcons.Add,
+                onClick = onImportFile,
+                hapticsEnabled = hapticsEnabled,
+                testTag = "subtitles_import_file_button"
+            )
+            if (subtitles.isNotEmpty()) {
+                EditsCustomActionPill(
+                    text = "Export .SRT",
+                    leadingIcon = MediaIcons.Download,
+                    onClick = onExportSrt,
+                    hapticsEnabled = hapticsEnabled,
+                    testTag = "subtitles_export_srt_button"
+                )
+                EditsCustomActionPill(
+                    text = stringResource(R.string.studio_subtitles_export_vtt),
+                    leadingIcon = MediaIcons.Download,
+                    onClick = onExportVtt,
+                    hapticsEnabled = hapticsEnabled,
+                    testTag = "subtitles_export_vtt_button"
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CaptionsCuesAndTranslatePage(
+    subtitles: List<SubtitleCue>,
+    hasAnyTranslation: Boolean,
+    translationMode: TranslationEngineMode,
+    targetTranslationLanguage: TranslationLanguage,
+    subtitleDisplayMode: SubtitleDisplayMode,
+    translationState: TranslationUiState,
+    translationModelInstalled: Boolean,
+    hapticsEnabled: Boolean,
+    onTranslationModeChange: (TranslationEngineMode) -> Unit,
+    onTargetTranslationLanguageChange: (TranslationLanguage) -> Unit,
+    onSubtitleDisplayModeChange: (SubtitleDisplayMode) -> Unit,
+    onTranslateSubtitles: () -> Unit,
+    onClearTranslations: () -> Unit,
+    onOpenTranslationModelDownload: () -> Unit,
+    onOpenAddCue: () -> Unit,
+    onExportSrt: () -> Unit,
+    onExportVtt: () -> Unit,
+    onSeekToUs: (Long) -> Unit,
+    onEditCue: (SubtitleCue) -> Unit,
+    onDeleteCue: (String) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(bottom = KimoSpacing.lg),
+        verticalArrangement = Arrangement.spacedBy(KimoSpacing.sm)
+    ) {
+        EditsCustomSegmentedBar(
+            items = TranslationEngineMode.entries,
+            selectedItem = translationMode,
+            labelFor = { it.label },
+            onSelect = onTranslationModeChange,
+            hapticsEnabled = hapticsEnabled,
+            testTagPrefix = "translate_mode"
+        )
+
+        EditsCustomSegmentedBar(
+            items = TranslationLanguage.entries,
+            selectedItem = targetTranslationLanguage,
+            labelFor = { it.label },
+            onSelect = onTargetTranslationLanguageChange,
+            scrollable = true,
+            hapticsEnabled = hapticsEnabled,
+            testTagPrefix = "translate_lang"
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            EditsCustomPrimaryCta(
+                text = stringResource(R.string.studio_translate_cta),
+                leadingIcon = EditorIcons.Translate,
+                enabled = subtitles.isNotEmpty() && translationState !is TranslationUiState.Translating,
+                onClick = onTranslateSubtitles,
+                hapticsEnabled = hapticsEnabled,
+                modifier = Modifier.weight(1f),
+                testTag = "subtitles_translate_all_button"
+            )
+            if (hasAnyTranslation) {
+                EditsCustomActionPill(
+                    text = "Clear",
+                    leadingIcon = AppIcons.Delete,
+                    destructive = true,
+                    onClick = onClearTranslations,
+                    hapticsEnabled = hapticsEnabled,
+                    testTag = "subtitles_clear_translations_button"
+                )
+            }
+        }
+
+        if (translationMode == TranslationEngineMode.LOCAL_OFFLINE && !translationModelInstalled) {
+            EditsCustomSectionContainer {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "OPUS-MT Pack Recommended",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Download offline translation pack (48 MB) for accurate bilingual captions.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    EditsCustomActionPill(
+                        text = "Download",
+                        leadingIcon = MediaIcons.Download,
+                        onClick = onOpenTranslationModelDownload,
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "subtitles_download_translation_model"
+                    )
+                }
+            }
+        }
+
+        Text(
+            text = stringResource(R.string.studio_bilingual_display_label),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        EditsCustomSegmentedBar(
+            items = SubtitleDisplayMode.entries,
+            selectedItem = subtitleDisplayMode,
+            labelFor = { it.label },
+            onSelect = onSubtitleDisplayModeChange,
+            hapticsEnabled = hapticsEnabled,
+            testTagPrefix = "subtitle_display_mode"
+        )
+
+        when (translationState) {
+            is TranslationUiState.Translating -> {
+                EditsCustomSectionContainer {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(KimoSpacing.sm)
+                    ) {
+                        StudioLoadingSpinner(
+                            color = MaterialTheme.colorScheme.primary,
+                            strokeWidth = 2.5.dp,
+                            size = 22.dp
+                        )
+                        Text(
+                            text = translationState.message,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            }
+            is TranslationUiState.Error -> {
+                StudioNotificationBanner(
+                    visible = true,
+                    message = translationState.message,
+                    type = StudioNotificationType.WARNING,
+                    actionLabel = if (subtitles.isNotEmpty()) "Retry" else null,
+                    onAction = onTranslateSubtitles,
+                    onDismiss = {}
+                )
+            }
+            is TranslationUiState.Ready -> {
+                val res = translationState.result
+                if (!res.notice.isNullOrBlank()) {
+                    StudioNotificationBanner(
+                        visible = true,
+                        message = res.notice,
+                        type = StudioNotificationType.INFO,
+                        onDismiss = {}
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = if (res.usedCloudGemini) MediaIcons.CloudDone else MediaIcons.OfflineBolt,
+                        contentDescription = null,
+                        tint = if (res.usedCloudGemini) KimoDesign.colors.info else KimoDesign.colors.success,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "${res.engineLabel} • ${res.translatedCues.size} cues → ${res.targetLanguage.label}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            TranslationUiState.Idle -> Unit
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            EditsCustomActionPill(
+                text = "+ Cue",
+                leadingIcon = AppIcons.Add,
+                onClick = onOpenAddCue,
+                hapticsEnabled = hapticsEnabled,
+                testTag = "subtitles_add_manual_button"
+            )
+            if (subtitles.isNotEmpty()) {
+                EditsCustomActionPill(
+                    text = "Export .SRT",
+                    leadingIcon = MediaIcons.Download,
+                    onClick = onExportSrt,
+                    hapticsEnabled = hapticsEnabled,
+                    testTag = "subtitles_export_srt_button"
+                )
+                EditsCustomActionPill(
+                    text = stringResource(R.string.studio_subtitles_export_vtt),
+                    leadingIcon = MediaIcons.Download,
+                    onClick = onExportVtt,
+                    hapticsEnabled = hapticsEnabled,
+                    testTag = "subtitles_export_vtt_button"
+                )
+            }
+        }
+
+        if (subtitles.isNotEmpty()) {
+            Text(
+                text = "Timeline Captions (${subtitles.size})",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            subtitles.sortedBy { it.startUs }.forEach { cue ->
+                EditsCustomSectionContainer(
+                    modifier = Modifier
+                        .clickable { onSeekToUs(cue.startUs) }
+                        .testTag("subtitle_cue_card_${cue.id}")
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            val langTag = if (!cue.targetLanguage.isNullOrBlank()) {
+                                "${cue.sourceLanguage} → ${cue.targetLanguage}"
+                            } else {
+                                cue.sourceLanguage
+                            }
+                            Text(
+                                text = "${formatCueSec(cue.startUs)} – ${formatCueSec(cue.endUs)} • $langTag",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = cue.originalText,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (!cue.translatedText.isNullOrBlank()) {
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = cue.translatedText,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = KimoDesign.colors.trackAudio,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                            StudioIconButton(
+                                icon = AppIcons.Edit,
+                                contentDescription = "Edit subtitle cue",
+                                onClick = { onEditCue(cue) },
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "subtitle_edit_${cue.id}"
+                            )
+                            StudioIconButton(
+                                icon = AppIcons.Delete,
+                                contentDescription = "Delete subtitle cue",
+                                tint = KimoDesign.colors.destructive,
+                                onClick = { onDeleteCue(cue.id) },
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "subtitle_delete_${cue.id}"
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OfflineSpeechModelBanner(
+    shrutiModelInstalled: Boolean,
+    selectedAsrModelName: String?,
+    onOpenAsrModelDownload: () -> Unit
+) {
+    Surface(
+        onClick = onOpenAsrModelDownload,
+        color = if (shrutiModelInstalled) {
+            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        },
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("subtitles_download_asr_model")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(
+                    imageVector = if (shrutiModelInstalled) AppIcons.CheckCircleFilled else MediaIcons.Download,
+                    contentDescription = "Speech models",
+                    tint = if (shrutiModelInstalled) KimoDesign.colors.success else MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Column {
+                    Text(
+                        text = when {
+                            selectedAsrModelName == null -> "No Speech Model Selected"
+                            shrutiModelInstalled -> "Speech Ready"
+                            else -> "Download Selected Model"
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    Text(
+                        text = selectedAsrModelName ?: "Oriserve Hinglish • Whisper • Indic Packs",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+            ) {
+                Text(
+                    text = when {
+                        selectedAsrModelName == null -> "Choose"
+                        shrutiModelInstalled -> "Change"
+                        else -> "Get Pack"
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AsrStateStatusCard(
+    asrState: AsrUiState,
+    onOpenAsrModelDownload: () -> Unit,
+    onRetry: () -> Unit
+) {
+    when (asrState) {
+        is AsrUiState.Transcribing -> {
+            EditsCustomSectionContainer(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(KimoSpacing.sm)
+                ) {
+                    StudioLoadingSpinner(
+                        color = MaterialTheme.colorScheme.primary,
+                        strokeWidth = 2.5.dp,
+                        size = 22.dp
+                    )
+                    Text(
+                        text = asrState.message,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+        }
+        is AsrUiState.ModelRequired -> {
+            StudioNotificationBanner(
+                visible = true,
+                message = asrState.message,
+                type = StudioNotificationType.WARNING,
+                actionLabel = "Download Model",
+                onAction = onOpenAsrModelDownload,
+                onDismiss = {}
+            )
+        }
+        is AsrUiState.Error -> {
+            StudioNotificationBanner(
+                visible = true,
+                message = asrState.message,
+                type = StudioNotificationType.WARNING,
+                actionLabel = "Retry",
+                onAction = onRetry,
+                onDismiss = {}
+            )
+        }
+        is AsrUiState.Ready -> {
+            val res = asrState.result
+            if (!res.notice.isNullOrBlank()) {
+                StudioNotificationBanner(
+                    visible = true,
+                    message = res.notice,
+                    type = StudioNotificationType.INFO,
+                    onDismiss = {}
+                )
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = if (res.usedCloudGemini) MediaIcons.CloudDone else MediaIcons.OfflineBolt,
+                    contentDescription = null,
+                    tint = if (res.usedCloudGemini) KimoDesign.colors.info else KimoDesign.colors.success,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = "${res.engineLabel} • ${res.cues.size} cues (${res.detectedLanguage})",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        AsrUiState.Idle -> Unit
+    }
+}
+
+@Composable
 private fun SubtitleStylePreviewCard(
     sampleCue: SubtitleCue?,
     style: SubtitleStyleSpec,
@@ -1144,7 +1520,6 @@ private fun SubtitleStylePreviewCard(
         (previewCue.endUs - previewCue.startUs).coerceIn(1_200_000L, 4_000_000L)
     }
 
-    // Continuous 30fps live animated playhead cycling through Karaoke word highlights, Fade Pop, and Slide Up
     var liveOffsetUs by remember(previewCue.id, style.animationStyle) { mutableLongStateOf(0L) }
     LaunchedEffect(previewCue.id, style.animationStyle, cueDurationUs) {
         val loopCycleUs = cueDurationUs + 450_000L
@@ -1162,103 +1537,35 @@ private fun SubtitleStylePreviewCard(
         style = style,
         displayMode = displayMode
     )
-    val subContext = androidx.compose.ui.platform.LocalContext.current
-    val fontFamily = remember(style.fontKey, subContext) {
-        SubtitleStyleEngine.resolveComposeFontFamily(style.fontKey, subContext)
-    }
     val accentColor = Color(style.accentColorHex)
-    val textColor = Color(style.textColorHex)
-    val pillBg = Color(style.backgroundColorHex).copy(alpha = style.backgroundAlpha.coerceIn(0f, 1f))
-    val shadow = if (style.strokeEnabled) {
-        Shadow(color = Color.Black, offset = Offset(0f, 2f), blurRadius = 6f)
-    } else {
-        null
-    }
     val placement = SubtitleStyleEngine.resolvePlacement(style.verticalPosition)
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .testTag("subtitle_live_preview_card"),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+            .height(118.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(KimoDesign.colors.mediaStageBackground)
+            .border(1.dp, accentColor.copy(alpha = 0.25f), RoundedCornerShape(16.dp))
+            .padding(horizontal = KimoSpacing.sm, vertical = 10.dp)
+            .testTag("subtitle_live_preview_card")
     ) {
-        // Live preview metadata strip (Animation + Font + Brand/Accent Swatch + Placement)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(KimoDesign.colors.success)
-                )
-                Text(
-                    text = "LIVE PREVIEW • ${style.animationStyle.label} • ${placement.name.lowercase().replaceFirstChar { it.uppercase() }}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = KimoDesign.colors.info
-                )
-            }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(12.dp)
-                        .clip(CircleShape)
-                        .background(textColor)
-                        .border(1.dp, Color.White.copy(alpha = 0.4f), CircleShape)
-                )
-                Box(
-                    modifier = Modifier
-                        .size(12.dp)
-                        .clip(CircleShape)
-                        .background(accentColor)
-                        .border(1.dp, Color.White.copy(alpha = 0.4f), CircleShape)
-                )
-                Box(
-                    modifier = Modifier
-                        .size(12.dp)
-                        .clip(CircleShape)
-                        .background(Color(style.backgroundColorHex))
-                        .border(1.dp, Color.White.copy(alpha = 0.4f), CircleShape)
-                )
-            }
-        }
-
-        // Clean cinematic live subtitle stage powered by KimoAnimatedSubtitleOverlay
-        Box(
+        KimoAnimatedSubtitleOverlay(
+            frame = frame,
+            style = style,
+            fontScaleFactor = 0.92f,
             modifier = Modifier
-                .fillMaxWidth()
-                .height(132.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(KimoDesign.colors.mediaStageBackground)
-                .border(1.dp, accentColor.copy(alpha = 0.25f), RoundedCornerShape(16.dp))
-                .padding(horizontal = KimoSpacing.sm, vertical = 12.dp)
-        ) {
-            KimoAnimatedSubtitleOverlay(
-                frame = frame,
-                style = style,
-                fontScaleFactor = 0.92f,
-                modifier = Modifier
-                    .align(
-                        when (placement) {
-                            SubtitleVerticalPlacement.TOP -> Alignment.TopCenter
-                            SubtitleVerticalPlacement.MIDDLE -> Alignment.Center
-                            SubtitleVerticalPlacement.BOTTOM -> Alignment.BottomCenter
-                        }
-                    )
-                    .graphicsLayer {
-                        translationY = frame.translateYFraction * 96f
+                .align(
+                    when (placement) {
+                        SubtitleVerticalPlacement.TOP -> Alignment.TopCenter
+                        SubtitleVerticalPlacement.MIDDLE -> Alignment.Center
+                        SubtitleVerticalPlacement.BOTTOM -> Alignment.BottomCenter
                     }
-            )
-        }
+                )
+                .graphicsLayer {
+                    translationY = frame.translateYFraction * 84f
+                }
+        )
     }
 }
 

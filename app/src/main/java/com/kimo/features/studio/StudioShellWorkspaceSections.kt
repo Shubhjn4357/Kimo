@@ -151,7 +151,7 @@ internal fun StudioTopHeaderRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(46.dp)
+            .height(48.dp)
             .padding(horizontal = 6.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
@@ -174,6 +174,7 @@ internal fun StudioTopHeaderRow(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier
+                        .defaultMinSize(minHeight = 44.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .clickable { onShowProjectDropdownChange(true) }
                         .padding(horizontal = 6.dp, vertical = 6.dp)
@@ -239,7 +240,7 @@ internal fun StudioTopHeaderRow(
 
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             StudioIconButton(
                 icon = AppIcons.Search,
@@ -257,18 +258,20 @@ internal fun StudioTopHeaderRow(
                     ExportResolution.UHD_4K -> "4K"
                     ExportResolution.UHD_8K -> "8K"
                 }
-                Surface(
-                    onClick = { onShowFormatPopoverChange(true) },
-                    shape = RoundedCornerShape(8.dp),
-                    color = Color.Transparent,
-                    modifier = Modifier.testTag("studio_format_popover_trigger")
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .defaultMinSize(minWidth = 44.dp, minHeight = 40.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { onShowFormatPopoverChange(true) }
+                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                        .testTag("studio_format_popover_trigger")
                 ) {
                     Text(
                         text = resShortLabel,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
-                        color = Color.White,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                        color = MaterialTheme.colorScheme.onBackground,
                         maxLines = 1
                     )
                 }
@@ -308,23 +311,21 @@ internal fun StudioTopHeaderRow(
                                         deviceCodecProfile.supportsResolutionAnyCodec(res)
                                 }.forEach { (res, badge) ->
                                     val sel = project.targetResolution == res
-                                    Surface(
-                                        onClick = { onUpdateProjectVideoFormat(res, null) },
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = if (sel) Color.White else MaterialTheme.colorScheme.surfaceVariant,
-                                        modifier = Modifier.weight(1f)
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(if (sel) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.surfaceVariant)
+                                            .clickable { onUpdateProjectVideoFormat(res, null) }
+                                            .padding(vertical = 8.dp)
                                     ) {
-                                        Box(
-                                            contentAlignment = Alignment.Center,
-                                            modifier = Modifier.padding(vertical = 8.dp)
-                                        ) {
-                                            Text(
-                                                text = badge,
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = FontWeight.Bold,
-                                                color = if (sel) Color(0xFF101318) else MaterialTheme.colorScheme.onSurface
-                                            )
-                                        }
+                                        Text(
+                                            text = badge,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (sel) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.onSurface
+                                        )
                                     }
                                 }
                             }
@@ -351,23 +352,21 @@ internal fun StudioTopHeaderRow(
                                 }
                                 popoverFps.forEach { fps ->
                                     val sel = project.frameRateNumerator == fps
-                                    Surface(
-                                        onClick = { onUpdateProjectVideoFormat(null, fps) },
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = if (sel) Color.White else MaterialTheme.colorScheme.surfaceVariant,
-                                        modifier = Modifier.weight(1f)
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(if (sel) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.surfaceVariant)
+                                            .clickable { onUpdateProjectVideoFormat(null, fps) }
+                                            .padding(vertical = 8.dp)
                                     ) {
-                                        Box(
-                                            contentAlignment = Alignment.Center,
-                                            modifier = Modifier.padding(vertical = 8.dp)
-                                        ) {
-                                            Text(
-                                                text = "$fps",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = FontWeight.Bold,
-                                                color = if (sel) Color(0xFF101318) else MaterialTheme.colorScheme.onSurface
-                                            )
-                                        }
+                                        Text(
+                                            text = "$fps",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (sel) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.onSurface
+                                        )
                                     }
                                 }
                             }
@@ -425,33 +424,30 @@ internal fun StudioTopHeaderRow(
                 }
             }
 
-            Surface(
-                onClick = onOpenExportDrawer,
-                shape = CircleShape,
-                color = Color.White,
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier
                     .defaultMinSize(minHeight = 36.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(MaterialTheme.colorScheme.onBackground)
+                    .clickable(onClick = onOpenExportDrawer)
+                    .padding(horizontal = 14.dp, vertical = 8.dp)
                     .testTag("studio_export_button")
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text(
-                        text = stringResource(R.string.studio_export),
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFF101318),
-                        maxLines = 1
-                    )
-                    Icon(
-                        imageVector = AppIcons.ChevronRight,
-                        contentDescription = null,
-                        tint = Color(0xFF101318),
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
+                Text(
+                    text = stringResource(R.string.studio_export),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.background,
+                    maxLines = 1
+                )
+                Icon(
+                    imageVector = AppIcons.ChevronRight,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.background,
+                    modifier = Modifier.size(16.dp)
+                )
             }
         }
     }
@@ -868,6 +864,14 @@ internal fun StudioMainWorkspacePane(
                 onOpenKeyframeCurves = {
                     onPauseForScrub()
                     onActiveToolChange(StudioToolOption.MOTION)
+                },
+                workspaceHeightPx = workspaceHeightPx,
+                timelineHeightFraction = timelineHeightFraction,
+                onTimelineHeightFractionChange = onTimelineHeightFractionChange,
+                onCommitTimelineHeightFraction = onCommitTimelineHeightFraction,
+                onSeekToUs = { targetUs ->
+                    onPauseForScrub()
+                    onSeekToUs(targetUs, true)
                 }
             )
         }
@@ -1048,13 +1052,6 @@ internal fun StudioMainWorkspacePane(
                     }
                 }
                 if (!isDistractionFreeDrag) {
-                    StudioTimelineResizeHandle(
-                        workspaceHeightPx = workspaceHeightPx,
-                        currentFraction = timelineHeightFraction,
-                        hapticsEnabled = hapticsEnabled,
-                        onFractionChange = onTimelineHeightFractionChange,
-                        onCommitFraction = onCommitTimelineHeightFraction
-                    )
                     TransportBlock()
                 }
                 if (!isTimelineHidden && !isCanvasAssetDragging) {
@@ -1080,13 +1077,6 @@ internal fun StudioMainWorkspacePane(
                     )
                 }
                 if (!isDistractionFreeDrag) {
-                    StudioTimelineResizeHandle(
-                        workspaceHeightPx = workspaceHeightPx,
-                        currentFraction = timelineHeightFraction,
-                        hapticsEnabled = hapticsEnabled,
-                        onFractionChange = onTimelineHeightFractionChange,
-                        onCommitFraction = onCommitTimelineHeightFraction
-                    )
                     TransportBlock()
                 }
                 if (!isTimelineHidden && !isCanvasAssetDragging) {

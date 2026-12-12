@@ -90,10 +90,15 @@ enum class MediaType {
 }
 
 @Serializable
-enum class NoiseCleanPreset(val label: String, val suppressionStrength: Float, val voiceIsolation: Float) {
-    LIGHT("Light Room Clean", 0.35f, 0.30f),
-    STUDIO_SPEECH("Studio Speech", 0.72f, 0.68f),
-    MAX_CROWD_CUT("Max Crowd & Chatter Cut", 0.92f, 0.88f)
+enum class NoiseCleanPreset(
+    val label: String,
+    val suppressionStrength: Float,
+    val voiceIsolation: Float,
+    val deReverbStrength: Float = 0.65f
+) {
+    LIGHT("Light Clean", 0.45f, 0.42f, 0.35f),
+    STUDIO_SPEECH("Studio Speech", 0.84f, 0.82f, 0.65f),
+    MAX_CROWD_CUT("Max Isolate", 0.96f, 0.94f, 0.88f)
 }
 
 @Serializable
@@ -220,9 +225,9 @@ enum class AudioChannelMode(val label: String) {
 data class AudioEnhancementSpec(
     val noiseCleanEnabled: Boolean = true,
     val preset: NoiseCleanPreset = NoiseCleanPreset.STUDIO_SPEECH,
-    val suppressionStrength: Float = 0.72f,
-    val voiceIsolationLevel: Float = 0.68f,
-    val voiceClarityBoost: Float = 0.55f,
+    val suppressionStrength: Float = 0.84f,
+    val voiceIsolationLevel: Float = 0.82f,
+    val voiceClarityBoost: Float = 0.60f,
     val loudnessTargetLufs: Float = -16f,
     val volume: Float = 1.0f,
     val fadeInUs: Long = 0L,
@@ -232,9 +237,11 @@ data class AudioEnhancementSpec(
     val voiceProfile: VoiceCharacterPreset = VoiceCharacterPreset.NATURAL,
     // Phase 10 Denoise Studio parameters
     val denoiseModeAuto: Boolean = true,
-    val humReduction: Float = 0.25f,
-    val hissReduction: Float = 0.25f,
-    val windReduction: Float = 0.20f,
+    val humReduction: Float = 0.35f,
+    val hissReduction: Float = 0.35f,
+    val windReduction: Float = 0.28f,
+    val deReverbStrength: Float = 0.65f,
+    val deClickSmoothEnabled: Boolean = true,
     val capturedNoiseFloorRms: Float? = null,
     // Phase 9 & 16 Audio FX & Routing parameters
     val eqLowDb: Float = 0f,

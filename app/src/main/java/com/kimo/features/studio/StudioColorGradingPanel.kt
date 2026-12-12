@@ -56,12 +56,13 @@ import com.kimo.core.model.HslColorBand
 import com.kimo.design.components.KimoColorWheelsBoard
 import com.kimo.design.components.KimoLiveFilterTile
 import com.kimo.features.studio.color.KimoToneCurveEditor
+import com.kimo.design.components.EditsCustomActionPill
+import com.kimo.design.components.EditsCustomChip
+import com.kimo.design.components.EditsCustomSectionContainer
 import com.kimo.design.components.EditsFullWidthResetButton
 import com.kimo.design.components.EditsSliderRow
 import com.kimo.design.components.EditsUnderlineTabRow
-import com.kimo.design.components.StudioBorderlessButton
-import com.kimo.design.components.StudioSelectableChip
-import com.kimo.design.components.StudioSurfaceCard
+import com.kimo.design.tokens.KimoDesign
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -143,7 +144,7 @@ fun StudioColorGradingPanel(
                 )
             },
             confirmButton = {
-                StudioBorderlessButton(
+                EditsCustomActionPill(
                     text = "Save",
                     selected = true,
                     onClick = {
@@ -159,7 +160,7 @@ fun StudioColorGradingPanel(
                 )
             },
             dismissButton = {
-                StudioBorderlessButton(
+                EditsCustomActionPill(
                     text = "Cancel",
                     onClick = { showSaveDialog = false },
                     hapticsEnabled = hapticsEnabled,
@@ -201,7 +202,7 @@ fun StudioColorGradingPanel(
                 )
             }
 
-            StudioBorderlessButton(
+            EditsCustomActionPill(
                 text = if (compareBefore) "Original" else "Compare",
                 leadingIcon = EditorIcons.Compare,
                 selected = compareBefore,
@@ -234,7 +235,7 @@ fun StudioColorGradingPanel(
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    StudioSelectableChip(
+                    EditsCustomChip(
                         label = if (selectedCategory == ColorGradeCategory.ALL) "Category" else selectedCategory.label,
                         selected = showCategoryChips || selectedCategory != ColorGradeCategory.ALL,
                         onClick = { showCategoryChips = !showCategoryChips },
@@ -251,7 +252,7 @@ fun StudioColorGradingPanel(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         ColorGradeCategory.entries.forEach { cat ->
-                            StudioSelectableChip(
+                            EditsCustomChip(
                                 label = cat.label,
                                 selected = selectedCategory == cat,
                                 onClick = { selectedCategory = cat },
@@ -361,7 +362,7 @@ fun StudioColorGradingPanel(
                 }
 
                 // 3 Core Daily Sliders upfront: Brightness, Contrast, Saturation
-                StudioSurfaceCard(
+                EditsCustomSectionContainer(
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("color_essentials_sliders_card")
@@ -415,7 +416,7 @@ fun StudioColorGradingPanel(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     val isLogRec709 = colorGrade.enabled && colorGrade.presetId == "log_rec709"
-                    StudioBorderlessButton(
+                    EditsCustomActionPill(
                         text = "Log→709",
                         leadingIcon = AppIcons.Sparkle,
                         selected = isLogRec709,
@@ -442,7 +443,7 @@ fun StudioColorGradingPanel(
                         testTag = "color_log_to_rec709_button"
                     )
                     if (onApplyToAllClips != null) {
-                        StudioBorderlessButton(
+                        EditsCustomActionPill(
                             text = "Apply All",
                             leadingIcon = AppIcons.Check,
                             selected = colorGrade.enabled,
@@ -455,7 +456,7 @@ fun StudioColorGradingPanel(
                         )
                     }
                     val scopesActive = if (onToggleFloatingScopes != null) showFloatingScopes else showScopes
-                    StudioBorderlessButton(
+                    EditsCustomActionPill(
                         text = if (scopesActive) "Scopes: ON" else "Scopes",
                         selected = scopesActive,
                         onClick = {
@@ -469,7 +470,7 @@ fun StudioColorGradingPanel(
                         testTag = "color_toggle_scopes_button"
                     )
                     if (onCopyClipAttributes != null) {
-                        StudioBorderlessButton(
+                        EditsCustomActionPill(
                             text = "Copy FX",
                             leadingIcon = AppIcons.Copy,
                             onClick = onCopyClipAttributes,
@@ -478,7 +479,7 @@ fun StudioColorGradingPanel(
                         )
                     }
                     if (onOpenPasteAttributes != null && hasCopiedAttributes) {
-                        StudioBorderlessButton(
+                        EditsCustomActionPill(
                             text = "Paste FX",
                             leadingIcon = AppIcons.Sparkle,
                             selected = true,
@@ -487,7 +488,7 @@ fun StudioColorGradingPanel(
                             testTag = "color_paste_fx_button"
                         )
                     }
-                    StudioBorderlessButton(
+                    EditsCustomActionPill(
                         text = "Save",
                         leadingIcon = AppIcons.Save,
                         onClick = { showSaveDialog = true },
@@ -608,7 +609,7 @@ fun StudioColorGradingPanel(
                             hapticsEnabled = hapticsEnabled
                         )
 
-                        StudioSurfaceCard(modifier = Modifier.fillMaxWidth()) {
+                        EditsCustomSectionContainer(modifier = Modifier.fillMaxWidth()) {
                             Text(
                                 text = "Global HSL",
                                 style = MaterialTheme.typography.titleSmall,
@@ -651,7 +652,7 @@ fun StudioColorGradingPanel(
                             hapticsEnabled = hapticsEnabled
                         )
 
-                        StudioSurfaceCard(modifier = Modifier.fillMaxWidth()) {
+                        EditsCustomSectionContainer(modifier = Modifier.fillMaxWidth()) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -673,7 +674,7 @@ fun StudioColorGradingPanel(
                                         softWrap = false
                                     )
                                 }
-                                StudioBorderlessButton(
+                                EditsCustomActionPill(
                                     text = if (colorGrade.lutPath == null) "Import" else "Replace",
                                     leadingIcon = MediaIcons.Upload,
                                     onClick = { lutLauncher.launch(arrayOf("*/*")) },
@@ -749,36 +750,35 @@ private fun LiveColorScopesCard(
         )
     }
 
-    StudioSurfaceCard(
+    EditsCustomSectionContainer(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("color_live_scopes_card")
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                VideoScopeMode.entries.forEach { mode ->
-                    StudioSelectableChip(
-                        label = mode.label,
-                        selected = scopeMode == mode,
-                        onClick = { onSelectScopeMode(mode) },
-                        hapticsEnabled = hapticsEnabled,
-                        testTag = "scope_mode_${mode.name.lowercase()}"
-                    )
-                }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            VideoScopeMode.entries.forEach { mode ->
+                EditsCustomChip(
+                    label = mode.label,
+                    selected = scopeMode == mode,
+                    onClick = { onSelectScopeMode(mode) },
+                    hapticsEnabled = hapticsEnabled,
+                    testTag = "scope_mode_${mode.name.lowercase()}"
+                )
             }
+        }
 
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(86.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color(0xFF0A0D12))
-                    .padding(6.dp)
-            ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(86.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(KimoDesign.colors.mediaStageBackground)
+                .padding(6.dp)
+        ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     // Subtle IRE graticule lines (0%, 25%, 50%, 75%, 100%)
                     for (step in 1..3) {
@@ -871,4 +871,4 @@ private fun LiveColorScopesCard(
             }
         }
     }
-}
+

@@ -76,8 +76,10 @@ object DeviceAudioTierDetector {
 @UnstableApi
 class DeepFilterAudioProcessor(
     context: Context?,
-    initialAttenuationLimitDb: Float = 35f,
-    initialEnabled: Boolean = true
+    initialAttenuationLimitDb: Float = 36f,
+    initialEnabled: Boolean = true,
+    initialDeReverbStrength: Float = 0.65f,
+    initialDeClickSmoothEnabled: Boolean = true
 ) : BaseAudioProcessor() {
 
     companion object {
@@ -86,9 +88,9 @@ class DeepFilterAudioProcessor(
         private const val FALLBACK_FRAME_SIZE_BYTES = 960 // 480 samples * 2 bytes (10 ms @ 48kHz mono)
 
         fun attenuationDbFromSpec(spec: AudioEnhancementSpec): Float {
-            val combined = (spec.suppressionStrength * 0.7f + spec.voiceIsolationLevel * 0.3f)
+            val combined = (spec.suppressionStrength * 0.68f + spec.voiceIsolationLevel * 0.32f)
                 .coerceIn(0f, 1f)
-            return (16f + combined * 30f).coerceIn(16f, 46f)
+            return (18f + combined * 30f).coerceIn(18f, 48f)
         }
     }
 
@@ -109,7 +111,9 @@ class DeepFilterAudioProcessor(
     private var denoiser: NativeDeepFilterNet? = null
     private val spectralEngine = SpectralVoiceIsolationEngine(
         sampleRateHz = REQUIRED_SAMPLE_RATE_HZ,
-        initialAttenuationLimitDb = initialAttenuationLimitDb
+        initialAttenuationLimitDb = initialAttenuationLimitDb,
+        initialDeReverbStrength = initialDeReverbStrength,
+        initialDeClickSmoothEnabled = initialDeClickSmoothEnabled
     )
     private var nativeInitAttempted: Boolean = false
     private var frameSizeBytes: Int = FALLBACK_FRAME_SIZE_BYTES
@@ -151,6 +155,14 @@ class DeepFilterAudioProcessor(
         synchronized(nativeLock) {
             runCatching { denoiser?.setAttenuationLimit(clamped) }
         }
+    }
+
+    fun setDeReverbStrength(strength: Float) {
+        spectralEngine.setDeReverbStrength(strength)
+    }
+
+    fun setDeClickSmoothEnabled(enabled: Boolean) {
+        spectralEngine.setDeClickSmoothEnabled(enabled)
     }
 
     override fun onConfigure(inputAudioFormat: AudioFormat): AudioFormat {
@@ -409,7 +421,9 @@ object StudioAudioCleanupChainFactory {
         if (!nativeRan) {
             SpectralVoiceIsolationEngine(
                 sampleRateHz = sampleRate,
-                initialAttenuationLimitDb = DeepFilterAudioProcessor.attenuationDbFromSpec(spec)
+                initialAttenuationLimitDb = DeepFilterAudioProcessor.attenuationDbFromSpec(spec),
+                initialDeReverbStrength = spec.deReverbStrength,
+                initialDeClickSmoothEnabled = spec.deClickSmoothEnabled
             ).processFloatInPlace(processedFloat)
         }
 

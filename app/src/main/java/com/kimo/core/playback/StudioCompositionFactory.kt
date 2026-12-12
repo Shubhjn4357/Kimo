@@ -523,7 +523,9 @@ object StudioCompositionFactory {
                 val dfProc = DeepFilterAudioProcessor(
                     context = context,
                     initialAttenuationLimitDb = DeepFilterAudioProcessor.attenuationDbFromSpec(effectiveAudioEnhancement),
-                    initialEnabled = true
+                    initialEnabled = true,
+                    initialDeReverbStrength = effectiveAudioEnhancement.deReverbStrength,
+                    initialDeClickSmoothEnabled = effectiveAudioEnhancement.deClickSmoothEnabled
                 )
                 StudioAudioCleanupChainFactory.buildAudioCleanupChain(
                     deepFilterProcessor = dfProc,
