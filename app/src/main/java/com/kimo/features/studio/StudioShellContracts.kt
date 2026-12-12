@@ -139,7 +139,8 @@ data class StudioShellState(
     val multiSelectedClipIds: Set<String> = emptySet(),
     val compoundEditPath: List<String> = emptyList(),
     val slipPreviewState: com.kimo.core.timeline.TimelineEngine.SlipPreviewState? = null,
-    val slidePreviewState: com.kimo.core.timeline.TimelineEngine.SlidePreviewState? = null
+    val slidePreviewState: com.kimo.core.timeline.TimelineEngine.SlidePreviewState? = null,
+    val canvasAiOverlayState: CanvasAiOverlayState = CanvasAiOverlayState()
 )
 
 @Stable
@@ -229,6 +230,7 @@ data class StudioTimelineActions(
     val onRelinkOrDetachAudio: () -> Unit = {},
     val onPlayheadChanged: (Long) -> Unit = {},
     val onUpdateClipCutout: (ClipCutoutSpec) -> Unit = {},
+    val onUpdateProjectDepthTypography: (com.kimo.core.model.DepthTypographySpec) -> Unit = {},
     val onUpdateClipRestyle: (String?, Float) -> Unit = { _, _ -> },
     val onSlipSelectedClipSourceWindow: (Long) -> Unit = {},
     val onToggleSelectedClipMirror: (Boolean) -> Unit = {},
@@ -296,6 +298,10 @@ data class StudioProjectActions(
     val onImportBrandLogo: (Uri, BrandKitSpec, (BrandKitSpec) -> Unit) -> Unit,
     val onSetAiAnalysisMode: (AiAnalysisMode) -> Unit,
     val onRunAiAnalysis: (Boolean) -> Unit,
+    val onRunCanvasAiEditDirector: (String) -> Unit = {},
+    val onAiStyleDepthTypography: () -> Unit = {},
+    val onAiPolishCaptions: () -> Unit = {},
+    val onCancelCanvasAiJob: () -> Unit = {},
     val onApplyAiSmartFraming: (MediaAnalysisResult) -> Unit,
     val onApplyAiSmartCut: (SmartClipSuggestion, (Long) -> Unit) -> Unit,
     val onSetAsrMode: (AsrEngineMode) -> Unit,

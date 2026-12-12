@@ -622,7 +622,9 @@ private fun StudioShellReadyBody(
                     onResetCompoundMultiSelect = {
                         timelineActions.onSetCompoundMultiSelectMode(false)
                         timelineActions.onSetCompoundMultiSelectMode(true)
-                    }
+                    },
+                    aiOverlayState = state.canvasAiOverlayState,
+                    onCancelAiOverlay = projectActions.onCancelCanvasAiJob
                 )
             }
         }
@@ -950,7 +952,9 @@ private fun BoxScope.StudioFloatingToolHost(
                 if (ui.selectedPrivacyBlurRegionId == id) {
                     ui.selectedPrivacyBlurRegionId = null
                 }
-            }
+            },
+            onUpdateProjectDepthTypography = timelineActions.onUpdateProjectDepthTypography,
+            onAiStyleDepthTypography = projectActions.onAiStyleDepthTypography
         )
     }
 }
@@ -1140,7 +1144,9 @@ private fun BoxScope.StudioBottomDockWrapper(
             projectActions.onResetExportState()
             ui.showExportDrawer = true
         },
-        onExitFullscreen = { ui.isFullscreenPreview = false }
+        onExitFullscreen = { ui.isFullscreenPreview = false },
+        aiOverlayState = state.canvasAiOverlayState,
+        onCancelAiOverlay = projectActions.onCancelCanvasAiJob
     )
 }
 
@@ -1270,6 +1276,9 @@ private fun StudioDialogsHostWrapper(
         onDismissBrandKitDrawer = { ui.showBrandKitDrawer = false },
         onSetAiAnalysisMode = projectActions.onSetAiAnalysisMode,
         onRunAiAnalysis = projectActions.onRunAiAnalysis,
+        onRunCanvasAiEditDirector = projectActions.onRunCanvasAiEditDirector,
+        onAiStyleDepthTypography = projectActions.onAiStyleDepthTypography,
+        onAiPolishCaptions = projectActions.onAiPolishCaptions,
         onApplyAiSmartFraming = projectActions.onApplyAiSmartFraming,
         onApplyAiSmartCut = projectActions.onApplyAiSmartCut,
         onOpenVisionModelDownload = projectActions.onOpenVisionModelDownload,

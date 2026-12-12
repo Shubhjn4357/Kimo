@@ -129,8 +129,14 @@ class KimoContainer(context: Context) {
             neuralVisionRuntime = mediaPipeNeuralVisionRuntime
         )
     }
+    val kimoGeminiGateway: com.kimo.core.ai.KimoGeminiGateway by lazy {
+        com.kimo.core.ai.KimoGeminiGateway(appContext)
+    }
+    val subjectCutoutMaskEngine: com.kimo.core.rendering.SubjectCutoutMaskEngine by lazy {
+        com.kimo.core.rendering.SubjectCutoutMaskEngine(appContext)
+    }
     val firebaseGeminiMediaAnalyzer: FirebaseGeminiMediaAnalyzer by lazy {
-        FirebaseGeminiMediaAnalyzer(appContext)
+        FirebaseGeminiMediaAnalyzer(appContext, kimoGeminiGateway)
     }
     val hybridMediaAnalyzer: HybridMediaAnalyzer by lazy {
         HybridMediaAnalyzer(
@@ -147,7 +153,7 @@ class KimoContainer(context: Context) {
         )
     }
     val firebaseGeminiSubtitleTranscriber: FirebaseGeminiSubtitleTranscriber by lazy {
-        FirebaseGeminiSubtitleTranscriber(appContext)
+        FirebaseGeminiSubtitleTranscriber(appContext, kimoGeminiGateway)
     }
     val hybridAsrEngine: HybridAsrEngine by lazy {
         HybridAsrEngine(
@@ -160,7 +166,7 @@ class KimoContainer(context: Context) {
         LocalOfflineSubtitleTranslator(database.aiCacheDao())
     }
     val firebaseGeminiSubtitleTranslator: FirebaseGeminiSubtitleTranslator by lazy {
-        FirebaseGeminiSubtitleTranslator(appContext)
+        FirebaseGeminiSubtitleTranslator(appContext, kimoGeminiGateway)
     }
     val hybridSubtitleTranslationEngine: HybridSubtitleTranslationEngine by lazy {
         HybridSubtitleTranslationEngine(
@@ -276,7 +282,7 @@ class KimoContainer(context: Context) {
         com.kimo.engine.autoreframe.AutoReframeEngine()
     }
     val promptToEditPlanner: com.kimo.engine.promptedit.PromptToEditPlanner by lazy {
-        com.kimo.engine.promptedit.PromptToEditPlanner()
+        com.kimo.engine.promptedit.PromptToEditPlanner(kimoGeminiGateway)
     }
     val resourceCoordinator: com.kimo.core.resourcemanager.ResourceCoordinator by lazy {
         com.kimo.core.resourcemanager.ResourceCoordinator.createAndroid(appContext)

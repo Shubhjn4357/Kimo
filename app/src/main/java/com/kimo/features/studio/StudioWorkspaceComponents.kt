@@ -903,7 +903,9 @@ fun StudioFullscreenPreviewOverlay(
     onScrubToUs: (Long) -> Unit = onSeekToUs,
     onScrubEnd: (Long) -> Unit = onSeekToUs,
     onOpenRenderExport: () -> Unit,
-    onExitFullscreen: () -> Unit
+    onExitFullscreen: () -> Unit,
+    aiOverlayState: CanvasAiOverlayState = CanvasAiOverlayState(),
+    onCancelAiOverlay: () -> Unit = {}
 ) {
     val stageBg = KimoDesign.colors.mediaStageBackground
     val stageFg = KimoDesign.colors.mediaStageOnSurface
@@ -933,6 +935,8 @@ fun StudioFullscreenPreviewOverlay(
             onDeleteAsset = { _, _ -> },
             isFullscreen = true,
             isPlaying = isPlaying,
+            aiOverlayState = aiOverlayState,
+            onCancelAiOverlay = onCancelAiOverlay,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(top = 66.dp, bottom = 128.dp, start = 8.dp, end = 8.dp)

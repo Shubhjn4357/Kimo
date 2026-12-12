@@ -1,0 +1,651 @@
+package com.kimo.core.ai
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.util.Log
+import com.google.firebase.Firebase
+import com.google.firebase.ai.GenerativeModel
+import com.google.firebase.ai.ai
+import com.google.firebase.ai.type.Content
+import com.google.firebase.ai.type.QuotaExceededException
+import com.google.firebase.ai.type.RequestTimeoutException
+import com.google.firebase.ai.type.Schema
+import com.google.firebase.ai.type.ServerException
+import com.google.firebase.ai.type.ThinkingLevel
+import com.google.firebase.ai.type.content
+import com.google.firebase.ai.type.generationConfig
+import com.google.firebase.ai.type.thinkingConfig
+import com.kimo.core.model.SubtitleCue
+import com.kimo.core.motion.MotionPresetId
+import com.kimo.core.motion.VisualEffectPresetId
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+
+private const val TAG = "KimoGeminiGateway"
+const val PRIMARY_GEMINI_MODEL = "gemini-4-hydrogen"
+const val FALLBACK_GEMINI_MODEL = "gemini-3.5-flash-lite"
+private const val PRIMARY_TIMEOUT_MS = 25_000L
+private const val FALLBACK_TIMEOUT_MS = 35_000L
+
+private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
+private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
+private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
+    "unavailable",
+    "overloaded",
+    "high demand",
+    "resource exhausted",
+    "resource_exhausted",
+    "quota",
+    "rate limit",
+    "too many requests",
+    "deadline exceeded",
+)
+
+sealed interface GeminiGatewayOutcome<out T> {
+    data class Success<T>(
+        val data: T,
+        val modelUsed: String
+    ) : GeminiGatewayOutcome<T>
+
+    data class Unavailable(
+        val reason: String,
+        val isOffline: Boolean = false
+    ) : GeminiGatewayOutcome<Nothing>
+}
+
+@Serializable
+data class DepthTypographySuggestion(
+    val headline: String = "MAKE IT COUNT",
+    val kicker: String = "STUDIO EDITION",
+    val fontId: String = "anton",
+    val revealStyle: String = "RISE_BEHIND",
+    val primaryColorHex: String = "#FFFFFF",
+    val accentColorHex: String = "#60A5FA",
+    val verticalBias: Double = 0.28,
+    val scaleFactor: Double = 1.0,
+    val letterSpacingEm: Double = 0.04,
+    val rationale: String = "Bold vertical headline framed cleanly behind the speaker."
+)
+
+@Serializable
+data class CanvasAiEditPlan(
+    val summary: String = "Applied balanced studio polish.",
+    val applyDepthTypography: Boolean = false,
+    val depthTypography: DepthTypographySuggestion? = null,
+    val motionPreset: String = MotionPresetId.KEN_BURNS.name,
+    val visualLook: String = "NONE",
+    val enableVoiceDenoise: Boolean = true,
+    val voiceDenoisePreset: String = "STUDIO_SPEECH",
+    val captionStyleId: String = "hormozi",
+    val targetSpeed: Double = 1.0,
+    val exposureDelta: Double = 0.0,
+    val contrastDelta: Double = 0.08,
+    val saturationDelta: Double = 0.06,
+    val warmthDelta: Double = 0.0
+)
+
+@Serializable
+data class SmartClipAiSelectionItem(
+    val assetId: String = "",
+    val startSec: Double = 0.0,
+    val endSec: Double = 6.0,
+    val hookTitle: String = "Key Moment",
+    val rationale: String = "High-energy speaking beat with strong framing.",
+    val motionPreset: String = MotionPresetId.KEN_BURNS.name,
+    val transitionType: String = "CROSS_DISSOLVE",
+    val reframeTarget: String = "ACTIVE_SPEAKER"
+)
+
+@Serializable
+data class SmartClipAiPlanPayload(
+    val summary: String = "Gemini highlight montage ready.",
+    val aspectRatioLabel: String = "9:16",
+    val subtitleTemplateId: String = "hormozi",
+    val introHeadline: String = "",
+    val clips: List<SmartClipAiSelectionItem> = emptyList()
+)
+
+@Serializable
+data class PolishedCaptionItem(
+    val id: String = "",
+    val text: String = "",
+    val highlightWord: String = ""
+)
+
+@Serializable
+data class CaptionPolishPayload(
+    val summary: String = "Captions tightened for short-form clarity.",
+    val items: List<PolishedCaptionItem> = emptyList()
+)
+
+@Serializable
+data class GeneratedScriptScene(
+    val section: String = "Hook",
+    val durationSec: Int = 4,
+    val voiceover: String = "",
+    val onScreenTitle: String = ""
+)
+
+@Serializable
+data class GeneratedScriptPayload(
+    val title: String = "Creator Script",
+    val hookHeadline: String = "WATCH THIS FIRST",
+    val summary: String = "Structured short-form script built from your notes.",
+    val fullScript: String = "",
+    val scenes: List<GeneratedScriptScene> = emptyList()
+)
+
+/**
+ * Unified Firebase AI Logic gateway for Kimo Editor.
+ * - Primary model: `gemini-4-hydrogen` with `ThinkingLevel.LOW`
+ * - Automatic split-timeout failover: `gemini-3.5-flash-lite` with `ThinkingLevel.MINIMAL`
+ * - Uses `generateContentStream()` for low TTFT and live UI progress signals.
+ * - Evaluates `Firebase.ai` lazily and never fails over on 400/401/403 or coroutine cancellation.
+ */
+class KimoGeminiGateway(
+    private val context: Context
+) {
+    private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+
+    fun hasNetworkConnectivity(): Boolean {
+        return runCatching {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return false
+            val active = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(active) ?: return false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Streams a structured JSON response using `gemini-4-hydrogen` (ThinkingLevel.LOW)
+     * with automatic split-timeout failover to `gemini-3.5-flash-lite` (ThinkingLevel.MINIMAL)
+     * on transient timeouts, 429 quota, or 503/504 overload errors.
+     */
+    suspend fun streamStructuredJson(
+        schema: Schema,
+        requestContent: Content,
+        maxOutputTokens: Int = 4096,
+        temperature: Float? = null,
+        onStatusUpdate: ((String) -> Unit)? = null
+    ): GeminiGatewayOutcome<String> {
+        if (!hasNetworkConnectivity()) {
+            return GeminiGatewayOutcome.Unavailable(
+                reason = "Device is offline.",
+                isOffline = true
+            )
+        }
+
+        val primaryModel = createModel(
+            modelName = PRIMARY_GEMINI_MODEL,
+            thinkingLevel = ThinkingLevel.LOW,
+            schema = schema,
+            maxOutputTokens = maxOutputTokens,
+            temperature = temperature
+        )
+        val fallbackModel = createModel(
+            modelName = FALLBACK_GEMINI_MODEL,
+            thinkingLevel = ThinkingLevel.MINIMAL,
+            schema = schema,
+            maxOutputTokens = maxOutputTokens,
+            temperature = temperature
+        )
+
+        var usedFallback = false
+        return try {
+            val raw = try {
+                onStatusUpdate?.invoke("Gemini is analyzing your scene…")
+                withTimeout(PRIMARY_TIMEOUT_MS) {
+                    collectStreamedText(primaryModel, requestContent, onStatusUpdate)
+                }
+            } catch (e: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                usedFallback = true
+                Log.w(TAG, "Primary model timed out after ${PRIMARY_TIMEOUT_MS}ms; failing over to $FALLBACK_GEMINI_MODEL")
+                onStatusUpdate?.invoke("Switching to fast Gemini model…")
+                withTimeout(FALLBACK_TIMEOUT_MS) {
+                    collectStreamedText(fallbackModel, requestContent, onStatusUpdate)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (isTransientAiFailure(e)) {
+                    currentCoroutineContext().ensureActive()
+                    usedFallback = true
+                    Log.w(TAG, "Primary model hit transient error; failing over to $FALLBACK_GEMINI_MODEL", e)
+                    onStatusUpdate?.invoke("Switching to fast Gemini model…")
+                    withTimeout(FALLBACK_TIMEOUT_MS) {
+                        collectStreamedText(fallbackModel, requestContent, onStatusUpdate)
+                    }
+                } else {
+                    throw e
+                }
+            }
+
+            if (raw.isBlank()) {
+                GeminiGatewayOutcome.Unavailable("Gemini returned an empty response.")
+            } else {
+                GeminiGatewayOutcome.Success(
+                    data = raw,
+                    modelUsed = if (usedFallback) FALLBACK_GEMINI_MODEL else PRIMARY_GEMINI_MODEL
+                )
+            }
+        } catch (e: TimeoutCancellationException) {
+            Log.e(TAG, "Gemini request timed out across primary and fallback models", e)
+            GeminiGatewayOutcome.Unavailable("Gemini timed out — try again or continue locally.")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Firebase AI Logic request failed", e)
+            val detail = e.localizedMessage?.take(120) ?: "Cloud AI unavailable"
+            GeminiGatewayOutcome.Unavailable(detail)
+        }
+    }
+
+    private fun createModel(
+        modelName: String,
+        thinkingLevel: ThinkingLevel,
+        schema: Schema,
+        maxOutputTokens: Int,
+        temperature: Float?
+    ): GenerativeModel {
+        return Firebase.ai.generativeModel(
+            modelName = modelName,
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = schema
+                this.maxOutputTokens = maxOutputTokens
+                if (temperature != null) {
+                    this.temperature = temperature
+                }
+                thinkingConfig = thinkingConfig {
+                    this.thinkingLevel = thinkingLevel
+                }
+            }
+        )
+    }
+
+    private suspend fun collectStreamedText(
+        model: GenerativeModel,
+        requestContent: Content,
+        onStatusUpdate: ((String) -> Unit)?
+    ): String {
+        val builder = StringBuilder()
+        var chunkCount = 0
+        model.generateContentStream(requestContent).collect { chunk ->
+            val piece = chunk.text
+            if (!piece.isNullOrEmpty()) {
+                builder.append(piece)
+                chunkCount++
+                if (chunkCount == 1) {
+                    onStatusUpdate?.invoke("Streaming Gemini creative plan…")
+                }
+            }
+        }
+        return builder.toString().trim()
+    }
+
+    // -------------------------------------------------------------------------
+    // 1. One-Tap AI Edit Director on Video Canvas
+    // -------------------------------------------------------------------------
+
+    private val depthTypographySchema by lazy {
+        Schema.obj(
+            properties = mapOf(
+                "headline" to Schema.string(description = "Punchy 1-3 word uppercase headline placed behind subject"),
+                "kicker" to Schema.string(description = "Short 2-3 word editorial kicker above headline"),
+                "fontId" to Schema.enumeration(
+                    values = listOf("anton", "oswald", "syne", "playfair_display", "bebas_neue"),
+                    description = "Bundled editorial font ID"
+                ),
+                "revealStyle" to Schema.enumeration(
+                    values = listOf("RISE_BEHIND", "SPLIT_HORIZON", "KINETIC_ZOOM", "MASKED_SLIDE"),
+                    description = "Behind-subject typography animation reveal style"
+                ),
+                "primaryColorHex" to Schema.string(description = "Primary headline hex color e.g. #FFFFFF or #FDE047"),
+                "accentColorHex" to Schema.string(description = "Accent kicker/glow hex color e.g. #60A5FA"),
+                "verticalBias" to Schema.double(description = "Vertical position 0.16 top to 0.58 middle"),
+                "scaleFactor" to Schema.double(description = "Headline scale 0.85 to 1.35"),
+                "letterSpacingEm" to Schema.double(description = "Letter spacing in em -0.02 to 0.14"),
+                "rationale" to Schema.string(description = "One-sentence explanation of visual pairing")
+            )
+        )
+    }
+
+    private val canvasEditSchema by lazy {
+        Schema.obj(
+            properties = mapOf(
+                "summary" to Schema.string(description = "Concise 1-sentence description of the applied AI edit"),
+                "applyDepthTypography" to Schema.boolean(description = "Whether to enable behind-subject cutout typography"),
+                "depthTypography" to depthTypographySchema,
+                "motionPreset" to Schema.enumeration(
+                    values = MotionPresetId.entries.map { it.name },
+                    description = "Recommended camera motion preset"
+                ),
+                "visualLook" to Schema.enumeration(
+                    values = listOf("NONE") + VisualEffectPresetId.entries.map { it.name },
+                    description = "Color look preset or NONE"
+                ),
+                "enableVoiceDenoise" to Schema.boolean(description = "Enable studio voice denoise"),
+                "voiceDenoisePreset" to Schema.enumeration(
+                    values = listOf("LIGHT", "STUDIO_SPEECH", "MAX_CROWD_CUT"),
+                    description = "Voice denoise preset"
+                ),
+                "captionStyleId" to Schema.enumeration(
+                    values = listOf("hormozi", "minimal", "neon", "cinema_sub", "editorial_serif", "newspaper_cutout"),
+                    description = "Recommended caption style"
+                ),
+                "targetSpeed" to Schema.double(description = "Playback speed multiplier 0.75 to 1.35"),
+                "exposureDelta" to Schema.double(description = "Exposure tweak -0.2 to 0.25"),
+                "contrastDelta" to Schema.double(description = "Contrast tweak -0.15 to 0.30"),
+                "saturationDelta" to Schema.double(description = "Saturation tweak -0.25 to 0.30"),
+                "warmthDelta" to Schema.double(description = "Warmth tweak -0.25 to 0.25")
+            )
+        )
+    }
+
+    suspend fun planCanvasAiEdit(
+        prompt: String,
+        projectName: String,
+        durationSec: Double,
+        existingSubtitleSample: String,
+        previewFrames: List<Bitmap>,
+        onStatusUpdate: ((String) -> Unit)? = null
+    ): GeminiGatewayOutcome<CanvasAiEditPlan> {
+        val instruction = buildString {
+            append("You are Kimo Editor's One-Tap AI Edit Director. ")
+            append("Creator request: \"$prompt\". ")
+            append("Project: \"$projectName\" (${String.format("%.1f", durationSec)}s vertical/mobile edit). ")
+            if (existingSubtitleSample.isNotBlank()) {
+                append("Spoken context: \"${existingSubtitleSample.take(280)}\". ")
+            }
+            append("Return a cohesive, tasteful studio edit plan: color tweaks, motion preset, voice denoise, caption look, ")
+            append("and behind-subject cutout typography whenever the prompt mentions title, hook, cutout, typography, editorial, or opener.")
+        }
+        val req = content {
+            text(instruction)
+            previewFrames.take(2).forEach { image(it) }
+        }
+        val outcome = streamStructuredJson(
+            schema = canvasEditSchema,
+            requestContent = req,
+            maxOutputTokens = 4096,
+            onStatusUpdate = onStatusUpdate
+        )
+        return when (outcome) {
+            is GeminiGatewayOutcome.Success -> runCatching {
+                GeminiGatewayOutcome.Success(
+                    data = json.decodeFromString<CanvasAiEditPlan>(outcome.data),
+                    modelUsed = outcome.modelUsed
+                )
+            }.getOrElse {
+                Log.e(TAG, "Failed to parse CanvasAiEditPlan JSON", it)
+                GeminiGatewayOutcome.Unavailable("Could not parse AI Edit plan.")
+            }
+            is GeminiGatewayOutcome.Unavailable -> outcome
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 2. Behind-Subject Typography & Template Styler
+    // -------------------------------------------------------------------------
+
+    suspend fun styleBehindSubjectTypography(
+        topicOrNotes: String,
+        currentHeadline: String,
+        previewFrame: Bitmap?,
+        onStatusUpdate: ((String) -> Unit)? = null
+    ): GeminiGatewayOutcome<DepthTypographySuggestion> {
+        val instruction = buildString {
+            append("You are an editorial motion designer specializing in behind-subject typography cutouts for 9:16 reels. ")
+            if (topicOrNotes.isNotBlank()) {
+                append("Video context or creator note: \"${topicOrNotes.take(300)}\". ")
+            }
+            if (currentHeadline.isNotBlank()) {
+                append("Current headline: \"$currentHeadline\". ")
+            }
+            append("Design a clean 1-3 word uppercase headline that sits boldly behind the subject's head/shoulders, ")
+            append("pick the best bundled display font (anton, oswald, syne, playfair_display, bebas_neue), ")
+            append("choose a reveal animation (RISE_BEHIND, SPLIT_HORIZON, KINETIC_ZOOM, MASKED_SLIDE), ")
+            append("and pick high-contrast colors that harmonize with the frame.")
+        }
+        val req = content {
+            text(instruction)
+            if (previewFrame != null) image(previewFrame)
+        }
+        val outcome = streamStructuredJson(
+            schema = depthTypographySchema,
+            requestContent = req,
+            maxOutputTokens = 2048,
+            onStatusUpdate = onStatusUpdate
+        )
+        return when (outcome) {
+            is GeminiGatewayOutcome.Success -> runCatching {
+                GeminiGatewayOutcome.Success(
+                    data = json.decodeFromString<DepthTypographySuggestion>(outcome.data),
+                    modelUsed = outcome.modelUsed
+                )
+            }.getOrElse {
+                Log.e(TAG, "Failed to parse DepthTypographySuggestion JSON", it)
+                GeminiGatewayOutcome.Unavailable("Could not parse typography suggestion.")
+            }
+            is GeminiGatewayOutcome.Unavailable -> outcome
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 3. Smart Clip Studio Highlight & Montage Planner
+    // -------------------------------------------------------------------------
+
+    private val smartClipPlanSchema by lazy {
+        Schema.obj(
+            properties = mapOf(
+                "summary" to Schema.string(description = "1-2 sentence montage summary explaining hook & pacing"),
+                "aspectRatioLabel" to Schema.enumeration(
+                    values = listOf("9:16", "16:9", "1:1", "4:5"),
+                    description = "Target aspect ratio"
+                ),
+                "subtitleTemplateId" to Schema.enumeration(
+                    values = listOf("hormozi", "minimal", "neon", "cinema_sub", "podcast", "tiktok"),
+                    description = "Subtitle preset ID"
+                ),
+                "introHeadline" to Schema.string(description = "Short 2-3 word behind-subject opening hook title"),
+                "clips" to Schema.array(
+                    items = Schema.obj(
+                        properties = mapOf(
+                            "assetId" to Schema.string(description = "Exact source assetId from provided candidate list"),
+                            "startSec" to Schema.double(description = "Segment start in seconds"),
+                            "endSec" to Schema.double(description = "Segment end in seconds"),
+                            "hookTitle" to Schema.string(description = "3-5 word clip highlight title"),
+                            "rationale" to Schema.string(description = "Short reason why this moment hooks viewers"),
+                            "motionPreset" to Schema.enumeration(
+                                values = MotionPresetId.entries.map { it.name },
+                                description = "Motion preset for this cut"
+                            ),
+                            "transitionType" to Schema.enumeration(
+                                values = listOf("NONE", "CROSS_DISSOLVE", "FADE_BLACK", "SMOOTH_CUT"),
+                                description = "Transition into this cut"
+                            ),
+                            "reframeTarget" to Schema.enumeration(
+                                values = listOf("FACE_CENTERED", "PERSON_CENTERED", "ACTIVE_SPEAKER", "CENTER"),
+                                description = "Smart framing target"
+                            )
+                        )
+                    ),
+                    description = "Ordered list of 1 to 6 best highlight segments"
+                )
+            )
+        )
+    }
+
+    suspend fun planSmartClipHighlights(
+        prompt: String,
+        candidateSummaryLines: String,
+        onStatusUpdate: ((String) -> Unit)? = null
+    ): GeminiGatewayOutcome<SmartClipAiPlanPayload> {
+        val instruction = buildString {
+            append("You are Kimo Smart Clip Studio's AI Montage Director. ")
+            append("Creator goal: \"$prompt\". ")
+            append("Pick and sequence the strongest 1-6 non-overlapping highlight segments ONLY from the provided assetIds and time bounds below. ")
+            append("Give each clip a crisp hookTitle and rationale, plus a 2-3 word behind-subject introHeadline.\n")
+            append("CANDIDATES:\n")
+            append(candidateSummaryLines.take(3600))
+        }
+        val outcome = streamStructuredJson(
+            schema = smartClipPlanSchema,
+            requestContent = content { text(instruction) },
+            maxOutputTokens = 6144,
+            onStatusUpdate = onStatusUpdate
+        )
+        return when (outcome) {
+            is GeminiGatewayOutcome.Success -> runCatching {
+                GeminiGatewayOutcome.Success(
+                    data = json.decodeFromString<SmartClipAiPlanPayload>(outcome.data),
+                    modelUsed = outcome.modelUsed
+                )
+            }.getOrElse {
+                Log.e(TAG, "Failed to parse SmartClipAiPlanPayload JSON", it)
+                GeminiGatewayOutcome.Unavailable("Could not parse Smart Clip montage plan.")
+            }
+            is GeminiGatewayOutcome.Unavailable -> outcome
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 4. Caption Polish & Script Generation
+    // -------------------------------------------------------------------------
+
+    private val captionPolishSchema by lazy {
+        Schema.obj(
+            properties = mapOf(
+                "summary" to Schema.string(description = "One-line summary of improvements"),
+                "items" to Schema.array(
+                    items = Schema.obj(
+                        properties = mapOf(
+                            "id" to Schema.string(description = "Exact input cue ID"),
+                            "text" to Schema.string(description = "Clean, punchy caption line (max 8 words, no filler ums/uhs)"),
+                            "highlightWord" to Schema.string(description = "Single strongest emphasis word in this line")
+                        )
+                    ),
+                    description = "Polished captions preserving every input cue ID"
+                )
+            )
+        )
+    }
+
+    private val scriptGeneratorSchema by lazy {
+        Schema.obj(
+            properties = mapOf(
+                "title" to Schema.string(description = "Short project title (3-6 words)"),
+                "hookHeadline" to Schema.string(description = "2-3 word uppercase behind-subject hook title"),
+                "summary" to Schema.string(description = "One-sentence pacing overview"),
+                "fullScript" to Schema.string(description = "Ready-to-read teleprompter script combining the notes naturally"),
+                "scenes" to Schema.array(
+                    items = Schema.obj(
+                        properties = mapOf(
+                            "section" to Schema.string(description = "Hook, Value, Proof, or CTA"),
+                            "durationSec" to Schema.integer(description = "Estimated duration in seconds"),
+                            "voiceover" to Schema.string(description = "Spoken line for this beat"),
+                            "onScreenTitle" to Schema.string(description = "Short 2-4 word visual text cue")
+                        )
+                    ),
+                    description = "3 to 5 tightly paced vertical video beats"
+                )
+            )
+        )
+    }
+
+    suspend fun polishCaptions(
+        cues: List<SubtitleCue>,
+        toneHint: String = "punchy short-form creator",
+        onStatusUpdate: ((String) -> Unit)? = null
+    ): GeminiGatewayOutcome<CaptionPolishPayload> {
+        if (cues.isEmpty()) {
+            return GeminiGatewayOutcome.Unavailable("Add captions first before polishing.")
+        }
+        val lines = cues.take(40).joinToString("\n") { "${it.id} | ${it.originalText}" }
+        val instruction = buildString {
+            append("Polish these video captions for readability and retention ($toneHint). ")
+            append("Remove filler words (um, uh, like), fix punctuation and casing, keep meaning faithful, ")
+            append("limit each cue to <= 8 words, and preserve every exact cue ID.\n")
+            append(lines)
+        }
+        val outcome = streamStructuredJson(
+            schema = captionPolishSchema,
+            requestContent = content { text(instruction) },
+            maxOutputTokens = 6144,
+            onStatusUpdate = onStatusUpdate
+        )
+        return when (outcome) {
+            is GeminiGatewayOutcome.Success -> runCatching {
+                GeminiGatewayOutcome.Success(
+                    data = json.decodeFromString<CaptionPolishPayload>(outcome.data),
+                    modelUsed = outcome.modelUsed
+                )
+            }.getOrElse {
+                Log.e(TAG, "Failed to parse CaptionPolishPayload JSON", it)
+                GeminiGatewayOutcome.Unavailable("Could not parse polished captions.")
+            }
+            is GeminiGatewayOutcome.Unavailable -> outcome
+        }
+    }
+
+    suspend fun generateScriptFromNotes(
+        notes: List<String>,
+        targetDurationSec: Int = 30,
+        onStatusUpdate: ((String) -> Unit)? = null
+    ): GeminiGatewayOutcome<GeneratedScriptPayload> {
+        val mergedNotes = notes.filter { it.isNotBlank() }.take(12).mapIndexed { i, n ->
+            "Note ${i + 1}: ${n.trim().take(280)}"
+        }.joinToString("\n")
+        if (mergedNotes.isBlank()) {
+            return GeminiGatewayOutcome.Unavailable("Select at least one note with text.")
+        }
+        val instruction = buildString {
+            append("Turn these creator sticky notes into a crisp ~${targetDurationSec}s vertical video script ")
+            append("with a thumb-stopping 3-second hook, tight spoken pacing, a 2-3 word behind-subject hookHeadline, ")
+            append("and clean scene beats.\n")
+            append(mergedNotes)
+        }
+        val outcome = streamStructuredJson(
+            schema = scriptGeneratorSchema,
+            requestContent = content { text(instruction) },
+            maxOutputTokens = 4096,
+            onStatusUpdate = onStatusUpdate
+        )
+        return when (outcome) {
+            is GeminiGatewayOutcome.Success -> runCatching {
+                GeminiGatewayOutcome.Success(
+                    data = json.decodeFromString<GeneratedScriptPayload>(outcome.data),
+                    modelUsed = outcome.modelUsed
+                )
+            }.getOrElse {
+                Log.e(TAG, "Failed to parse GeneratedScriptPayload JSON", it)
+                GeminiGatewayOutcome.Unavailable("Could not parse generated script.")
+            }
+            is GeminiGatewayOutcome.Unavailable -> outcome
+        }
+    }
+
+    companion object {
+        fun isTransientAiFailure(e: Exception): Boolean {
+            if (e is RequestTimeoutException || e is QuotaExceededException) {
+                return true
+            }
+            if (e is ServerException) {
+                val msg = e.message.orEmpty().lowercase()
+                if (NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(msg)) return false
+                if (TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(msg)) return true
+                return TRANSIENT_SERVER_ERROR_PHRASES.any { it in msg }
+            }
+            return false
+        }
+    }
+}

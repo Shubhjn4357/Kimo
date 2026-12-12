@@ -12,8 +12,12 @@ import com.kimo.domain.analysis.SceneTransitionType
 import com.kimo.domain.media.MediaKind
 import com.kimo.domain.media.StudioMediaAsset
 import com.kimo.engine.SceneDetectionEngine
+import android.os.SystemClock
 import kotlin.math.abs
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 
 data class SampledLumaFrame(
     val timestampMs: Long,
@@ -49,7 +53,9 @@ class AdaptiveSceneDetector(
             )
         }
 
-        val sampledFrames = extractAdaptiveFrames(asset.uri, probe.durationMs, detailedMode)
+        val sampledFrames = withContext(dispatchers.io) {
+            extractAdaptiveFrames(asset.uri, probe.durationMs, detailedMode)
+        }
         if (sampledFrames.size < 2) {
             return@withContext listOf(
                 SceneBoundary(
@@ -67,15 +73,17 @@ class AdaptiveSceneDetector(
         detectScenesFromFrames(asset.id, probe.durationMs, sampledFrames)
     }
 
-    private fun extractAdaptiveFrames(
+    private suspend fun extractAdaptiveFrames(
         uriString: String,
         durationMs: Long,
         detailedMode: Boolean
     ): List<SampledLumaFrame> {
         val uri = runCatching { Uri.parse(uriString) }.getOrNull() ?: return emptyList()
-        val maxSamples = if (detailedMode) 96 else 36
-        val minStepMs = if (detailedMode) 450L else 1200L
+        val maxSamples = if (detailedMode) 48 else 24
+        val minStepMs = if (detailedMode) 500L else 1200L
         val stepMs = maxOf(minStepMs, durationMs / maxSamples)
+        val decodeBudgetMs = if (detailedMode) 9_000L else 6_000L
+        val startedAtMs = SystemClock.elapsedRealtime()
         val frames = mutableListOf<SampledLumaFrame>()
 
         val retriever = MediaMetadataRetriever()
@@ -83,23 +91,30 @@ class AdaptiveSceneDetector(
             retriever.setDataSource(context, uri)
             var tMs = 200L
             while (tMs < durationMs && frames.size < maxSamples) {
-                val bmp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-                    retriever.getScaledFrameAtTime(
-                        tMs * 1000L,
-                        MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
-                        96,
-                        72
-                    )
-                } else {
-                    retriever.getFrameAtTime(tMs * 1000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)?.let { raw ->
-                        Bitmap.createScaledBitmap(raw, 96, 72, true).also { if (it !== raw) raw.recycle() }
-                    }
+                currentCoroutineContext().ensureActive()
+                if (frames.size >= 3 && (SystemClock.elapsedRealtime() - startedAtMs) >= decodeBudgetMs) {
+                    break
                 }
+                val bmp = runCatching {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                        retriever.getScaledFrameAtTime(
+                            tMs * 1000L,
+                            MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                            96,
+                            72
+                        )
+                    } else {
+                        retriever.getFrameAtTime(tMs * 1000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)?.let { raw ->
+                            Bitmap.createScaledBitmap(raw, 96, 72, true).also { if (it !== raw) raw.recycle() }
+                        }
+                    }
+                }.getOrNull()
                 if (bmp != null) {
                     frames.add(bitmapToSampledFrame(tMs, bmp))
                     if (!bmp.isRecycled) bmp.recycle()
                 }
                 tMs += stepMs
+                yield()
             }
         } catch (_: Exception) {
             // Gracefully return collected samples

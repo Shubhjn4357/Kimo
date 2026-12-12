@@ -81,7 +81,10 @@ import com.kimo.features.ideas.IdeasHubScreen
 
 internal sealed interface UploadTargetContext {
     data object HomeNewProject : UploadTargetContext
-    data class TemplateWithMedia(val preset: MotionTemplatePreset) : UploadTargetContext
+    data class TemplateWithMedia(
+        val preset: MotionTemplatePreset,
+        val depthTypography: com.kimo.core.model.DepthTypographySpec? = null
+    ) : UploadTargetContext
     data class StudioInlineRow(val trackId: String?) : UploadTargetContext
     data class StudioStackLayer(val insertAtUs: Long) : UploadTargetContext
 }
@@ -485,6 +488,7 @@ fun KimoApp(viewModel: MainViewModel) {
                                 cameraViewModel.importShotListNoteToStoryboard(title, lines)
                                 navigateTopLevel(CameraCreateRoute)
                             },
+                            onGenerateAiScriptFromNotes = viewModel::generateScriptFromStickyNotes,
                             modifier = Modifier.statusBarsPadding()
                         )
                     }
@@ -642,6 +646,9 @@ fun KimoApp(viewModel: MainViewModel) {
                                     navController.navigate(StudioRoute(project.id))
                                 }
                             },
+                            onDeleteProjects = viewModel::deleteProjects,
+                            onDuplicateProjects = viewModel::duplicateProjects,
+                            onToggleFavoriteProjects = viewModel::toggleFavoriteProjects,
                             modifier = Modifier.statusBarsPadding()
                         )
                     }
@@ -732,6 +739,25 @@ fun KimoApp(viewModel: MainViewModel) {
                                 } else {
                                     // Templates also require at least one uploaded file before opening the Studio Editor.
                                     uploadTargetContext = UploadTargetContext.TemplateWithMedia(preset)
+                                    showBulkUploadSheet = true
+                                }
+                            },
+                            onUsePresetWithDepth = { preset, depthSpec ->
+                                if (stagedMedia.isNotEmpty()) {
+                                    viewModel.createProjectFromStagedMedia(
+                                        name = preset.name,
+                                        notes = preset.description,
+                                        creationMode = CreationMode.BRAND_TEMPLATE,
+                                        aspectRatio = preset.defaultAspect,
+                                        resolution = settings.defaultResolution,
+                                        autoEditMode = settings.defaultNoiseCleanEnabled,
+                                        presetId = preset.id,
+                                        depthTypography = depthSpec
+                                    ) { createdId ->
+                                        navController.navigate(StudioRoute(createdId))
+                                    }
+                                } else {
+                                    uploadTargetContext = UploadTargetContext.TemplateWithMedia(preset, depthSpec)
                                     showBulkUploadSheet = true
                                 }
                             },
@@ -990,7 +1016,8 @@ fun KimoApp(viewModel: MainViewModel) {
                                 aspectRatio = target.preset.defaultAspect,
                                 resolution = settings.defaultResolution,
                                 autoEditMode = autoEditMode,
-                                presetId = target.preset.id
+                                presetId = target.preset.id,
+                                depthTypography = target.depthTypography
                             ) { createdId ->
                                 showBulkUploadSheet = false
                                 navController.navigate(StudioRoute(createdId))

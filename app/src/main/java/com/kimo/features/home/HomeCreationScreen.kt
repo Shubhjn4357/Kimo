@@ -22,6 +22,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -132,10 +133,21 @@ fun HomeCreationScreen(
     onSendToTeleprompter: (String) -> Unit = {},
     onOpenTemplates: () -> Unit = {},
     onOpenTakeInEditor: (RecordedTake) -> Unit = {},
+    onDeleteProjects: (Set<String>) -> Unit = {},
+    onDuplicateProjects: (Set<String>) -> Unit = {},
+    onToggleFavoriteProjects: (Set<String>) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
     val context = LocalContext.current
+    var homeMultiSelectMode by rememberSaveable { mutableStateOf(false) }
+    var selectedProjectIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showBatchDeleteConfirm by remember { mutableStateOf(false) }
+
+    androidx.activity.compose.BackHandler(enabled = homeMultiSelectMode) {
+        homeMultiSelectMode = false
+        selectedProjectIds = emptySet()
+    }
 
     // Reference Screen 2 strictly exposes 2 top creation modes: Image | Make a Video
     var selectedMode by rememberSaveable { mutableStateOf(CreationMode.VIDEO_EDIT) }
@@ -700,23 +712,121 @@ fun HomeCreationScreen(
                     .widthIn(max = 600.dp)
                     .fillMaxWidth()
             ) {
-            // Recent Projects Section
+            // Recent Projects Section with Multi-Select support
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = stringResource(R.string.home_recent_projects),
+                    text = if (homeMultiSelectMode) {
+                        "${selectedProjectIds.size} selected"
+                    } else {
+                        stringResource(R.string.home_recent_projects)
+                    },
                     style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.onBackground
                 )
-                com.kimo.design.components.StudioBorderlessButton(
-                    text = stringResource(R.string.home_view_all),
-                    onClick = onViewAllProjects,
-                    tint = MaterialTheme.colorScheme.primary,
-                    testTag = "home_view_all_projects"
-                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (recentProjects.isNotEmpty()) {
+                        com.kimo.design.components.StudioBorderlessButton(
+                            text = if (homeMultiSelectMode) "Done" else "Select",
+                            selected = homeMultiSelectMode,
+                            onClick = {
+                                KimoHaptics.performSnapTick(view, settings.hapticsEnabled)
+                                homeMultiSelectMode = !homeMultiSelectMode
+                                if (!homeMultiSelectMode) selectedProjectIds = emptySet()
+                            },
+                            hapticsEnabled = settings.hapticsEnabled,
+                            testTag = "home_projects_multiselect_toggle"
+                        )
+                    }
+                    if (!homeMultiSelectMode) {
+                        com.kimo.design.components.StudioBorderlessButton(
+                            text = stringResource(R.string.home_view_all),
+                            onClick = onViewAllProjects,
+                            tint = MaterialTheme.colorScheme.primary,
+                            testTag = "home_view_all_projects"
+                        )
+                    }
+                }
+            }
+
+            AnimatedVisibility(visible = homeMultiSelectMode && recentProjects.isNotEmpty()) {
+                val visibleRecent = recentProjects.take(8)
+                val allVisibleSelected = visibleRecent.isNotEmpty() && visibleRecent.all { it.id in selectedProjectIds }
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 8.dp)
+                        .testTag("home_multiselect_action_bar")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        com.kimo.design.components.StudioBorderlessButton(
+                            text = if (allVisibleSelected) "Clear" else "Select All",
+                            onClick = {
+                                selectedProjectIds = if (allVisibleSelected) {
+                                    emptySet()
+                                } else {
+                                    visibleRecent.map { it.id }.toSet()
+                                }
+                            },
+                            hapticsEnabled = settings.hapticsEnabled,
+                            testTag = "home_multiselect_select_all"
+                        )
+                        com.kimo.design.components.StudioBorderlessButton(
+                            text = "Pin",
+                            onClick = {
+                                if (selectedProjectIds.isNotEmpty()) {
+                                    onToggleFavoriteProjects(selectedProjectIds)
+                                    homeMultiSelectMode = false
+                                    selectedProjectIds = emptySet()
+                                }
+                            },
+                            enabled = selectedProjectIds.isNotEmpty(),
+                            hapticsEnabled = settings.hapticsEnabled,
+                            testTag = "home_multiselect_pin"
+                        )
+                        com.kimo.design.components.StudioBorderlessButton(
+                            text = "Duplicate",
+                            onClick = {
+                                if (selectedProjectIds.isNotEmpty()) {
+                                    onDuplicateProjects(selectedProjectIds)
+                                    homeMultiSelectMode = false
+                                    selectedProjectIds = emptySet()
+                                }
+                            },
+                            enabled = selectedProjectIds.isNotEmpty(),
+                            hapticsEnabled = settings.hapticsEnabled,
+                            testTag = "home_multiselect_duplicate"
+                        )
+                        com.kimo.design.components.StudioBorderlessButton(
+                            text = "Delete",
+                            tint = MaterialTheme.colorScheme.error,
+                            onClick = {
+                                if (selectedProjectIds.isNotEmpty()) {
+                                    showBatchDeleteConfirm = true
+                                }
+                            },
+                            enabled = selectedProjectIds.isNotEmpty(),
+                            hapticsEnabled = settings.hapticsEnabled,
+                            testTag = "home_multiselect_delete"
+                        )
+                    }
+                }
             }
 
             if (recentProjects.isEmpty()) {
@@ -732,9 +842,28 @@ fun HomeCreationScreen(
                     horizontalArrangement = Arrangement.spacedBy(KimoSpacing.sm)
                 ) {
                     items(recentProjects.take(8), key = { it.id }) { project ->
+                        val isSelected = project.id in selectedProjectIds
                         RecentProjectCard(
                             project = project,
-                            onClick = { onOpenProject(project.id) }
+                            selected = isSelected,
+                            multiSelectMode = homeMultiSelectMode,
+                            onClick = {
+                                if (homeMultiSelectMode) {
+                                    KimoHaptics.performSnapTick(view, settings.hapticsEnabled)
+                                    selectedProjectIds = if (isSelected) {
+                                        selectedProjectIds - project.id
+                                    } else {
+                                        selectedProjectIds + project.id
+                                    }
+                                } else {
+                                    onOpenProject(project.id)
+                                }
+                            },
+                            onLongClick = {
+                                KimoHaptics.performPrimaryAction(view, settings.hapticsEnabled)
+                                homeMultiSelectMode = true
+                                selectedProjectIds = selectedProjectIds + project.id
+                            }
                         )
                     }
                 }
@@ -806,6 +935,24 @@ fun HomeCreationScreen(
                 modifier = Modifier.fillMaxWidth()
             )
         }
+    }
+
+    if (showBatchDeleteConfirm && selectedProjectIds.isNotEmpty()) {
+        StudioAlertDialog(
+            title = "Delete ${selectedProjectIds.size} project${if (selectedProjectIds.size == 1) "" else "s"}?",
+            body = "Selected projects will be removed from your recent workspace.",
+            confirmLabel = "Delete",
+            dismissLabel = stringResource(R.string.action_cancel),
+            isDestructive = true,
+            onConfirm = {
+                onDeleteProjects(selectedProjectIds)
+                selectedProjectIds = emptySet()
+                homeMultiSelectMode = false
+                showBatchDeleteConfirm = false
+            },
+            onDismiss = { showBatchDeleteConfirm = false },
+            hapticsEnabled = settings.hapticsEnabled
+        )
     }
 }
 
@@ -903,58 +1050,101 @@ private fun AspectPresetTile(
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun RecentProjectCard(
     project: ProjectEntity,
-    onClick: () -> Unit
+    selected: Boolean = false,
+    multiSelectMode: Boolean = false,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit = {}
 ) {
     Surface(
         shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)),
+        color = if (selected) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.32f)
+        } else {
+            MaterialTheme.colorScheme.surface
+        },
+        border = BorderStroke(
+            width = if (selected) 2.dp else 1.dp,
+            color = if (selected) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
+            }
+        ),
         modifier = Modifier
             .width(196.dp)
             .clip(MaterialTheme.shapes.large)
-            .clickable(onClick = onClick)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
             .testTag("recent_project_${project.id}")
     ) {
-        Column(modifier = Modifier.padding(KimoSpacing.md)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(KimoSpacing.xs)
-            ) {
-                val icon = when (project.creationMode) {
-                    CreationMode.IMAGE_MOTION.name -> MediaIcons.Gallery
-                    CreationMode.MULTI_CLIP.name -> MediaIcons.FilmSlate
-                    else -> MediaIcons.VideoCamera
+        Box {
+            Column(modifier = Modifier.padding(KimoSpacing.md)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(KimoSpacing.xs)
+                ) {
+                    val icon = when (project.creationMode) {
+                        CreationMode.IMAGE_MOTION.name -> MediaIcons.Gallery
+                        CreationMode.MULTI_CLIP.name -> MediaIcons.FilmSlate
+                        else -> MediaIcons.VideoCamera
+                    }
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = project.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (multiSelectMode) {
+                        Surface(
+                            shape = CircleShape,
+                            color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                            border = BorderStroke(
+                                1.5.dp,
+                                if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+                            ),
+                            modifier = Modifier.size(20.dp)
+                        ) {
+                            if (selected) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = AppIcons.Check,
+                                        contentDescription = "Selected project",
+                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(18.dp)
-                )
+                Spacer(modifier = Modifier.height(KimoSpacing.xs))
                 Text(
-                    text = project.name,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    text = "${project.aspectRatioLabel} • ${project.resolutionLabel}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-            }
-            Spacer(modifier = Modifier.height(KimoSpacing.xs))
-            Text(
-                text = "${project.aspectRatioLabel} • ${project.resolutionLabel}",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            if (project.noiseCleanEnabled) {
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = "Noise Clean Ready",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.secondary
-                )
+                if (project.noiseCleanEnabled) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "Noise Clean Ready",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                }
             }
         }
     }

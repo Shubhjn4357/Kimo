@@ -657,7 +657,9 @@ internal fun StudioMainWorkspacePane(
     onResetDoodleDraw: (() -> Unit)? = null,
     onDismissDoodleDraw: (() -> Unit)? = null,
     onResetAudioEnvelope: (() -> Unit)? = null,
-    onResetCompoundMultiSelect: (() -> Unit)? = null
+    onResetCompoundMultiSelect: (() -> Unit)? = null,
+    aiOverlayState: CanvasAiOverlayState = CanvasAiOverlayState(),
+    onCancelAiOverlay: () -> Unit = {}
 ) {
     val isTimelineHidden = timelineHeightFraction <= 0.01f
     val timelineWeight = timelineHeightFraction.coerceIn(0.14f, TIMELINE_MAX_FRACTION)
@@ -785,6 +787,8 @@ internal fun StudioMainWorkspacePane(
                 onDismissAudioEnvelope = { onToggleAudioEnvelopeEditMode?.invoke(false) },
                 onResetCompoundMultiSelect = onResetCompoundMultiSelect,
                 onDismissCompoundMultiSelect = { onToggleCompoundMultiSelectMode?.invoke(false) },
+                aiOverlayState = aiOverlayState,
+                onCancelAiOverlay = onCancelAiOverlay,
                 modifier = canvasModifier
             )
         }
@@ -1147,7 +1151,9 @@ internal fun BoxScope.StudioBottomDockAndOverlays(
     onDismissVoiceoverRecordBar: () -> Unit,
     onDismissTeleprompter: () -> Unit,
     onOpenRenderExport: () -> Unit,
-    onExitFullscreen: () -> Unit
+    onExitFullscreen: () -> Unit,
+    aiOverlayState: CanvasAiOverlayState = CanvasAiOverlayState(),
+    onCancelAiOverlay: () -> Unit = {}
 ) {
     if (!showVoiceoverRecordBar && !isDistractionFreeDrag) {
         val modifiedTools = remember(
@@ -1317,7 +1323,9 @@ internal fun BoxScope.StudioBottomDockAndOverlays(
             onScrubToUs = onScrubToUs,
             onScrubEnd = onScrubEnd,
             onOpenRenderExport = onOpenRenderExport,
-            onExitFullscreen = onExitFullscreen
+            onExitFullscreen = onExitFullscreen,
+            aiOverlayState = aiOverlayState,
+            onCancelAiOverlay = onCancelAiOverlay
         )
     }
 }
@@ -1419,6 +1427,9 @@ internal fun StudioDialogsAndDrawersHost(
     onDismissBrandKitDrawer: () -> Unit,
     onSetAiAnalysisMode: (AiAnalysisMode) -> Unit,
     onRunAiAnalysis: (Boolean) -> Unit,
+    onRunCanvasAiEditDirector: (String) -> Unit = {},
+    onAiStyleDepthTypography: () -> Unit = {},
+    onAiPolishCaptions: () -> Unit = {},
     onApplyAiSmartFraming: (MediaAnalysisResult) -> Unit,
     onApplyAiSmartCut: (SmartClipSuggestion, (Long) -> Unit) -> Unit,
     onOpenVisionModelDownload: () -> Unit,
@@ -1674,6 +1685,9 @@ internal fun StudioDialogsAndDrawersHost(
             hapticsEnabled = hapticsEnabled,
             onModeChange = onSetAiAnalysisMode,
             onRunAnalysis = onRunAiAnalysis,
+            onRunCanvasAiEditDirector = onRunCanvasAiEditDirector,
+            onAiStyleDepthTypography = onAiStyleDepthTypography,
+            onAiPolishCaptions = onAiPolishCaptions,
             onApplySmartFramingAndMotion = { result ->
                 onApplyAiSmartFraming(result)
                 onDismissAiAnalyzeDrawer()

@@ -63,6 +63,7 @@ internal fun StudioRouteHost(
     val compoundEditPath by viewModel.compoundEditPath.collectAsStateWithLifecycle()
     val slipPreviewState by viewModel.slipPreviewState.collectAsStateWithLifecycle()
     val slidePreviewState by viewModel.slidePreviewState.collectAsStateWithLifecycle()
+    val canvasAiOverlayState by viewModel.canvasAiOverlayState.collectAsStateWithLifecycle()
 
     val timelineActions = remember(viewModel) { buildStudioTimelineActions(viewModel) }
     val projectActions = remember(viewModel, projectId, navController, onOpenUploadContext) {
@@ -131,7 +132,8 @@ internal fun StudioRouteHost(
             multiSelectedClipIds = multiSelectedClipIds,
             compoundEditPath = compoundEditPath,
             slipPreviewState = slipPreviewState,
-            slidePreviewState = slidePreviewState
+            slidePreviewState = slidePreviewState,
+            canvasAiOverlayState = canvasAiOverlayState
         ),
         timelineActions = timelineActions,
         projectActions = projectActions
@@ -229,6 +231,7 @@ private fun buildStudioTimelineActions(viewModel: MainViewModel): StudioTimeline
         onRelinkOrDetachAudio = { viewModel.relinkOrDetachSelectedClipAudio() },
         onPlayheadChanged = viewModel::updateStudioPlayheadUs,
         onUpdateClipCutout = viewModel::updateSelectedClipCutout,
+        onUpdateProjectDepthTypography = viewModel::updateProjectDepthTypography,
         onUpdateClipRestyle = viewModel::updateSelectedClipRestyle,
         onSlipSelectedClipSourceWindow = viewModel::slipSelectedClipSourceWindow,
         onToggleSelectedClipMirror = viewModel::toggleSelectedClipMirror,
@@ -305,6 +308,10 @@ private fun buildStudioProjectActions(
         onImportBrandLogo = viewModel::importBrandLogo,
         onSetAiAnalysisMode = viewModel::setAiAnalysisMode,
         onRunAiAnalysis = viewModel::analyzeSelectedOrFirstAsset,
+        onRunCanvasAiEditDirector = viewModel::runCanvasAiEditDirector,
+        onAiStyleDepthTypography = viewModel::aiStyleDepthTypography,
+        onAiPolishCaptions = viewModel::aiPolishCaptions,
+        onCancelCanvasAiJob = viewModel::cancelCanvasAiJob,
         onApplyAiSmartFraming = viewModel::applyAiSmartFramingAndMotion,
         onApplyAiSmartCut = viewModel::applyAiSmartCut,
         onSetAsrMode = viewModel::setAsrMode,

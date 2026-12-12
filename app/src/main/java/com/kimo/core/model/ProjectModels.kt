@@ -681,6 +681,33 @@ data class ClipCutoutSpec(
 )
 
 @Serializable
+enum class DepthRevealAnimation(val label: String) {
+    RISE_BEHIND("Rise Behind"),
+    SPLIT_HORIZON("Split Horizon"),
+    KINETIC_ZOOM("Kinetic Zoom"),
+    MASKED_SLIDE("Masked Slide")
+}
+
+@Serializable
+data class DepthTypographySpec(
+    val enabled: Boolean = false,
+    val headline: String = "",
+    val kicker: String = "",
+    val fontId: String = "anton",
+    val revealAnimation: DepthRevealAnimation = DepthRevealAnimation.RISE_BEHIND,
+    val verticalBias: Float = 0.28f,
+    val scaleFactor: Float = 1.0f,
+    val letterSpacingEm: Float = 0.04f,
+    val primaryColorHex: Long = 0xFFFFFFFFL,
+    val accentColorHex: Long = 0xFF60A5FAL,
+    val cutoutOcclusionEnabled: Boolean = true,
+    val confidenceThreshold: Float = 0.52f,
+    val edgeFeather: Float = 0.18f,
+    val startUs: Long = 0L,
+    val endUs: Long = 4_500_000L
+)
+
+@Serializable
 enum class ClipBlendMode(val label: String) {
     NORMAL("Normal"),
     SCREEN("Screen"),
@@ -951,6 +978,7 @@ data class EditorProject(
     val activeFrame: CameraFrameCustomization? = null,
     val splitCollage: MultiPanelState? = null,
     val canvasBackground: CanvasBackgroundSpec = CanvasBackgroundSpec(),
+    val depthTypography: DepthTypographySpec = DepthTypographySpec(),
     val markers: List<TimelineMarker> = emptyList(),
     val compoundClips: List<CompoundClipSpec> = emptyList(),
     val durationUs: Long = 0L,

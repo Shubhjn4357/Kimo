@@ -565,7 +565,8 @@ class LocalShrutiAsrEngine(
  * and inline WAV audio support (< 6 MB) when user enables Gemini Assist.
  */
 class FirebaseGeminiSubtitleTranscriber(
-    private val context: Context
+    private val context: Context,
+    private val gateway: com.kimo.core.ai.KimoGeminiGateway = com.kimo.core.ai.KimoGeminiGateway(context)
 ) : CloudSubtitleTranscriber {
 
     private val subtitleSchema by lazy {
@@ -586,16 +587,6 @@ class FirebaseGeminiSubtitleTranscriber(
         )
     }
 
-    private val model by lazy {
-        Firebase.ai.generativeModel(
-            modelName = GEMINI_ASR_MODEL,
-            generationConfig = generationConfig {
-                responseMimeType = "application/json"
-                responseSchema = subtitleSchema
-            }
-        )
-    }
-
     override suspend fun transcribe(
         asset: MediaAsset?,
         pcm: DecodedAudioPcm?,
@@ -604,7 +595,7 @@ class FirebaseGeminiSubtitleTranscriber(
         language: AsrLanguage,
         totalDurationUs: Long
     ): CloudSubtitleOutcome {
-        if (!hasNetworkConnectivity()) {
+        if (!gateway.hasNetworkConnectivity()) {
             return CloudSubtitleOutcome.Unavailable(
                 "Offline — using on-device speech aligner."
             )
@@ -642,19 +633,21 @@ class FirebaseGeminiSubtitleTranscriber(
                 append("Produce accurate, natural subtitle cues (<= 8 words per cue) with non-overlapping timestamps within 0..${String.format(Locale.US, "%.1f", durationSec)}s.")
             }
 
-            val response = withTimeout(60_000L) {
-                model.generateContent(
-                    content {
-                        text(prompt)
-                        if (wavBytes != null) {
-                            inlineData(wavBytes, "audio/wav")
-                        }
+            val outcome = gateway.streamStructuredJson(
+                schema = subtitleSchema,
+                requestContent = content {
+                    text(prompt)
+                    if (wavBytes != null) {
+                        inlineData(wavBytes, "audio/wav")
                     }
-                )
+                },
+                maxOutputTokens = 6144
+            )
+            val rawJson = when (outcome) {
+                is com.kimo.core.ai.GeminiGatewayOutcome.Success -> outcome.data
+                is com.kimo.core.ai.GeminiGatewayOutcome.Unavailable ->
+                    return CloudSubtitleOutcome.Unavailable("Gemini Assist unavailable (${outcome.reason}) — showing offline subtitles.")
             }
-
-            val rawJson = response.text
-                ?: return CloudSubtitleOutcome.Unavailable("Gemini returned an empty transcript — showing offline subtitles.")
 
             val parsed = parseStructuredSubtitlesJson(
                 jsonText = rawJson,

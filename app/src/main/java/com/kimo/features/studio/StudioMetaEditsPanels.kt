@@ -255,19 +255,137 @@ fun StudioLinksPanel(
 fun StudioCutoutsPanel(
     clip: EditorClip?,
     hapticsEnabled: Boolean,
-    onUpdateCutout: (ClipCutoutSpec) -> Unit
+    onUpdateCutout: (ClipCutoutSpec) -> Unit,
+    depthTypography: com.kimo.core.model.DepthTypographySpec = com.kimo.core.model.DepthTypographySpec(),
+    onUpdateDepthTypography: (com.kimo.core.model.DepthTypographySpec) -> Unit = {},
+    onAiStyleDepthTypography: () -> Unit = {}
 ) {
-    if (clip == null) {
-        Text(
-            text = "Add or select a video or photo clip to isolate the subject with Cutouts.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        return
-    }
+    val view = LocalView.current
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        // Behind-Subject Typography Cutout section (works on any video/photo project)
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("cutouts_depth_typography_card")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    StudioSettingSwitchRow(
+                        title = "Behind-Subject Title",
+                        leadingIcon = AppIcons.Sparkle,
+                        checked = depthTypography.enabled,
+                        onCheckedChange = { enabled ->
+                            onUpdateDepthTypography(
+                                depthTypography.copy(
+                                    enabled = enabled,
+                                    headline = depthTypography.headline.ifBlank { "MAKE IT COUNT" }
+                                )
+                            )
+                        },
+                        hapticsEnabled = hapticsEnabled,
+                        modifier = Modifier.weight(1f),
+                        testTag = "cutouts_depth_type_switch"
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    StudioBorderlessButton(
+                        text = "AI Style",
+                        leadingIcon = AppIcons.Sparkle,
+                        selected = true,
+                        onClick = {
+                            KimoHaptics.performPrimaryAction(view, hapticsEnabled)
+                            onAiStyleDepthTypography()
+                        },
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "cutouts_depth_type_ai_button"
+                    )
+                }
 
-    val cutout = clip.cutout
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (depthTypography.enabled) {
+                    OutlinedTextField(
+                        value = depthTypography.headline,
+                        onValueChange = { next ->
+                            onUpdateDepthTypography(depthTypography.copy(headline = next.uppercase().take(28)))
+                        },
+                        label = { Text("Headline behind subject") },
+                        placeholder = { Text("MAKE IT COUNT") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("cutouts_depth_headline_input")
+                    )
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        com.kimo.core.model.DepthRevealAnimation.entries.forEach { anim ->
+                            StudioBorderlessButton(
+                                text = anim.label,
+                                selected = depthTypography.revealAnimation == anim,
+                                onClick = {
+                                    onUpdateDepthTypography(depthTypography.copy(revealAnimation = anim))
+                                },
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "cutouts_depth_anim_${anim.name.lowercase()}"
+                            )
+                        }
+                    }
+
+                    val fontChoices = remember {
+                        listOf(
+                            "anton" to "Anton",
+                            "oswald" to "Oswald",
+                            "syne" to "Syne",
+                            "playfair_display" to "Playfair",
+                            "bebas_neue" to "Bebas"
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        fontChoices.forEach { (id, label) ->
+                            StudioBorderlessButton(
+                                text = label,
+                                selected = depthTypography.fontId.equals(id, ignoreCase = true),
+                                onClick = {
+                                    onUpdateDepthTypography(depthTypography.copy(fontId = id))
+                                },
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "cutouts_depth_font_$id"
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (clip == null) {
+            Text(
+                text = "Select a video or photo clip to adjust subject mask sensitivity and backdrop.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            return
+        }
+
+        val cutout = clip.cutout
         StudioSettingSwitchRow(
             title = "Enable Subject / Key Cutout",
             leadingIcon = EditorIcons.Cutout,

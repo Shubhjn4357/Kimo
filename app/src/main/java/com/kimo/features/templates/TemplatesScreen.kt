@@ -266,6 +266,7 @@ fun TemplatesScreen(
     presets: List<MotionTemplatePreset>,
     hapticsEnabled: Boolean,
     onUsePreset: (MotionTemplatePreset) -> Unit,
+    onUsePresetWithDepth: (MotionTemplatePreset, com.kimo.core.model.DepthTypographySpec) -> Unit = { preset, _ -> onUsePreset(preset) },
     userPreviewModel: Any? = null,
     onUseRecordingPreset: (RecordingPresetTemplate) -> Unit = {},
     onUseStoryboardPack: (StoryboardTemplatePack) -> Unit = {},
@@ -276,6 +277,7 @@ fun TemplatesScreen(
     val view = LocalView.current
     val scope = rememberCoroutineScope()
     var activeSection by rememberSaveable { mutableStateOf(TemplateHubSection.VIDEO) }
+    var useStackedCarousel by rememberSaveable { mutableStateOf(true) }
     val categories = remember(presets) {
         listOf("All") + presets.map { it.category }.distinct()
     }
@@ -632,59 +634,86 @@ fun TemplatesScreen(
                 }
                 TemplateHubSection.VIDEO -> {
                     Column(modifier = Modifier.fillMaxSize()) {
-                    // Clean minimal search bar for instant discovery across all 224+ motion templates
-                    androidx.compose.material3.OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        singleLine = true,
-                        placeholder = {
-                            Text(
-                                text = "Search ${presets.size}+ motion templates…",
-                                style = MaterialTheme.typography.bodySmall
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Box(modifier = Modifier.weight(1f)) {
+                            StudioExpressiveButtonGroup(
+                                items = categories,
+                                selectedItem = selectedCategory,
+                                labelFor = { cat ->
+                                    if (cat == "All") "All (${presets.size})" else cat
+                                },
+                                onSelect = { selectedCategory = it },
+                                scrollable = true,
+                                hapticsEnabled = hapticsEnabled,
+                                testTagPrefix = "template_category"
                             )
-                        },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = AppIcons.Search,
-                                contentDescription = "Search templates",
-                                modifier = Modifier.size(18.dp)
-                            )
-                        },
-                        trailingIcon = if (searchQuery.isNotEmpty()) {
-                            {
-                                StudioIconButton(
-                                    icon = AppIcons.Close,
-                                    contentDescription = "Clear search",
-                                    onClick = { searchQuery = "" },
-                                    containerColor = Color.Transparent,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    hapticsEnabled = hapticsEnabled
+                        }
+                        StudioBorderlessButton(
+                            text = if (useStackedCarousel) "Grid" else "Stack",
+                            selected = useStackedCarousel,
+                            onClick = {
+                                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                useStackedCarousel = !useStackedCarousel
+                            },
+                            hapticsEnabled = hapticsEnabled,
+                            modifier = Modifier.testTag("templates_view_mode_toggle")
+                        )
+                    }
+
+                    if (!useStackedCarousel) {
+                        Spacer(modifier = Modifier.height(KimoSpacing.xs))
+                        androidx.compose.material3.OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            singleLine = true,
+                            placeholder = {
+                                Text(
+                                    text = "Search ${presets.size}+ motion templates…",
+                                    style = MaterialTheme.typography.bodySmall
                                 )
-                            }
-                        } else null,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("templates_search_input")
-                    )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = AppIcons.Search,
+                                    contentDescription = "Search templates",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
+                            trailingIcon = if (searchQuery.isNotEmpty()) {
+                                {
+                                    StudioIconButton(
+                                        icon = AppIcons.Close,
+                                        contentDescription = "Clear search",
+                                        onClick = { searchQuery = "" },
+                                        containerColor = Color.Transparent,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        hapticsEnabled = hapticsEnabled
+                                    )
+                                }
+                            } else null,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("templates_search_input")
+                        )
+                    }
 
                     Spacer(modifier = Modifier.height(KimoSpacing.xs))
 
-                    // Material 3 Expressive connected scrollable button group (14 categories + All)
-                    StudioExpressiveButtonGroup(
-                        items = categories,
-                        selectedItem = selectedCategory,
-                        labelFor = { cat ->
-                            if (cat == "All") "All (${presets.size})" else cat
-                        },
-                        onSelect = { selectedCategory = it },
-                        scrollable = true,
-                        hapticsEnabled = hapticsEnabled,
-                        testTagPrefix = "template_category"
-                    )
-
-                    Spacer(modifier = Modifier.height(KimoSpacing.sm))
-
+                    if (useStackedCarousel) {
+                        StackedTemplateCardCarousel(
+                            presets = visiblePresets,
+                            userPreviewModel = userPreviewModel,
+                            hapticsEnabled = hapticsEnabled,
+                            onUsePresetWithDepth = onUsePresetWithDepth,
+                            onInspectPreset = { inspectedPreset = it },
+                            modifier = Modifier.weight(1f)
+                        )
+                    } else {
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(if (columns == 2) 3 else 2),
                         verticalArrangement = Arrangement.spacedBy(KimoSpacing.sm),
@@ -782,6 +811,7 @@ fun TemplatesScreen(
                                 }
                             }
                         }
+                    }
                     }
                     }
                 }

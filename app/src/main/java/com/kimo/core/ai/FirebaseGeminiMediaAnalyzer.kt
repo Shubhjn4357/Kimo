@@ -60,7 +60,8 @@ private data class GeminiAnalysisPayload(
  * transparent diagnostics on failure so HybridMediaAnalyzer can fall back cleanly to local AI.
  */
 class FirebaseGeminiMediaAnalyzer(
-    private val context: Context
+    private val context: Context,
+    private val gateway: KimoGeminiGateway = KimoGeminiGateway(context)
 ) : CloudGeminiAnalyzer {
 
     private val analysisSchema by lazy {
@@ -98,18 +99,8 @@ class FirebaseGeminiMediaAnalyzer(
         )
     }
 
-    private val model by lazy {
-        Firebase.ai.generativeModel(
-            modelName = GEMINI_MODEL_NAME,
-            generationConfig = generationConfig {
-                responseMimeType = "application/json"
-                responseSchema = analysisSchema
-            }
-        )
-    }
-
     override suspend fun analyze(asset: MediaAsset, promptNotes: String): CloudGeminiOutcome {
-        if (!hasNetworkConnectivity()) {
+        if (!gateway.hasNetworkConnectivity()) {
             return CloudGeminiOutcome.Unavailable(
                 "Device is offline — analyzed locally with on-device AI."
             )
@@ -133,28 +124,29 @@ class FirebaseGeminiMediaAnalyzer(
                 append("${String.format("%.1f", durationSec)} seconds.")
             }
 
-            val response = withTimeout(60_000L) {
-                model.generateContent(
-                    content {
+            when (
+                val outcome = gateway.streamStructuredJson(
+                    schema = analysisSchema,
+                    requestContent = content {
                         text(instruction)
                         bitmaps.forEach { frame -> image(frame) }
-                    }
+                    },
+                    maxOutputTokens = 4096
                 )
+            ) {
+                is GeminiGatewayOutcome.Success -> {
+                    val parsed = parseStructuredAnalysisJson(
+                        jsonText = outcome.data,
+                        asset = asset
+                    )
+                    CloudGeminiOutcome.Success(parsed)
+                }
+                is GeminiGatewayOutcome.Unavailable -> {
+                    CloudGeminiOutcome.Unavailable(
+                        "Gemini Assist unavailable (${outcome.reason}) — showing local on-device analysis."
+                    )
+                }
             }
-
-            val rawJson = response.text
-                ?: return CloudGeminiOutcome.Unavailable("Gemini returned an empty response — using local analysis.")
-
-            val parsed = parseStructuredAnalysisJson(
-                jsonText = rawJson,
-                asset = asset
-            )
-            CloudGeminiOutcome.Success(parsed)
-        } catch (e: TimeoutCancellationException) {
-            Log.e(TAG, "Gemini analysis timed out after 60s", e)
-            CloudGeminiOutcome.Unavailable(
-                "Gemini request timed out after 60s — showing local on-device analysis."
-            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

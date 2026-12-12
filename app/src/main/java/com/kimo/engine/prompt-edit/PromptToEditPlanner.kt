@@ -102,7 +102,9 @@ object EditPlanValidator {
  * captions and clean speech") into a strictly validated, human-inspectable [EditPlan] without
  * requiring any cloud connection.
  */
-class PromptToEditPlanner : PromptEditPlannerPort {
+class PromptToEditPlanner(
+    private val geminiGateway: com.kimo.core.ai.KimoGeminiGateway? = null
+) : PromptEditPlannerPort {
 
     override suspend fun generateEditPlan(
         prompt: String,
@@ -120,6 +122,19 @@ class PromptToEditPlanner : PromptEditPlannerPort {
         }
         val bundlesById = bundles.associateBy { it.assetId }
         val normalized = prompt.trim().lowercase(Locale.US)
+
+        if (allowCloudAssist && geminiGateway != null && geminiGateway.hasNetworkConnectivity()) {
+            val aiPlan = tryBuildGeminiEditPlan(
+                prompt = prompt.trim().ifBlank { "Create a 30s vertical highlight reel with bold captions" },
+                bundles = bundles,
+                bundlesById = bundlesById,
+                rankedScores = rankedScores,
+                normalizedPrompt = normalized
+            )
+            if (aiPlan != null) {
+                return OperationResult.Success(aiPlan)
+            }
+        }
 
         val targetDurationSec = parseDurationSeconds(normalized)
         val aspectRatio = parseAspectRatio(normalized)
@@ -338,6 +353,113 @@ class PromptToEditPlanner : PromptEditPlannerPort {
     ): String {
         val captionDesc = if (subtitleTemplate == "off") "captions off" else "$subtitleTemplate captions"
         return "$clipCount highlights (~${totalSec}s) in $aspectRatio with $captionDesc."
+    }
+
+    private suspend fun tryBuildGeminiEditPlan(
+        prompt: String,
+        bundles: List<AssetIntelligenceBundle>,
+        bundlesById: Map<String, AssetIntelligenceBundle>,
+        rankedScores: List<ClipScore>,
+        normalizedPrompt: String
+    ): EditPlan? {
+        val gateway = geminiGateway ?: return null
+        val summaryLines = buildString {
+            bundles.forEach { b ->
+                val durSec = b.probe.durationMs / 1000.0
+                append("ASSET id=${b.assetId} duration=${String.format(Locale.US, "%.1f", durSec)}s ")
+                append("sharpness=${String.format(Locale.US, "%.2f", b.visualQuality.sharpness)} ")
+                val transcriptPreview = b.transcript?.segments?.take(6)?.joinToString(" ") { it.text }.orEmpty()
+                if (transcriptPreview.isNotBlank()) {
+                    append("transcript=\"${transcriptPreview.take(160)}\"")
+                }
+                append('\n')
+            }
+            rankedScores.sortedByDescending { it.overallScore }.take(14).forEach { s ->
+                append(
+                    "CANDIDATE assetId=${s.sourceAssetId} start=${String.format(Locale.US, "%.1f", s.startTimeMs / 1000.0)}s " +
+                        "end=${String.format(Locale.US, "%.1f", s.endTimeMs / 1000.0)}s score=${s.overallScore.toInt()} " +
+                        "note=\"${s.explanation.take(80)}\"\n"
+                )
+            }
+        }
+
+        val outcome = gateway.planSmartClipHighlights(
+            prompt = prompt,
+            candidateSummaryLines = summaryLines
+        )
+        val payload = (outcome as? com.kimo.core.ai.GeminiGatewayOutcome.Success) ?: return null
+        val aiData = payload.data
+        if (aiData.clips.isEmpty()) return null
+
+        val validatedClips = mutableListOf<EditPlanClipInstruction>()
+        aiData.clips.take(6).forEach { item ->
+            val bundle = bundlesById[item.assetId] ?: bundles.firstOrNull() ?: return@forEach
+            val maxDur = bundle.probe.durationMs.coerceAtLeast(1_500L)
+            val startMs = (item.startSec * 1000.0).toLong().coerceIn(0L, (maxDur - 1_000L).coerceAtLeast(0L))
+            val endMs = (item.endSec * 1000.0).toLong().coerceIn(startMs + 1_000L, maxDur)
+            val motion = MotionPresetId.entries.firstOrNull { it.name == item.motionPreset }?.name
+                ?: MotionPresetId.KEN_BURNS.name
+            val transition = item.transitionType.takeIf {
+                it in setOf("NONE", "CROSS_DISSOLVE", "FADE_BLACK", "SMOOTH_CUT")
+            } ?: "CROSS_DISSOLVE"
+            val reframe = item.reframeTarget.takeIf {
+                it in setOf("FACE_CENTERED", "PERSON_CENTERED", "ACTIVE_SPEAKER", "CENTER")
+            } ?: "ACTIVE_SPEAKER"
+
+            validatedClips.add(
+                EditPlanClipInstruction(
+                    sourceAssetId = bundle.assetId,
+                    startTimeMs = startMs,
+                    endTimeMs = endMs,
+                    timelineOrder = validatedClips.size,
+                    motionPresetId = motion,
+                    transitionType = transition,
+                    transitionDurationMs = if (transition == "NONE") 0L else 350L,
+                    reframeTarget = reframe,
+                    reason = buildString {
+                        if (item.hookTitle.isNotBlank()) append("${item.hookTitle}: ")
+                        append(item.rationale.ifBlank { "Selected by Gemini AI" })
+                    }
+                )
+            )
+        }
+        if (validatedClips.isEmpty()) return null
+
+        val totalSec = (validatedClips.sumOf { it.endTimeMs - it.startTimeMs } / 1000L)
+            .toInt()
+            .coerceIn(5, 600)
+        val aspect = aiData.aspectRatioLabel.takeIf { it in setOf("9:16", "16:9", "1:1", "4:5") }
+            ?: parseAspectRatio(normalizedPrompt)
+        val subtitlesEnabled = !normalizedPrompt.contains("no caption") &&
+            !normalizedPrompt.contains("no subtitle")
+
+        val plan = EditPlan(
+            id = "ai_plan_${UUID.randomUUID().toString().take(8)}",
+            prompt = prompt,
+            targetDurationSec = totalSec,
+            aspectRatioLabel = aspect,
+            clips = validatedClips,
+            subtitles = EditPlanSubtitleConfig(
+                enabled = subtitlesEnabled,
+                languageCode = bundles.firstNotNullOfOrNull { it.transcript?.detectedLanguage } ?: "en",
+                targetTranslationCode = parseTranslationCode(normalizedPrompt),
+                templateId = aiData.subtitleTemplateId.ifBlank { "hormozi" },
+                burnInOnExport = true
+            ),
+            audio = EditPlanAudioConfig(
+                noiseCleanEnabled = !normalizedPrompt.contains("raw audio"),
+                presetName = "STUDIO_SPEECH",
+                musicPlacementVolume = 0.25f,
+                fadeInMs = 350L,
+                fadeOutMs = 600L
+            ),
+            plannerSource = "Gemini AI (${payload.modelUsed})",
+            summary = aiData.summary.ifBlank {
+                buildHumanSummary(validatedClips.size, totalSec, aspect, aiData.subtitleTemplateId)
+            }
+        )
+
+        return if (EditPlanValidator.validate(plan, bundlesById).isValid) plan else null
     }
 }
 

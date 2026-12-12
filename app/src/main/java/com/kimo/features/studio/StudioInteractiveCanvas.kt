@@ -215,9 +215,15 @@ fun StudioInteractiveCanvas(
     onDismissAudioEnvelope: (() -> Unit)? = null,
     onResetCompoundMultiSelect: (() -> Unit)? = null,
     onDismissCompoundMultiSelect: (() -> Unit)? = null,
+    aiOverlayState: CanvasAiOverlayState = CanvasAiOverlayState(),
+    onCancelAiOverlay: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val cutoutMaskEngine = remember(context) {
+        com.kimo.core.rendering.SubjectCutoutMaskEngine(context.applicationContext)
+    }
     val density = LocalDensity.current
     val ratio = project.width.toFloat() / project.height.toFloat().coerceAtLeast(1f)
     val effectiveProject = remember(project) {
@@ -1661,6 +1667,62 @@ fun StudioInteractiveCanvas(
                     }
                 }
 
+                // 4c. Behind-Subject Depth Typography Cutout Layer (Layer 2 animated text + Layer 3 ML Kit subject cutout)
+                val depthSpec = project.depthTypography
+                if (depthSpec.enabled && depthSpec.headline.isNotBlank()) {
+                    val activeWindowEnd = depthSpec.endUs.coerceAtLeast(depthSpec.startUs + 500_000L)
+                    if (playheadUs in depthSpec.startUs..activeWindowEnd) {
+                        val revealDurationUs = 1_150_000L
+                        val revealProgress = ((playheadUs - depthSpec.startUs).toFloat() / revealDurationUs.toFloat())
+                            .coerceIn(0f, 1f)
+                        val cutoutSourceAsset = baseVideoLayer?.asset ?: activeAsset
+                        val quantizedBucketUs = if (cutoutSourceAsset?.mediaType == MediaType.IMAGE) {
+                            0L
+                        } else {
+                            (playheadUs / 350_000L) * 350_000L
+                        }
+                        var foregroundCutoutBitmap by remember(cutoutSourceAsset?.id) {
+                            mutableStateOf<android.graphics.Bitmap?>(null)
+                        }
+                        LaunchedEffect(
+                            cutoutSourceAsset?.uri,
+                            cutoutSourceAsset?.localPath,
+                            quantizedBucketUs,
+                            depthSpec.cutoutOcclusionEnabled,
+                            depthSpec.confidenceThreshold,
+                            depthSpec.edgeFeather
+                        ) {
+                            if (depthSpec.cutoutOcclusionEnabled && cutoutSourceAsset != null &&
+                                cutoutSourceAsset.mediaType != MediaType.AUDIO
+                            ) {
+                                val extracted = cutoutMaskEngine.extractForegroundCutoutFromMedia(
+                                    uriString = cutoutSourceAsset.uri,
+                                    localPath = cutoutSourceAsset.localPath,
+                                    isImage = cutoutSourceAsset.mediaType == MediaType.IMAGE,
+                                    timestampUs = quantizedBucketUs,
+                                    confidenceThreshold = depthSpec.confidenceThreshold,
+                                    edgeFeather = depthSpec.edgeFeather,
+                                    maxDimension = 340
+                                )
+                                if (extracted != null) {
+                                    foregroundCutoutBitmap = extracted
+                                }
+                            } else {
+                                foregroundCutoutBitmap = null
+                            }
+                        }
+
+                        BehindSubjectTypographyOverlay(
+                            spec = depthSpec,
+                            revealProgress = revealProgress,
+                            foregroundCutout = foregroundCutoutBitmap,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .zIndex(145f)
+                        )
+                    }
+                }
+
                 // 5. Interactive Live Styled Subtitle Overlay (1:1 frame-proportional parity with MP4 burn-in)
                 if (activeSubtitleCue != null) {
                     val subtitleTrack = effectiveProject.tracks.firstOrNull { it.type == TrackType.SUBTITLE }
@@ -1698,6 +1760,15 @@ fun StudioInteractiveCanvas(
                             .testTag("studio_live_subtitle_overlay")
                     )
                 }
+
+                // 5a. Luminous Gemini Dotted-Sheet AI Working Shimmer directly over the Video Canvas
+                GeminiDottedSheetOverlay(
+                    state = aiOverlayState,
+                    onCancel = onCancelAiOverlay,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .zIndex(320f)
+                )
 
                 // 5b. Live Split-Collage Multi-Panel Gutters & Active 33-Frame Studio Overlay
                 val splitSpec = project.splitCollage

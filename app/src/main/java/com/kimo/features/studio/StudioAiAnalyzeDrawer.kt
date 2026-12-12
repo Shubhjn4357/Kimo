@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -23,9 +24,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -62,9 +68,13 @@ fun StudioAiAnalyzeDrawer(
     onRunAnalysis: (Boolean) -> Unit,
     onApplySmartFramingAndMotion: (MediaAnalysisResult) -> Unit,
     onApplySmartCut: (MediaAnalysisResult, SmartClipSuggestion) -> Unit,
+    onRunCanvasAiEditDirector: (String) -> Unit = {},
+    onAiStyleDepthTypography: () -> Unit = {},
+    onAiPolishCaptions: () -> Unit = {},
     onOpenVisionModelDownload: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
+    var directorPrompt by rememberSaveable { mutableStateOf("") }
     StudioBottomDrawer(onDismiss = onDismiss) {
         Column(
             modifier = Modifier
@@ -110,6 +120,99 @@ fun StudioAiAnalyzeDrawer(
                         testTag = "ai_drawer_rerun_button"
                     )
                 }
+            }
+
+            // One-Tap Gemini AI Edit Director Card
+            StudioSurfaceCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("ai_director_card")
+            ) {
+                Text(
+                    text = "One-Tap Gemini AI Director",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Describe your edit or tap a studio recipe — watch Gemini work directly on the canvas.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    StudioBorderlessButton(
+                        text = "Behind-Subject Hook",
+                        leadingIcon = AppIcons.Sparkle,
+                        selected = true,
+                        onClick = {
+                            onDismiss()
+                            onAiStyleDepthTypography()
+                        },
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "ai_director_quick_depth_type"
+                    )
+                    StudioBorderlessButton(
+                        text = "Cinematic Grade",
+                        selected = false,
+                        onClick = {
+                            onDismiss()
+                            onRunCanvasAiEditDirector("Apply cinematic warm color grade, smooth Ken Burns motion, and crisp studio speech denoise")
+                        },
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "ai_director_quick_cinema"
+                    )
+                    StudioBorderlessButton(
+                        text = "Reel Hook + Cutout",
+                        selected = false,
+                        onClick = {
+                            onDismiss()
+                            onRunCanvasAiEditDirector("Create a punchy 9:16 social reel edit with bold behind-subject typography hook, clean speech, and energetic captions")
+                        },
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "ai_director_quick_reel"
+                    )
+                    StudioBorderlessButton(
+                        text = "Polish Captions",
+                        selected = false,
+                        onClick = {
+                            onDismiss()
+                            onAiPolishCaptions()
+                        },
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "ai_director_quick_polish_captions"
+                    )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = directorPrompt,
+                    onValueChange = { directorPrompt = it },
+                    placeholder = { Text("e.g. Moody film look + bold behind-subject title") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("ai_director_prompt_input")
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                StudioPrimaryPillButton(
+                    text = "Run Gemini AI Edit",
+                    leadingIcon = AppIcons.Sparkle,
+                    onClick = {
+                        val prompt = directorPrompt.trim().ifBlank {
+                            "Enhance color, camera motion, voice clarity, and bold behind-subject hook title"
+                        }
+                        onDismiss()
+                        onRunCanvasAiEditDirector(prompt)
+                    },
+                    hapticsEnabled = hapticsEnabled,
+                    modifier = Modifier.fillMaxWidth(),
+                    testTag = "ai_director_run_button"
+                )
             }
 
             // Engine Selector Capsule: Offline Local AI vs Optional Cloud AI

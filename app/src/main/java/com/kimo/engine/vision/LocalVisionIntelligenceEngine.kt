@@ -14,9 +14,13 @@ import com.kimo.domain.media.MediaKind
 import com.kimo.domain.media.StudioMediaAsset
 import com.kimo.engine.FrameDetectionSample
 import com.kimo.engine.VisionIntelligenceEngine
+import android.os.SystemClock
 import kotlin.math.abs
 import kotlin.math.sqrt
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 
 /**
  * Task-routed offline Computer Vision engine computing sharpness, exposure, contrast,
@@ -49,7 +53,9 @@ class LocalVisionIntelligenceEngine(
 
         val uri = runCatching { Uri.parse(asset.uri) }.getOrNull()
         val frames = if (uri != null) {
-            sampleVisualFrames(uri, asset.mediaKind, probe.durationMs, detailedMode)
+            withContext(dispatchers.io) {
+                sampleVisualFrames(uri, asset.mediaKind, probe.durationMs, detailedMode)
+            }
         } else {
             emptyList()
         }
@@ -72,7 +78,12 @@ class LocalVisionIntelligenceEngine(
             val mirageActive = isMiragePackReady()
             var anyNeuralForegroundMask = false
             var prevLuma: FloatArray? = null
-            val samples = frames.map { (tsMs, bmp) ->
+            val analysisStartMs = SystemClock.elapsedRealtime()
+            val neuralTimeBudgetMs = if (detailedMode) 9_000L else 5_500L
+            val samples = mutableListOf<FrameDetectionSample>()
+
+            for ((tsMs, bmp) in frames) {
+                currentCoroutineContext().ensureActive()
                 val w = bmp.width.coerceAtLeast(1)
                 val h = bmp.height.coerceAtLeast(1)
                 val pixels = IntArray(w * h)
@@ -87,9 +98,14 @@ class LocalVisionIntelligenceEngine(
                 )
                 prevLuma = currentLuma
 
-                // Run real MediaPipe Tasks Vision neural inference when downloaded .tflite packs exist
-                val neural = neuralVisionRuntime?.analyzeFrame(bmp)
-                if (neural != null && neural.usedAnyNeuralModel) {
+                // Run MediaPipe neural inference within strict time budget so analysis never stalls at ~78%
+                val withinNeuralBudget = (SystemClock.elapsedRealtime() - analysisStartMs) < neuralTimeBudgetMs
+                val neural = if (withinNeuralBudget) {
+                    runCatching { neuralVisionRuntime?.analyzeFrame(bmp) }.getOrNull()
+                } else {
+                    null
+                }
+                val finalSample = if (neural != null && neural.usedAnyNeuralModel) {
                     if (neural.hasForegroundMask) anyNeuralForegroundMask = true
                     pixelSample.copy(
                         faces = if (neural.usedFaceDetector) neural.faces else pixelSample.faces,
@@ -104,6 +120,8 @@ class LocalVisionIntelligenceEngine(
                 } else {
                     pixelSample
                 }
+                samples.add(finalSample)
+                yield()
             }
 
             val avgSharp = samples.map { it.sharpness }.average().toFloat()
@@ -137,13 +155,13 @@ class LocalVisionIntelligenceEngine(
         }
     }
 
-    private fun sampleVisualFrames(
+    private suspend fun sampleVisualFrames(
         uri: Uri,
         kind: MediaKind,
         durationMs: Long,
         detailedMode: Boolean
     ): List<Pair<Long, Bitmap>> {
-        val targetSize = if (neuralVisionRuntime?.hasAnyInstalledVisionModel() == true) 256 else 128
+        val targetSize = if (neuralVisionRuntime?.hasAnyInstalledVisionModel() == true) 224 else 128
         if (kind == MediaKind.IMAGE) {
             val bmp = runCatching {
                 val opts = BitmapFactory.Options().apply {
@@ -159,23 +177,39 @@ class LocalVisionIntelligenceEngine(
             return listOf(0L to scaled)
         }
 
-        val maxFrames = if (detailedMode) 36 else 14
-        val stepMs = maxOf(800L, durationMs / maxFrames)
+        val safeDurationMs = durationMs.coerceAtLeast(500L)
+        val maxFrames = if (detailedMode) 22 else 12
+        val stepMs = maxOf(800L, safeDurationMs / maxFrames)
+        val decodeBudgetMs = if (detailedMode) 11_000L else 7_000L
+        val startedAtMs = SystemClock.elapsedRealtime()
         val retriever = MediaMetadataRetriever()
         val list = mutableListOf<Pair<Long, Bitmap>>()
         try {
             retriever.setDataSource(context, uri)
             var tMs = 250L
-            while (tMs < durationMs && list.size < maxFrames) {
-                val bmp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-                    retriever.getScaledFrameAtTime(tMs * 1000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, targetSize, targetSize)
-                } else {
-                    retriever.getFrameAtTime(tMs * 1000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)?.let { raw ->
-                        Bitmap.createScaledBitmap(raw, targetSize, targetSize, true).also { if (it !== raw) raw.recycle() }
-                    }
+            while (tMs < safeDurationMs && list.size < maxFrames) {
+                currentCoroutineContext().ensureActive()
+                if (list.size >= 2 && (SystemClock.elapsedRealtime() - startedAtMs) >= decodeBudgetMs) {
+                    break
                 }
+                val bmp = runCatching {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                        retriever.getScaledFrameAtTime(
+                            tMs * 1000L,
+                            MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                            targetSize,
+                            targetSize
+                        )
+                    } else {
+                        retriever.getFrameAtTime(tMs * 1000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)?.let { raw ->
+                            Bitmap.createScaledBitmap(raw, targetSize, targetSize, true)
+                                .also { if (it !== raw) raw.recycle() }
+                        }
+                    }
+                }.getOrNull()
                 if (bmp != null) list.add(tMs to bmp)
                 tMs += stepMs
+                yield()
             }
         } catch (_: Exception) {
         } finally {

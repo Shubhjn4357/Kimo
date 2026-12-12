@@ -137,6 +137,9 @@ fun IdeasHubScreen(
     onOpenClipStudio: () -> Unit,
     onOpenSettings: () -> Unit,
     onSyncShotListToStoryboard: (title: String, lines: List<String>) -> Unit = { _, _ -> },
+    onGenerateAiScriptFromNotes: (notes: List<String>, onDone: (String?) -> Unit) -> Unit = { notes, onDone ->
+        onDone(notes.joinToString("\n\n"))
+    },
     onRefresh: suspend () -> Unit = { kotlinx.coroutines.delay(280L) },
     modifier: Modifier = Modifier
 ) {
@@ -155,11 +158,23 @@ fun IdeasHubScreen(
     var editingIdea by remember { mutableStateOf<CreatorIdea?>(null) }
     var isEditorDrawerOpen by remember { mutableStateOf(false) }
     var isRefreshing by remember { mutableStateOf(false) }
-    var selectedIdeaForActions by remember { mutableStateOf<CreatorIdea?>(null) }
-    var selectedTakeForActions by remember { mutableStateOf<RecordedTake?>(null) }
+    var multiSelectMode by rememberSaveable { mutableStateOf(false) }
+    var selectedIdeaIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var selectedTakeIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showBatchDeleteDialog by remember { mutableStateOf(false) }
+    var showMoveCollectionDrawer by remember { mutableStateOf(false) }
+    var isGeneratingAiScript by remember { mutableStateOf(false) }
 
-    BackHandler(enabled = activeCategory != IdeasHubCategory.STICKIES || searchExpanded) {
-        if (searchExpanded) {
+    fun exitMultiSelect() {
+        multiSelectMode = false
+        selectedIdeaIds = emptySet()
+        selectedTakeIds = emptySet()
+    }
+
+    BackHandler(enabled = multiSelectMode || activeCategory != IdeasHubCategory.STICKIES || searchExpanded) {
+        if (multiSelectMode) {
+            exitMultiSelect()
+        } else if (searchExpanded) {
             searchExpanded = false
             searchQuery = ""
         } else {
@@ -262,177 +277,139 @@ fun IdeasHubScreen(
         ) {
             Spacer(modifier = Modifier.height(KimoSpacing.sm))
 
-            // Top Header (switches to Contextual Action Bar on card long-press)
-            val ctxIdea = selectedIdeaForActions?.let { sel -> ideas.firstOrNull { it.id == sel.id } }
-            val ctxTake = selectedTakeForActions?.let { sel -> recordings.firstOrNull { it.id == sel.id } }
-            if (ctxIdea != null) {
+            // Top Header (switches to Multi-Select Batch Action Bar on long-press or Select tap)
+            val totalSelected = selectedIdeaIds.size + selectedTakeIds.size
+            if (multiSelectMode) {
+                val selectedIdeasList = ideas.filter { it.id in selectedIdeaIds }
+                val allIdeasSelected = filteredIdeas.isNotEmpty() && filteredIdeas.all { it.id in selectedIdeaIds }
                 Surface(
                     shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.88f),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("ideas_contextual_header")
+                        .testTag("ideas_multiselect_header")
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 8.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            StudioIconButton(
-                                icon = AppIcons.Close,
-                                contentDescription = "Clear selection",
-                                onClick = { selectedIdeaForActions = null },
-                                containerColor = Color.Transparent,
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                StudioIconButton(
+                                    icon = AppIcons.Close,
+                                    contentDescription = "Exit multi-select",
+                                    onClick = { exitMultiSelect() },
+                                    containerColor = Color.Transparent,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    hapticsEnabled = hapticsEnabled,
+                                    testTag = "ideas_multiselect_close"
+                                )
+                                Text(
+                                    text = "$totalSelected selected",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                            com.kimo.design.components.StudioBorderlessButton(
+                                text = if (allIdeasSelected) "Clear" else "Select All",
+                                onClick = {
+                                    selectedIdeaIds = if (allIdeasSelected) {
+                                        emptySet()
+                                    } else {
+                                        filteredIdeas.map { it.id }.toSet()
+                                    }
+                                    if (allIdeasSelected) selectedTakeIds = emptySet()
+                                },
                                 tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                 hapticsEnabled = hapticsEnabled,
-                                testTag = "ideas_ctx_close"
-                            )
-                            Text(
-                                text = ctxIdea.title.ifBlank { "Selected Idea" },
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                testTag = "ideas_multiselect_select_all"
                             )
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                            StudioIconButton(
-                                icon = if (ctxIdea.isPinned) AppIcons.PinFilled else AppIcons.Pin,
-                                contentDescription = "Pin idea",
-                                onClick = {
-                                    scope.launch {
-                                        cameraRepository.upsertIdea(ctxIdea.copy(isPinned = !ctxIdea.isPinned))
-                                    }
-                                    selectedIdeaForActions = null
-                                },
-                                containerColor = Color.Transparent,
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                hapticsEnabled = hapticsEnabled,
-                                testTag = "ideas_ctx_pin"
-                            )
-                            StudioIconButton(
-                                icon = if (ctxIdea.isFavorite) AppIcons.StarFilled else AppIcons.Star,
-                                contentDescription = "Favorite idea",
-                                onClick = {
-                                    scope.launch {
-                                        cameraRepository.upsertIdea(ctxIdea.copy(isFavorite = !ctxIdea.isFavorite))
-                                    }
-                                    selectedIdeaForActions = null
-                                },
-                                containerColor = Color.Transparent,
-                                tint = if (ctxIdea.isFavorite) KimoDesign.colors.warning else MaterialTheme.colorScheme.onPrimaryContainer,
-                                hapticsEnabled = hapticsEnabled,
-                                testTag = "ideas_ctx_fav"
-                            )
-                            StudioIconButton(
-                                icon = AppIcons.Edit,
-                                contentDescription = "Edit idea",
-                                onClick = {
-                                    editingIdea = ctxIdea
-                                    isEditorDrawerOpen = true
-                                    selectedIdeaForActions = null
-                                },
-                                containerColor = Color.Transparent,
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                hapticsEnabled = hapticsEnabled,
-                                testTag = "ideas_ctx_edit"
-                            )
-                            StudioIconButton(
-                                icon = AppIcons.Delete,
-                                contentDescription = "Delete idea",
-                                onClick = {
-                                    scope.launch { cameraRepository.deleteIdea(ctxIdea.id) }
-                                    selectedIdeaForActions = null
-                                },
-                                containerColor = Color.Transparent,
-                                tint = MaterialTheme.colorScheme.error,
-                                hapticsEnabled = hapticsEnabled,
-                                testTag = "ideas_ctx_delete"
-                            )
-                        }
-                    }
-                }
-            } else if (ctxTake != null) {
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("ideas_take_contextual_header")
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            StudioIconButton(
-                                icon = AppIcons.Close,
-                                contentDescription = "Clear take selection",
-                                onClick = { selectedTakeForActions = null },
-                                containerColor = Color.Transparent,
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                hapticsEnabled = hapticsEnabled
-                            )
-                            Text(
-                                text = "Take (${String.format(Locale.US, "%.1fs", ctxTake.durationMs / 1000.0)})",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                maxLines = 1
-                            )
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                            StudioIconButton(
-                                icon = EditorIcons.Play,
-                                contentDescription = "Edit take in studio",
-                                onClick = {
-                                    onOpenTakeInEditor(ctxTake)
-                                    selectedTakeForActions = null
-                                },
-                                containerColor = Color.Transparent,
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                hapticsEnabled = hapticsEnabled
-                            )
-                            StudioIconButton(
-                                icon = AppIcons.Add,
-                                contentDescription = "Pin as idea",
-                                onClick = {
-                                    openNewIdeaDrawer(attachUri = ctxTake.filePath)
-                                    selectedTakeForActions = null
-                                },
-                                containerColor = Color.Transparent,
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                hapticsEnabled = hapticsEnabled
-                            )
-                            StudioIconButton(
-                                icon = AppIcons.Delete,
-                                contentDescription = "Delete take",
-                                onClick = {
-                                    scope.launch {
-                                        runCatching { File(ctxTake.filePath).delete() }
-                                        ctxTake.thumbnailPath?.let { runCatching { File(it).delete() } }
-                                        cameraRepository.deleteRecording(ctxTake.id)
-                                    }
-                                    selectedTakeForActions = null
-                                },
-                                containerColor = Color.Transparent,
+                            if (selectedIdeasList.isNotEmpty()) {
+                                com.kimo.design.components.StudioBorderlessButton(
+                                    text = if (isGeneratingAiScript) "Writing…" else "AI Script",
+                                    selected = true,
+                                    enabled = !isGeneratingAiScript,
+                                    onClick = {
+                                        isGeneratingAiScript = true
+                                        val texts = selectedIdeasList.map { idea ->
+                                            listOf(idea.title, idea.body, idea.stickyOverlayNote)
+                                                .filter { it.isNotBlank() }
+                                                .joinToString(" — ")
+                                        }
+                                        onGenerateAiScriptFromNotes(texts) { generated ->
+                                            isGeneratingAiScript = false
+                                            if (!generated.isNullOrBlank()) {
+                                                onLaunchCameraWithScript(generated)
+                                            }
+                                            exitMultiSelect()
+                                        }
+                                    },
+                                    hapticsEnabled = hapticsEnabled,
+                                    testTag = "ideas_multiselect_ai_script"
+                                )
+                                com.kimo.design.components.StudioBorderlessButton(
+                                    text = if (selectedIdeasList.all { it.isPinned }) "Unpin" else "Pin",
+                                    onClick = {
+                                        val targetPinned = !selectedIdeasList.all { it.isPinned }
+                                        scope.launch {
+                                            selectedIdeasList.forEach { idea ->
+                                                cameraRepository.upsertIdea(idea.copy(isPinned = targetPinned))
+                                            }
+                                        }
+                                        exitMultiSelect()
+                                    },
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    hapticsEnabled = hapticsEnabled,
+                                    testTag = "ideas_multiselect_pin"
+                                )
+                                com.kimo.design.components.StudioBorderlessButton(
+                                    text = "Move",
+                                    onClick = { showMoveCollectionDrawer = true },
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    hapticsEnabled = hapticsEnabled,
+                                    testTag = "ideas_multiselect_move"
+                                )
+                            }
+                            if (selectedTakeIds.size == 1 && selectedIdeaIds.isEmpty()) {
+                                val singleTake = recordings.firstOrNull { it.id in selectedTakeIds }
+                                if (singleTake != null) {
+                                    com.kimo.design.components.StudioBorderlessButton(
+                                        text = "Edit",
+                                        onClick = {
+                                            onOpenTakeInEditor(singleTake)
+                                            exitMultiSelect()
+                                        },
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        hapticsEnabled = hapticsEnabled
+                                    )
+                                }
+                            }
+                            com.kimo.design.components.StudioBorderlessButton(
+                                text = "Delete",
+                                enabled = totalSelected > 0,
+                                onClick = { showBatchDeleteDialog = true },
                                 tint = MaterialTheme.colorScheme.error,
-                                hapticsEnabled = hapticsEnabled
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "ideas_multiselect_delete"
                             )
                         }
                     }
@@ -454,6 +431,17 @@ fun IdeasHubScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        if (filteredIdeas.isNotEmpty() || recordings.isNotEmpty()) {
+                            com.kimo.design.components.StudioBorderlessButton(
+                                text = "Select",
+                                onClick = {
+                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                    multiSelectMode = true
+                                },
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "ideas_multiselect_toggle_btn"
+                            )
+                        }
                         StudioIconButton(
                             icon = AppIcons.Search,
                             contentDescription = "Search ideas",
@@ -653,15 +641,25 @@ fun IdeasHubScreen(
                                         .testTag("ideas_masonry_grid")
                                 ) {
                                     items(filteredIdeas, key = { it.id }) { idea ->
-                                        val isSelectedIdea = ctxIdea?.id == idea.id
+                                        val isSelectedIdea = idea.id in selectedIdeaIds
+                                        fun toggleIdeaSelection() {
+                                            selectedIdeaIds = if (isSelectedIdea) {
+                                                selectedIdeaIds - idea.id
+                                            } else {
+                                                selectedIdeaIds + idea.id
+                                            }
+                                            if (selectedIdeaIds.isEmpty() && selectedTakeIds.isEmpty()) {
+                                                multiSelectMode = false
+                                            }
+                                        }
                                         if (!idea.linkedAssetPath.isNullOrBlank()) {
                                             MediaIdeaMasonryCard(
                                                 idea = idea,
                                                 selected = isSelectedIdea,
                                                 onClick = {
-                                                    if (ctxIdea != null || ctxTake != null) {
-                                                        selectedTakeForActions = null
-                                                        selectedIdeaForActions = if (isSelectedIdea) null else idea
+                                                    if (multiSelectMode) {
+                                                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                                        toggleIdeaSelection()
                                                     } else {
                                                         editingIdea = idea
                                                         isEditorDrawerOpen = true
@@ -669,8 +667,8 @@ fun IdeasHubScreen(
                                                 },
                                                 onLongPress = {
                                                     KimoHaptics.performPrimaryAction(view, hapticsEnabled)
-                                                    selectedTakeForActions = null
-                                                    selectedIdeaForActions = if (isSelectedIdea) null else idea
+                                                    multiSelectMode = true
+                                                    selectedIdeaIds = selectedIdeaIds + idea.id
                                                 }
                                             )
                                         } else {
@@ -678,9 +676,9 @@ fun IdeasHubScreen(
                                                 idea = idea,
                                                 selected = isSelectedIdea,
                                                 onClick = {
-                                                    if (ctxIdea != null || ctxTake != null) {
-                                                        selectedTakeForActions = null
-                                                        selectedIdeaForActions = if (isSelectedIdea) null else idea
+                                                    if (multiSelectMode) {
+                                                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                                        toggleIdeaSelection()
                                                     } else {
                                                         editingIdea = idea
                                                         isEditorDrawerOpen = true
@@ -688,8 +686,8 @@ fun IdeasHubScreen(
                                                 },
                                                 onLongPress = {
                                                     KimoHaptics.performPrimaryAction(view, hapticsEnabled)
-                                                    selectedTakeForActions = null
-                                                    selectedIdeaForActions = if (isSelectedIdea) null else idea
+                                                    multiSelectMode = true
+                                                    selectedIdeaIds = selectedIdeaIds + idea.id
                                                 }
                                             )
                                         }
@@ -697,22 +695,29 @@ fun IdeasHubScreen(
 
                                     if (activeCategory == IdeasHubCategory.STICKIES && searchQuery.isBlank()) {
                                         items(recordings.take(6), key = { "take_${it.id}" }) { take ->
-                                            val isSelectedTake = ctxTake?.id == take.id
+                                            val isSelectedTake = take.id in selectedTakeIds
                                             TakeReferenceMasonryCard(
                                                 take = take,
                                                 selected = isSelectedTake,
                                                 onEditInStudio = {
-                                                    if (ctxIdea != null || ctxTake != null) {
-                                                        selectedIdeaForActions = null
-                                                        selectedTakeForActions = if (isSelectedTake) null else take
+                                                    if (multiSelectMode) {
+                                                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                                        selectedTakeIds = if (isSelectedTake) {
+                                                            selectedTakeIds - take.id
+                                                        } else {
+                                                            selectedTakeIds + take.id
+                                                        }
+                                                        if (selectedIdeaIds.isEmpty() && selectedTakeIds.isEmpty()) {
+                                                            multiSelectMode = false
+                                                        }
                                                     } else {
                                                         onOpenTakeInEditor(take)
                                                     }
                                                 },
                                                 onLongPress = {
                                                     KimoHaptics.performPrimaryAction(view, hapticsEnabled)
-                                                    selectedIdeaForActions = null
-                                                    selectedTakeForActions = if (isSelectedTake) null else take
+                                                    multiSelectMode = true
+                                                    selectedTakeIds = selectedTakeIds + take.id
                                                 },
                                                 onPinAsIdea = {
                                                     openNewIdeaDrawer(attachUri = take.filePath)
@@ -744,6 +749,78 @@ fun IdeasHubScreen(
                             onOpenFullSavedLibrary = onOpenSavedVault,
                             onOpenClipStudio = onOpenClipStudio,
                             onOpenImportMedia = onOpenImportMedia
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showBatchDeleteDialog && (selectedIdeaIds.isNotEmpty() || selectedTakeIds.isNotEmpty())) {
+        val count = selectedIdeaIds.size + selectedTakeIds.size
+        com.kimo.design.components.StudioAlertDialog(
+            title = "Delete $count selected item${if (count == 1) "" else "s"}?",
+            body = "Selected sticky notes and takes will be permanently removed.",
+            confirmLabel = "Delete",
+            dismissLabel = stringResource(R.string.action_cancel),
+            isDestructive = true,
+            onConfirm = {
+                val delIdeas = selectedIdeaIds.toSet()
+                val delTakes = recordings.filter { it.id in selectedTakeIds }
+                scope.launch {
+                    delIdeas.forEach { id -> cameraRepository.deleteIdea(id) }
+                    delTakes.forEach { take ->
+                        runCatching { File(take.filePath).delete() }
+                        take.thumbnailPath?.let { runCatching { File(it).delete() } }
+                        cameraRepository.deleteRecording(take.id)
+                    }
+                }
+                showBatchDeleteDialog = false
+                exitMultiSelect()
+            },
+            onDismiss = { showBatchDeleteDialog = false },
+            hapticsEnabled = hapticsEnabled
+        )
+    }
+
+    if (showMoveCollectionDrawer && selectedIdeaIds.isNotEmpty()) {
+        val targetCollections = remember(collections) {
+            (collections.filter { it != "All" } + listOf("General", "Hooks", "Reels", "Scripts", "Voice Memos"))
+                .distinct()
+        }
+        StudioBottomDrawer(onDismiss = { showMoveCollectionDrawer = false }) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 16.dp)
+            ) {
+                Text(
+                    text = "Move ${selectedIdeaIds.size} notes to collection",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    targetCollections.forEach { target ->
+                        StudioSelectableChip(
+                            label = target,
+                            selected = false,
+                            onClick = {
+                                val moving = ideas.filter { it.id in selectedIdeaIds }
+                                scope.launch {
+                                    moving.forEach { idea ->
+                                        cameraRepository.upsertIdea(idea.copy(collectionName = target))
+                                    }
+                                }
+                                showMoveCollectionDrawer = false
+                                exitMultiSelect()
+                            },
+                            hapticsEnabled = hapticsEnabled
                         )
                     }
                 }

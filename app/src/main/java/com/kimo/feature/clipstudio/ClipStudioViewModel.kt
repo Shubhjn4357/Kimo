@@ -243,14 +243,19 @@ class ClipStudioViewModel(
                             languageHint = "auto",
                             detailedMode = detailedMode,
                             onStageChanged = { stage ->
-                                container.analysisRepository.saveCheckpoint(sessionId, asset.id, stage)
-                                val baseFraction = index.toFloat() / analyzableAssets.size.toFloat()
-                                val stageFraction = (stage.stepIndex.toFloat() / stage.totalSteps.toFloat()) / analyzableAssets.size.toFloat()
+                                kotlinx.coroutines.withContext(container.dispatchers.io) {
+                                    container.analysisRepository.saveCheckpoint(sessionId, asset.id, stage)
+                                }
+                                // Map per-asset extraction stages (1..6) cleanly across 0.02..0.76
+                                val assetSlice = 0.74f / analyzableAssets.size.toFloat()
+                                val stageRatio = (stage.stepIndex.coerceAtMost(6).toFloat() / 6f)
+                                val smoothProgress = (0.02f + (index * assetSlice) + (stageRatio * assetSlice))
+                                    .coerceIn(0.02f, 0.76f)
                                 _uiState.update {
                                     it.copy(
                                         activeStage = stage,
                                         currentAssetName = asset.displayName,
-                                        overallProgress = (baseFraction + stageFraction).coerceIn(0.02f, 0.96f)
+                                        overallProgress = maxOf(it.overallProgress, smoothProgress)
                                     )
                                 }
                             }
@@ -261,21 +266,25 @@ class ClipStudioViewModel(
                         is OperationResult.Success -> {
                             accumulatedBundles[asset.id] = result.data
                             completedIds.add(asset.id)
-                            container.analysisRepository.saveAssetBundle(sessionId, result.data)
-                            container.analysisRepository.saveCheckpoint(
-                                sessionId,
-                                asset.id,
-                                AnalysisPipelineStage.PREPARING_RESULTS
-                            )
-                            container.mediaSessionRepository.updateAsset(
-                                asset.copy(analysisStatus = AssetAnalysisStatus.COMPLETED, failureReason = null)
-                            )
-                            // Immediately update partial results so user can inspect highlights right away
-                            recomputeCandidatesAndScores(
-                                sessionId = sessionId,
-                                bundles = accumulatedBundles,
-                                reportStages = false
-                            )
+                            kotlinx.coroutines.withContext(container.dispatchers.io) {
+                                container.analysisRepository.saveAssetBundle(sessionId, result.data)
+                                container.analysisRepository.saveCheckpoint(
+                                    sessionId,
+                                    asset.id,
+                                    AnalysisPipelineStage.GENERATING_CANDIDATES
+                                )
+                                container.mediaSessionRepository.updateAsset(
+                                    asset.copy(analysisStatus = AssetAnalysisStatus.COMPLETED, failureReason = null)
+                                )
+                            }
+                            // Only run partial recompute off-main-thread when multiple assets exist
+                            if (analyzableAssets.size > 1) {
+                                recomputeCandidatesAndScores(
+                                    sessionId = sessionId,
+                                    bundles = accumulatedBundles.toMap(),
+                                    reportStages = false
+                                )
+                            }
                             _uiState.update {
                                 it.copy(
                                     bundlesByAssetId = accumulatedBundles.toMap(),
@@ -284,12 +293,14 @@ class ClipStudioViewModel(
                             }
                         }
                         is OperationResult.Failure -> {
-                            container.mediaSessionRepository.updateAsset(
-                                asset.copy(
-                                    analysisStatus = AssetAnalysisStatus.FAILED,
-                                    failureReason = result.error.message
+                            kotlinx.coroutines.withContext(container.dispatchers.io) {
+                                container.mediaSessionRepository.updateAsset(
+                                    asset.copy(
+                                        analysisStatus = AssetAnalysisStatus.FAILED,
+                                        failureReason = result.error.message
+                                    )
                                 )
-                            )
+                            }
                         }
                     }
                 }
@@ -403,18 +414,29 @@ class ClipStudioViewModel(
             return
         }
         viewModelScope.launch {
-            val result = container.promptToEditPlanner.generateEditPlan(
-                prompt = state.promptText.ifBlank { "Create a 30s vertical highlight reel with bold captions" },
-                bundles = bundles,
-                rankedScores = state.rankedEntries.map { it.score }
-            )
+            _uiState.update {
+                it.copy(
+                    statusMessage = "Gemini AI is planning your highlight montage…",
+                    errorMessage = null
+                )
+            }
+            val result = kotlinx.coroutines.withContext(container.dispatchers.default) {
+                container.promptToEditPlanner.generateEditPlan(
+                    prompt = state.promptText.ifBlank { "Create a 30s vertical highlight reel with bold captions" },
+                    bundles = bundles,
+                    rankedScores = state.rankedEntries.map { it.score },
+                    allowCloudAssist = true
+                )
+            }
             when (result) {
                 is OperationResult.Success -> {
-                    container.analysisRepository.saveEditPlan(sessionId, result.data)
+                    kotlinx.coroutines.withContext(container.dispatchers.io) {
+                        container.analysisRepository.saveEditPlan(sessionId, result.data)
+                    }
                     _uiState.update {
                         it.copy(
                             generatedPlan = result.data,
-                            statusMessage = "Edit plan ready: ${result.data.summary}",
+                            statusMessage = "${result.data.plannerSource}: ${result.data.summary}",
                             errorMessage = null
                         )
                     }
@@ -491,43 +513,79 @@ class ClipStudioViewModel(
         reportStages: Boolean
     ) {
         val state = _uiState.value
+        val assetsSnapshot = state.assets.associateBy { it.id }
+
         if (reportStages) {
             _uiState.update {
-                it.copy(activeStage = AnalysisPipelineStage.GENERATING_CANDIDATES, overallProgress = 0.90f)
+                it.copy(
+                    activeStage = AnalysisPipelineStage.GENERATING_CANDIDATES,
+                    overallProgress = maxOf(it.overallProgress, 0.80f),
+                    statusMessage = "Finding top highlight moments…"
+                )
             }
         }
-        val allCandidates = mutableListOf<ClipCandidate>()
-        for (bundle in bundles.values) {
-            val topics = bundle.transcript?.let {
-                container.transcriptSegmentationEngine.segmentTopics(it)
-            }.orEmpty()
-            val raw = container.clipCandidateGenerator.generateCandidates(
-                bundle = bundle,
-                topics = topics,
-                targetDuration = state.targetDuration
+
+        val allCandidates = kotlinx.coroutines.withContext(container.dispatchers.default) {
+            val generated = mutableListOf<ClipCandidate>()
+            for (bundle in bundles.values) {
+                val topics = bundle.transcript?.let {
+                    container.transcriptSegmentationEngine.segmentTopics(it)
+                }.orEmpty()
+                val raw = container.clipCandidateGenerator.generateCandidates(
+                    bundle = bundle,
+                    topics = topics,
+                    targetDuration = state.targetDuration
+                )
+                generated.addAll(ClipDeduplicator.deduplicateSameAsset(raw))
+            }
+            generated
+        }
+
+        if (reportStages) {
+            _uiState.update {
+                it.copy(
+                    activeStage = AnalysisPipelineStage.SCORING,
+                    overallProgress = maxOf(it.overallProgress, 0.89f),
+                    statusMessage = "Scoring pacing, framing & energy…"
+                )
+            }
+        }
+
+        val (scores, ranked) = kotlinx.coroutines.withContext(container.dispatchers.default) {
+            val scored = container.clipScoringEngine.scoreCandidates(
+                candidates = allCandidates,
+                bundlesByAssetId = bundles,
+                preset = state.scoringPreset
             )
-            allCandidates.addAll(ClipDeduplicator.deduplicateSameAsset(raw))
+            val indexed = MultiVideoRankerAndMontageBuilder.buildGlobalIndex(
+                candidates = allCandidates,
+                scores = scored,
+                assetsById = assetsSnapshot
+            )
+            scored to indexed
         }
 
         if (reportStages) {
             _uiState.update {
-                it.copy(activeStage = AnalysisPipelineStage.SCORING, overallProgress = 0.95f)
+                it.copy(
+                    activeStage = AnalysisPipelineStage.PREPARING_RESULTS,
+                    overallProgress = maxOf(it.overallProgress, 0.96f),
+                    statusMessage = "Preparing highlight cards…"
+                )
             }
         }
-        val scores = container.clipScoringEngine.scoreCandidates(
-            candidates = allCandidates,
-            bundlesByAssetId = bundles,
-            preset = state.scoringPreset
-        )
 
-        container.analysisRepository.saveCandidatesAndScores(sessionId, allCandidates, scores)
+        kotlinx.coroutines.withContext(container.dispatchers.io) {
+            container.analysisRepository.saveCandidatesAndScores(sessionId, allCandidates, scores)
+            bundles.keys.forEach { assetId ->
+                container.analysisRepository.saveCheckpoint(
+                    sessionId,
+                    assetId,
+                    AnalysisPipelineStage.PREPARING_RESULTS
+                )
+            }
+        }
 
-        val assetsMap = _uiState.value.assets.associateBy { it.id }
-        val ranked = MultiVideoRankerAndMontageBuilder.buildGlobalIndex(
-            candidates = allCandidates,
-            scores = scores,
-            assetsById = assetsMap
-        )
         _uiState.update {
             it.copy(
                 rankedEntries = ranked,

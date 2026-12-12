@@ -448,7 +448,8 @@ class LocalOfflineSubtitleTranslator(
  * lazy initialization, 60s timeout, and clean fallback diagnostics.
  */
 class FirebaseGeminiSubtitleTranslator(
-    private val context: Context
+    private val context: Context,
+    private val gateway: com.kimo.core.ai.KimoGeminiGateway = com.kimo.core.ai.KimoGeminiGateway(context)
 ) : CloudSubtitleTranslator {
 
     private val translationSchema by lazy {
@@ -467,16 +468,6 @@ class FirebaseGeminiSubtitleTranslator(
         )
     }
 
-    private val model by lazy {
-        Firebase.ai.generativeModel(
-            modelName = GEMINI_TRANSLATE_MODEL,
-            generationConfig = generationConfig {
-                responseMimeType = "application/json"
-                responseSchema = translationSchema
-            }
-        )
-    }
-
     override suspend fun translateBatch(
         cues: List<SubtitleCue>,
         targetLanguage: TranslationLanguage
@@ -484,7 +475,7 @@ class FirebaseGeminiSubtitleTranslator(
         if (cues.isEmpty()) {
             return CloudTranslationOutcome.Unavailable("Add or generate subtitles first before translating.")
         }
-        if (!hasNetworkConnectivity()) {
+        if (!gateway.hasNetworkConnectivity()) {
             return CloudTranslationOutcome.Unavailable(
                 "Device is offline — translated subtitles with built-in offline translator."
             )
@@ -500,11 +491,16 @@ class FirebaseGeminiSubtitleTranslator(
                 append(cueLines)
             }
 
-            val response = withTimeout(60_000L) {
-                model.generateContent(content { text(prompt) })
+            val outcome = gateway.streamStructuredJson(
+                schema = translationSchema,
+                requestContent = content { text(prompt) },
+                maxOutputTokens = 6144
+            )
+            val (rawJson, modelUsed) = when (outcome) {
+                is com.kimo.core.ai.GeminiGatewayOutcome.Success -> outcome.data to outcome.modelUsed
+                is com.kimo.core.ai.GeminiGatewayOutcome.Unavailable ->
+                    return CloudTranslationOutcome.Unavailable("Gemini Assist unavailable (${outcome.reason}) — using offline translator.")
             }
-            val rawJson = response.text
-                ?: return CloudTranslationOutcome.Unavailable("Gemini returned an empty translation — using offline translator.")
 
             val updatedCues = parseStructuredTranslationsJson(
                 jsonText = rawJson,
@@ -513,16 +509,13 @@ class FirebaseGeminiSubtitleTranslator(
             )
             CloudTranslationOutcome.Success(
                 SubtitleTranslationResult(
-                    engineLabel = "Gemini 3.8 Flash Translate",
+                    engineLabel = "Gemini ($modelUsed)",
                     usedCloudGemini = true,
                     notice = null,
                     targetLanguage = targetLanguage,
                     translatedCues = updatedCues
                 )
             )
-        } catch (e: TimeoutCancellationException) {
-            Log.e(TAG, "Gemini translation timed out after 60s", e)
-            CloudTranslationOutcome.Unavailable("Gemini translation timed out — using offline translator.")
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

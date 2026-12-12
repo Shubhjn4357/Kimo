@@ -200,6 +200,10 @@ class MainViewModel(
     val uploadProcessingState: StateFlow<UploadProcessingState> = _uploadProcessingState.asStateFlow()
     private var activeUploadJob: Job? = null
 
+    private val _canvasAiOverlayState = MutableStateFlow(com.kimo.features.studio.CanvasAiOverlayState())
+    val canvasAiOverlayState: StateFlow<com.kimo.features.studio.CanvasAiOverlayState> = _canvasAiOverlayState.asStateFlow()
+    private var activeCanvasAiJob: Job? = null
+
     private val _thumbnailsByAssetId = MutableStateFlow<Map<String, List<String>>>(emptyMap())
     val thumbnailsByAssetId: StateFlow<Map<String, List<String>>> = _thumbnailsByAssetId.asStateFlow()
 
@@ -688,6 +692,9 @@ class MainViewModel(
         _asrUiState.value = AsrUiState.Idle
         _translationUiState.value = TranslationUiState.Idle
         _voiceoverUiState.value = VoiceoverUiState.Idle
+        activeCanvasAiJob?.cancel()
+        activeCanvasAiJob = null
+        _canvasAiOverlayState.value = com.kimo.features.studio.CanvasAiOverlayState()
         preFillerCutSnapshot = null
         _fillerRemovalUiState.value = com.kimo.features.studio.FillerRemovalUiState()
         _timelineTrimMode.value = com.kimo.core.model.TimelineTrimMode.NORMAL
@@ -736,6 +743,9 @@ class MainViewModel(
         _asrUiState.value = AsrUiState.Idle
         _translationUiState.value = TranslationUiState.Idle
         _voiceoverUiState.value = VoiceoverUiState.Idle
+        activeCanvasAiJob?.cancel()
+        activeCanvasAiJob = null
+        _canvasAiOverlayState.value = com.kimo.features.studio.CanvasAiOverlayState()
         preFillerCutSnapshot = null
         _fillerRemovalUiState.value = com.kimo.features.studio.FillerRemovalUiState()
         _timelineTrimMode.value = com.kimo.core.model.TimelineTrimMode.NORMAL
@@ -1513,6 +1523,7 @@ class MainViewModel(
         resolution: ExportResolution,
         autoEditMode: Boolean,
         presetId: String? = null,
+        depthTypography: com.kimo.core.model.DepthTypographySpec? = null,
         bypassModelPrompt: Boolean = false,
         onCreated: (String) -> Unit
     ) {
@@ -1542,6 +1553,7 @@ class MainViewModel(
                         resolution = resolution,
                         autoEditMode = true,
                         presetId = presetId,
+                        depthTypography = depthTypography,
                         bypassModelPrompt = true,
                         onCreated = onCreated
                     )
@@ -1555,6 +1567,7 @@ class MainViewModel(
                         resolution = resolution,
                         autoEditMode = true,
                         presetId = presetId,
+                        depthTypography = depthTypography,
                         bypassModelPrompt = true,
                         onCreated = onCreated
                     )
@@ -1630,6 +1643,9 @@ class MainViewModel(
                 val matchedTemplatePreset = presetId?.let { pid -> templatePresets.firstOrNull { it.id == pid } }
                 if (matchedTemplatePreset != null) {
                     updated = MotionPresetEngine.hydrateTemplateProject(updated, matchedTemplatePreset)
+                }
+                if (depthTypography != null) {
+                    updated = updated.copy(depthTypography = depthTypography)
                 }
 
                 ensureActive()
@@ -4363,6 +4379,61 @@ class MainViewModel(
         }
     }
 
+    fun deleteProjects(projectIds: Set<String>) {
+        if (projectIds.isEmpty()) return
+        viewModelScope.launch {
+            val activeId = (_activeProjectState.value as? ProjectLoadState.Ready)?.project?.id
+            projectIds.forEach { projectId ->
+                val existing = container.projectRepository.loadProject(projectId)
+                val assetPaths = existing?.assets?.mapNotNull { it.localPath }.orEmpty()
+                val projectName = existing?.name.orEmpty()
+                container.projectRepository.deleteProject(projectId)
+                container.cameraStudioRepository.purgeForDeletedProject(
+                    projectId = projectId,
+                    assetPaths = assetPaths,
+                    projectName = projectName
+                )
+            }
+            if (activeId != null && activeId in projectIds) {
+                _activeProjectState.value = ProjectLoadState.Idle
+            }
+            showStudioNotification(
+                "Deleted ${projectIds.size} project${if (projectIds.size == 1) "" else "s"}.",
+                StudioNotificationType.INFO
+            )
+        }
+    }
+
+    fun duplicateProjects(projectIds: Set<String>) {
+        if (projectIds.isEmpty()) return
+        viewModelScope.launch {
+            projectIds.forEach { projectId ->
+                container.projectRepository.duplicateProject(projectId)
+            }
+            showStudioNotification(
+                "Duplicated ${projectIds.size} project${if (projectIds.size == 1) "" else "s"}.",
+                StudioNotificationType.SUCCESS
+            )
+        }
+    }
+
+    fun toggleFavoriteProjects(projectIds: Set<String>) {
+        if (projectIds.isEmpty()) return
+        viewModelScope.launch {
+            val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project
+            projectIds.forEach { projectId ->
+                val nextFav = container.projectRepository.toggleFavorite(projectId)
+                if (current != null && current.id == projectId) {
+                    _activeProjectState.value = ProjectLoadState.Ready(current.copy(isFavorite = nextFav))
+                }
+            }
+            showStudioNotification(
+                "Updated pin state for ${projectIds.size} project${if (projectIds.size == 1) "" else "s"}.",
+                StudioNotificationType.SUCCESS
+            )
+        }
+    }
+
     fun setProjectFolder(projectId: String, folderName: String) {
         viewModelScope.launch {
             container.projectRepository.setProjectFolder(projectId, folderName)
@@ -4722,13 +4793,20 @@ class MainViewModel(
         val mode = _aiAnalysisMode.value
         val mirageInstalled = isSelectedVisionModelInstalled()
 
-        viewModelScope.launch {
+        activeCanvasAiJob?.cancel()
+        activeCanvasAiJob = viewModelScope.launch {
             _aiAnalysisState.value = AiAnalysisUiState.Analyzing(
                 message = if (mode == AiAnalysisMode.GEMINI_WITH_LOCAL_FALLBACK) {
-                    "Analyzing \"${targetAsset.displayName}\" with Gemini 3.8 Flash (auto offline fallback)…"
+                    "Analyzing \"${targetAsset.displayName}\" with Gemini AI (auto offline fallback)…"
                 } else {
                     "Analyzing \"${targetAsset.displayName}\" offline on-device…"
                 }
+            )
+            _canvasAiOverlayState.value = com.kimo.features.studio.CanvasAiOverlayState(
+                isWorking = true,
+                title = if (mode == AiAnalysisMode.GEMINI_WITH_LOCAL_FALLBACK) "Gemini Vision" else "On-Device Vision",
+                statusHint = "Scanning framing & highlight moments…",
+                canCancel = true
             )
             try {
                 val result = container.hybridMediaAnalyzer.analyze(
@@ -4740,13 +4818,439 @@ class MainViewModel(
                 )
                 _aiAnalysisState.value = AiAnalysisUiState.Ready(result)
             } catch (e: CancellationException) {
+                _aiAnalysisState.value = AiAnalysisUiState.Idle
                 throw e
             } catch (e: Exception) {
                 _aiAnalysisState.value = AiAnalysisUiState.Error(
                     e.localizedMessage ?: "Media analysis failed."
                 )
+            } finally {
+                _canvasAiOverlayState.value = com.kimo.features.studio.CanvasAiOverlayState()
             }
         }
+    }
+
+    fun cancelCanvasAiJob() {
+        activeCanvasAiJob?.cancel()
+        activeCanvasAiJob = null
+        _canvasAiOverlayState.value = com.kimo.features.studio.CanvasAiOverlayState()
+        showStudioNotification("Stopped AI task.", StudioNotificationType.INFO)
+    }
+
+    fun updateProjectDepthTypography(spec: com.kimo.core.model.DepthTypographySpec) {
+        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
+        commandStack.pushBeforeEdit(current)
+        syncUndoRedoFlags()
+        val updated = current.copy(depthTypography = spec, updatedAt = System.currentTimeMillis())
+        _activeProjectState.value = ProjectLoadState.Ready(updated)
+        persistProjectImmediately(updated)
+    }
+
+    fun runCanvasAiEditDirector(prompt: String) {
+        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
+        val cleanPrompt = prompt.trim().ifBlank {
+            "Enhance color, motion, voice clarity, and add a bold behind-subject hook title"
+        }
+        activeCanvasAiJob?.cancel()
+        activeCanvasAiJob = viewModelScope.launch {
+            _canvasAiOverlayState.value = com.kimo.features.studio.CanvasAiOverlayState(
+                isWorking = true,
+                title = "Gemini AI Director",
+                statusHint = "Reading your timeline & video frames…",
+                canCancel = true
+            )
+            try {
+                val previewBitmaps = withContext(Dispatchers.IO) {
+                    extractCanvasPreviewBitmaps(current, maxFrames = 2)
+                }
+                val subtitleSample = current.subtitles.take(8).joinToString(" ") { it.originalText }
+                val outcome = container.kimoGeminiGateway.planCanvasAiEdit(
+                    prompt = cleanPrompt,
+                    projectName = current.name,
+                    durationSec = (current.durationUs.coerceAtLeast(3_000_000L)) / 1_000_000.0,
+                    existingSubtitleSample = subtitleSample,
+                    previewFrames = previewBitmaps,
+                    onStatusUpdate = { status ->
+                        _canvasAiOverlayState.value = _canvasAiOverlayState.value.copy(statusHint = status)
+                    }
+                )
+                previewBitmaps.forEach { if (!it.isRecycled) it.recycle() }
+
+                when (outcome) {
+                    is com.kimo.core.ai.GeminiGatewayOutcome.Success -> {
+                        val plan = outcome.data
+                        val latest = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: current
+                        commandStack.pushBeforeEdit(latest)
+                        syncUndoRedoFlags()
+
+                        var updated = latest
+                        val targetPair = resolveSelectedOrFirstVisualClip(updated, null)
+                        if (targetPair != null) {
+                            val (trackId, clipId) = targetPair
+                            val motionId = runCatching { MotionPresetId.valueOf(plan.motionPreset) }
+                                .getOrDefault(MotionPresetId.KEN_BURNS)
+                            updated = MotionPresetEngine.applyMotionPresetToClip(
+                                project = updated,
+                                trackId = trackId,
+                                clipId = clipId,
+                                presetId = motionId
+                            )
+                            val lookId = runCatching {
+                                if (plan.visualLook.equals("NONE", ignoreCase = true)) null
+                                else VisualEffectPresetId.valueOf(plan.visualLook)
+                            }.getOrNull()
+                            if (lookId != null) {
+                                updated = MotionPresetEngine.toggleEffectOnClip(
+                                    project = updated,
+                                    trackId = trackId,
+                                    clipId = clipId,
+                                    preset = lookId
+                                )
+                            }
+                            updated = updated.copy(
+                                tracks = updated.tracks.map { track ->
+                                    if (track.id != trackId) track
+                                    else track.copy(
+                                        clips = track.clips.map { clip ->
+                                            if (clip.id != clipId) clip
+                                            else {
+                                                val baseGrade = clip.colorGrade
+                                                clip.copy(
+                                                    speed = plan.targetSpeed.toFloat().coerceIn(0.75f, 1.35f),
+                                                    colorGrade = baseGrade.copy(
+                                                        enabled = true,
+                                                        exposure = (baseGrade.exposure + plan.exposureDelta.toFloat()).coerceIn(-0.4f, 0.45f),
+                                                        contrast = (baseGrade.contrast + plan.contrastDelta.toFloat()).coerceIn(-0.3f, 0.45f),
+                                                        saturation = (baseGrade.saturation + plan.saturationDelta.toFloat()).coerceIn(-0.35f, 0.45f),
+                                                        temperature = (baseGrade.temperature + plan.warmthDelta.toFloat()).coerceIn(-0.35f, 0.35f)
+                                                    )
+                                                )
+                                            }
+                                        }
+                                    )
+                                }
+                            )
+                        }
+
+                        if (plan.enableVoiceDenoise) {
+                            val noisePreset = runCatching { NoiseCleanPreset.valueOf(plan.voiceDenoisePreset) }
+                                .getOrDefault(NoiseCleanPreset.STUDIO_SPEECH)
+                            updated = updated.copy(
+                                tracks = updated.tracks.map { track ->
+                                    if (track.type == TrackType.VIDEO || track.type == TrackType.AUDIO) {
+                                        track.copy(
+                                            clips = track.clips.map { clip ->
+                                                clip.copy(
+                                                    audioEnhancement = clip.audioEnhancement.copy(
+                                                        noiseCleanEnabled = true,
+                                                        preset = noisePreset
+                                                    )
+                                                )
+                                            }
+                                        )
+                                    } else track
+                                }
+                            )
+                        }
+
+                        val subPreset = SubtitleTemplatePreset.entries.firstOrNull {
+                            it.id.equals(plan.captionStyleId, ignoreCase = true)
+                        }
+                        if (subPreset != null) {
+                            updated = updated.copy(
+                                subtitleStyle = SubtitleStyleEngine.presetSpec(subPreset, updated.brandKit)
+                            )
+                        }
+
+                        if (plan.applyDepthTypography && plan.depthTypography != null) {
+                            updated = updated.copy(
+                                depthTypography = mapSuggestionToDepthTypographySpec(plan.depthTypography)
+                            )
+                        }
+
+                        updated = updated.copy(updatedAt = System.currentTimeMillis())
+                        _activeProjectState.value = ProjectLoadState.Ready(updated)
+                        persistProjectImmediately(updated)
+                        showStudioNotification(plan.summary, StudioNotificationType.SUCCESS)
+                    }
+                    is com.kimo.core.ai.GeminiGatewayOutcome.Unavailable -> {
+                        showStudioNotification(outcome.reason, StudioNotificationType.WARNING)
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                showStudioNotification(
+                    e.localizedMessage ?: "AI Edit Director failed.",
+                    StudioNotificationType.WARNING
+                )
+            } finally {
+                _canvasAiOverlayState.value = com.kimo.features.studio.CanvasAiOverlayState()
+            }
+        }
+    }
+
+    fun aiStyleDepthTypography() {
+        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
+        activeCanvasAiJob?.cancel()
+        activeCanvasAiJob = viewModelScope.launch {
+            _canvasAiOverlayState.value = com.kimo.features.studio.CanvasAiOverlayState(
+                isWorking = true,
+                title = "Gemini Cutout Type",
+                statusHint = "Styling behind-subject typography…",
+                canCancel = true
+            )
+            try {
+                val frame = withContext(Dispatchers.IO) {
+                    extractCanvasPreviewBitmaps(current, maxFrames = 1).firstOrNull()
+                }
+                val contextHint = buildString {
+                    append(current.name)
+                    if (current.notes.isNotBlank()) append(" — ${current.notes.take(180)}")
+                    val firstSub = current.subtitles.firstOrNull()?.originalText
+                    if (!firstSub.isNullOrBlank()) append(" — $firstSub")
+                }
+                val outcome = container.kimoGeminiGateway.styleBehindSubjectTypography(
+                    topicOrNotes = contextHint,
+                    currentHeadline = current.depthTypography.headline,
+                    previewFrame = frame,
+                    onStatusUpdate = { status ->
+                        _canvasAiOverlayState.value = _canvasAiOverlayState.value.copy(statusHint = status)
+                    }
+                )
+                frame?.let { if (!it.isRecycled) it.recycle() }
+
+                when (outcome) {
+                    is com.kimo.core.ai.GeminiGatewayOutcome.Success -> {
+                        val spec = mapSuggestionToDepthTypographySpec(outcome.data)
+                        val latest = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: current
+                        commandStack.pushBeforeEdit(latest)
+                        syncUndoRedoFlags()
+                        val updated = latest.copy(
+                            depthTypography = spec,
+                            updatedAt = System.currentTimeMillis()
+                        )
+                        _activeProjectState.value = ProjectLoadState.Ready(updated)
+                        persistProjectImmediately(updated)
+                        showStudioNotification(
+                            "Styled behind-subject title: \"${spec.headline}\"",
+                            StudioNotificationType.SUCCESS
+                        )
+                    }
+                    is com.kimo.core.ai.GeminiGatewayOutcome.Unavailable -> {
+                        showStudioNotification(outcome.reason, StudioNotificationType.WARNING)
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                showStudioNotification(
+                    e.localizedMessage ?: "Failed to style behind-subject title.",
+                    StudioNotificationType.WARNING
+                )
+            } finally {
+                _canvasAiOverlayState.value = com.kimo.features.studio.CanvasAiOverlayState()
+            }
+        }
+    }
+
+    fun aiPolishCaptions() {
+        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
+        if (current.subtitles.isEmpty()) {
+            showStudioNotification("Add or generate captions before running Gemini polish.", StudioNotificationType.INFO)
+            return
+        }
+        activeCanvasAiJob?.cancel()
+        activeCanvasAiJob = viewModelScope.launch {
+            _canvasAiOverlayState.value = com.kimo.features.studio.CanvasAiOverlayState(
+                isWorking = true,
+                title = "Gemini Caption Polish",
+                statusHint = "Tightening ${current.subtitles.size} caption cues…",
+                canCancel = true
+            )
+            try {
+                val outcome = container.kimoGeminiGateway.polishCaptions(
+                    cues = current.subtitles,
+                    onStatusUpdate = { status ->
+                        _canvasAiOverlayState.value = _canvasAiOverlayState.value.copy(statusHint = status)
+                    }
+                )
+                when (outcome) {
+                    is com.kimo.core.ai.GeminiGatewayOutcome.Success -> {
+                        val polishedById = outcome.data.items.associateBy { it.id }
+                        val latest = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: current
+                        val nextCues = latest.subtitles.map { cue ->
+                            val polished = polishedById[cue.id]
+                            if (polished != null && polished.text.isNotBlank()) {
+                                cue.copy(originalText = polished.text.trim())
+                            } else cue
+                        }
+                        commandStack.pushBeforeEdit(latest)
+                        syncUndoRedoFlags()
+                        val updated = SubtitleFormatter.syncSubtitlesToProject(latest, nextCues)
+                        _activeProjectState.value = ProjectLoadState.Ready(updated)
+                        persistProjectImmediately(updated)
+                        showStudioNotification(outcome.data.summary, StudioNotificationType.SUCCESS)
+                    }
+                    is com.kimo.core.ai.GeminiGatewayOutcome.Unavailable -> {
+                        showStudioNotification(outcome.reason, StudioNotificationType.WARNING)
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                showStudioNotification(
+                    e.localizedMessage ?: "Caption polish failed.",
+                    StudioNotificationType.WARNING
+                )
+            } finally {
+                _canvasAiOverlayState.value = com.kimo.features.studio.CanvasAiOverlayState()
+            }
+        }
+    }
+
+    fun generateScriptFromStickyNotes(
+        notes: List<String>,
+        onDone: (String?) -> Unit
+    ) {
+        viewModelScope.launch {
+            val outcome = withContext(Dispatchers.IO) {
+                container.kimoGeminiGateway.generateScriptFromNotes(notes = notes)
+            }
+            when (outcome) {
+                is com.kimo.core.ai.GeminiGatewayOutcome.Success -> {
+                    val payload = outcome.data
+                    val scriptBody = buildString {
+                        if (payload.hookHeadline.isNotBlank()) {
+                            append("[HOOK TITLE: ${payload.hookHeadline.uppercase()}]\n\n")
+                        }
+                        if (payload.fullScript.isNotBlank()) {
+                            append(payload.fullScript.trim())
+                        } else {
+                            payload.scenes.forEach { scene ->
+                                append("[${scene.section} • ${scene.durationSec}s]\n")
+                                append("${scene.voiceover}\n\n")
+                            }
+                        }
+                    }.trim()
+                    val title = payload.title.ifBlank { "Gemini Creator Script" }
+                    val saved = container.cameraStudioRepository.upsertScript(
+                        com.kimo.feature.camera.domain.model.TeleprompterScript(
+                            id = "",
+                            title = title,
+                            body = scriptBody,
+                            category = "AI Script"
+                        )
+                    )
+                    showStudioNotification("Gemini created script \"$title\".", StudioNotificationType.SUCCESS)
+                    onDone(saved.id)
+                }
+                is com.kimo.core.ai.GeminiGatewayOutcome.Unavailable -> {
+                    val fallbackBody = notes.filter { it.isNotBlank() }.joinToString("\n\n")
+                    if (fallbackBody.isNotBlank()) {
+                        val saved = container.cameraStudioRepository.upsertScript(
+                            com.kimo.feature.camera.domain.model.TeleprompterScript(
+                                id = "",
+                                title = "Combined Notes Script",
+                                body = fallbackBody,
+                                category = "Notes"
+                            )
+                        )
+                        showStudioNotification(
+                            "${outcome.reason} Saved combined script offline.",
+                            StudioNotificationType.INFO
+                        )
+                        onDone(saved.id)
+                    } else {
+                        showStudioNotification(outcome.reason, StudioNotificationType.WARNING)
+                        onDone(null)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun extractCanvasPreviewBitmaps(project: EditorProject, maxFrames: Int): List<android.graphics.Bitmap> {
+        val result = mutableListOf<android.graphics.Bitmap>()
+        val targetAsset = project.assets.firstOrNull { it.mediaType == MediaType.VIDEO }
+            ?: project.assets.firstOrNull { it.mediaType == MediaType.IMAGE }
+            ?: return result
+        val localPath = targetAsset.localPath
+        if (targetAsset.mediaType == MediaType.IMAGE) {
+            val bmp = if (localPath != null && File(localPath).exists()) {
+                android.graphics.BitmapFactory.decodeFile(localPath)
+            } else null
+            if (bmp != null) {
+                result.add(scaleBitmapForGemini(bmp))
+            }
+            return result
+        }
+        val retriever = android.media.MediaMetadataRetriever()
+        try {
+            if (localPath != null && File(localPath).exists()) {
+                retriever.setDataSource(localPath)
+            } else {
+                retriever.setDataSource(container.appContext, Uri.parse(targetAsset.uri))
+            }
+            val durationUs = (targetAsset.durationUs ?: 3_000_000L).coerceAtLeast(1_500_000L)
+            val timestamps = if (maxFrames <= 1) {
+                listOf((durationUs * 0.25).toLong())
+            } else {
+                listOf((durationUs * 0.18).toLong(), (durationUs * 0.62).toLong())
+            }
+            timestamps.forEach { tsUs ->
+                val raw = retriever.getFrameAtTime(tsUs, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                if (raw != null) {
+                    result.add(scaleBitmapForGemini(raw))
+                }
+            }
+        } catch (_: Throwable) {
+        } finally {
+            runCatching { retriever.release() }
+        }
+        return result
+    }
+
+    private fun scaleBitmapForGemini(src: android.graphics.Bitmap, maxEdge: Int = 512): android.graphics.Bitmap {
+        val largest = maxOf(src.width, src.height)
+        if (largest <= maxEdge) return src
+        val ratio = maxEdge.toFloat() / largest.toFloat()
+        val w = (src.width * ratio).toInt().coerceAtLeast(64)
+        val h = (src.height * ratio).toInt().coerceAtLeast(64)
+        val scaled = android.graphics.Bitmap.createScaledBitmap(src, w, h, true)
+        if (scaled != src) src.recycle()
+        return scaled
+    }
+
+    private fun parseHexColorOrDefault(hex: String, fallback: Long): Long {
+        val clean = hex.trim().removePrefix("#")
+        return runCatching {
+            when (clean.length) {
+                6 -> (0xFF000000L or clean.toLong(16))
+                8 -> clean.toLong(16)
+                else -> fallback
+            }
+        }.getOrDefault(fallback)
+    }
+
+    private fun mapSuggestionToDepthTypographySpec(
+        s: com.kimo.core.ai.DepthTypographySuggestion
+    ): com.kimo.core.model.DepthTypographySpec {
+        val anim = runCatching {
+            com.kimo.core.model.DepthRevealAnimation.valueOf(s.revealStyle)
+        }.getOrDefault(com.kimo.core.model.DepthRevealAnimation.RISE_BEHIND)
+        return com.kimo.core.model.DepthTypographySpec(
+            enabled = true,
+            headline = s.headline.trim().ifBlank { "MAKE IT COUNT" }.uppercase(),
+            kicker = s.kicker.trim().uppercase(),
+            fontId = s.fontId.trim().lowercase().ifBlank { "anton" },
+            revealAnimation = anim,
+            primaryColorHex = parseHexColorOrDefault(s.primaryColorHex, 0xFFFFFFFFL),
+            accentColorHex = parseHexColorOrDefault(s.accentColorHex, 0xFF60A5FAL),
+            verticalBias = s.verticalBias.toFloat().coerceIn(0.14f, 0.72f),
+            scaleFactor = s.scaleFactor.toFloat().coerceIn(0.75f, 1.45f),
+            letterSpacingEm = s.letterSpacingEm.toFloat().coerceIn(-0.04f, 0.16f)
+        )
     }
 
     fun applyAiSmartFramingAndMotion(result: MediaAnalysisResult) {
@@ -4968,7 +5472,14 @@ class MainViewModel(
             setSelectedAsrModelId(resolvedAsrSpec.id)
         }
 
-        viewModelScope.launch {
+        activeCanvasAiJob?.cancel()
+        activeCanvasAiJob = viewModelScope.launch {
+            _canvasAiOverlayState.value = com.kimo.features.studio.CanvasAiOverlayState(
+                isWorking = true,
+                title = if (mode == AsrEngineMode.GEMINI_ASSIST_WITH_LOCAL_FALLBACK) "Gemini Captions" else "Auto Captions",
+                statusHint = "Transcribing speech & syncing cues…",
+                canCancel = true
+            )
             if (resolvedAsrSpec != null && resolvedAsrSpec.companionFiles.isNotEmpty()) {
                 val packDir = java.io.File(container.storageLayout.modelsDir, resolvedAsrSpec.id)
                 if (com.kimo.core.asr.OnnxWhisperAsrRuntime.hasPartialEncoderWithoutCompanions(packDir)) {
@@ -5014,11 +5525,14 @@ class MainViewModel(
                     type = if (result.cues.isEmpty()) StudioNotificationType.INFO else StudioNotificationType.SUCCESS
                 )
             } catch (e: CancellationException) {
+                _asrUiState.value = AsrUiState.Idle
                 throw e
             } catch (e: Exception) {
                 _asrUiState.value = AsrUiState.Error(
                     e.localizedMessage ?: "Auto subtitle generation failed."
                 )
+            } finally {
+                _canvasAiOverlayState.value = com.kimo.features.studio.CanvasAiOverlayState()
             }
         }
     }
@@ -5151,7 +5665,14 @@ class MainViewModel(
                 it.installStatus == ModelInstallStatus.INSTALLED.name
         }
 
-        viewModelScope.launch {
+        activeCanvasAiJob?.cancel()
+        activeCanvasAiJob = viewModelScope.launch {
+            _canvasAiOverlayState.value = com.kimo.features.studio.CanvasAiOverlayState(
+                isWorking = true,
+                title = if (mode == TranslationEngineMode.GEMINI_ASSIST_WITH_LOCAL_FALLBACK) "Gemini Translate" else "Caption Translate",
+                statusHint = "Translating ${current.subtitles.size} cues into ${targetLanguage.label}…",
+                canCancel = true
+            )
             _translationUiState.value = TranslationUiState.Translating(
                 if (mode == TranslationEngineMode.GEMINI_ASSIST_WITH_LOCAL_FALLBACK) {
                     "Translating ${current.subtitles.size} cues into ${targetLanguage.label} with Gemini Assist (offline fallback ready)…"
@@ -5179,11 +5700,14 @@ class MainViewModel(
                     type = StudioNotificationType.SUCCESS
                 )
             } catch (e: CancellationException) {
+                _translationUiState.value = TranslationUiState.Idle
                 throw e
             } catch (e: Exception) {
                 _translationUiState.value = TranslationUiState.Error(
                     e.localizedMessage ?: "Subtitle translation failed."
                 )
+            } finally {
+                _canvasAiOverlayState.value = com.kimo.features.studio.CanvasAiOverlayState()
             }
         }
     }
