@@ -191,6 +191,7 @@ private fun StudioShellReadyBody(
     LaunchedEffect(state.selectedClipId) {
         if (state.selectedClipId != null) {
             ui.forceGlobalTools = false
+            ui.activeGlobalHub = null
         }
         ui.isChromaEyedropperActive = false
         ui.isHslCanvasTouchActive = false
@@ -579,7 +580,49 @@ private fun StudioShellReadyBody(
                     onSlipDragCancel = timelineActions.onClearSlipPreview,
                     onSlideDragPreview = timelineActions.onPreviewSlideClipBetweenNeighbors,
                     onSlideDragCommit = timelineActions.onCommitSlideClipBetweenNeighbors,
-                    onSlideDragCancel = timelineActions.onClearSlidePreview
+                    onSlideDragCancel = timelineActions.onClearSlidePreview,
+                    onResetChromaKey = {
+                        timelineActions.onUpdateClipChromaKey(
+                            com.kimo.core.model.ChromaKeySpec(),
+                            true
+                        )
+                    },
+                    onResetMotionTrack = {
+                        ui.trackingReticleDraft = TrackingReticleDraft()
+                        timelineActions.onClearClipMotionTrack()
+                    },
+                    onResetPrivacyBlur = {
+                        val targetClip = playback.effectiveVisualClip
+                        val regions = targetClip?.privacyBlurRegions.orEmpty()
+                        val activeReg = regions.firstOrNull { it.id == ui.selectedPrivacyBlurRegionId }
+                            ?: regions.firstOrNull()
+                        if (activeReg != null) {
+                            timelineActions.onUpdatePrivacyBlurRegion(
+                                activeReg.copy(
+                                    centerX = 0.5f,
+                                    centerY = 0.5f,
+                                    width = 0.28f,
+                                    height = 0.28f
+                                ),
+                                true
+                            )
+                        }
+                    },
+                    onResetDoodleDraw = {
+                        ui.doodleDraftStrokes = emptyList()
+                        ui.doodleActivePoints = emptyList()
+                    },
+                    onDismissDoodleDraw = {
+                        ui.activeTool = null
+                        ui.doodleDraftStrokes = emptyList()
+                        ui.doodleActivePoints = emptyList()
+                        ui.doodleEditClipId = null
+                    },
+                    onResetAudioEnvelope = timelineActions.onClearVolumeEnvelope,
+                    onResetCompoundMultiSelect = {
+                        timelineActions.onSetCompoundMultiSelectMode(false)
+                        timelineActions.onSetCompoundMultiSelectMode(true)
+                    }
                 )
             }
         }
@@ -652,6 +695,8 @@ private fun BoxScope.StudioFloatingToolHost(
     isDistractionFreeDrag: Boolean
 ) {
     val activeFloatingTool = ui.activeTool
+    val isHubSubStripVisible = (playback.selectedTrackType == null || ui.forceGlobalTools) &&
+        ui.activeGlobalHub != null
     StudioFloatingToolOverlay(
         visible = activeFloatingTool != null && !isDistractionFreeDrag,
         title = activeFloatingTool?.label.orEmpty(),
@@ -666,7 +711,7 @@ private fun BoxScope.StudioFloatingToolHost(
             .align(Alignment.BottomCenter)
             .zIndex(60f)
             .navigationBarsPadding()
-            .padding(bottom = 66.dp)
+            .padding(bottom = if (isHubSubStripVisible) 114.dp else 66.dp)
     ) {
         StudioFloatingToolPanelBody(
             activeFloatingTool = activeFloatingTool,
@@ -934,6 +979,8 @@ private fun BoxScope.StudioBottomDockWrapper(
         contextualTools = contextualTools,
         activeTool = ui.activeTool,
         forceGlobalTools = ui.forceGlobalTools,
+        activeGlobalHub = ui.activeGlobalHub,
+        isSelectedTrackLocked = playback.selectedTrack?.locked == true,
         activeAudioSpec = playback.activeAudioSpec,
         subtitleDisplayMode = state.subtitleDisplayMode,
         thumbnailsByAssetId = state.thumbnailsByAssetId,
@@ -952,9 +999,46 @@ private fun BoxScope.StudioBottomDockWrapper(
         onSeekToUs = { targetUs -> playback.onSeekToUs(targetUs, true) },
         onScrubToUs = playback.onScrubToUs,
         onScrubEnd = playback.onScrubEnd,
+        onActiveGlobalHubChange = { nextHub ->
+            ui.activeGlobalHub = nextHub
+            val currentTool = ui.activeTool
+            if (nextHub != null && currentTool != null && currentTool !in nextHub.tools) {
+                ui.activeTool = null
+            }
+        },
         onToggleGlobalTools = {
             ui.forceGlobalTools = !ui.forceGlobalTools
             ui.activeTool = null
+            ui.activeGlobalHub = null
+        },
+        onOpenAddTextDialog = {
+            playback.onPausePlayback()
+            ui.addTextInput = ""
+            ui.showAddTextDialog = true
+        },
+        onOpenBrandKitDrawer = {
+            playback.onPausePlayback()
+            ui.showBrandKitDrawer = true
+        },
+        onReplaceSelectedClip = {
+            val clip = playback.selectedClip ?: return@StudioBottomDockAndOverlays
+            val trackType = playback.selectedTrackType ?: return@StudioBottomDockAndOverlays
+            playback.onPausePlayback()
+            if (trackType.isAudioTrack) {
+                ui.soundReplaceTargetClipId = clip.id
+                ui.showSoundLibraryDrawer = true
+            } else {
+                ui.showMediaLibraryDrawer = true
+            }
+        },
+        onDuplicateSelectedClip = timelineActions.onDuplicateSelectedClip,
+        onToggleSelectedTrackLock = {
+            playback.selectedTrack?.id?.let { trackId ->
+                timelineActions.onToggleTrackLock(trackId)
+            }
+        },
+        onShiftClipLayerOrder = { bringForward ->
+            timelineActions.onShiftClipLayerOrder(bringForward)
         },
         onSelectTool = { tool ->
             when (tool) {

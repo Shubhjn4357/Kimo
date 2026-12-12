@@ -390,6 +390,7 @@ internal class StudioShellUiState {
     var relinkTargetAssetId by mutableStateOf<String?>(null)
     var activeTool by mutableStateOf<StudioToolOption?>(null)
     var forceGlobalTools by mutableStateOf(false)
+    var activeGlobalHub by mutableStateOf<StudioGlobalHub?>(null)
     var doodleDraftStrokes by mutableStateOf<List<DoodleStrokeSpec>>(emptyList())
     var doodleActivePoints by mutableStateOf<List<DoodlePoint>>(emptyList())
     var doodleColorHex by mutableLongStateOf(0xFFFFFFFFL)

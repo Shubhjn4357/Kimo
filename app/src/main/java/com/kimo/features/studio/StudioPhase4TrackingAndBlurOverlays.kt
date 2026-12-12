@@ -90,6 +90,7 @@ fun StudioMotionTrackingReticleOverlay(
     onDraftChange: (TrackingReticleDraft) -> Unit,
     onStartTrack: (TrackingReticleDraft) -> Unit,
     onDismiss: () -> Unit,
+    showTopHud: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
@@ -257,13 +258,18 @@ fun StudioMotionTrackingReticleOverlay(
             }
         }
 
-        // Top HUD control pills
+        // HUD control pills (bottom when unified top banner owns TopCenter)
         Row(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
-                .align(Alignment.TopCenter)
-                .padding(top = 8.dp, start = 8.dp, end = 8.dp)
+                .align(if (showTopHud) Alignment.TopCenter else Alignment.BottomCenter)
+                .padding(
+                    top = if (showTopHud) 8.dp else 0.dp,
+                    bottom = if (showTopHud) 0.dp else 10.dp,
+                    start = 8.dp,
+                    end = 8.dp
+                )
         ) {
             if (trackingProgress != null) {
                 Surface(
@@ -333,25 +339,27 @@ fun StudioMotionTrackingReticleOverlay(
                     }
                 }
 
-                Surface(
-                    onClick = {
-                        KimoHaptics.performSnapTick(view, hapticsEnabled)
-                        onDismiss()
-                    },
-                    shape = CircleShape,
-                    color = Color(0xDD141821),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
-                    modifier = Modifier
-                        .defaultMinSize(minHeight = 32.dp)
-                        .testTag("tracking_reticle_close_pill")
-                ) {
-                    Text(
-                        text = "Done",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Medium,
-                        color = Color.White,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                    )
+                if (showTopHud) {
+                    Surface(
+                        onClick = {
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            onDismiss()
+                        },
+                        shape = CircleShape,
+                        color = Color(0xDD141821),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 32.dp)
+                            .testTag("tracking_reticle_close_pill")
+                    ) {
+                        Text(
+                            text = "Done",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Medium,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
                 }
             }
         }
@@ -373,6 +381,7 @@ fun StudioPrivacyBlurCanvasOverlay(
     onUpdateRegion: (PrivacyBlurRegion, Boolean) -> Unit,
     onTrackSelectedRegion: (PrivacyBlurRegion) -> Unit,
     onDoneEditing: () -> Unit,
+    showTopHud: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
@@ -526,8 +535,11 @@ fun StudioPrivacyBlurCanvasOverlay(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 8.dp)
+                    .align(if (showTopHud) Alignment.TopCenter else Alignment.BottomCenter)
+                    .padding(
+                        top = if (showTopHud) 8.dp else 0.dp,
+                        bottom = if (showTopHud) 0.dp else 10.dp
+                    )
             ) {
                 Surface(
                     onClick = {
@@ -548,25 +560,27 @@ fun StudioPrivacyBlurCanvasOverlay(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                     )
                 }
-                Surface(
-                    onClick = {
-                        KimoHaptics.performSnapTick(view, hapticsEnabled)
-                        onDoneEditing()
-                    },
-                    shape = CircleShape,
-                    color = Color(0xDD141821),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
-                    modifier = Modifier
-                        .defaultMinSize(minHeight = 30.dp)
-                        .testTag("privacy_canvas_done_btn")
-                ) {
-                    Text(
-                        text = "Done",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Medium,
-                        color = Color.White,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                    )
+                if (showTopHud) {
+                    Surface(
+                        onClick = {
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            onDoneEditing()
+                        },
+                        shape = CircleShape,
+                        color = Color(0xDD141821),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 30.dp)
+                            .testTag("privacy_canvas_done_btn")
+                    ) {
+                        Text(
+                            text = "Done",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Medium,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
                 }
             }
         }

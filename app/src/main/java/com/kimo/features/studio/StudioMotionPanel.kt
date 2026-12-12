@@ -24,10 +24,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -99,6 +102,11 @@ import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
+private enum class MotionStudioSection(val label: String) {
+    PRESETS("Presets"),
+    PRO("Motion Pro")
+}
+
 private enum class MotionBrowserCategory(val label: String) {
     ALL("All"),
     PRESETS("Presets"),
@@ -169,7 +177,8 @@ fun StudioMotionPanel(
     onPreviewClipTransitions: ((ClipTransitionSpec, ClipTransitionSpec) -> Unit)? = null,
     onPreviewEffectIntensity: ((String, Float) -> Unit)? = null,
     copiedKeyframesCount: Int = 0,
-    animateLiveTiles: Boolean = true
+    animateLiveTiles: Boolean = true,
+    trackingContent: (@Composable () -> Unit)? = null
 ) {
     if (selectedClip == null) {
         Text(
@@ -229,6 +238,7 @@ fun StudioMotionPanel(
         verticalArrangement = Arrangement.spacedBy(KimoSpacing.sm)
     ) {
         if (showMotionSection) {
+            var activeMotionTab by rememberSaveable(selectedClip.id) { mutableStateOf(MotionStudioSection.PRESETS) }
             var activeCategory by rememberSaveable { mutableStateOf(MotionBrowserCategory.ALL) }
             var activeFilter by rememberSaveable { mutableStateOf(MotionBrowserFilter.ALL) }
             var showFilterMenu by remember { mutableStateOf(false) }
@@ -237,233 +247,249 @@ fun StudioMotionPanel(
                 MotionRecipeCatalog.findById(selectedClip.motionRecipeId)
             }
 
-            // Header + Filter dropdown button
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Motion & 60 Recipes",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = activeRecipeSpec?.name
-                            ?: if (selectedClip.keyframes.isEmpty()) "No motion active" else "${selectedClip.keyframes.size} keyframe(s)",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                Box {
-                    val hasFilter = activeFilter != MotionBrowserFilter.ALL
-                    Surface(
-                        onClick = {
-                            KimoHaptics.performSnapTick(view, hapticsEnabled)
-                            showFilterMenu = true
-                        },
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (hasFilter) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-                        border = BorderStroke(
-                            1.dp,
-                            if (hasFilter) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
-                        ),
-                        modifier = Modifier
-                            .defaultMinSize(minWidth = 48.dp, minHeight = 40.dp)
-                            .testTag("motion_filter_menu_button")
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
-                        ) {
-                            Icon(
-                                imageVector = AppIcons.Filter,
-                                contentDescription = "Filter motion effects",
-                                tint = if (hasFilter) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = if (hasFilter) activeFilter.label else "Filter",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (hasFilter) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                    }
-
-                    DropdownMenu(
-                        expanded = showFilterMenu,
-                        onDismissRequest = { showFilterMenu = false }
-                    ) {
-                        MotionBrowserFilter.entries.forEach { option ->
-                            DropdownMenuItem(
-                                text = { Text(option.label) },
-                                trailingIcon = if (activeFilter == option) {
-                                    {
-                                        Icon(
-                                            imageVector = AppIcons.Check,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
-                                } else null,
-                                onClick = {
-                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                    activeFilter = option
-                                    showFilterMenu = false
-                                },
-                                modifier = Modifier.testTag("motion_filter_option_${option.name.lowercase()}")
-                            )
-                        }
-                        DropdownMenuItem(
-                            text = { Text("Reset Filters") },
-                            onClick = {
-                                KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                activeFilter = MotionBrowserFilter.ALL
-                                activeCategory = MotionBrowserCategory.ALL
-                                showFilterMenu = false
-                            },
-                            modifier = Modifier.testTag("motion_filter_option_reset")
-                        )
-                    }
-                }
-            }
-
-            val visibleCategories = remember(onUpdateClipTransitions) {
-                if (onUpdateClipTransitions != null) {
-                    MotionBrowserCategory.entries
-                } else {
-                    MotionBrowserCategory.entries.filter { it != MotionBrowserCategory.TRANSITIONS }
-                }
-            }
             EditsUnderlineTabRow(
-                items = visibleCategories,
-                selectedItem = activeCategory,
+                items = MotionStudioSection.entries,
+                selectedItem = activeMotionTab,
                 labelProvider = { it.label },
-                onSelect = { activeCategory = it },
+                onSelect = { activeMotionTab = it },
                 darkChrome = false,
                 hapticsEnabled = hapticsEnabled,
-                testTagPrefix = "motion_cat"
+                testTagPrefix = "motion_tab"
             )
 
-            // Active recipe quick customization controls
-            if (activeRecipeSpec != null) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+            when (activeMotionTab) {
+                MotionStudioSection.PRESETS -> {
+                    // Clean Header + Compact Filter Pill
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "${activeRecipeSpec.name} • ${activeRecipeSpec.category.label}",
+                                text = "Animation & Presets",
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = activeRecipeSpec?.name
+                                    ?: if (selectedPreset != MotionPresetId.NONE) {
+                                        selectedPreset.label
+                                    } else if (selectedClip.keyframes.isEmpty()) {
+                                        "Tap any style to animate"
+                                    } else {
+                                        "${selectedClip.keyframes.size} keyframe(s)"
+                                    },
+                                style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            StudioBorderlessButton(
-                                text = "Clear",
-                                onClick = { onApplyMotionRecipe(null) },
-                                hapticsEnabled = hapticsEnabled,
-                                testTag = "motion_recipe_clear_button"
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
-                        var draftRecipeIntensity by remember(selectedClip.id, selectedClip.motionRecipeIntensity) {
-                            mutableFloatStateOf(selectedClip.motionRecipeIntensity.coerceIn(0.15f, 1.5f))
-                        }
-                        var draftRecipeSpeed by remember(selectedClip.id, selectedClip.motionRecipeSpeed) {
-                            mutableFloatStateOf(selectedClip.motionRecipeSpeed.coerceIn(0.35f, 2.5f))
-                        }
-                        StudioSlider(
-                            label = "Intensity",
-                            valueText = "${(draftRecipeIntensity * 100).toInt()}%",
-                            value = draftRecipeIntensity,
-                            valueRange = 0.15f..1.5f,
-                            compact = true,
-                            onValueChange = { nextIntensity ->
-                                draftRecipeIntensity = nextIntensity
-                                (onPreviewMotionRecipeParams ?: onUpdateMotionRecipeParams)(nextIntensity, draftRecipeSpeed)
-                            },
-                            onValueChangeFinished = {
-                                if (onPreviewMotionRecipeParams != null) {
-                                    onUpdateMotionRecipeParams(draftRecipeIntensity, draftRecipeSpeed)
-                                }
-                            },
-                            hapticsEnabled = hapticsEnabled,
-                            testTag = "motion_recipe_intensity_slider"
-                        )
-                        StudioSlider(
-                            label = "Speed",
-                            valueText = String.format(Locale.US, "%.2fx", draftRecipeSpeed),
-                            value = draftRecipeSpeed,
-                            valueRange = 0.35f..2.5f,
-                            compact = true,
-                            onValueChange = { nextSpeed ->
-                                draftRecipeSpeed = nextSpeed
-                                (onPreviewMotionRecipeParams ?: onUpdateMotionRecipeParams)(draftRecipeIntensity, nextSpeed)
-                            },
-                            onValueChangeFinished = {
-                                if (onPreviewMotionRecipeParams != null) {
-                                    onUpdateMotionRecipeParams(draftRecipeIntensity, draftRecipeSpeed)
-                                }
-                            },
-                            hapticsEnabled = hapticsEnabled,
-                            testTag = "motion_recipe_speed_slider"
-                        )
-                    }
-                }
-            }
 
-            // Section A: One-tap Motion Presets (2-column vertical grid)
-            val showPresetsGrid = activeCategory == MotionBrowserCategory.ALL || activeCategory == MotionBrowserCategory.PRESETS
-            if (showPresetsGrid) {
-                val filteredPresets = remember(activeFilter, selectedPreset) {
-                    MotionPresetId.entries.filter { preset ->
-                        when (activeFilter) {
-                            MotionBrowserFilter.ALL -> true
-                            MotionBrowserFilter.APPLIED_ONLY -> preset == selectedPreset
-                            MotionBrowserFilter.HIGH_INTENSITY -> preset == MotionPresetId.ZOOM_IN_FOCUS || preset == MotionPresetId.SPRING_POP || preset == MotionPresetId.PULSE_SPOTLIGHT
-                            MotionBrowserFilter.SUBTLE_CLEAN -> preset == MotionPresetId.NONE || preset == MotionPresetId.KEN_BURNS || preset == MotionPresetId.TILT_FLOAT || preset == MotionPresetId.ZOOM_OUT_REVEAL
+                        Box {
+                            val hasFilter = activeFilter != MotionBrowserFilter.ALL
+                            Surface(
+                                onClick = {
+                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                    showFilterMenu = true
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (hasFilter) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (hasFilter) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                                ),
+                                modifier = Modifier
+                                    .defaultMinSize(minWidth = 48.dp, minHeight = 40.dp)
+                                    .testTag("motion_filter_menu_button")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = AppIcons.Filter,
+                                        contentDescription = "Filter motion effects",
+                                        tint = if (hasFilter) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = if (hasFilter) activeFilter.label else "Filter",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (hasFilter) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+
+                            DropdownMenu(
+                                expanded = showFilterMenu,
+                                onDismissRequest = { showFilterMenu = false }
+                            ) {
+                                MotionBrowserFilter.entries.forEach { option ->
+                                    DropdownMenuItem(
+                                        text = { Text(option.label) },
+                                        trailingIcon = if (activeFilter == option) {
+                                            {
+                                                Icon(
+                                                    imageVector = AppIcons.Check,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        } else null,
+                                        onClick = {
+                                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                            activeFilter = option
+                                            showFilterMenu = false
+                                        },
+                                        modifier = Modifier.testTag("motion_filter_option_${option.name.lowercase()}")
+                                    )
+                                }
+                                DropdownMenuItem(
+                                    text = { Text("Reset Filters") },
+                                    onClick = {
+                                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                        activeFilter = MotionBrowserFilter.ALL
+                                        activeCategory = MotionBrowserCategory.ALL
+                                        showFilterMenu = false
+                                    },
+                                    modifier = Modifier.testTag("motion_filter_option_reset")
+                                )
+                            }
                         }
                     }
-                }
-                if (activeCategory == MotionBrowserCategory.ALL && filteredPresets.isNotEmpty()) {
-                    Text(
-                        text = "Quick Presets",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+
+                    val visibleCategories = remember(onUpdateClipTransitions) {
+                        if (onUpdateClipTransitions != null) {
+                            MotionBrowserCategory.entries
+                        } else {
+                            MotionBrowserCategory.entries.filter { it != MotionBrowserCategory.TRANSITIONS }
+                        }
+                    }
+                    EditsUnderlineTabRow(
+                        items = visibleCategories,
+                        selectedItem = activeCategory,
+                        labelProvider = { it.label },
+                        onSelect = { activeCategory = it },
+                        darkChrome = false,
+                        hapticsEnabled = hapticsEnabled,
+                        testTagPrefix = "motion_cat"
                     )
-                }
-                if (filteredPresets.isNotEmpty()) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        filteredPresets.chunked(2).forEach { pair ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+
+                    // Active recipe quick customization sliders upfront
+                    if (activeRecipeSpec != null) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                pair.forEach { preset ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "${activeRecipeSpec.name} • ${activeRecipeSpec.category.label}",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    StudioBorderlessButton(
+                                        text = "Clear",
+                                        onClick = { onApplyMotionRecipe(null) },
+                                        hapticsEnabled = hapticsEnabled,
+                                        testTag = "motion_recipe_clear_button"
+                                    )
+                                }
+                                var draftRecipeIntensity by remember(selectedClip.id, selectedClip.motionRecipeIntensity) {
+                                    mutableFloatStateOf(selectedClip.motionRecipeIntensity.coerceIn(0.15f, 1.5f))
+                                }
+                                var draftRecipeSpeed by remember(selectedClip.id, selectedClip.motionRecipeSpeed) {
+                                    mutableFloatStateOf(selectedClip.motionRecipeSpeed.coerceIn(0.35f, 2.5f))
+                                }
+                                StudioSlider(
+                                    label = "Intensity",
+                                    valueText = "${(draftRecipeIntensity * 100).toInt()}%",
+                                    value = draftRecipeIntensity,
+                                    valueRange = 0.15f..1.5f,
+                                    compact = true,
+                                    onValueChange = { nextIntensity ->
+                                        draftRecipeIntensity = nextIntensity
+                                        (onPreviewMotionRecipeParams ?: onUpdateMotionRecipeParams)(nextIntensity, draftRecipeSpeed)
+                                    },
+                                    onValueChangeFinished = {
+                                        if (onPreviewMotionRecipeParams != null) {
+                                            onUpdateMotionRecipeParams(draftRecipeIntensity, draftRecipeSpeed)
+                                        }
+                                    },
+                                    hapticsEnabled = hapticsEnabled,
+                                    testTag = "motion_recipe_intensity_slider"
+                                )
+                                StudioSlider(
+                                    label = "Speed",
+                                    valueText = String.format(Locale.US, "%.2fx", draftRecipeSpeed),
+                                    value = draftRecipeSpeed,
+                                    valueRange = 0.35f..2.5f,
+                                    compact = true,
+                                    onValueChange = { nextSpeed ->
+                                        draftRecipeSpeed = nextSpeed
+                                        (onPreviewMotionRecipeParams ?: onUpdateMotionRecipeParams)(draftRecipeIntensity, nextSpeed)
+                                    },
+                                    onValueChangeFinished = {
+                                        if (onPreviewMotionRecipeParams != null) {
+                                            onUpdateMotionRecipeParams(draftRecipeIntensity, draftRecipeSpeed)
+                                        }
+                                    },
+                                    hapticsEnabled = hapticsEnabled,
+                                    testTag = "motion_recipe_speed_slider"
+                                )
+                            }
+                        }
+                    }
+
+                    // Section A: One-tap Motion Presets (horizontal LazyRow carousel)
+                    val showPresetsGrid = activeCategory == MotionBrowserCategory.ALL || activeCategory == MotionBrowserCategory.PRESETS
+                    if (showPresetsGrid) {
+                        val filteredPresets = remember(activeFilter, selectedPreset) {
+                            MotionPresetId.entries.filter { preset ->
+                                when (activeFilter) {
+                                    MotionBrowserFilter.ALL -> true
+                                    MotionBrowserFilter.APPLIED_ONLY -> preset == selectedPreset
+                                    MotionBrowserFilter.HIGH_INTENSITY -> preset == MotionPresetId.ZOOM_IN_FOCUS || preset == MotionPresetId.SPRING_POP || preset == MotionPresetId.PULSE_SPOTLIGHT
+                                    MotionBrowserFilter.SUBTLE_CLEAN -> preset == MotionPresetId.NONE || preset == MotionPresetId.KEN_BURNS || preset == MotionPresetId.TILT_FLOAT || preset == MotionPresetId.ZOOM_OUT_REVEAL
+                                }
+                            }
+                        }
+                        if (activeCategory == MotionBrowserCategory.ALL && filteredPresets.isNotEmpty()) {
+                            Text(
+                                text = "Quick Presets",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (filteredPresets.isNotEmpty()) {
+                            LazyRow(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("motion_quick_presets_strip"),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                contentPadding = PaddingValues(horizontal = 2.dp)
+                            ) {
+                                items(filteredPresets, key = { it.name }) { preset ->
                                     LiveMotionPresetPreviewTile(
                                         preset = preset,
                                         previewModel = previewModel,
@@ -477,153 +503,146 @@ fun StudioMotionPanel(
                                                 onPreviewMotionClip?.invoke(selectedClip.timelineStartUs)
                                             }
                                         },
-                                        modifier = Modifier.weight(1f)
+                                        modifier = Modifier.width(104.dp)
                                     )
-                                }
-                                if (pair.size == 1) {
-                                    Spacer(modifier = Modifier.weight(1f))
                                 }
                             }
                         }
                     }
-                }
-            }
 
-            // Section B: 60 Named Motion Recipes (2-column bounded vertical live grid)
-            val recipeCategoryFilter: MotionRecipeCategory? = when (activeCategory) {
-                MotionBrowserCategory.KINETIC_TEXT -> MotionRecipeCategory.KINETIC_TEXT
-                MotionBrowserCategory.CAMERA_25D -> MotionRecipeCategory.CAMERA_25D
-                MotionBrowserCategory.UI_MOCKUPS -> MotionRecipeCategory.UI_MOCKUPS
-                MotionBrowserCategory.DATA_AUDIO -> MotionRecipeCategory.DATA_MATH_AUDIO
-                MotionBrowserCategory.ALL -> null
-                MotionBrowserCategory.PRESETS, MotionBrowserCategory.TRANSITIONS -> null
-            }
-            val showRecipesGrid = activeCategory != MotionBrowserCategory.PRESETS && activeCategory != MotionBrowserCategory.TRANSITIONS
-            if (showRecipesGrid) {
-                val filteredRecipes = remember(recipeCategoryFilter, activeFilter, selectedClip.motionRecipeId) {
-                    MotionRecipeCatalog.allRecipes.filter { recipe ->
-                        val catMatch = recipeCategoryFilter == null || recipe.category == recipeCategoryFilter
-                        val filterMatch = when (activeFilter) {
-                            MotionBrowserFilter.ALL -> true
-                            MotionBrowserFilter.APPLIED_ONLY -> recipe.id == selectedClip.motionRecipeId
-                            MotionBrowserFilter.HIGH_INTENSITY -> recipe.defaultIntensity >= 0.86f
-                            MotionBrowserFilter.SUBTLE_CLEAN -> recipe.defaultIntensity < 0.86f
-                        }
-                        catMatch && filterMatch
+                    // Section B: 60 Named Motion Recipes (compact bounded 2-col grid)
+                    val recipeCategoryFilter: MotionRecipeCategory? = when (activeCategory) {
+                        MotionBrowserCategory.KINETIC_TEXT -> MotionRecipeCategory.KINETIC_TEXT
+                        MotionBrowserCategory.CAMERA_25D -> MotionRecipeCategory.CAMERA_25D
+                        MotionBrowserCategory.UI_MOCKUPS -> MotionRecipeCategory.UI_MOCKUPS
+                        MotionBrowserCategory.DATA_AUDIO -> MotionRecipeCategory.DATA_MATH_AUDIO
+                        MotionBrowserCategory.ALL -> null
+                        MotionBrowserCategory.PRESETS, MotionBrowserCategory.TRANSITIONS -> null
                     }
-                }
-
-                if (activeCategory == MotionBrowserCategory.ALL) {
-                    Text(
-                        text = "Motion Recipes (${filteredRecipes.size})",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                if (filteredRecipes.isEmpty()) {
-                    Text(
-                        text = "No recipes match the current filter.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 8.dp)
-                    )
-                } else {
-                    val recipeGridState = rememberLazyGridState()
-                    val gridPhaseProvider = remember(phaseProvider, recipeGridState) {
-                        { if (recipeGridState.isScrollInProgress) 0.36f else phaseProvider() }
-                    }
-                    LazyVerticalGrid(
-                        state = recipeGridState,
-                        columns = GridCells.Fixed(2),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 240.dp, max = 480.dp)
-                            .testTag("motion_recipes_grid"),
-                        contentPadding = PaddingValues(vertical = 2.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        items(filteredRecipes, key = { it.id }) { recipe ->
-                            val isSelected = selectedClip.motionRecipeId == recipe.id
-                            LiveMotionRecipeGridCard(
-                                recipe = recipe,
-                                previewModel = previewModel,
-                                phaseProvider = gridPhaseProvider,
-                                selected = isSelected,
-                                onClick = {
-                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                    val nextId = if (isSelected) null else recipe.id
-                                    onApplyMotionRecipe(nextId)
-                                    if (nextId != null) {
-                                        onPreviewMotionClip?.invoke(selectedClip.timelineStartUs)
-                                    }
+                    val showRecipesGrid = activeCategory != MotionBrowserCategory.PRESETS && activeCategory != MotionBrowserCategory.TRANSITIONS
+                    if (showRecipesGrid) {
+                        val filteredRecipes = remember(recipeCategoryFilter, activeFilter, selectedClip.motionRecipeId) {
+                            MotionRecipeCatalog.allRecipes.filter { recipe ->
+                                val catMatch = recipeCategoryFilter == null || recipe.category == recipeCategoryFilter
+                                val filterMatch = when (activeFilter) {
+                                    MotionBrowserFilter.ALL -> true
+                                    MotionBrowserFilter.APPLIED_ONLY -> recipe.id == selectedClip.motionRecipeId
+                                    MotionBrowserFilter.HIGH_INTENSITY -> recipe.defaultIntensity >= 0.86f
+                                    MotionBrowserFilter.SUBTLE_CLEAN -> recipe.defaultIntensity < 0.86f
                                 }
+                                catMatch && filterMatch
+                            }
+                        }
+
+                        if (activeCategory == MotionBrowserCategory.ALL) {
+                            Text(
+                                text = "Motion Recipes (${filteredRecipes.size})",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                    }
-                }
-            }
 
-            // Section C: Multi-Track Clip Transitions (2-column vertical live grid)
-            val showTransitionsGrid = onUpdateClipTransitions != null &&
-                (activeCategory == MotionBrowserCategory.ALL || activeCategory == MotionBrowserCategory.TRANSITIONS)
-            if (showTransitionsGrid) {
-                var editingOutTransition by remember(selectedClip.id) { mutableStateOf(false) }
-                val activeSpec = if (editingOutTransition) selectedClip.outTransition else selectedClip.inTransition
-                val activeType = TimelineTransitionType.fromId(activeSpec.type)
-                val previewBmp = previewModel as? ImageBitmap
-                val previewAsync = previewModel.takeUnless { it is ImageBitmap }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Clip Transition",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        StudioBorderlessButton(
-                            text = "In",
-                            selected = !editingOutTransition,
-                            onClick = { editingOutTransition = false },
-                            hapticsEnabled = hapticsEnabled,
-                            testTag = "transition_mode_in"
-                        )
-                        StudioBorderlessButton(
-                            text = "Out",
-                            selected = editingOutTransition,
-                            onClick = { editingOutTransition = true },
-                            hapticsEnabled = hapticsEnabled,
-                            testTag = "transition_mode_out"
-                        )
-                    }
-                }
-
-                val filteredTransitions = remember(activeFilter, activeType) {
-                    TimelineTransitionType.entries.filter { tr ->
-                        when (activeFilter) {
-                            MotionBrowserFilter.ALL -> true
-                            MotionBrowserFilter.APPLIED_ONLY -> tr == activeType
-                            MotionBrowserFilter.HIGH_INTENSITY -> tr != TimelineTransitionType.NONE
-                            MotionBrowserFilter.SUBTLE_CLEAN -> tr == TimelineTransitionType.NONE || tr == TimelineTransitionType.CROSS_DISSOLVE || tr == TimelineTransitionType.DIP_TO_BLACK
+                        if (filteredRecipes.isEmpty()) {
+                            Text(
+                                text = "No recipes match the current filter.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(vertical = 8.dp)
+                            )
+                        } else {
+                            val recipeGridState = rememberLazyGridState()
+                            val gridPhaseProvider = remember(phaseProvider, recipeGridState) {
+                                { if (recipeGridState.isScrollInProgress) 0.36f else phaseProvider() }
+                            }
+                            LazyVerticalGrid(
+                                state = recipeGridState,
+                                columns = GridCells.Fixed(2),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 190.dp, max = 320.dp)
+                                    .testTag("motion_recipes_grid"),
+                                contentPadding = PaddingValues(vertical = 2.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                items(filteredRecipes, key = { it.id }) { recipe ->
+                                    val isSelected = selectedClip.motionRecipeId == recipe.id
+                                    LiveMotionRecipeGridCard(
+                                        recipe = recipe,
+                                        previewModel = previewModel,
+                                        phaseProvider = gridPhaseProvider,
+                                        selected = isSelected,
+                                        onClick = {
+                                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                            val nextId = if (isSelected) null else recipe.id
+                                            onApplyMotionRecipe(nextId)
+                                            if (nextId != null) {
+                                                onPreviewMotionClip?.invoke(selectedClip.timelineStartUs)
+                                            }
+                                        }
+                                    )
+                                }
+                            }
                         }
                     }
-                }
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    filteredTransitions.chunked(2).forEach { pair ->
+
+                    // Section C: Multi-Track Clip Transitions (horizontal strip + Duration slider)
+                    val showTransitionsGrid = onUpdateClipTransitions != null &&
+                        (activeCategory == MotionBrowserCategory.ALL || activeCategory == MotionBrowserCategory.TRANSITIONS)
+                    if (showTransitionsGrid) {
+                        var editingOutTransition by remember(selectedClip.id) { mutableStateOf(false) }
+                        val activeSpec = if (editingOutTransition) selectedClip.outTransition else selectedClip.inTransition
+                        val activeType = TimelineTransitionType.fromId(activeSpec.type)
+                        val previewBmp = previewModel as? ImageBitmap
+                        val previewAsync = previewModel.takeUnless { it is ImageBitmap }
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            pair.forEach { trType ->
+                            Text(
+                                text = "Clip Transition",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                StudioBorderlessButton(
+                                    text = "In",
+                                    selected = !editingOutTransition,
+                                    onClick = { editingOutTransition = false },
+                                    hapticsEnabled = hapticsEnabled,
+                                    testTag = "transition_mode_in"
+                                )
+                                StudioBorderlessButton(
+                                    text = "Out",
+                                    selected = editingOutTransition,
+                                    onClick = { editingOutTransition = true },
+                                    hapticsEnabled = hapticsEnabled,
+                                    testTag = "transition_mode_out"
+                                )
+                            }
+                        }
+
+                        val filteredTransitions = remember(activeFilter, activeType) {
+                            TimelineTransitionType.entries.filter { tr ->
+                                when (activeFilter) {
+                                    MotionBrowserFilter.ALL -> true
+                                    MotionBrowserFilter.APPLIED_ONLY -> tr == activeType
+                                    MotionBrowserFilter.HIGH_INTENSITY -> tr != TimelineTransitionType.NONE
+                                    MotionBrowserFilter.SUBTLE_CLEAN -> tr == TimelineTransitionType.NONE || tr == TimelineTransitionType.CROSS_DISSOLVE || tr == TimelineTransitionType.DIP_TO_BLACK
+                                }
+                            }
+                        }
+                        LazyRow(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("motion_transitions_strip"),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            contentPadding = PaddingValues(horizontal = 2.dp)
+                        ) {
+                            items(filteredTransitions, key = { it.id }) { trType ->
                                 TimelineTransitionPreviewTile(
                                     transition = trType,
                                     liveBitmap = previewBmp,
@@ -632,7 +651,7 @@ fun StudioMotionPanel(
                                     phaseProvider = phaseProvider,
                                     selected = activeType == trType,
                                     fallbackDrawableRes = resolveOnboardingPreviewDrawable(trType.ordinal),
-                                    tileWidth = Dp.Unspecified,
+                                    tileWidth = 96.dp,
                                     onClick = {
                                         KimoHaptics.performSnapTick(view, hapticsEnabled)
                                         val nextSpec = activeSpec.copy(type = trType.id)
@@ -644,387 +663,389 @@ fun StudioMotionPanel(
                                         if (trType != TimelineTransitionType.NONE) {
                                             onPreviewMotionClip?.invoke(selectedClip.timelineStartUs)
                                         }
-                                    },
-                                    modifier = Modifier.weight(1f)
+                                    }
                                 )
                             }
-                            if (pair.size == 1) {
-                                Spacer(modifier = Modifier.weight(1f))
+                        }
+
+                        if (activeType != TimelineTransitionType.NONE) {
+                            var draftTransitionMs by remember(selectedClip.id, editingOutTransition, activeSpec.durationMs) {
+                                mutableLongStateOf(activeSpec.durationMs.coerceIn(150L, 1500L))
                             }
+                            StudioSlider(
+                                label = "Duration",
+                                valueText = "$draftTransitionMs ms",
+                                value = draftTransitionMs.toFloat().coerceIn(150f, 1500f),
+                                onValueChange = { ms ->
+                                    val clampedMs = ms.toLong().coerceIn(150L, 1500L)
+                                    draftTransitionMs = clampedMs
+                                    val nextSpec = activeSpec.copy(durationMs = clampedMs)
+                                    val dispatch = onPreviewClipTransitions ?: onUpdateClipTransitions
+                                    if (editingOutTransition) {
+                                        dispatch(selectedClip.inTransition, nextSpec)
+                                    } else {
+                                        dispatch(nextSpec, selectedClip.outTransition)
+                                    }
+                                },
+                                onValueChangeFinished = {
+                                    if (onPreviewClipTransitions != null) {
+                                        val nextSpec = activeSpec.copy(durationMs = draftTransitionMs)
+                                        if (editingOutTransition) {
+                                            onUpdateClipTransitions(selectedClip.inTransition, nextSpec)
+                                        } else {
+                                            onUpdateClipTransitions(nextSpec, selectedClip.outTransition)
+                                        }
+                                    }
+                                },
+                                valueRange = 150f..1500f,
+                                compact = true,
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "transition_duration_slider"
+                            )
                         }
                     }
                 }
 
-                if (activeType != TimelineTransitionType.NONE) {
-                    var draftTransitionMs by remember(selectedClip.id, editingOutTransition, activeSpec.durationMs) {
-                        mutableLongStateOf(activeSpec.durationMs.coerceIn(150L, 1500L))
+                MotionStudioSection.PRO -> {
+                    // Tracking + AI Analyze (injected cleanly from StudioFloatingToolPanelContent)
+                    if (trackingContent != null) {
+                        trackingContent()
                     }
-                    StudioSlider(
-                        label = "Duration",
-                        valueText = "$draftTransitionMs ms",
-                        value = draftTransitionMs.toFloat().coerceIn(150f, 1500f),
-                        onValueChange = { ms ->
-                            val clampedMs = ms.toLong().coerceIn(150L, 1500L)
-                            draftTransitionMs = clampedMs
-                            val nextSpec = activeSpec.copy(durationMs = clampedMs)
-                            val dispatch = onPreviewClipTransitions ?: onUpdateClipTransitions
-                            if (editingOutTransition) {
-                                dispatch(selectedClip.inTransition, nextSpec)
-                            } else {
-                                dispatch(nextSpec, selectedClip.outTransition)
-                            }
-                        },
-                        onValueChangeFinished = {
-                            if (onPreviewClipTransitions != null) {
-                                val nextSpec = activeSpec.copy(durationMs = draftTransitionMs)
-                                if (editingOutTransition) {
-                                    onUpdateClipTransitions(selectedClip.inTransition, nextSpec)
-                                } else {
-                                    onUpdateClipTransitions(nextSpec, selectedClip.outTransition)
-                                }
-                            }
-                        },
-                        valueRange = 150f..1500f,
-                        compact = true,
-                        hapticsEnabled = hapticsEnabled,
-                        testTag = "transition_duration_slider"
-                    )
-                }
-            }
 
-            // Section D: Keyframe Inspector + Interpolation Curve Editor
-            var showAdvancedCurve by remember(selectedClip.id) { mutableStateOf(false) }
-            val propKeyframes = remember(selectedClip.keyframes, selectedPropertyChoice.property) {
-                selectedClip.keyframes
-                    .filter { it.enabled && it.property == selectedPropertyChoice.property }
-                    .sortedBy { it.timeOffsetUs }
-            }
-            var selectedKfId by remember(selectedClip.id, selectedPropertyChoice.property) {
-                mutableStateOf<String?>(null)
-            }
-            val activeSelectedKf = propKeyframes.firstOrNull { it.id == selectedKfId }
-                ?: propKeyframes.firstOrNull { abs(it.timeOffsetUs - localTimeUs) <= 150_000L }
-            val prevKfUs = MotionCurveEvaluator.findPrevKeyframeTimelineUs(selectedClip, playheadUs)
-            val nextKfUs = MotionCurveEvaluator.findNextKeyframeTimelineUs(selectedClip, playheadUs)
-            val kfState = MotionCurveEvaluator.evaluateKeyframeButtonState(selectedClip, playheadUs)
-            val clipDurUs = TimelineEngine.clipDurationUs(selectedClip).coerceAtLeast(1L)
+                    // Keyframe Inspector + Interpolation Curve Editor
+                    var showAdvancedCurve by remember(selectedClip.id) { mutableStateOf(false) }
+                    val propKeyframes = remember(selectedClip.keyframes, selectedPropertyChoice.property) {
+                        selectedClip.keyframes
+                            .filter { it.enabled && it.property == selectedPropertyChoice.property }
+                            .sortedBy { it.timeOffsetUs }
+                    }
+                    var selectedKfId by remember(selectedClip.id, selectedPropertyChoice.property) {
+                        mutableStateOf<String?>(null)
+                    }
+                    val activeSelectedKf = propKeyframes.firstOrNull { it.id == selectedKfId }
+                        ?: propKeyframes.firstOrNull { abs(it.timeOffsetUs - localTimeUs) <= 150_000L }
+                    val prevKfUs = MotionCurveEvaluator.findPrevKeyframeTimelineUs(selectedClip, playheadUs)
+                    val nextKfUs = MotionCurveEvaluator.findNextKeyframeTimelineUs(selectedClip, playheadUs)
+                    val kfState = MotionCurveEvaluator.evaluateKeyframeButtonState(selectedClip, playheadUs)
+                    val clipDurUs = TimelineEngine.clipDurationUs(selectedClip).coerceAtLeast(1L)
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Keyframe Inspector",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = String.format("@ %.2fs • %d %s", localTimeUs / 1_000_000f, propKeyframes.size, selectedPropertyChoice.label),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    softWrap = false
-                )
-            }
-
-            StudioExpressiveButtonGroup(
-                items = KEYFRAME_PROPERTY_CHOICES,
-                selectedItem = selectedPropertyChoice,
-                labelFor = { it.label },
-                onSelect = { selectedPropertyChoice = it },
-                hapticsEnabled = hapticsEnabled,
-                testTagPrefix = "kf_property"
-            )
-
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(34.dp)
-                    .testTag("motion_kf_mini_timeline")
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 12.dp),
-                    contentAlignment = Alignment.CenterStart
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(2.dp)
-                            .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
-                    )
-                    val playheadFrac = (localTimeUs.toFloat() / clipDurUs.toFloat()).coerceIn(0f, 1f)
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(playheadFrac.coerceAtLeast(0.005f))
-                            .height(2.dp)
-                            .background(MaterialTheme.colorScheme.primary)
-                    )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (propKeyframes.isEmpty()) {
-                            Text(
-                                text = "Tap + Keyframe or pinch/drag preview to animate",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                        Text(
+                            text = "Keyframe Inspector",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = String.format("@ %.2fs • %d %s", localTimeUs / 1_000_000f, propKeyframes.size, selectedPropertyChoice.label),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+
+                    StudioExpressiveButtonGroup(
+                        items = KEYFRAME_PROPERTY_CHOICES,
+                        selectedItem = selectedPropertyChoice,
+                        labelFor = { it.label },
+                        onSelect = { selectedPropertyChoice = it },
+                        hapticsEnabled = hapticsEnabled,
+                        testTagPrefix = "kf_property"
+                    )
+
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(34.dp)
+                            .testTag("motion_kf_mini_timeline")
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 12.dp),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(2.dp)
+                                    .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
                             )
-                        } else {
-                            propKeyframes.forEachIndexed { idx, kf ->
-                                val isSelectedDiamond = kf.id == activeSelectedKf?.id
-                                Surface(
-                                    onClick = {
-                                        KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                        selectedKfId = kf.id
-                                        onSeekToUs?.invoke(selectedClip.timelineStartUs + kf.timeOffsetUs)
-                                    },
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = if (isSelectedDiamond) {
-                                        KimoDesign.colors.keyframeActive.copy(alpha = 0.22f)
-                                    } else {
-                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
-                                    },
-                                    border = BorderStroke(
-                                        1.dp,
-                                        if (isSelectedDiamond) KimoDesign.colors.keyframeActive else KimoDesign.colors.keyframeIdle
-                                    ),
-                                    modifier = Modifier.testTag("motion_kf_item_$idx")
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(7.dp)
-                                                .rotate(45f)
-                                                .background(if (isSelectedDiamond) KimoDesign.colors.keyframeActive else KimoDesign.colors.keyframeIdle)
-                                        )
-                                        Text(
-                                            text = String.format("%.1fs", kf.timeOffsetUs / 1_000_000f),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
+                            val playheadFrac = (localTimeUs.toFloat() / clipDurUs.toFloat()).coerceIn(0f, 1f)
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(playheadFrac.coerceAtLeast(0.005f))
+                                    .height(2.dp)
+                                    .background(MaterialTheme.colorScheme.primary)
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (propKeyframes.isEmpty()) {
+                                    Text(
+                                        text = "Tap + Keyframe or pinch/drag preview to animate",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                } else {
+                                    propKeyframes.forEachIndexed { idx, kf ->
+                                        val isSelectedDiamond = kf.id == activeSelectedKf?.id
+                                        Surface(
+                                            onClick = {
+                                                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                                selectedKfId = kf.id
+                                                onSeekToUs?.invoke(selectedClip.timelineStartUs + kf.timeOffsetUs)
+                                            },
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = if (isSelectedDiamond) {
+                                                KimoDesign.colors.keyframeActive.copy(alpha = 0.22f)
+                                            } else {
+                                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                                            },
+                                            border = BorderStroke(
+                                                1.dp,
+                                                if (isSelectedDiamond) KimoDesign.colors.keyframeActive else KimoDesign.colors.keyframeIdle
+                                            ),
+                                            modifier = Modifier.testTag("motion_kf_item_$idx")
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(7.dp)
+                                                        .rotate(45f)
+                                                        .background(if (isSelectedDiamond) KimoDesign.colors.keyframeActive else KimoDesign.colors.keyframeIdle)
+                                                )
+                                                Text(
+                                                    text = String.format("%.1fs", kf.timeOffsetUs / 1_000_000f),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-                }
-            }
 
-            val evaluatedValue = when (selectedPropertyChoice.property) {
-                KeyframeProperty.SCALE -> evaluatedTransform.scaleX
-                KeyframeProperty.TRANSLATE_X -> evaluatedTransform.translateX
-                KeyframeProperty.TRANSLATE_Y -> evaluatedTransform.translateY
-                KeyframeProperty.ROTATION -> evaluatedTransform.rotationDegrees
-                KeyframeProperty.OPACITY -> evaluatedTransform.opacity
-                KeyframeProperty.BLUR -> MotionCurveEvaluator.evaluateBlurAt(selectedClip, localTimeUs)
-                KeyframeProperty.VOLUME -> MotionCurveEvaluator.evaluateVolumeAt(selectedClip, localTimeUs)
-                KeyframeProperty.ANCHOR_X -> evaluatedTransform.anchorX
-                KeyframeProperty.ANCHOR_Y -> evaluatedTransform.anchorY
-                else -> 1f
-            }
-            val valueRange = when (selectedPropertyChoice.property) {
-                KeyframeProperty.SCALE -> 0.25f..3.0f
-                KeyframeProperty.TRANSLATE_X, KeyframeProperty.TRANSLATE_Y -> -0.95f..0.95f
-                KeyframeProperty.ROTATION -> -180f..180f
-                KeyframeProperty.OPACITY -> 0f..1f
-                KeyframeProperty.BLUR -> 0f..12f
-                KeyframeProperty.VOLUME -> 0f..2f
-                KeyframeProperty.ANCHOR_X, KeyframeProperty.ANCHOR_Y -> 0f..1f
-                else -> 0f..1f
-            }
-            var draftKfValue by remember(selectedClip.id, selectedPropertyChoice.property, localTimeUs, evaluatedValue) {
-                mutableFloatStateOf(evaluatedValue.coerceIn(valueRange.start, valueRange.endInclusive))
-            }
-            val formattedValue = when (selectedPropertyChoice.property) {
-                KeyframeProperty.OPACITY -> "${(draftKfValue * 100).toInt()}%"
-                KeyframeProperty.VOLUME -> "${(draftKfValue * 100).toInt()}%"
-                KeyframeProperty.SCALE -> String.format("%.2fx", draftKfValue)
-                KeyframeProperty.ROTATION -> "${draftKfValue.toInt()}°"
-                KeyframeProperty.BLUR -> String.format("%.1fpx", draftKfValue)
-                KeyframeProperty.ANCHOR_X, KeyframeProperty.ANCHOR_Y -> "${(draftKfValue * 100).toInt()}%"
-                else -> String.format("%.2f", draftKfValue)
-            }
-            StudioSlider(
-                label = "${selectedPropertyChoice.label} Value",
-                valueText = formattedValue,
-                value = draftKfValue,
-                valueRange = valueRange,
-                onValueChange = { draftKfValue = it },
-                onValueChangeFinished = {
-                    onAddKeyframeAtPlayhead(
-                        selectedPropertyChoice.property,
-                        draftKfValue,
-                        selectedCurve.easing
-                    )
-                },
-                testTag = "motion_kf_value_slider"
-            )
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                StudioIconButton(
-                    icon = AppIcons.ChevronLeft,
-                    contentDescription = "Previous keyframe",
-                    enabled = prevKfUs != null && onSeekToUs != null,
-                    onClick = { prevKfUs?.let { onSeekToUs?.invoke(it) } },
-                    hapticsEnabled = hapticsEnabled,
-                    testTag = "motion_kf_prev_button"
-                )
-                StudioBorderlessButton(
-                    text = if (kfState == KeyframeButtonState.KEYFRAME_AT_CURRENT_TIME) "Remove ◆" else "+ Keyframe",
-                    leadingIcon = if (kfState == KeyframeButtonState.KEYFRAME_AT_CURRENT_TIME) AppIcons.Sweep else AppIcons.Add,
-                    selected = true,
-                    tint = if (kfState == KeyframeButtonState.KEYFRAME_AT_CURRENT_TIME) KimoDesign.colors.destructive else null,
-                    onClick = {
-                        if (kfState == KeyframeButtonState.KEYFRAME_AT_CURRENT_TIME) {
-                            onRemoveKeyframesNearPlayhead()
-                        } else if (onToggleKeyframeAtPlayhead != null) {
-                            onToggleKeyframeAtPlayhead()
-                        } else {
+                    val evaluatedValue = when (selectedPropertyChoice.property) {
+                        KeyframeProperty.SCALE -> evaluatedTransform.scaleX
+                        KeyframeProperty.TRANSLATE_X -> evaluatedTransform.translateX
+                        KeyframeProperty.TRANSLATE_Y -> evaluatedTransform.translateY
+                        KeyframeProperty.ROTATION -> evaluatedTransform.rotationDegrees
+                        KeyframeProperty.OPACITY -> evaluatedTransform.opacity
+                        KeyframeProperty.BLUR -> MotionCurveEvaluator.evaluateBlurAt(selectedClip, localTimeUs)
+                        KeyframeProperty.VOLUME -> MotionCurveEvaluator.evaluateVolumeAt(selectedClip, localTimeUs)
+                        KeyframeProperty.ANCHOR_X -> evaluatedTransform.anchorX
+                        KeyframeProperty.ANCHOR_Y -> evaluatedTransform.anchorY
+                        else -> 1f
+                    }
+                    val valueRange = when (selectedPropertyChoice.property) {
+                        KeyframeProperty.SCALE -> 0.25f..3.0f
+                        KeyframeProperty.TRANSLATE_X, KeyframeProperty.TRANSLATE_Y -> -0.95f..0.95f
+                        KeyframeProperty.ROTATION -> -180f..180f
+                        KeyframeProperty.OPACITY -> 0f..1f
+                        KeyframeProperty.BLUR -> 0f..12f
+                        KeyframeProperty.VOLUME -> 0f..2f
+                        KeyframeProperty.ANCHOR_X, KeyframeProperty.ANCHOR_Y -> 0f..1f
+                        else -> 0f..1f
+                    }
+                    var draftKfValue by remember(selectedClip.id, selectedPropertyChoice.property, localTimeUs, evaluatedValue) {
+                        mutableFloatStateOf(evaluatedValue.coerceIn(valueRange.start, valueRange.endInclusive))
+                    }
+                    val formattedValue = when (selectedPropertyChoice.property) {
+                        KeyframeProperty.OPACITY -> "${(draftKfValue * 100).toInt()}%"
+                        KeyframeProperty.VOLUME -> "${(draftKfValue * 100).toInt()}%"
+                        KeyframeProperty.SCALE -> String.format("%.2fx", draftKfValue)
+                        KeyframeProperty.ROTATION -> "${draftKfValue.toInt()}°"
+                        KeyframeProperty.BLUR -> String.format("%.1fpx", draftKfValue)
+                        KeyframeProperty.ANCHOR_X, KeyframeProperty.ANCHOR_Y -> "${(draftKfValue * 100).toInt()}%"
+                        else -> String.format("%.2f", draftKfValue)
+                    }
+                    StudioSlider(
+                        label = "${selectedPropertyChoice.label} Value",
+                        valueText = formattedValue,
+                        value = draftKfValue,
+                        valueRange = valueRange,
+                        onValueChange = { draftKfValue = it },
+                        onValueChangeFinished = {
                             onAddKeyframeAtPlayhead(
                                 selectedPropertyChoice.property,
                                 draftKfValue,
                                 selectedCurve.easing
                             )
+                        },
+                        testTag = "motion_kf_value_slider"
+                    )
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        StudioIconButton(
+                            icon = AppIcons.ChevronLeft,
+                            contentDescription = "Previous keyframe",
+                            enabled = prevKfUs != null && onSeekToUs != null,
+                            onClick = { prevKfUs?.let { onSeekToUs?.invoke(it) } },
+                            hapticsEnabled = hapticsEnabled,
+                            testTag = "motion_kf_prev_button"
+                        )
+                        StudioBorderlessButton(
+                            text = if (kfState == KeyframeButtonState.KEYFRAME_AT_CURRENT_TIME) "Remove ◆" else "+ Keyframe",
+                            leadingIcon = if (kfState == KeyframeButtonState.KEYFRAME_AT_CURRENT_TIME) AppIcons.Sweep else AppIcons.Add,
+                            selected = true,
+                            tint = if (kfState == KeyframeButtonState.KEYFRAME_AT_CURRENT_TIME) KimoDesign.colors.destructive else null,
+                            onClick = {
+                                if (kfState == KeyframeButtonState.KEYFRAME_AT_CURRENT_TIME) {
+                                    onRemoveKeyframesNearPlayhead()
+                                } else if (onToggleKeyframeAtPlayhead != null) {
+                                    onToggleKeyframeAtPlayhead()
+                                } else {
+                                    onAddKeyframeAtPlayhead(
+                                        selectedPropertyChoice.property,
+                                        draftKfValue,
+                                        selectedCurve.easing
+                                    )
+                                }
+                            },
+                            hapticsEnabled = hapticsEnabled,
+                            testTag = "motion_add_keyframe_button"
+                        )
+                        StudioIconButton(
+                            icon = AppIcons.ChevronRight,
+                            contentDescription = "Next keyframe",
+                            enabled = nextKfUs != null && onSeekToUs != null,
+                            onClick = { nextKfUs?.let { onSeekToUs?.invoke(it) } },
+                            hapticsEnabled = hapticsEnabled,
+                            testTag = "motion_kf_next_button"
+                        )
+                        if (onCopyKeyframesAtPlayhead != null) {
+                            StudioBorderlessButton(
+                                text = "Copy",
+                                leadingIcon = AppIcons.Copy,
+                                enabled = hasKeyframeNearPlayhead,
+                                onClick = onCopyKeyframesAtPlayhead,
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "motion_kf_copy_button"
+                            )
                         }
-                    },
-                    hapticsEnabled = hapticsEnabled,
-                    testTag = "motion_add_keyframe_button"
-                )
-                StudioIconButton(
-                    icon = AppIcons.ChevronRight,
-                    contentDescription = "Next keyframe",
-                    enabled = nextKfUs != null && onSeekToUs != null,
-                    onClick = { nextKfUs?.let { onSeekToUs?.invoke(it) } },
-                    hapticsEnabled = hapticsEnabled,
-                    testTag = "motion_kf_next_button"
-                )
-                if (onCopyKeyframesAtPlayhead != null) {
-                    StudioBorderlessButton(
-                        text = "Copy",
-                        leadingIcon = AppIcons.Copy,
-                        enabled = hasKeyframeNearPlayhead,
-                        onClick = onCopyKeyframesAtPlayhead,
-                        hapticsEnabled = hapticsEnabled,
-                        testTag = "motion_kf_copy_button"
-                    )
-                }
-                if (onPasteKeyframesAtPlayhead != null) {
-                    StudioBorderlessButton(
-                        text = if (copiedKeyframesCount > 0) "Paste ($copiedKeyframesCount)" else "Paste",
-                        leadingIcon = AppIcons.Paste,
-                        enabled = copiedKeyframesCount > 0,
-                        onClick = onPasteKeyframesAtPlayhead,
-                        hapticsEnabled = hapticsEnabled,
-                        testTag = "motion_kf_paste_button"
-                    )
-                }
-                if (activeSelectedKf != null && onDeleteKeyframeById != null) {
-                    StudioBorderlessButton(
-                        text = "Delete",
-                        leadingIcon = AppIcons.Delete,
-                        tint = KimoDesign.colors.destructive,
-                        onClick = {
-                            onDeleteKeyframeById(activeSelectedKf.id)
-                            selectedKfId = null
-                        },
-                        hapticsEnabled = hapticsEnabled,
-                        testTag = "motion_kf_delete_selected_button"
-                    )
-                }
-                if (onResetKeyframeProperty != null) {
-                    StudioBorderlessButton(
-                        text = "Reset ${selectedPropertyChoice.label}",
-                        leadingIcon = AppIcons.Reset,
-                        onClick = { onResetKeyframeProperty(selectedPropertyChoice.property) },
-                        hapticsEnabled = hapticsEnabled,
-                        testTag = "motion_kf_reset_property_button"
-                    )
-                }
-            }
+                        if (onPasteKeyframesAtPlayhead != null) {
+                            StudioBorderlessButton(
+                                text = if (copiedKeyframesCount > 0) "Paste ($copiedKeyframesCount)" else "Paste",
+                                leadingIcon = AppIcons.Paste,
+                                enabled = copiedKeyframesCount > 0,
+                                onClick = onPasteKeyframesAtPlayhead,
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "motion_kf_paste_button"
+                            )
+                        }
+                        if (activeSelectedKf != null && onDeleteKeyframeById != null) {
+                            StudioBorderlessButton(
+                                text = "Delete",
+                                leadingIcon = AppIcons.Delete,
+                                tint = KimoDesign.colors.destructive,
+                                onClick = {
+                                    onDeleteKeyframeById(activeSelectedKf.id)
+                                    selectedKfId = null
+                                },
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "motion_kf_delete_selected_button"
+                            )
+                        }
+                        if (onResetKeyframeProperty != null) {
+                            StudioBorderlessButton(
+                                text = "Reset ${selectedPropertyChoice.label}",
+                                leadingIcon = AppIcons.Reset,
+                                onClick = { onResetKeyframeProperty(selectedPropertyChoice.property) },
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "motion_kf_reset_property_button"
+                            )
+                        }
+                    }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Motion Feel",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                StudioBorderlessButton(
-                    text = if (showAdvancedCurve) "Hide Graph" else "Edit Curve",
-                    leadingIcon = if (showAdvancedCurve) AppIcons.ExpandLess else AppIcons.ExpandMore,
-                    onClick = { showAdvancedCurve = !showAdvancedCurve },
-                    hapticsEnabled = hapticsEnabled,
-                    testTag = "motion_toggle_advanced_curve"
-                )
-            }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Motion Feel",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        StudioBorderlessButton(
+                            text = if (showAdvancedCurve) "Hide Graph" else "Edit Curve",
+                            leadingIcon = if (showAdvancedCurve) AppIcons.ExpandLess else AppIcons.ExpandMore,
+                            onClick = { showAdvancedCurve = !showAdvancedCurve },
+                            hapticsEnabled = hapticsEnabled,
+                            testTag = "motion_toggle_advanced_curve"
+                        )
+                    }
 
-            // Friendly human-language 1-tap ease curve presets (Smooth, Gentle Start, Gentle Stop, Punchy Whip, Bounce)
-            val friendlyPresets = remember {
-                listOf(
-                    Triple("Smooth", EasingSpec(com.kimo.core.model.EasingType.EASE_IN_OUT, 0.42f, 0f, 0.58f, 1f), "motion_curve_smooth"),
-                    Triple("Gentle Start", EasingSpec(com.kimo.core.model.EasingType.EASE_IN, 0.42f, 0f, 1f, 1f), "motion_curve_gentle_start"),
-                    Triple("Gentle Stop", EasingSpec(com.kimo.core.model.EasingType.EASE_OUT, 0f, 0f, 0.58f, 1f), "motion_curve_gentle_stop"),
-                    Triple("Punchy Whip", EasingSpec(com.kimo.core.model.EasingType.CUBIC_BEZIER, 0.85f, 0f, 0.15f, 1f), "motion_curve_whip"),
-                    Triple("Bounce", EasingSpec(com.kimo.core.model.EasingType.CUBIC_BEZIER, 0.34f, 1.56f, 0.64f, 1f), "motion_curve_bounce")
-                )
-            }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                friendlyPresets.forEach { (label, spec, tag) ->
-                    val isSelected = activeEasingLabel.equals(label, ignoreCase = true)
-                    com.kimo.design.components.StudioSelectableChip(
-                        label = label,
-                        selected = isSelected,
-                        onClick = {
-                            activeEasingSpec = spec
-                            activeEasingLabel = label
-                            onSelectEasingCurve(spec, label)
-                        },
-                        hapticsEnabled = hapticsEnabled,
-                        testTag = tag
-                    )
+                    val friendlyPresets = remember {
+                        listOf(
+                            Triple("Smooth", EasingSpec(com.kimo.core.model.EasingType.EASE_IN_OUT, 0.42f, 0f, 0.58f, 1f), "motion_curve_smooth"),
+                            Triple("Gentle Start", EasingSpec(com.kimo.core.model.EasingType.EASE_IN, 0.42f, 0f, 1f, 1f), "motion_curve_gentle_start"),
+                            Triple("Gentle Stop", EasingSpec(com.kimo.core.model.EasingType.EASE_OUT, 0f, 0f, 0.58f, 1f), "motion_curve_gentle_stop"),
+                            Triple("Punchy Whip", EasingSpec(com.kimo.core.model.EasingType.CUBIC_BEZIER, 0.85f, 0f, 0.15f, 1f), "motion_curve_whip"),
+                            Triple("Bounce", EasingSpec(com.kimo.core.model.EasingType.CUBIC_BEZIER, 0.34f, 1.56f, 0.64f, 1f), "motion_curve_bounce")
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        friendlyPresets.forEach { (label, spec, tag) ->
+                            val isSelected = activeEasingLabel.equals(label, ignoreCase = true)
+                            com.kimo.design.components.StudioSelectableChip(
+                                label = label,
+                                selected = isSelected,
+                                onClick = {
+                                    activeEasingSpec = spec
+                                    activeEasingLabel = label
+                                    onSelectEasingCurve(spec, label)
+                                },
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = tag
+                            )
+                        }
+                    }
+
+                    if (showAdvancedCurve) {
+                        KimoBezierCurveEditor(
+                            easing = activeEasingSpec,
+                            curveLabel = activeEasingLabel,
+                            hapticsEnabled = hapticsEnabled,
+                            onEasingChange = { nextSpec, nextLabel ->
+                                activeEasingSpec = nextSpec
+                                activeEasingLabel = nextLabel
+                                onSelectEasingCurve(nextSpec, nextLabel)
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 }
-            }
-
-            if (showAdvancedCurve) {
-                KimoBezierCurveEditor(
-                    easing = activeEasingSpec,
-                    curveLabel = activeEasingLabel,
-                    hapticsEnabled = hapticsEnabled,
-                    onEasingChange = { nextSpec, nextLabel ->
-                        activeEasingSpec = nextSpec
-                        activeEasingLabel = nextLabel
-                        onSelectEasingCurve(nextSpec, nextLabel)
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                )
             }
         }
 
@@ -1133,32 +1154,25 @@ fun StudioMotionPanel(
                 }
             }
 
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+            LazyRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("effects_horizontal_strip"),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(horizontal = 2.dp)
             ) {
-                filteredLooks.chunked(2).forEach { pair ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        pair.forEach { preset ->
-                            val isActive = selectedClip.effects.any { it.effectType == preset.effectType && it.enabled }
-                            LiveVisualEffectPreviewTile(
-                                preset = preset,
-                                previewModel = previewModel,
-                                selected = isActive,
-                                onClick = {
-                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                    onToggleEffect(preset)
-                                },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                        if (pair.size == 1) {
-                            Spacer(modifier = Modifier.weight(1f))
-                        }
-                    }
+                items(filteredLooks, key = { it.effectType }) { preset ->
+                    val isActive = selectedClip.effects.any { it.effectType == preset.effectType && it.enabled }
+                    LiveVisualEffectPreviewTile(
+                        preset = preset,
+                        previewModel = previewModel,
+                        selected = isActive,
+                        onClick = {
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            onToggleEffect(preset)
+                        },
+                        modifier = Modifier.width(88.dp)
+                    )
                 }
             }
 
@@ -1166,30 +1180,54 @@ fun StudioMotionPanel(
                 spec.enabled && VisualEffectPresetId.entries.any { it.effectType == spec.effectType }
             }
             if (activePresetEffects.isNotEmpty()) {
-                activePresetEffects.forEach { effect ->
-                    val presetName = VisualEffectPresetId.entries
-                        .firstOrNull { it.effectType == effect.effectType }
-                        ?.label ?: effect.effectType
-                    var draftEffectIntensity by remember(selectedClip.id, effect.effectType, effect.intensity) {
-                        mutableFloatStateOf(effect.intensity.coerceIn(0.05f, 1f))
-                    }
-                    StudioSlider(
-                        label = "$presetName Strength",
-                        valueText = "${(draftEffectIntensity * 100).toInt()}%",
-                        value = draftEffectIntensity,
-                        valueRange = 0.05f..1f,
-                        onValueChange = { nextIntensity ->
-                            draftEffectIntensity = nextIntensity
-                            (onPreviewEffectIntensity ?: onUpdateEffectIntensity)(effect.effectType, nextIntensity)
-                        },
-                        onValueChangeFinished = {
-                            if (onPreviewEffectIntensity != null) {
-                                onUpdateEffectIntensity(effect.effectType, draftEffectIntensity)
-                            }
-                        },
-                        testTag = "effect_slider_${effect.effectType}"
-                    )
+                var selectedEffectType by remember(selectedClip.id, activePresetEffects.size) {
+                    mutableStateOf(activePresetEffects.last().effectType)
                 }
+                val focusedEffect = activePresetEffects.firstOrNull { it.effectType == selectedEffectType }
+                    ?: activePresetEffects.last()
+
+                if (activePresetEffects.size > 1) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        activePresetEffects.forEach { eff ->
+                            val label = VisualEffectPresetId.entries.firstOrNull { it.effectType == eff.effectType }?.label ?: eff.effectType
+                            com.kimo.design.components.StudioSelectableChip(
+                                label = label,
+                                selected = eff.effectType == focusedEffect.effectType,
+                                onClick = { selectedEffectType = eff.effectType },
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "effect_focus_chip_${eff.effectType}"
+                            )
+                        }
+                    }
+                }
+
+                val presetName = VisualEffectPresetId.entries
+                    .firstOrNull { it.effectType == focusedEffect.effectType }
+                    ?.label ?: focusedEffect.effectType
+                var draftEffectIntensity by remember(selectedClip.id, focusedEffect.effectType, focusedEffect.intensity) {
+                    mutableFloatStateOf(focusedEffect.intensity.coerceIn(0.05f, 1f))
+                }
+                StudioSlider(
+                    label = "$presetName Strength",
+                    valueText = "${(draftEffectIntensity * 100).toInt()}%",
+                    value = draftEffectIntensity,
+                    valueRange = 0.05f..1f,
+                    onValueChange = { nextIntensity ->
+                        draftEffectIntensity = nextIntensity
+                        (onPreviewEffectIntensity ?: onUpdateEffectIntensity)(focusedEffect.effectType, nextIntensity)
+                    },
+                    onValueChangeFinished = {
+                        if (onPreviewEffectIntensity != null) {
+                            onUpdateEffectIntensity(focusedEffect.effectType, draftEffectIntensity)
+                        }
+                    },
+                    testTag = "effect_slider_${focusedEffect.effectType}"
+                )
             }
         }
     }

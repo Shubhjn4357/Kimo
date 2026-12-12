@@ -288,6 +288,7 @@ internal fun PrivacyBlurSubPanel(
     regions: List<PrivacyBlurRegion>,
     selectedRegionId: String?,
     isEditMode: Boolean,
+    showFineTune: Boolean = true,
     trackingProgress: Float?,
     hapticsEnabled: Boolean,
     onToggleEditMode: (Boolean) -> Unit,
@@ -310,15 +311,6 @@ internal fun PrivacyBlurSubPanel(
             .horizontalScroll(rememberScrollState())
     ) {
         StudioSelectableChip(
-            label = "+ Blur Box",
-            selected = false,
-            onClick = {
-                KimoHaptics.performConfirm(view, hapticsEnabled)
-                onAddBlurBox()
-            },
-            testTag = "privacy_add_box_chip"
-        )
-        StudioSelectableChip(
             label = if (trackingProgress != null) "Scanning ${(trackingProgress * 100f).roundToInt()}%" else "Auto-Blur Faces",
             selected = trackingProgress != null,
             onClick = {
@@ -328,6 +320,15 @@ internal fun PrivacyBlurSubPanel(
                 }
             },
             testTag = "privacy_auto_faces_chip"
+        )
+        StudioSelectableChip(
+            label = "+ Blur Box",
+            selected = false,
+            onClick = {
+                KimoHaptics.performConfirm(view, hapticsEnabled)
+                onAddBlurBox()
+            },
+            testTag = "privacy_add_box_chip"
         )
         if (regions.isNotEmpty()) {
             StudioSelectableChip(
@@ -356,7 +357,7 @@ internal fun PrivacyBlurSubPanel(
 
     if (regions.isEmpty()) {
         Text(
-            text = "Tap Auto-Blur Faces to mask every face across frames, or + Blur Box to pixelate/blur a custom license plate or badge.",
+            text = "Tap Auto-Blur Faces to mask every face across frames, or + Blur Box to pixelate/blur a custom area.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(vertical = 4.dp)
@@ -395,39 +396,41 @@ internal fun PrivacyBlurSubPanel(
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
         ) {
-            PrivacyBlurStyle.entries.forEach { style ->
+            if (showFineTune) {
+                PrivacyBlurStyle.entries.forEach { style ->
+                    StudioSelectableChip(
+                        label = style.label,
+                        selected = activeRegion.style == style,
+                        onClick = {
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            onUpdateRegion(activeRegion.copy(style = style), true)
+                        },
+                        testTag = "privacy_style_${style.name.lowercase()}"
+                    )
+                }
+                PrivacyBlurShape.entries.forEach { shape ->
+                    StudioSelectableChip(
+                        label = shape.label,
+                        selected = activeRegion.shape == shape,
+                        onClick = {
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            onUpdateRegion(activeRegion.copy(shape = shape), true)
+                        },
+                        testTag = "privacy_shape_${shape.name.lowercase()}"
+                    )
+                }
                 StudioSelectableChip(
-                    label = style.label,
-                    selected = activeRegion.style == style,
+                    label = "Track Box",
+                    selected = activeRegion.keyframes.size > 1,
                     onClick = {
-                        KimoHaptics.performSnapTick(view, hapticsEnabled)
-                        onUpdateRegion(activeRegion.copy(style = style), true)
+                        if (trackingProgress == null) {
+                            KimoHaptics.performConfirm(view, hapticsEnabled)
+                            onTrackSelectedBox(activeRegion)
+                        }
                     },
-                    testTag = "privacy_style_${style.name.lowercase()}"
+                    testTag = "privacy_track_selected_chip"
                 )
             }
-            PrivacyBlurShape.entries.forEach { shape ->
-                StudioSelectableChip(
-                    label = shape.label,
-                    selected = activeRegion.shape == shape,
-                    onClick = {
-                        KimoHaptics.performSnapTick(view, hapticsEnabled)
-                        onUpdateRegion(activeRegion.copy(shape = shape), true)
-                    },
-                    testTag = "privacy_shape_${shape.name.lowercase()}"
-                )
-            }
-            StudioSelectableChip(
-                label = "Track Box",
-                selected = activeRegion.keyframes.size > 1,
-                onClick = {
-                    if (trackingProgress == null) {
-                        KimoHaptics.performConfirm(view, hapticsEnabled)
-                        onTrackSelectedBox(activeRegion)
-                    }
-                },
-                testTag = "privacy_track_selected_chip"
-            )
             StudioSelectableChip(
                 label = "Remove",
                 selected = false,
@@ -447,13 +450,15 @@ internal fun PrivacyBlurSubPanel(
             onValueChange = { next -> onUpdateRegion(activeRegion.copy(intensity = next), true) },
             testTag = "privacy_intensity_slider"
         )
-        StudioSlider(
-            label = "Edge Feather",
-            value = activeRegion.feather,
-            valueRange = 0f..1f,
-            valueText = "${(activeRegion.feather * 100f).roundToInt()}%",
-            onValueChange = { next -> onUpdateRegion(activeRegion.copy(feather = next), true) },
-            testTag = "privacy_feather_slider"
-        )
+        if (showFineTune) {
+            StudioSlider(
+                label = "Edge Feather",
+                value = activeRegion.feather,
+                valueRange = 0f..1f,
+                valueText = "${(activeRegion.feather * 100f).roundToInt()}%",
+                onValueChange = { next -> onUpdateRegion(activeRegion.copy(feather = next), true) },
+                testTag = "privacy_feather_slider"
+            )
+        }
     }
 }

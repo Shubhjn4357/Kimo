@@ -654,7 +654,14 @@ internal fun StudioMainWorkspacePane(
     onSlipDragCancel: (() -> Unit)? = null,
     onSlideDragPreview: ((String, String, Long) -> Unit)? = null,
     onSlideDragCommit: ((String, String, Long) -> Unit)? = null,
-    onSlideDragCancel: (() -> Unit)? = null
+    onSlideDragCancel: (() -> Unit)? = null,
+    onResetChromaKey: (() -> Unit)? = null,
+    onResetMotionTrack: (() -> Unit)? = null,
+    onResetPrivacyBlur: (() -> Unit)? = null,
+    onResetDoodleDraw: (() -> Unit)? = null,
+    onDismissDoodleDraw: (() -> Unit)? = null,
+    onResetAudioEnvelope: (() -> Unit)? = null,
+    onResetCompoundMultiSelect: (() -> Unit)? = null
 ) {
     val isTimelineHidden = timelineHeightFraction <= 0.01f
     val timelineWeight = timelineHeightFraction.coerceIn(0.14f, TIMELINE_MAX_FRACTION)
@@ -769,6 +776,19 @@ internal fun StudioMainWorkspacePane(
                 onQuickAutoReframe = onQuickAutoReframe,
                 slipPreview = slipPreview,
                 slidePreview = slidePreview,
+                isAudioEnvelopeEditMode = isAudioEnvelopeEditMode,
+                isCompoundMultiSelectMode = isCompoundMultiSelectMode,
+                multiSelectedCount = multiSelectedClipIds.size,
+                onResetChromaKey = onResetChromaKey,
+                onResetMotionTrack = onResetMotionTrack,
+                onResetPrivacyBlur = onResetPrivacyBlur,
+                onDismissMaskEdit = { onActiveToolChange(null) },
+                onResetDoodleDraw = onResetDoodleDraw,
+                onDismissDoodleDraw = onDismissDoodleDraw ?: { onActiveToolChange(null) },
+                onResetAudioEnvelope = onResetAudioEnvelope,
+                onDismissAudioEnvelope = { onToggleAudioEnvelopeEditMode?.invoke(false) },
+                onResetCompoundMultiSelect = onResetCompoundMultiSelect,
+                onDismissCompoundMultiSelect = { onToggleCompoundMultiSelectMode?.invoke(false) },
                 modifier = canvasModifier
             )
         }
@@ -853,87 +873,6 @@ internal fun StudioMainWorkspacePane(
         }
 
         @Composable
-        fun SelectedClipToolbarBlock() {
-            val clip = selectedClip ?: return
-            val trackType = selectedTrackType ?: return
-            val kfState = MotionCurveEvaluator.evaluateKeyframeButtonState(clip = clip, playheadUs = playheadUs)
-            StudioCanvasFloatingToolbar(
-                trackType = trackType,
-                isTrackLocked = selectedTrack?.locked == true,
-                hasKeyframeAtPlayhead = kfState == KeyframeButtonState.KEYFRAME_AT_CURRENT_TIME,
-                keyframeButtonState = kfState,
-                selectedLabel = clip.label.ifBlank { StudioContextualTools.contextBadgeLabel(trackType) },
-                onDismissSelection = { onSelectClip(null, null) },
-                hapticsEnabled = hapticsEnabled,
-                onActionKeyframe = { onToggleKeyframeAtPlayhead(playheadUs) },
-                onActionReplace = {
-                    onPausePlayback()
-                    if (trackType.isAudioTrack) {
-                        onOpenSoundLibraryDrawer(clip.id)
-                    } else {
-                        onOpenMediaLibraryDrawer()
-                    }
-                },
-                onActionDuplicate = onDuplicateSelectedClip,
-                onActionToggleLock = { selectedTrackId?.let(onToggleTrackLock) },
-                onActionDelete = {
-                    if (trackType.isAudioTrack) {
-                        onRequestDeleteClipConfirm()
-                    } else {
-                        selectedTrackId?.let { tid ->
-                            onActiveToolChange(null)
-                            onDeleteClipById(tid, clip.id)
-                        }
-                    }
-                },
-                onActionMore = {
-                    onActiveToolChange(if (trackType.isAudioTrack) StudioToolOption.AUDIO else StudioToolOption.TRANSFORM)
-                },
-                onActionEditText = {
-                    if (trackType == TrackType.SUBTITLE) {
-                        onActiveToolChange(null)
-                        onPausePlayback()
-                        onOpenSubtitlesDrawer()
-                    } else {
-                        onActiveToolChange(StudioToolOption.EDIT_TEXT)
-                    }
-                },
-                onActionStyleText = {
-                    onActiveToolChange(
-                        if (trackType == TrackType.SUBTITLE) StudioToolOption.SUBTITLES else StudioToolOption.LOOKS
-                    )
-                },
-                onActionAnimateLayer = { onActiveToolChange(StudioToolOption.MOTION) },
-                onActionPositionLayer = { onActiveToolChange(StudioToolOption.TRANSFORM) },
-                onActionAudioVolume = { onActiveToolChange(StudioToolOption.AUDIO) },
-                onActionAudioFade = { onActiveToolChange(StudioToolOption.AUDIO) },
-                onActionAudioDenoise = {
-                    onPausePlayback()
-                    onOpenAudioDrawer(AudioStudioTab.DENOISE)
-                },
-                onActionAudioSpeed = { onActiveToolChange(StudioToolOption.AUDIO) },
-                onActionBringForward = { onShiftClipLayerOrder(true) },
-                onActionSendBack = { onShiftClipLayerOrder(false) },
-                isCompoundClip = clip.compoundSpecId != null,
-                onActionEnterCompound = {
-                    val tid = selectedTrackId
-                    if (tid != null && clip.compoundSpecId != null) {
-                        onActiveToolChange(null)
-                        onEnterCompoundClip?.invoke(tid, clip.id)
-                    }
-                },
-                onActionUngroupCompound = {
-                    val tid = selectedTrackId
-                    if (tid != null && clip.compoundSpecId != null) {
-                        onActiveToolChange(null)
-                        onUngroupCompoundClip?.invoke(tid, clip.id)
-                    }
-                },
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-
-        @Composable
         fun TimelineBlock(timelineModifier: Modifier) {
             StudioTimelineSection(
                 project = project,
@@ -971,7 +910,31 @@ internal fun StudioMainWorkspacePane(
                     }
                 },
                 onClearSelection = { onSelectClip(null, null) },
-                selectionActionBar = { SelectedClipToolbarBlock() },
+                selectionActionBar = null,
+                onDuplicateSelectedClip = onDuplicateSelectedClip,
+                onReplaceSelectedClip = {
+                    val clip = selectedClip ?: return@StudioTimelineSection
+                    val trackType = selectedTrackType ?: return@StudioTimelineSection
+                    onPausePlayback()
+                    if (trackType.isAudioTrack) {
+                        onOpenSoundLibraryDrawer(clip.id)
+                    } else {
+                        onOpenMediaLibraryDrawer()
+                    }
+                },
+                onShiftClipLayerOrder = onShiftClipLayerOrder,
+                onDeleteSelectedClip = {
+                    val clip = selectedClip ?: return@StudioTimelineSection
+                    val trackType = selectedTrackType ?: return@StudioTimelineSection
+                    if (trackType.isAudioTrack) {
+                        onRequestDeleteClipConfirm()
+                    } else {
+                        selectedTrackId?.let { tid ->
+                            onActiveToolChange(null)
+                            onDeleteClipById(tid, clip.id)
+                        }
+                    }
+                },
                 splitPulseNonce = splitPulseNonce,
                 splitCutUs = lastSplitCutUs,
                 onMoveClipAcrossTracks = { srcTrackId, clipId, dstTrackId, newStartUs, createStack ->
@@ -1152,6 +1115,8 @@ internal fun BoxScope.StudioBottomDockAndOverlays(
     contextualTools: List<StudioToolOption>,
     activeTool: StudioToolOption?,
     forceGlobalTools: Boolean,
+    activeGlobalHub: StudioGlobalHub?,
+    isSelectedTrackLocked: Boolean,
     activeAudioSpec: AudioEnhancementSpec,
     subtitleDisplayMode: SubtitleDisplayMode,
     thumbnailsByAssetId: Map<String, List<String>>,
@@ -1170,8 +1135,15 @@ internal fun BoxScope.StudioBottomDockAndOverlays(
     onSeekToUs: (Long) -> Unit,
     onScrubToUs: (Long) -> Unit = onSeekToUs,
     onScrubEnd: (Long) -> Unit = onSeekToUs,
+    onActiveGlobalHubChange: (StudioGlobalHub?) -> Unit,
     onToggleGlobalTools: () -> Unit,
     onSelectTool: (StudioToolOption) -> Unit,
+    onOpenAddTextDialog: () -> Unit,
+    onOpenBrandKitDrawer: () -> Unit,
+    onReplaceSelectedClip: () -> Unit,
+    onDuplicateSelectedClip: () -> Unit,
+    onToggleSelectedTrackLock: () -> Unit,
+    onShiftClipLayerOrder: (Boolean) -> Unit,
     onToggleTeleprompter: () -> Unit,
     onToggleMonitorVideo: () -> Unit,
     onStartRecording: () -> Unit,
@@ -1257,15 +1229,23 @@ internal fun BoxScope.StudioBottomDockAndOverlays(
                 if (project.activeFrame?.isActive == true || project.splitCollage != null) add(StudioToolOption.FRAMES)
             }
         }
-        StudioContextualBottomBar(
-            tools = contextualTools,
+        StudioSmartBottomDock(
             activeTool = activeTool,
             selectedTrackType = selectedTrackType,
             forceGlobalTools = forceGlobalTools,
+            activeGlobalHub = activeGlobalHub,
+            isSelectedTrackLocked = isSelectedTrackLocked,
             hapticsEnabled = hapticsEnabled,
             modifiedTools = modifiedTools,
+            onActiveGlobalHubChange = onActiveGlobalHubChange,
             onToggleGlobalTools = onToggleGlobalTools,
             onSelectTool = onSelectTool,
+            onOpenAddTextDialog = onOpenAddTextDialog,
+            onOpenBrandKitDrawer = onOpenBrandKitDrawer,
+            onReplaceSelectedClip = onReplaceSelectedClip,
+            onDuplicateSelectedClip = onDuplicateSelectedClip,
+            onToggleSelectedTrackLock = onToggleSelectedTrackLock,
+            onShiftClipLayerOrder = onShiftClipLayerOrder,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .widthIn(max = 820.dp)

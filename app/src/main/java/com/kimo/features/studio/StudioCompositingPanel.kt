@@ -52,6 +52,7 @@ import com.kimo.core.model.VideoMaskSpec
 import com.kimo.core.rendering.StudioCompositingEngine.toComposeBlendMode
 import com.kimo.core.ui.icons.AppIcons
 import com.kimo.core.ui.icons.EditorIcons
+import com.kimo.design.components.EditsUnderlineTabRow
 import com.kimo.design.components.StudioExpressiveButtonGroup
 import com.kimo.design.components.StudioSelectableChip
 import com.kimo.design.components.StudioSlider
@@ -66,6 +67,11 @@ enum class StudioCompositeTab(val label: String) {
     MASK("Mask"),
     CHROMA("Chroma"),
     PRIVACY("Privacy")
+}
+
+enum class CompositeDetailTier(val label: String) {
+    ESSENTIALS("Essentials"),
+    FINE_TUNE("Fine Tune")
 }
 
 private val CHROMA_PRESET_COLORS = listOf(
@@ -110,6 +116,8 @@ fun StudioCompositingPanel(
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
+    var detailTier by rememberSaveable { mutableStateOf(CompositeDetailTier.ESSENTIALS) }
+    val showFineTune = detailTier == CompositeDetailTier.FINE_TUNE
 
     Column(
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -117,7 +125,7 @@ fun StudioCompositingPanel(
             .fillMaxWidth()
             .testTag("studio_compositing_panel")
     ) {
-        // Header row: 3-way segmented pill + "+ Adjust" Global Adjustment Layer shortcut
+        // Header row: 4-way segmented pill + "+ Adjust" Global Adjustment Layer shortcut
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -182,6 +190,17 @@ fun StudioCompositingPanel(
             return@Column
         }
 
+        if (activeTab != StudioCompositeTab.BLEND) {
+            EditsUnderlineTabRow(
+                items = CompositeDetailTier.entries,
+                selectedItem = detailTier,
+                labelProvider = { it.label },
+                onSelect = { detailTier = it },
+                hapticsEnabled = hapticsEnabled,
+                testTagPrefix = "composite_detail_tier_tab"
+            )
+        }
+
         when (activeTab) {
             StudioCompositeTab.BLEND -> {
                 BlendModeSubPanel(
@@ -195,6 +214,7 @@ fun StudioCompositingPanel(
                 VideoMaskSubPanel(
                     mask = evaluatedMask,
                     hasMaskKeyframeAtPlayhead = hasMaskKeyframeAtPlayhead,
+                    showFineTune = showFineTune,
                     hapticsEnabled = hapticsEnabled,
                     onUpdateVideoMask = onUpdateVideoMask,
                     onToggleMaskKeyframe = onToggleMaskKeyframe
@@ -204,6 +224,7 @@ fun StudioCompositingPanel(
                 ChromaKeySubPanel(
                     chromaKey = selectedClip.chromaKey,
                     isEyedropperActive = isChromaEyedropperActive,
+                    showFineTune = showFineTune,
                     hapticsEnabled = hapticsEnabled,
                     onUpdateChromaKey = onUpdateChromaKey,
                     onToggleEyedropper = onToggleChromaEyedropper
@@ -214,6 +235,7 @@ fun StudioCompositingPanel(
                     regions = selectedClip.privacyBlurRegions,
                     selectedRegionId = selectedPrivacyRegionId,
                     isEditMode = isPrivacyEditMode,
+                    showFineTune = showFineTune,
                     trackingProgress = privacyTrackingProgress,
                     hapticsEnabled = hapticsEnabled,
                     onToggleEditMode = onTogglePrivacyEditMode,
@@ -311,6 +333,7 @@ private fun BlendModeSubPanel(
 private fun VideoMaskSubPanel(
     mask: VideoMaskSpec,
     hasMaskKeyframeAtPlayhead: Boolean,
+    showFineTune: Boolean,
     hapticsEnabled: Boolean,
     onUpdateVideoMask: (VideoMaskSpec, Boolean) -> Unit,
     onToggleMaskKeyframe: () -> Unit
@@ -430,15 +453,17 @@ private fun VideoMaskSubPanel(
                 },
                 testTag = "mask_panel_invert_chip"
             )
-            StudioSelectableChip(
-                label = if (hasMaskKeyframeAtPlayhead) "Keyed ◆" else "Keyframe ◇",
-                selected = hasMaskKeyframeAtPlayhead,
-                onClick = {
-                    KimoHaptics.performConfirm(view, hapticsEnabled)
-                    onToggleMaskKeyframe()
-                },
-                testTag = "mask_panel_keyframe_chip"
-            )
+            if (showFineTune) {
+                StudioSelectableChip(
+                    label = if (hasMaskKeyframeAtPlayhead) "Keyed ◆" else "Keyframe ◇",
+                    selected = hasMaskKeyframeAtPlayhead,
+                    onClick = {
+                        KimoHaptics.performConfirm(view, hapticsEnabled)
+                        onToggleMaskKeyframe()
+                    },
+                    testTag = "mask_panel_keyframe_chip"
+                )
+            }
             Spacer(modifier = Modifier.weight(1f))
             StudioSelectableChip(
                 label = "Reset",
@@ -459,23 +484,25 @@ private fun VideoMaskSubPanel(
             onValueChange = { next -> onUpdateVideoMask(mask.copy(feather = next), true) },
             testTag = "mask_panel_feather_slider"
         )
-        StudioSlider(
-            label = "Rotation",
-            value = mask.rotationDegrees,
-            valueRange = -180f..180f,
-            valueText = "${mask.rotationDegrees.roundToInt()}°",
-            onValueChange = { next -> onUpdateVideoMask(mask.copy(rotationDegrees = next), true) },
-            testTag = "mask_panel_rotation_slider"
-        )
-        if (mask.shape == VideoMaskShape.RECTANGLE) {
+        if (showFineTune) {
             StudioSlider(
-                label = "Corner Radius",
-                value = mask.cornerRadius,
-                valueRange = 0f..0.5f,
-                valueText = "${(mask.cornerRadius * 200f).roundToInt()}%",
-                onValueChange = { next -> onUpdateVideoMask(mask.copy(cornerRadius = next), true) },
-                testTag = "mask_panel_corner_slider"
+                label = "Rotation",
+                value = mask.rotationDegrees,
+                valueRange = -180f..180f,
+                valueText = "${mask.rotationDegrees.roundToInt()}°",
+                onValueChange = { next -> onUpdateVideoMask(mask.copy(rotationDegrees = next), true) },
+                testTag = "mask_panel_rotation_slider"
             )
+            if (mask.shape == VideoMaskShape.RECTANGLE) {
+                StudioSlider(
+                    label = "Corner Radius",
+                    value = mask.cornerRadius,
+                    valueRange = 0f..0.5f,
+                    valueText = "${(mask.cornerRadius * 200f).roundToInt()}%",
+                    onValueChange = { next -> onUpdateVideoMask(mask.copy(cornerRadius = next), true) },
+                    testTag = "mask_panel_corner_slider"
+                )
+            }
         }
     }
 }
@@ -484,6 +511,7 @@ private fun VideoMaskSubPanel(
 private fun ChromaKeySubPanel(
     chromaKey: ChromaKeySpec,
     isEyedropperActive: Boolean,
+    showFineTune: Boolean,
     hapticsEnabled: Boolean,
     onUpdateChromaKey: (ChromaKeySpec, Boolean) -> Unit,
     onToggleEyedropper: (Boolean) -> Unit
@@ -517,18 +545,20 @@ private fun ChromaKeySubPanel(
             },
             testTag = "chroma_eyedropper_chip"
         )
-        StudioSelectableChip(
-            label = if (chromaKey.showAlphaMatte) "Matte: B&W" else "Matte View",
-            selected = chromaKey.showAlphaMatte,
-            onClick = {
-                KimoHaptics.performSnapTick(view, hapticsEnabled)
-                onUpdateChromaKey(
-                    chromaKey.copy(enabled = true, showAlphaMatte = !chromaKey.showAlphaMatte),
-                    true
-                )
-            },
-            testTag = "chroma_matte_view_chip"
-        )
+        if (showFineTune) {
+            StudioSelectableChip(
+                label = if (chromaKey.showAlphaMatte) "Matte: B&W" else "Matte View",
+                selected = chromaKey.showAlphaMatte,
+                onClick = {
+                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                    onUpdateChromaKey(
+                        chromaKey.copy(enabled = true, showAlphaMatte = !chromaKey.showAlphaMatte),
+                        true
+                    )
+                },
+                testTag = "chroma_matte_view_chip"
+            )
+        }
     }
 
     // Swatch strip: current sampled color + quick Green/Blue/Magenta/Amber presets
@@ -583,21 +613,23 @@ private fun ChromaKeySubPanel(
             onValueChange = { next -> onUpdateChromaKey(chromaKey.copy(strength = next), true) },
             testTag = "chroma_strength_slider"
         )
-        StudioSlider(
-            label = "Edge Feather",
-            value = chromaKey.feather,
-            valueRange = 0f..1f,
-            valueText = "${(chromaKey.feather * 100f).roundToInt()}%",
-            onValueChange = { next -> onUpdateChromaKey(chromaKey.copy(feather = next), true) },
-            testTag = "chroma_feather_slider"
-        )
-        StudioSlider(
-            label = "Spill Suppress",
-            value = chromaKey.spillSuppression,
-            valueRange = 0f..1f,
-            valueText = "${(chromaKey.spillSuppression * 100f).roundToInt()}%",
-            onValueChange = { next -> onUpdateChromaKey(chromaKey.copy(spillSuppression = next), true) },
-            testTag = "chroma_spill_slider"
-        )
+        if (showFineTune) {
+            StudioSlider(
+                label = "Edge Feather",
+                value = chromaKey.feather,
+                valueRange = 0f..1f,
+                valueText = "${(chromaKey.feather * 100f).roundToInt()}%",
+                onValueChange = { next -> onUpdateChromaKey(chromaKey.copy(feather = next), true) },
+                testTag = "chroma_feather_slider"
+            )
+            StudioSlider(
+                label = "Spill Suppress",
+                value = chromaKey.spillSuppression,
+                valueRange = 0f..1f,
+                valueText = "${(chromaKey.spillSuppression * 100f).roundToInt()}%",
+                onValueChange = { next -> onUpdateChromaKey(chromaKey.copy(spillSuppression = next), true) },
+                testTag = "chroma_spill_slider"
+            )
+        }
     }
 }

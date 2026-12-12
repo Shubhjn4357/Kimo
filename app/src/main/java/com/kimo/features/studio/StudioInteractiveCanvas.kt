@@ -200,6 +200,21 @@ fun StudioInteractiveCanvas(
     onQuickAutoReframe: (() -> Unit)? = null,
     slipPreview: TimelineEngine.SlipPreviewState? = null,
     slidePreview: TimelineEngine.SlidePreviewState? = null,
+    isAudioEnvelopeEditMode: Boolean = false,
+    isCompoundMultiSelectMode: Boolean = false,
+    multiSelectedCount: Int = 0,
+    onResetChromaKey: (() -> Unit)? = null,
+    onResetMotionTrack: (() -> Unit)? = null,
+    onResetPrivacyBlur: (() -> Unit)? = null,
+    onResetHslBandTouch: (() -> Unit)? = null,
+    onResetVideoMask: (() -> Unit)? = null,
+    onDismissMaskEdit: (() -> Unit)? = null,
+    onResetDoodleDraw: (() -> Unit)? = null,
+    onDismissDoodleDraw: (() -> Unit)? = null,
+    onResetAudioEnvelope: (() -> Unit)? = null,
+    onDismissAudioEnvelope: (() -> Unit)? = null,
+    onResetCompoundMultiSelect: (() -> Unit)? = null,
+    onDismissCompoundMultiSelect: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
@@ -1845,12 +1860,49 @@ fun StudioInteractiveCanvas(
                 }
                 // 6b. Phase 1 Interactive On-Canvas Video Mask Manipulator & 4x Chroma Key Loupe
                 val compositingTargetLayer = selectedLayer?.takeIf { it.trackType.isVisualTrack } ?: baseVideoLayer
-                if (isMaskEditMode && compositingTargetLayer != null && onUpdateVideoMask != null) {
+                val evaluatedCompositingMask = if (compositingTargetLayer != null) {
                     val targetLocalUs = (playheadUs - compositingTargetLayer.clip.timelineStartUs).coerceAtLeast(0L)
-                    val targetMask = MotionCurveEvaluator.evaluateMaskAt(compositingTargetLayer.clip, targetLocalUs)
-                    if (targetMask.isActive) {
+                    MotionCurveEvaluator.evaluateMaskAt(compositingTargetLayer.clip, targetLocalUs)
+                } else {
+                    com.kimo.core.model.VideoMaskSpec()
+                }
+                val activeBannerSpec = resolveCanvasActiveModeBannerSpec(
+                    isChromaEyedropperActive = isChromaEyedropperActive && compositingTargetLayer != null && onSampleChromaColor != null,
+                    isMotionTrackMode = isMotionTrackMode && onTrackingReticleChange != null && onStartMotionTrack != null,
+                    isPrivacyBlurEditMode = isPrivacyBlurEditMode && compositingTargetLayer != null,
+                    isHslCanvasTouchActive = isHslCanvasTouchActive && compositingTargetLayer != null && onUpdateHslBandFromCanvas != null,
+                    hslBandColorHex = selectedHslBand.swatchHex,
+                    isMaskEditMode = isMaskEditMode && compositingTargetLayer != null && onUpdateVideoMask != null,
+                    isMaskActive = evaluatedCompositingMask.isActive,
+                    isDoodleDrawMode = isDoodleDrawMode,
+                    isAudioEnvelopeEditMode = isAudioEnvelopeEditMode,
+                    isCompoundMultiSelectMode = isCompoundMultiSelectMode,
+                    multiSelectedCount = multiSelectedCount,
+                    onResetChromaKey = onResetChromaKey,
+                    onDismissChromaEyedropper = onDismissChromaEyedropper,
+                    onResetMotionTrack = onResetMotionTrack,
+                    onDismissMotionTrack = onDismissMotionTrack,
+                    onResetPrivacyBlur = onResetPrivacyBlur,
+                    onDismissPrivacyBlurEdit = onDismissPrivacyBlurEdit,
+                    onResetHslBandTouch = onResetHslBandTouch ?: if (onUpdateHslBandFromCanvas != null) {
+                        { onUpdateHslBandFromCanvas(selectedHslBand, com.kimo.core.model.HslBandAdjustment(), true) }
+                    } else null,
+                    onDismissHslCanvasTouch = onDismissHslCanvasTouch,
+                    onResetVideoMask = onResetVideoMask ?: if (onUpdateVideoMask != null && evaluatedCompositingMask.isActive) {
+                        { onUpdateVideoMask(com.kimo.core.model.VideoMaskSpec(shape = evaluatedCompositingMask.shape), true) }
+                    } else null,
+                    onDismissMaskEdit = onDismissMaskEdit,
+                    onResetDoodleDraw = onResetDoodleDraw,
+                    onDismissDoodleDraw = onDismissDoodleDraw,
+                    onResetAudioEnvelope = onResetAudioEnvelope,
+                    onDismissAudioEnvelope = onDismissAudioEnvelope,
+                    onResetCompoundMultiSelect = onResetCompoundMultiSelect,
+                    onDismissCompoundMultiSelect = onDismissCompoundMultiSelect
+                )
+                if (isMaskEditMode && compositingTargetLayer != null && onUpdateVideoMask != null) {
+                    if (evaluatedCompositingMask.isActive) {
                         StudioVideoMaskCanvasOverlay(
-                            mask = targetMask,
+                            mask = evaluatedCompositingMask,
                             hasMaskKeyframeAtPlayhead = MotionCurveEvaluator.hasMaskKeyframeNear(
                                 compositingTargetLayer.clip,
                                 playheadUs
@@ -1858,6 +1910,7 @@ fun StudioInteractiveCanvas(
                             hapticsEnabled = hapticsEnabled,
                             onMaskChange = onUpdateVideoMask,
                             onToggleMaskKeyframe = { onToggleMaskKeyframe?.invoke() },
+                            showTopHud = false,
                             modifier = Modifier
                                 .fillMaxSize()
                                 .zIndex(192f)
@@ -1875,6 +1928,7 @@ fun StudioInteractiveCanvas(
                         hapticsEnabled = hapticsEnabled,
                         onColorSampled = onSampleChromaColor,
                         onDismissPicker = { onDismissChromaEyedropper?.invoke() },
+                        showTopInstructionPill = false,
                         modifier = Modifier
                             .fillMaxSize()
                             .zIndex(196f)
@@ -1895,6 +1949,7 @@ fun StudioInteractiveCanvas(
                         onSelectBand = { band -> onSelectHslBand?.invoke(band) },
                         onUpdateBand = onUpdateHslBandFromCanvas,
                         onDismiss = { onDismissHslCanvasTouch?.invoke() },
+                        showTopHud = false,
                         modifier = Modifier
                             .fillMaxSize()
                             .zIndex(195f)
@@ -1948,6 +2003,7 @@ fun StudioInteractiveCanvas(
                             onUpdateRegion = { reg, commit -> onUpdatePrivacyBlurRegion?.invoke(reg, commit) },
                             onTrackSelectedRegion = { reg -> onTrackPrivacyBlurRegion?.invoke(reg) },
                             onDoneEditing = { onDismissPrivacyBlurEdit?.invoke() },
+                            showTopHud = false,
                             modifier = Modifier
                                 .fillMaxSize()
                                 .zIndex(193f)
@@ -1964,6 +2020,7 @@ fun StudioInteractiveCanvas(
                         onDraftChange = onTrackingReticleChange,
                         onStartTrack = onStartMotionTrack,
                         onDismiss = { onDismissMotionTrack?.invoke() },
+                        showTopHud = false,
                         modifier = Modifier
                             .fillMaxSize()
                             .zIndex(197f)
@@ -1983,7 +2040,7 @@ fun StudioInteractiveCanvas(
                         it.property == com.kimo.core.model.KeyframeProperty.TRANSLATE_X ||
                             it.property == com.kimo.core.model.KeyframeProperty.SCALE
                     }
-                if (onQuickAutoReframe != null && !isFullscreen && !isMotionTrackMode && !isMaskEditMode && !isChromaEyedropperActive && !isHslCanvasTouchActive) {
+                if (onQuickAutoReframe != null && !isFullscreen && activeBannerSpec == null) {
                     StudioAutoReframeCanvasChip(
                         visible = hasAspectMismatch || autoReframeProgress != null,
                         targetAspectLabel = project.aspectRatio.label,
@@ -2020,13 +2077,25 @@ fun StudioInteractiveCanvas(
                     )
                 }
 
+                // 6i. Phase 5 Unified Canvas Active-Mode Banner (single top-center HUD for all direct edit modes)
+                if (!isFullscreen) {
+                    StudioCanvasActiveModeBanner(
+                        spec = activeBannerSpec,
+                        hapticsEnabled = hapticsEnabled,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .zIndex(205f)
+                            .padding(top = 8.dp, start = 8.dp, end = 8.dp)
+                    )
+                }
+
                 // 7. Instant Hold-to-Compare Original pill (when any look, restyle, filter, or Adjustment Layer is applied)
                 val baseClipHasLook = (baseClip != null && (
                     baseClip.colorGrade.enabled ||
                         !baseClip.restylePresetId.isNullOrBlank() ||
                         baseClip.effects.any { it.enabled }
                     )) || activeAdjustmentClips.isNotEmpty()
-                if (onHoldCompareOriginalChanged != null && baseClipHasLook && !isDoodleDrawMode && !isMaskEditMode && !isChromaEyedropperActive && !isHslCanvasTouchActive && !isMotionTrackMode && !isTransforming) {
+                if (onHoldCompareOriginalChanged != null && baseClipHasLook && activeBannerSpec == null && !isTransforming) {
                     Surface(
                         shape = CircleShape,
                         color = if (colorCompareBefore) MaterialTheme.colorScheme.primary.copy(alpha = 0.92f) else Color(0xBF111318),
@@ -2364,6 +2433,7 @@ private fun StudioHslCanvasTouchDragOverlay(
     onSelectBand: (com.kimo.core.model.HslColorBand) -> Unit,
     onUpdateBand: (com.kimo.core.model.HslColorBand, com.kimo.core.model.HslBandAdjustment, Boolean) -> Unit,
     onDismiss: () -> Unit,
+    showTopHud: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -2469,18 +2539,68 @@ private fun StudioHslCanvasTouchDragOverlay(
             }
         }
 
-        // Top floating instruction / live telemetry HUD pill + Done button
-        Row(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .padding(top = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        if (showTopHud) {
+            // Top floating instruction / live telemetry HUD pill + Done button
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color(0xD90E1118),
+                    border = BorderStroke(1.dp, Color(activeBand.swatchHex).copy(alpha = 0.85f))
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(10.dp)
+                                .clip(CircleShape)
+                                .background(Color(activeBand.swatchHex))
+                        )
+                        Text(
+                            text = if (isDragging) {
+                                "${activeBand.label} · H ${liveAdj.hueShiftDeg.roundToInt()}° · S ${(liveAdj.saturationDelta * 100f).roundToInt()}%"
+                            } else {
+                                "Touch color & drag · ←→ Hue · ↑↓ Sat"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White,
+                            maxLines = 1
+                        )
+                    }
+                }
+                Surface(
+                    onClick = onDismiss,
+                    shape = CircleShape,
+                    color = Color(0xD91E293B),
+                    border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.25f)),
+                    modifier = Modifier.testTag("hsl_canvas_touch_done_btn")
+                ) {
+                    Text(
+                        text = "Done",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
+            }
+        } else if (isDragging) {
             Surface(
                 shape = CircleShape,
                 color = Color(0xD90E1118),
-                border = BorderStroke(1.dp, Color(activeBand.swatchHex).copy(alpha = 0.85f))
+                border = BorderStroke(1.dp, Color(activeBand.swatchHex).copy(alpha = 0.85f)),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 10.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -2494,32 +2614,13 @@ private fun StudioHslCanvasTouchDragOverlay(
                             .background(Color(activeBand.swatchHex))
                     )
                     Text(
-                        text = if (isDragging) {
-                            "${activeBand.label} · H ${liveAdj.hueShiftDeg.roundToInt()}° · S ${(liveAdj.saturationDelta * 100f).roundToInt()}%"
-                        } else {
-                            "Touch color & drag · ←→ Hue · ↑↓ Sat"
-                        },
+                        text = "${activeBand.label} · H ${liveAdj.hueShiftDeg.roundToInt()}° · S ${(liveAdj.saturationDelta * 100f).roundToInt()}%",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = Color.White,
                         maxLines = 1
                     )
                 }
-            }
-            Surface(
-                onClick = onDismiss,
-                shape = CircleShape,
-                color = Color(0xD91E293B),
-                border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.25f)),
-                modifier = Modifier.testTag("hsl_canvas_touch_done_btn")
-            ) {
-                Text(
-                    text = "Done",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                )
             }
         }
     }

@@ -1,6 +1,7 @@
 package com.kimo.features.studio
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -8,7 +9,11 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -35,9 +40,11 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -47,6 +54,7 @@ import com.kimo.core.model.AudioChannelMode
 import com.kimo.core.model.AudioEnhancementSpec
 import com.kimo.core.model.EditorClip
 import com.kimo.core.model.KeyframeProperty
+import com.kimo.core.model.NoiseCleanPreset
 import com.kimo.core.model.VoiceCharacterPreset
 import com.kimo.core.playback.StudioCompositionFactory
 import com.kimo.core.ui.icons.AppIcons
@@ -72,6 +80,89 @@ private enum class AudioSimpleTab(val label: String) {
 }
 
 @Composable
+fun StudioAudioGlobalQuickPanel(
+    noiseCleanEnabled: Boolean,
+    noisePreset: NoiseCleanPreset,
+    subtitlesCount: Int,
+    canExtractAudio: Boolean,
+    hapticsEnabled: Boolean,
+    onNoiseCleanChange: (Boolean, NoiseCleanPreset) -> Unit,
+    onOpenSoundLibrary: () -> Unit,
+    onOpenVoiceoverRecordBar: () -> Unit,
+    onOpenSubtitlesDrawer: () -> Unit,
+    onOpenAudioMixerDrawer: () -> Unit,
+    onOpenFillerRemovalDrawer: () -> Unit,
+    onExtractAudioFromVideo: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("studio_audio_global_panel"),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        StudioSettingSwitchRow(
+            title = "Auto Voice Clean",
+            leadingIcon = AudioIcons.Waveform,
+            leadingIconTint = KimoDesign.colors.trackAudio,
+            checked = noiseCleanEnabled,
+            onCheckedChange = { checked -> onNoiseCleanChange(checked, noisePreset) },
+            hapticsEnabled = hapticsEnabled,
+            testTag = "studio_noise_clean_switch"
+        )
+        AnimatedVisibility(visible = noiseCleanEnabled) {
+            StudioExpressiveButtonGroup(
+                items = NoiseCleanPreset.entries,
+                selectedItem = noisePreset,
+                labelFor = { it.label },
+                onSelect = { preset -> onNoiseCleanChange(true, preset) },
+                hapticsEnabled = hapticsEnabled,
+                testTagPrefix = "studio_noise_preset"
+            )
+        }
+        AudioStudioActionTilesRow(
+            subtitlesCount = subtitlesCount,
+            hapticsEnabled = hapticsEnabled,
+            onOpenSoundLibrary = onOpenSoundLibrary,
+            onOpenVoiceoverRecordBar = onOpenVoiceoverRecordBar,
+            onOpenSubtitlesDrawer = onOpenSubtitlesDrawer
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            StudioBorderlessButton(
+                text = "Mixer & AI",
+                leadingIcon = AudioIcons.Waveform,
+                selected = true,
+                onClick = onOpenAudioMixerDrawer,
+                hapticsEnabled = hapticsEnabled,
+                testTag = "audio_open_mixer_voiceover_button"
+            )
+            StudioBorderlessButton(
+                text = "Remove Fillers",
+                leadingIcon = EditorIcons.Effects,
+                onClick = onOpenFillerRemovalDrawer,
+                hapticsEnabled = hapticsEnabled,
+                testTag = "audio_open_filler_removal_button"
+            )
+            if (canExtractAudio) {
+                StudioBorderlessButton(
+                    text = "Extract Audio",
+                    leadingIcon = AudioIcons.MusicNote,
+                    onClick = onExtractAudioFromVideo,
+                    hapticsEnabled = hapticsEnabled,
+                    testTag = "audio_extract_from_video_button"
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
 fun StudioAudioCustomPanel(
     clip: EditorClip,
     playheadUs: Long,
@@ -90,12 +181,29 @@ fun StudioAudioCustomPanel(
     onToggleEnvelopeEditMode: ((Boolean) -> Unit)? = null,
     onApplyAutoDuckingEnvelope: ((Float) -> Unit)? = null,
     onClearVolumeEnvelope: (() -> Unit)? = null,
+    noiseCleanEnabled: Boolean? = null,
+    noisePreset: NoiseCleanPreset = NoiseCleanPreset.STUDIO_SPEECH,
+    onNoiseCleanChange: ((Boolean, NoiseCleanPreset) -> Unit)? = null,
+    onOpenSoundLibrary: (() -> Unit)? = null,
+    onOpenVoiceoverRecordBar: (() -> Unit)? = null,
+    onOpenSubtitlesDrawer: (() -> Unit)? = null,
+    subtitlesCount: Int = 0,
+    onOpenAudioMixerDrawer: (() -> Unit)? = null,
+    onOpenFillerRemovalDrawer: (() -> Unit)? = null,
+    canExtractAudio: Boolean = false,
+    onExtractAudioFromVideo: (() -> Unit)? = null,
+    isAudioLinked: Boolean = false,
+    canToggleAudioLink: Boolean = false,
+    onRelinkOrDetachAudio: (() -> Unit)? = null,
+    onDetectBeats: (() -> Unit)? = null,
+    onSplitClipAtNextBeat: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
     var activeTab by rememberSaveable { mutableStateOf(AudioSimpleTab.ESSENTIALS) }
     var showOverlapAndTrim by rememberSaveable { mutableStateOf(false) }
     val spec = clip.audioEnhancement
+    val effectiveNoiseClean = noiseCleanEnabled ?: spec.noiseCleanEnabled
     val clipDurUs = remember(clip) { StudioCompositionFactory.clipDurationUs(clip).coerceAtLeast(250_000L) }
     val localOffsetUs = (playheadUs - clip.timelineStartUs).coerceIn(0L, clipDurUs)
     val playheadFraction = (localOffsetUs.toFloat() / clipDurUs.toFloat()).coerceIn(0f, 1f)
@@ -118,7 +226,7 @@ fun StudioAudioCustomPanel(
             .testTag("studio_audio_clean_panel"),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Borderless clip header & waveform preview
+        // Clean clip header & quick mute/reset
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -167,7 +275,7 @@ fun StudioAudioCustomPanel(
             }
         }
 
-        // Compact live waveform with fades, keyframes & playhead
+        // Visual waveform card with live fade envelope, volume keyframes & playhead
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -175,6 +283,7 @@ fun StudioAudioCustomPanel(
                 .clip(RoundedCornerShape(10.dp))
                 .background(MaterialTheme.colorScheme.surfaceContainerLow)
                 .padding(horizontal = 6.dp, vertical = 4.dp)
+                .testTag("audio_waveform_card")
         ) {
             val volKeyframes = remember(clip.keyframes, clipDurUs) {
                 clip.keyframes.filter { it.enabled && it.property == KeyframeProperty.VOLUME }
@@ -251,7 +360,7 @@ fun StudioAudioCustomPanel(
 
         when (activeTab) {
             AudioSimpleTab.ESSENTIALS -> {
-                // 1. Volume + Keyframe
+                // 1. Core Volume Slider + Keyframe Pill
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -259,7 +368,7 @@ fun StudioAudioCustomPanel(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
@@ -317,7 +426,190 @@ fun StudioAudioCustomPanel(
                     )
                 }
 
-                // 2. Fade In & Fade Out + Quick Crossfade Chips
+                // 2. Fade In/Out Crossfade Chips
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Fade In / Out",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    listOf(0L to "Off", 300L to "0.3s", 600L to "0.6s", 1000L to "1.0s").forEach { (ms, label) ->
+                        val targetUs = ms * 1000L
+                        StudioSelectableChip(
+                            label = label,
+                            selected = spec.fadeInUs == targetUs && spec.fadeOutUs == targetUs,
+                            onClick = {
+                                onBeginEdit()
+                                onUpdateAudioSpec(spec.copy(fadeInUs = targetUs, fadeOutUs = targetUs))
+                            },
+                            hapticsEnabled = hapticsEnabled,
+                            testTag = "audio_crossfade_$ms"
+                        )
+                    }
+                }
+
+                // 3. Auto Voice Clean Switch (+ optional strength slider when enabled)
+                StudioSettingSwitchRow(
+                    title = "Auto Voice Clean",
+                    leadingIcon = AudioIcons.Waveform,
+                    leadingIconTint = KimoDesign.colors.trackAudio,
+                    checked = effectiveNoiseClean,
+                    onCheckedChange = { checked ->
+                        onBeginEdit()
+                        onUpdateAudioSpec(spec.copy(noiseCleanEnabled = checked))
+                        onNoiseCleanChange?.invoke(checked, noisePreset)
+                    },
+                    hapticsEnabled = hapticsEnabled,
+                    testTag = "studio_noise_clean_switch"
+                )
+                AnimatedVisibility(visible = effectiveNoiseClean) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (onNoiseCleanChange != null) {
+                            StudioExpressiveButtonGroup(
+                                items = NoiseCleanPreset.entries,
+                                selectedItem = noisePreset,
+                                labelFor = { it.label },
+                                onSelect = { preset -> onNoiseCleanChange(true, preset) },
+                                hapticsEnabled = hapticsEnabled,
+                                testTagPrefix = "studio_noise_preset"
+                            )
+                        }
+                        StudioSlider(
+                            label = "Cleanup Strength",
+                            valueText = "${(spec.suppressionStrength * 100f).roundToInt()}%",
+                            value = spec.suppressionStrength.coerceIn(0f, 1f),
+                            onValueChange = { onUpdateAudioSpec(spec.copy(suppressionStrength = it)) },
+                            valueRange = 0f..1f,
+                            compact = true,
+                            hapticsEnabled = hapticsEnabled,
+                            testTag = "audio_custom_suppression_slider"
+                        )
+                    }
+                }
+
+                // 4. 3 Big Action Tiles: Music & SFX | Voiceover | Captions
+                if (onOpenSoundLibrary != null && onOpenVoiceoverRecordBar != null && onOpenSubtitlesDrawer != null) {
+                    AudioStudioActionTilesRow(
+                        subtitlesCount = subtitlesCount,
+                        hapticsEnabled = hapticsEnabled,
+                        onOpenSoundLibrary = onOpenSoundLibrary,
+                        onOpenVoiceoverRecordBar = onOpenVoiceoverRecordBar,
+                        onOpenSubtitlesDrawer = onOpenSubtitlesDrawer
+                    )
+                }
+            }
+
+            AudioSimpleTab.TONE_PRO -> {
+                // 1. Pro Audio Actions (Mixer & AI, Remove Fillers, Extract Audio, Link/Unlink, Beat Detect, Split Beat)
+                if (onOpenAudioMixerDrawer != null || onOpenFillerRemovalDrawer != null ||
+                    canExtractAudio || canToggleAudioLink || onDetectBeats != null
+                ) {
+                    Text(
+                        text = "Studio Tools",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        if (onOpenAudioMixerDrawer != null) {
+                            StudioBorderlessButton(
+                                text = "Mixer & AI",
+                                leadingIcon = AudioIcons.Waveform,
+                                selected = true,
+                                onClick = onOpenAudioMixerDrawer,
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "audio_open_mixer_voiceover_button"
+                            )
+                        }
+                        if (onOpenFillerRemovalDrawer != null) {
+                            StudioBorderlessButton(
+                                text = "Remove Fillers",
+                                leadingIcon = EditorIcons.Effects,
+                                onClick = onOpenFillerRemovalDrawer,
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "audio_open_filler_removal_button"
+                            )
+                        }
+                        if (canExtractAudio && onExtractAudioFromVideo != null) {
+                            StudioBorderlessButton(
+                                text = "Extract Audio",
+                                leadingIcon = AudioIcons.Waveform,
+                                onClick = onExtractAudioFromVideo,
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "audio_extract_from_video_button"
+                            )
+                        }
+                        if (canToggleAudioLink && onRelinkOrDetachAudio != null) {
+                            StudioBorderlessButton(
+                                text = if (isAudioLinked) "Unlink Audio" else "Link Audio",
+                                leadingIcon = if (isAudioLinked) AppIcons.LinkOff else AppIcons.Link,
+                                selected = isAudioLinked,
+                                onClick = onRelinkOrDetachAudio,
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "audio_toggle_link_button"
+                            )
+                        }
+                        if (onDetectBeats != null) {
+                            StudioBorderlessButton(
+                                text = "Detect Beats",
+                                leadingIcon = AudioIcons.Waveform,
+                                selected = clip.beatMarkersUs.isNotEmpty(),
+                                onClick = onDetectBeats,
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "audio_detect_beats_button"
+                            )
+                        }
+                        if (onSplitClipAtNextBeat != null) {
+                            StudioBorderlessButton(
+                                text = "Split Beat",
+                                leadingIcon = EditorIcons.Split,
+                                onClick = onSplitClipAtNextBeat,
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "audio_split_beat_button"
+                            )
+                        }
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
+                }
+
+                // 2. Voice Tone Presets
+                Text(
+                    text = "Voice Tone",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    VoiceCharacterPreset.entries.forEach { preset ->
+                        StudioSelectableChip(
+                            label = preset.label,
+                            selected = spec.voiceProfile == preset,
+                            onClick = {
+                                onBeginEdit()
+                                onUpdateAudioSpec(spec.copy(voiceProfile = preset, pitchFactor = preset.pitchBias))
+                            },
+                            hapticsEnabled = hapticsEnabled,
+                            testTag = "audio_custom_voice_${preset.name.lowercase()}"
+                        )
+                    }
+                }
+
+                // 3. Precision Fade, Speed & Pitch + Loudness Normalize
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -347,87 +639,6 @@ fun StudioAudioCustomPanel(
                         testTag = "audio_custom_fade_out_slider"
                     )
                 }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Crossfade",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    listOf(0L to "Off", 300L to "0.3s", 600L to "0.6s", 1000L to "1.0s").forEach { (ms, label) ->
-                        val targetUs = ms * 1000L
-                        StudioSelectableChip(
-                            label = label,
-                            selected = spec.fadeInUs == targetUs && spec.fadeOutUs == targetUs,
-                            onClick = {
-                                onBeginEdit()
-                                onUpdateAudioSpec(spec.copy(fadeInUs = targetUs, fadeOutUs = targetUs))
-                            },
-                            hapticsEnabled = hapticsEnabled,
-                            testTag = "audio_crossfade_$ms"
-                        )
-                    }
-                }
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
-
-                // 3. One-Tap Voice Cleanup & Loudness Normalize
-                StudioSettingSwitchRow(
-                    title = "Noise Reduction",
-                    leadingIcon = AudioIcons.Waveform,
-                    leadingIconTint = KimoDesign.colors.trackAudio,
-                    checked = spec.noiseCleanEnabled,
-                    onCheckedChange = {
-                        onBeginEdit()
-                        onUpdateAudioSpec(spec.copy(noiseCleanEnabled = it))
-                    },
-                    hapticsEnabled = hapticsEnabled,
-                    testTag = "audio_custom_noise_switch"
-                )
-                AnimatedVisibility(visible = spec.noiseCleanEnabled) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        StudioSlider(
-                            label = "Cleanup Strength",
-                            valueText = "${(spec.suppressionStrength * 100f).roundToInt()}%",
-                            value = spec.suppressionStrength.coerceIn(0f, 1f),
-                            onValueChange = { onUpdateAudioSpec(spec.copy(suppressionStrength = it)) },
-                            valueRange = 0f..1f,
-                            compact = true,
-                            hapticsEnabled = hapticsEnabled,
-                            testTag = "audio_custom_suppression_slider"
-                        )
-                        StudioSlider(
-                            label = "Voice Clarity",
-                            valueText = "${(spec.voiceClarityBoost * 100f).roundToInt()}%",
-                            value = spec.voiceClarityBoost.coerceIn(0f, 1f),
-                            onValueChange = { onUpdateAudioSpec(spec.copy(voiceClarityBoost = it)) },
-                            valueRange = 0f..1f,
-                            compact = true,
-                            hapticsEnabled = hapticsEnabled,
-                            testTag = "audio_custom_clarity_slider"
-                        )
-                    }
-                }
-                StudioSettingSwitchRow(
-                    title = "Normalize Loudness (-16 LUFS)",
-                    leadingIcon = EditorIcons.Tune,
-                    leadingIconTint = MaterialTheme.colorScheme.primary,
-                    checked = spec.normalizeEnabled,
-                    onCheckedChange = {
-                        onBeginEdit()
-                        onUpdateAudioSpec(spec.copy(normalizeEnabled = it))
-                    },
-                    hapticsEnabled = hapticsEnabled,
-                    testTag = "audio_custom_normalize_switch"
-                )
-
-                // 4. Speed & Pitch
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -456,37 +667,32 @@ fun StudioAudioCustomPanel(
                         testTag = "audio_custom_pitch_slider"
                     )
                 }
-            }
-
-            AudioSimpleTab.TONE_PRO -> {
-                // 1. Voice Character Presets
-                Text(
-                    text = "Voice Tone",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface
+                StudioSettingSwitchRow(
+                    title = "Normalize Loudness (-16 LUFS)",
+                    leadingIcon = EditorIcons.Tune,
+                    leadingIconTint = MaterialTheme.colorScheme.primary,
+                    checked = spec.normalizeEnabled,
+                    onCheckedChange = {
+                        onBeginEdit()
+                        onUpdateAudioSpec(spec.copy(normalizeEnabled = it))
+                    },
+                    hapticsEnabled = hapticsEnabled,
+                    testTag = "audio_custom_normalize_switch"
                 )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    VoiceCharacterPreset.entries.forEach { preset ->
-                        StudioSelectableChip(
-                            label = preset.label,
-                            selected = spec.voiceProfile == preset,
-                            onClick = {
-                                onBeginEdit()
-                                onUpdateAudioSpec(spec.copy(voiceProfile = preset, pitchFactor = preset.pitchBias))
-                            },
-                            hapticsEnabled = hapticsEnabled,
-                            testTag = "audio_custom_voice_${preset.name.lowercase()}"
-                        )
-                    }
+                if (effectiveNoiseClean) {
+                    StudioSlider(
+                        label = "Voice Clarity",
+                        valueText = "${(spec.voiceClarityBoost * 100f).roundToInt()}%",
+                        value = spec.voiceClarityBoost.coerceIn(0f, 1f),
+                        onValueChange = { onUpdateAudioSpec(spec.copy(voiceClarityBoost = it)) },
+                        valueRange = 0f..1f,
+                        compact = true,
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "audio_custom_clarity_slider"
+                    )
                 }
 
-                // 2. 3-Band EQ + Compact Live Curve
+                // 4. 3-Band EQ + Live Curve
                 val eqCurveColor = MaterialTheme.colorScheme.primary
                 val eqGuideColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
                 Box(
@@ -560,7 +766,7 @@ fun StudioAudioCustomPanel(
                     )
                 }
 
-                // 3. Dynamics, Reverb & Pan
+                // 5. Dynamics, Reverb, Pan & Channels
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -698,7 +904,7 @@ fun StudioAudioCustomPanel(
                     hapticsEnabled = hapticsEnabled,
                     testTag = "audio_custom_loop_switch"
                 )
-                if (spec.noiseCleanEnabled) {
+                if (effectiveNoiseClean) {
                     StudioSettingSwitchRow(
                         title = "DeepFilterNet AI Echo & Noise",
                         leadingIcon = AppIcons.Sparkle,
@@ -713,7 +919,7 @@ fun StudioAudioCustomPanel(
                     )
                 }
 
-                // 4. Collapsible J/L-Cut & Fine Trim
+                // 6. Collapsible J/L-Cut & Fine Trim
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -825,6 +1031,105 @@ fun StudioAudioCustomPanel(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun AudioStudioActionTilesRow(
+    subtitlesCount: Int,
+    hapticsEnabled: Boolean,
+    onOpenSoundLibrary: () -> Unit,
+    onOpenVoiceoverRecordBar: () -> Unit,
+    onOpenSubtitlesDrawer: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        AudioBigTile(
+            label = "Music & SFX",
+            icon = AudioIcons.MusicNote,
+            active = false,
+            hapticsEnabled = hapticsEnabled,
+            onClick = onOpenSoundLibrary,
+            testTag = "audio_open_sound_library_button",
+            modifier = Modifier.weight(1f)
+        )
+        AudioBigTile(
+            label = "Voiceover",
+            icon = AudioIcons.Voiceover,
+            active = false,
+            hapticsEnabled = hapticsEnabled,
+            onClick = onOpenVoiceoverRecordBar,
+            testTag = "audio_open_record_voiceover_button",
+            modifier = Modifier.weight(1f)
+        )
+        AudioBigTile(
+            label = if (subtitlesCount > 0) "Captions ($subtitlesCount)" else "Captions",
+            icon = EditorIcons.Subtitles,
+            active = subtitlesCount > 0,
+            hapticsEnabled = hapticsEnabled,
+            onClick = onOpenSubtitlesDrawer,
+            testTag = "audio_open_subtitles_button",
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+@Composable
+private fun AudioBigTile(
+    label: String,
+    icon: ImageVector,
+    active: Boolean,
+    hapticsEnabled: Boolean,
+    onClick: () -> Unit,
+    testTag: String,
+    modifier: Modifier = Modifier
+) {
+    val view = LocalView.current
+    Surface(
+        onClick = {
+            KimoHaptics.performSegmentSelect(view, hapticsEnabled)
+            onClick()
+        },
+        shape = RoundedCornerShape(14.dp),
+        color = if (active) {
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+        } else {
+            Color(0xFF171C26)
+        },
+        border = BorderStroke(
+            width = 0.8.dp,
+            color = if (active) {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+            } else {
+                Color(0xFF2B3344)
+            }
+        ),
+        modifier = modifier
+            .defaultMinSize(minHeight = 56.dp)
+            .testTag(testTag)
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(5.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = if (active) MaterialTheme.colorScheme.primary else Color.White,
+                modifier = Modifier.size(20.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

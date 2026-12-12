@@ -100,6 +100,7 @@ fun StudioVideoMaskCanvasOverlay(
     hapticsEnabled: Boolean,
     onMaskChange: (VideoMaskSpec, Boolean) -> Unit,
     onToggleMaskKeyframe: () -> Unit,
+    showTopHud: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     if (!mask.isActive) return
@@ -406,13 +407,16 @@ fun StudioVideoMaskCanvasOverlay(
             }
         }
 
-        // Compact floating micro-pill at top of canvas: Invert + Mask Keyframe Diamond + live hint
+        // Compact floating micro-pill: Invert + Mask Keyframe Diamond + live hint (bottom when unified top banner is shown)
         Row(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
-                .align(Alignment.TopCenter)
-                .padding(top = 8.dp)
+                .align(if (showTopHud) Alignment.TopCenter else Alignment.BottomCenter)
+                .padding(
+                    top = if (showTopHud) 8.dp else 0.dp,
+                    bottom = if (showTopHud) 0.dp else 10.dp
+                )
         ) {
             Surface(
                 onClick = {
@@ -501,6 +505,7 @@ fun StudioChromaEyedropperLoupeOverlay(
     hapticsEnabled: Boolean,
     onColorSampled: (Long, Boolean) -> Unit,
     onDismissPicker: () -> Unit,
+    showTopInstructionPill: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -643,31 +648,59 @@ fun StudioChromaEyedropperLoupeOverlay(
             drawCircle(color = Color.White, radius = 3.dp.toPx(), center = loupeCenter, style = Stroke(width = 1.2.dp.toPx()))
         }
 
-        // Clean top instruction pill
-        Surface(
-            shape = CircleShape,
-            color = Color(0xEE141821),
-            border = BorderStroke(1.dp, Color(liveColorHex)),
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .padding(top = 8.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+        if (showTopInstructionPill) {
+            Surface(
+                shape = CircleShape,
+                color = Color(0xEE141821),
+                border = BorderStroke(1.dp, Color(liveColorHex)),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 8.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(12.dp)
-                        .background(Color(liveColorHex), CircleShape)
-                )
-                Text(
-                    text = String.format("Drag to pick · #%06X", liveColorHex and 0xFFFFFFL),
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color.White
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(12.dp)
+                            .background(Color(liveColorHex), CircleShape)
+                    )
+                    Text(
+                        text = String.format("Drag to pick · #%06X", liveColorHex and 0xFFFFFFL),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White
+                    )
+                }
+            }
+        } else {
+            Surface(
+                shape = CircleShape,
+                color = Color(0xEE141821),
+                border = BorderStroke(1.dp, Color(liveColorHex)),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 10.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(10.dp)
+                            .background(Color(liveColorHex), CircleShape)
+                    )
+                    Text(
+                        text = String.format("#%06X", liveColorHex and 0xFFFFFFL),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White
+                    )
+                }
             }
         }
     }

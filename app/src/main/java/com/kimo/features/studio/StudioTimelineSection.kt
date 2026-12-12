@@ -356,6 +356,10 @@ fun StudioTimelineSection(
     onSlideDragPreview: ((trackId: String, clipId: String, deltaUs: Long) -> Unit)? = null,
     onSlideDragCommit: ((trackId: String, clipId: String, deltaUs: Long) -> Unit)? = null,
     onSlideDragCancel: (() -> Unit)? = null,
+    onDuplicateSelectedClip: (() -> Unit)? = null,
+    onReplaceSelectedClip: (() -> Unit)? = null,
+    onShiftClipLayerOrder: ((Boolean) -> Unit)? = null,
+    onDeleteSelectedClip: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
@@ -440,9 +444,11 @@ fun StudioTimelineSection(
     }
     val totalSec = rulerSpec.canvasDurationSec
 
-    val selectedClip = remember(project.tracks, selectedTrackId, selectedClipId) {
+    val selectedTrack = remember(project.tracks, selectedTrackId) {
         project.tracks.firstOrNull { it.id == selectedTrackId }
-            ?.clips?.firstOrNull { it.id == selectedClipId }
+    }
+    val selectedClip = remember(selectedTrack, selectedClipId) {
+        selectedTrack?.clips?.firstOrNull { it.id == selectedClipId }
     }
     val visibleKeyframeTimestampsUs = remember(project.tracks, selectedClip) {
         val sourceClips = if (selectedClip != null) {
@@ -578,175 +584,47 @@ fun StudioTimelineSection(
                 )
             }
             if (activeDrag == null) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 8.dp, vertical = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    StudioTrimModeAndCompoundPills(
-                        trimMode = trimMode,
-                        onTrimModeChange = onTrimModeChange,
-                        isCompoundMultiSelectMode = isCompoundMultiSelectMode,
-                        selectedMultiCount = selectedMultiClipIds.size,
-                        onToggleCompoundMultiSelectMode = onToggleCompoundMultiSelectMode,
-                        onCreateCompound = onCreateCompoundFromMultiSelect,
-                        selectedClip = selectedClip,
-                        onEnterSelectedCompound = if (selectedTrackId != null && selectedClip != null && selectedClip.compoundSpecId != null) {
-                            { onEnterCompoundClip?.invoke(selectedTrackId, selectedClip.id) }
-                        } else null,
-                        onUngroupSelectedCompound = if (selectedTrackId != null && selectedClip != null && selectedClip.compoundSpecId != null) {
-                            { onUngroupCompoundClip?.invoke(selectedTrackId, selectedClip.id) }
-                        } else null,
-                        hapticsEnabled = hapticsEnabled
-                    )
-                    // Compact Timeline Marker (+ Flag) pill
-                    if (onAddMarkerAtUs != null) {
-                        val markerCount = project.markers.size
-                        Surface(
-                            onClick = {
-                                KimoHaptics.performConfirm(view, hapticsEnabled)
-                                onAddMarkerAtUs(playheadUs)
-                            },
-                            shape = CircleShape,
-                            color = if (markerCount > 0) Color(0xFFF5C451).copy(alpha = 0.18f) else Color(0xFF171A21),
-                            border = BorderStroke(
-                                width = 1.dp,
-                                color = if (markerCount > 0) Color(0xFFF5C451).copy(alpha = 0.72f) else Color.White.copy(alpha = 0.16f)
-                            ),
-                            modifier = Modifier
-                                .defaultMinSize(minHeight = 28.dp)
-                                .testTag("studio_timeline_add_marker_pill")
-                        ) {
-                            Text(
-                                text = if (markerCount > 0) "+ Flag ($markerCount)" else "+ Flag",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (markerCount > 0) Color(0xFFF5C451) else Color.White.copy(alpha = 0.78f),
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
-                    // Compact Interactive Audio Volume Envelope rubber-band mode toggle pill
-                    if (onToggleAudioEnvelopeEditMode != null) {
-                        Surface(
-                            onClick = {
-                                KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                onToggleAudioEnvelopeEditMode(!isAudioEnvelopeEditMode)
-                            },
-                            shape = CircleShape,
-                            color = if (isAudioEnvelopeEditMode) Color(0xFF34D399).copy(alpha = 0.22f) else Color(0xFF171A21),
-                            border = BorderStroke(
-                                width = 1.dp,
-                                color = if (isAudioEnvelopeEditMode) Color(0xFF34D399) else Color.White.copy(alpha = 0.16f)
-                            ),
-                            modifier = Modifier
-                                .defaultMinSize(minHeight = 28.dp)
-                                .testTag("studio_timeline_envelope_pill")
-                        ) {
-                            Text(
-                                text = if (isAudioEnvelopeEditMode) "Env ON" else "Env",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (isAudioEnvelopeEditMode) Color(0xFF34D399) else Color.White.copy(alpha = 0.78f),
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
-                    // Compact 1F frame-by-frame precision expand pill (toggles expanded frame ruler & keyframe spread)
-                    Surface(
-                        onClick = {
-                            isLockedFramePrecision = !isLockedFramePrecision
-                            if (isLockedFramePrecision) {
-                                KimoHaptics.performConfirm(view, hapticsEnabled)
-                            } else {
-                                KimoHaptics.performSnapTick(view, hapticsEnabled)
-                            }
-                        },
-                        shape = CircleShape,
-                        color = if (isFramePrecisionExpanded) MaterialTheme.colorScheme.primary.copy(alpha = 0.24f) else Color(0xFF171A21),
-                        border = BorderStroke(
-                            width = 1.dp,
-                            color = if (isFramePrecisionExpanded) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.16f)
-                        ),
-                        modifier = Modifier
-                            .defaultMinSize(minHeight = 28.dp)
-                            .testTag("studio_timeline_frame_precision_pill")
-                    ) {
-                        Text(
-                            text = if (isFramePrecisionExpanded) "1F ON" else "1F",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (isFramePrecisionExpanded) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.78f),
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                        )
-                    }
-                    if (onToggleSnap != null) {
-                        Surface(
-                            onClick = {
-                                KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                onToggleSnap(!snapEnabled)
-                            },
-                            shape = CircleShape,
-                            color = if (snapEnabled) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f) else Color(0xFF171A21),
-                            border = BorderStroke(
-                                width = 1.dp,
-                                color = if (snapEnabled) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.16f)
-                            ),
-                            modifier = Modifier
-                                .defaultMinSize(minHeight = 28.dp)
-                                .testTag("studio_timeline_snap_pill")
-                        ) {
-                            Text(
-                                text = if (snapEnabled) "Snap ON" else "Snap OFF",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (snapEnabled) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.72f),
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
-                    if (onToggleRipple != null) {
-                        Surface(
-                            onClick = {
-                                KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                onToggleRipple(!rippleEnabled)
-                            },
-                            shape = CircleShape,
-                            color = if (rippleEnabled) MaterialTheme.colorScheme.secondary.copy(alpha = 0.22f) else Color(0xFF171A21),
-                            border = BorderStroke(
-                                width = 1.dp,
-                                color = if (rippleEnabled) MaterialTheme.colorScheme.secondary else Color.White.copy(alpha = 0.16f)
-                            ),
-                            modifier = Modifier
-                                .defaultMinSize(minHeight = 28.dp)
-                                .testTag("studio_timeline_ripple_pill")
-                        ) {
-                            Text(
-                                text = if (rippleEnabled) "Ripple ON" else "Ripple OFF",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (rippleEnabled) MaterialTheme.colorScheme.secondary else Color.White.copy(alpha = 0.72f),
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Contextual tool strip positioned cleanly ABOVE the filmstrip (never covering video/overlay clips)
-            androidx.compose.animation.AnimatedVisibility(
-                visible = selectedClip != null && selectionActionBar != null && activeDrag == null,
-                enter = androidx.compose.animation.fadeIn() + androidx.compose.animation.expandVertically(expandFrom = Alignment.Top),
-                exit = androidx.compose.animation.fadeOut() + androidx.compose.animation.shrinkVertically(shrinkTowards = Alignment.Top),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 3.dp)
-                    .testTag("timeline_selected_clip_floating_bar")
-            ) {
-                selectionActionBar?.invoke()
+                StudioSlimTimelineControlStrip(
+                    selectedClip = selectedClip,
+                    selectedTrackId = selectedTrackId,
+                    isSelectedTrackLocked = selectedTrack?.locked == true,
+                    markerCount = project.markers.size,
+                    trimMode = trimMode,
+                    isFramePrecisionExpanded = isFramePrecisionExpanded,
+                    isLockedFramePrecision = isLockedFramePrecision,
+                    snapEnabled = snapEnabled,
+                    rippleEnabled = rippleEnabled,
+                    isAudioEnvelopeEditMode = isAudioEnvelopeEditMode,
+                    isCompoundMultiSelectMode = isCompoundMultiSelectMode,
+                    selectedMultiCount = selectedMultiClipIds.size,
+                    hapticsEnabled = hapticsEnabled,
+                    onTrimModeChange = onTrimModeChange,
+                    onToggleLockedFramePrecision = {
+                        isLockedFramePrecision = !isLockedFramePrecision
+                    },
+                    onToggleSnap = onToggleSnap,
+                    onToggleRipple = onToggleRipple,
+                    onToggleAudioEnvelopeEditMode = onToggleAudioEnvelopeEditMode,
+                    onAddMarkerAtPlayhead = onAddMarkerAtUs?.let { addFn ->
+                        { addFn(playheadUs) }
+                    },
+                    onToggleCompoundMultiSelectMode = onToggleCompoundMultiSelectMode,
+                    onCreateCompoundFromMultiSelect = onCreateCompoundFromMultiSelect,
+                    onEnterSelectedCompound = if (selectedTrackId != null && selectedClip != null && selectedClip.compoundSpecId != null) {
+                        { onEnterCompoundClip?.invoke(selectedTrackId, selectedClip.id) }
+                    } else null,
+                    onUngroupSelectedCompound = if (selectedTrackId != null && selectedClip != null && selectedClip.compoundSpecId != null) {
+                        { onUngroupCompoundClip?.invoke(selectedTrackId, selectedClip.id) }
+                    } else null,
+                    onClearSelection = onClearSelection,
+                    onDuplicateSelectedClip = onDuplicateSelectedClip,
+                    onReplaceSelectedClip = onReplaceSelectedClip,
+                    onShiftClipLayerOrder = onShiftClipLayerOrder,
+                    onToggleSelectedTrackLock = selectedTrackId?.let { tid ->
+                        { onToggleTrackLock(tid) }
+                    },
+                    onDeleteSelectedClip = onDeleteSelectedClip
+                )
             }
 
             // Full-bleed Multi-Track Grid (Vertically & Horizontally Centered like Instagram Edits Ref 2)
