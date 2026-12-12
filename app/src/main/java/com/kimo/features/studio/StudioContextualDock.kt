@@ -110,12 +110,21 @@ enum class StudioToolOption(
 }
 
 object StudioContextualTools {
+    private val proOnlyTools = setOf(
+        StudioToolOption.COMPOSITE,
+        StudioToolOption.EXTRACT_AUDIO,
+        StudioToolOption.LINKS,
+        StudioToolOption.DOODLES,
+        StudioToolOption.LAYERS
+    )
+
     fun resolveTools(
         selectedTrackType: TrackType?,
-        forceGlobalTools: Boolean
+        forceGlobalTools: Boolean,
+        simpleMode: Boolean = false
     ): List<StudioToolOption> {
-        if (selectedTrackType == null || forceGlobalTools) {
-            return listOf(
+        val base = if (selectedTrackType == null || forceGlobalTools) {
+            listOf(
                 StudioToolOption.AUDIO,
                 StudioToolOption.ADD_MEDIA,
                 StudioToolOption.EDIT_TEXT,
@@ -137,57 +146,59 @@ object StudioContextualTools {
                 StudioToolOption.LAYERS,
                 StudioToolOption.FORMAT
             )
+        } else {
+            when (selectedTrackType) {
+                TrackType.VIDEO -> listOf(
+                    StudioToolOption.CUT,
+                    StudioToolOption.TRANSFORM,
+                    StudioToolOption.COMPOSITE,
+                    StudioToolOption.COLOR,
+                    StudioToolOption.LOOKS,
+                    StudioToolOption.FRAMES,
+                    StudioToolOption.AUDIO,
+                    StudioToolOption.EXTRACT_AUDIO,
+                    StudioToolOption.MOTION,
+                    StudioToolOption.CUTOUTS,
+                    StudioToolOption.RESTYLE,
+                    StudioToolOption.TRANSITIONS,
+                    StudioToolOption.DOODLES,
+                    StudioToolOption.DELETE
+                )
+                TrackType.IMAGE, TrackType.OVERLAY, TrackType.STICKER, TrackType.GRAPHIC, TrackType.EFFECT, TrackType.ADJUSTMENT -> listOf(
+                    StudioToolOption.TRANSFORM,
+                    StudioToolOption.COMPOSITE,
+                    StudioToolOption.CUTOUTS,
+                    StudioToolOption.RESTYLE,
+                    StudioToolOption.MOTION,
+                    StudioToolOption.COLOR,
+                    StudioToolOption.LOOKS,
+                    StudioToolOption.FRAMES,
+                    StudioToolOption.LAYERS,
+                    StudioToolOption.CUT,
+                    StudioToolOption.DELETE
+                )
+                TrackType.TEXT -> listOf(
+                    StudioToolOption.EDIT_TEXT,
+                    StudioToolOption.MOTION,
+                    StudioToolOption.TRANSFORM,
+                    StudioToolOption.CUT,
+                    StudioToolOption.DELETE
+                )
+                TrackType.SUBTITLE -> listOf(
+                    StudioToolOption.SUBTITLES,
+                    StudioToolOption.CUT,
+                    StudioToolOption.DELETE
+                )
+                TrackType.AUDIO, TrackType.MUSIC, TrackType.VOICEOVER, TrackType.SFX -> listOf(
+                    StudioToolOption.AUDIO,
+                    StudioToolOption.CUT,
+                    StudioToolOption.MUSIC,
+                    StudioToolOption.SFX,
+                    StudioToolOption.DELETE
+                )
+            }
         }
-        return when (selectedTrackType) {
-            TrackType.VIDEO -> listOf(
-                StudioToolOption.CUT,
-                StudioToolOption.TRANSFORM,
-                StudioToolOption.COMPOSITE,
-                StudioToolOption.COLOR,
-                StudioToolOption.LOOKS,
-                StudioToolOption.FRAMES,
-                StudioToolOption.AUDIO,
-                StudioToolOption.EXTRACT_AUDIO,
-                StudioToolOption.MOTION,
-                StudioToolOption.CUTOUTS,
-                StudioToolOption.RESTYLE,
-                StudioToolOption.TRANSITIONS,
-                StudioToolOption.DOODLES,
-                StudioToolOption.DELETE
-            )
-            TrackType.IMAGE, TrackType.OVERLAY, TrackType.STICKER, TrackType.GRAPHIC, TrackType.EFFECT, TrackType.ADJUSTMENT -> listOf(
-                StudioToolOption.TRANSFORM,
-                StudioToolOption.COMPOSITE,
-                StudioToolOption.CUTOUTS,
-                StudioToolOption.RESTYLE,
-                StudioToolOption.MOTION,
-                StudioToolOption.COLOR,
-                StudioToolOption.LOOKS,
-                StudioToolOption.FRAMES,
-                StudioToolOption.LAYERS,
-                StudioToolOption.CUT,
-                StudioToolOption.DELETE
-            )
-            TrackType.TEXT -> listOf(
-                StudioToolOption.EDIT_TEXT,
-                StudioToolOption.MOTION,
-                StudioToolOption.TRANSFORM,
-                StudioToolOption.CUT,
-                StudioToolOption.DELETE
-            )
-            TrackType.SUBTITLE -> listOf(
-                StudioToolOption.SUBTITLES,
-                StudioToolOption.CUT,
-                StudioToolOption.DELETE
-            )
-            TrackType.AUDIO, TrackType.MUSIC, TrackType.VOICEOVER, TrackType.SFX -> listOf(
-                StudioToolOption.AUDIO,
-                StudioToolOption.CUT,
-                StudioToolOption.MUSIC,
-                StudioToolOption.SFX,
-                StudioToolOption.DELETE
-            )
-        }
+        return if (simpleMode) base.filterNot { it in proOnlyTools } else base
     }
 
     fun contextBadgeLabel(selectedTrackType: TrackType?): String = when (selectedTrackType) {

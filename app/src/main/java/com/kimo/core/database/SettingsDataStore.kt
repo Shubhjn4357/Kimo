@@ -69,7 +69,9 @@ data class AppSettings(
     val previewFrameRateCap: Int = 60,
     // Strictly null by default: nothing auto-defaults to Whisper or any single Vision model.
     val selectedAsrModelId: String? = null,
-    val selectedVisionModelId: String? = null
+    val selectedVisionModelId: String? = null,
+    val simpleStudioMode: Boolean = false,
+    val studioCoachmarkCompleted: Boolean = false
 )
 
 class SettingsRepository(private val context: Context) {
@@ -103,6 +105,8 @@ class SettingsRepository(private val context: Context) {
         val PREVIEW_FRAME_RATE_CAP = intPreferencesKey("preview_frame_rate_cap")
         val SELECTED_ASR_MODEL_ID = stringPreferencesKey("selected_asr_model_id")
         val SELECTED_VISION_MODEL_ID = stringPreferencesKey("selected_vision_model_id")
+        val SIMPLE_STUDIO_MODE = booleanPreferencesKey("simple_studio_mode")
+        val STUDIO_COACHMARK_COMPLETED = booleanPreferencesKey("studio_coachmark_completed")
     }
 
     val settingsFlow: Flow<AppSettings> = context.settingsDataStore.data
@@ -136,7 +140,9 @@ class SettingsRepository(private val context: Context) {
             showTimelineWaveforms = prefs[Keys.SHOW_TIMELINE_WAVEFORMS] ?: true,
             previewFrameRateCap = (prefs[Keys.PREVIEW_FRAME_RATE_CAP] ?: 60).let { if (it <= 30) 30 else 60 },
             selectedAsrModelId = prefs[Keys.SELECTED_ASR_MODEL_ID]?.takeIf { it.isNotBlank() },
-            selectedVisionModelId = prefs[Keys.SELECTED_VISION_MODEL_ID]?.takeIf { it.isNotBlank() }
+            selectedVisionModelId = prefs[Keys.SELECTED_VISION_MODEL_ID]?.takeIf { it.isNotBlank() },
+            simpleStudioMode = prefs[Keys.SIMPLE_STUDIO_MODE] ?: false,
+            studioCoachmarkCompleted = prefs[Keys.STUDIO_COACHMARK_COMPLETED] ?: false
         )
     }
 
@@ -273,5 +279,13 @@ class SettingsRepository(private val context: Context) {
                 it[Keys.SELECTED_VISION_MODEL_ID] = modelId
             }
         }
+    }
+
+    suspend fun setSimpleStudioMode(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.SIMPLE_STUDIO_MODE] = enabled }
+    }
+
+    suspend fun setStudioCoachmarkCompleted(completed: Boolean) {
+        context.settingsDataStore.edit { it[Keys.STUDIO_COACHMARK_COMPLETED] = completed }
     }
 }

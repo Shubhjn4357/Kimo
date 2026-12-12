@@ -115,11 +115,13 @@ fun StudioExportDrawer(
     onSaveToGallery: (String) -> Unit,
     onShareExport: (String) -> Unit,
     onShowNotification: (String, StudioNotificationType) -> Unit,
+    simpleStudioMode: Boolean = false,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     val view = LocalView.current
     var showAdvancedOptions by remember { mutableStateOf(false) }
+    var showBatchExportCard by remember(project.id, simpleStudioMode) { mutableStateOf(!simpleStudioMode) }
     var selectedBatchRatios by remember(project.id) {
         mutableStateOf(
             setOf(
@@ -440,7 +442,11 @@ fun StudioExportDrawer(
 
                 Spacer(modifier = Modifier.height(KimoSpacing.xs))
                 StudioBorderlessButton(
-                    text = if (showAdvancedOptions) "Hide advanced options" else "Advanced options",
+                    text = if (showAdvancedOptions) {
+                        "Hide advanced options"
+                    } else {
+                        "Advanced (${safePreviewProfile.codec.shortLabel} • ${safePreviewProfile.fps}fps)"
+                    },
                     leadingIcon = if (showAdvancedOptions) AppIcons.ExpandLess else AppIcons.ExpandMore,
                     onClick = { showAdvancedOptions = !showAdvancedOptions },
                     hapticsEnabled = hapticsEnabled,
@@ -657,14 +663,26 @@ fun StudioExportDrawer(
                         testTag = "export_drawer_start_button"
                     )
 
-                    Spacer(modifier = Modifier.height(KimoSpacing.md))
+                    Spacer(modifier = Modifier.height(KimoSpacing.sm))
 
-                    // Batch Multi-Ratio Export & Auto-Adapt Card
-                    StudioSurfaceCard(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("export_batch_ratio_card")
-                    ) {
+                    if (simpleStudioMode && !showBatchExportCard) {
+                        StudioBorderlessButton(
+                            text = "Multi-ratio batch export (9:16, 1:1, 16:9, 4:5)",
+                            leadingIcon = EditorIcons.AspectRatio,
+                            onClick = { showBatchExportCard = true },
+                            hapticsEnabled = hapticsEnabled,
+                            modifier = Modifier.fillMaxWidth(),
+                            testTag = "export_batch_reveal_button"
+                        )
+                    }
+
+                    AnimatedVisibility(visible = showBatchExportCard || !simpleStudioMode) {
+                        // Batch Multi-Ratio Export & Auto-Adapt Card
+                        StudioSurfaceCard(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("export_batch_ratio_card")
+                        ) {
                         Column(
                             modifier = Modifier.fillMaxWidth(),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -755,6 +773,7 @@ fun StudioExportDrawer(
                                 testTag = "export_batch_start_button"
                             )
                         }
+                    }
                     }
                 }
 

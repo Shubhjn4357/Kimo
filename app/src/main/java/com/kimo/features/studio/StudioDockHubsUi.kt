@@ -107,47 +107,50 @@ enum class StudioGlobalHub(
 }
 
 internal object StudioDockHierarchy {
-    fun resolvePrimaryClipTools(trackType: TrackType): List<StudioToolOption> = when (trackType) {
-        TrackType.VIDEO -> listOf(
-            StudioToolOption.CUT,
-            StudioToolOption.TRANSFORM,
-            StudioToolOption.LOOKS,
-            StudioToolOption.COLOR,
-            StudioToolOption.AUDIO,
-            StudioToolOption.MOTION
-        )
-        TrackType.IMAGE, TrackType.OVERLAY, TrackType.STICKER, TrackType.GRAPHIC, TrackType.EFFECT, TrackType.ADJUSTMENT -> listOf(
-            StudioToolOption.TRANSFORM,
-            StudioToolOption.COMPOSITE,
-            StudioToolOption.CUTOUTS,
-            StudioToolOption.MOTION,
-            StudioToolOption.COLOR,
-            StudioToolOption.CUT
-        )
-        TrackType.TEXT -> listOf(
-            StudioToolOption.EDIT_TEXT,
-            StudioToolOption.MOTION,
-            StudioToolOption.TRANSFORM,
-            StudioToolOption.CUT,
-            StudioToolOption.DELETE
-        )
-        TrackType.SUBTITLE -> listOf(
-            StudioToolOption.SUBTITLES,
-            StudioToolOption.CUT,
-            StudioToolOption.DELETE
-        )
-        TrackType.AUDIO, TrackType.MUSIC, TrackType.VOICEOVER, TrackType.SFX -> listOf(
-            StudioToolOption.AUDIO,
-            StudioToolOption.CUT,
-            StudioToolOption.MUSIC,
-            StudioToolOption.SFX,
-            StudioToolOption.DELETE
-        )
+    fun resolvePrimaryClipTools(trackType: TrackType, simpleMode: Boolean = false): List<StudioToolOption> {
+        val base = when (trackType) {
+            TrackType.VIDEO -> listOf(
+                StudioToolOption.CUT,
+                StudioToolOption.TRANSFORM,
+                StudioToolOption.LOOKS,
+                StudioToolOption.COLOR,
+                StudioToolOption.AUDIO,
+                StudioToolOption.MOTION
+            )
+            TrackType.IMAGE, TrackType.OVERLAY, TrackType.STICKER, TrackType.GRAPHIC, TrackType.EFFECT, TrackType.ADJUSTMENT -> listOf(
+                StudioToolOption.TRANSFORM,
+                StudioToolOption.COMPOSITE,
+                StudioToolOption.CUTOUTS,
+                StudioToolOption.MOTION,
+                StudioToolOption.COLOR,
+                StudioToolOption.CUT
+            )
+            TrackType.TEXT -> listOf(
+                StudioToolOption.EDIT_TEXT,
+                StudioToolOption.MOTION,
+                StudioToolOption.TRANSFORM,
+                StudioToolOption.CUT,
+                StudioToolOption.DELETE
+            )
+            TrackType.SUBTITLE -> listOf(
+                StudioToolOption.SUBTITLES,
+                StudioToolOption.CUT,
+                StudioToolOption.DELETE
+            )
+            TrackType.AUDIO, TrackType.MUSIC, TrackType.VOICEOVER, TrackType.SFX -> listOf(
+                StudioToolOption.AUDIO,
+                StudioToolOption.CUT,
+                StudioToolOption.MUSIC,
+                StudioToolOption.SFX,
+                StudioToolOption.DELETE
+            )
+        }
+        return if (simpleMode) base.filterNot { it == StudioToolOption.COMPOSITE } else base
     }
 
-    fun resolveOverflowClipTools(trackType: TrackType): List<StudioToolOption> {
-        val primary = resolvePrimaryClipTools(trackType).toSet()
-        return StudioContextualTools.resolveTools(trackType, forceGlobalTools = false)
+    fun resolveOverflowClipTools(trackType: TrackType, simpleMode: Boolean = false): List<StudioToolOption> {
+        val primary = resolvePrimaryClipTools(trackType, simpleMode = simpleMode).toSet()
+        return StudioContextualTools.resolveTools(trackType, forceGlobalTools = false, simpleMode = simpleMode)
             .filterNot { it in primary || it == StudioToolOption.DELETE }
     }
 }
@@ -178,6 +181,7 @@ fun StudioSmartBottomDock(
     onDuplicateSelectedClip: () -> Unit,
     onToggleSelectedTrackLock: () -> Unit,
     onShiftClipLayerOrder: (Boolean) -> Unit,
+    simpleStudioMode: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val isGlobalHubMode = selectedTrackType == null || forceGlobalTools
@@ -196,6 +200,7 @@ fun StudioSmartBottomDock(
             onSelectTool = onSelectTool,
             onOpenAddTextDialog = onOpenAddTextDialog,
             onOpenBrandKitDrawer = onOpenBrandKitDrawer,
+            simpleStudioMode = simpleStudioMode,
             modifier = modifier
         )
     } else {
@@ -211,6 +216,7 @@ fun StudioSmartBottomDock(
             onDuplicateSelectedClip = onDuplicateSelectedClip,
             onToggleSelectedTrackLock = onToggleSelectedTrackLock,
             onShiftClipLayerOrder = onShiftClipLayerOrder,
+            simpleStudioMode = simpleStudioMode,
             modifier = modifier
         )
     }
@@ -228,11 +234,12 @@ private fun StudioGlobalHubDock(
     onSelectTool: (StudioToolOption) -> Unit,
     onOpenAddTextDialog: () -> Unit,
     onOpenBrandKitDrawer: () -> Unit,
+    simpleStudioMode: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
-    val subEntries = remember(activeHub, selectedTrackType) {
-        when (activeHub) {
+    val subEntries = remember(activeHub, selectedTrackType, simpleStudioMode) {
+        val raw = when (activeHub) {
             StudioGlobalHub.MEDIA -> listOf(
                 HubSubToolEntry("Add Media", MediaIcons.Gallery, "hub_sub_add_media", StudioToolOption.ADD_MEDIA) {
                     onSelectTool(StudioToolOption.ADD_MEDIA)
@@ -319,6 +326,17 @@ private fun StudioGlobalHubDock(
                 }
             )
             null -> emptyList()
+        }
+        if (simpleStudioMode) {
+            val hidden = setOf(
+                StudioToolOption.LAYERS,
+                StudioToolOption.DOODLES,
+                StudioToolOption.COMPOSITE,
+                StudioToolOption.LINKS
+            )
+            raw.filterNot { it.toolOption in hidden }
+        } else {
+            raw
         }
     }
 
@@ -570,15 +588,16 @@ private fun StudioStreamlinedContextualDock(
     onDuplicateSelectedClip: () -> Unit,
     onToggleSelectedTrackLock: () -> Unit,
     onShiftClipLayerOrder: (Boolean) -> Unit,
+    simpleStudioMode: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
     var showMorePopover by remember { mutableStateOf(false) }
-    val primaryTools = remember(selectedTrackType) {
-        StudioDockHierarchy.resolvePrimaryClipTools(selectedTrackType)
+    val primaryTools = remember(selectedTrackType, simpleStudioMode) {
+        StudioDockHierarchy.resolvePrimaryClipTools(selectedTrackType, simpleMode = simpleStudioMode)
     }
-    val overflowTools = remember(selectedTrackType) {
-        StudioDockHierarchy.resolveOverflowClipTools(selectedTrackType)
+    val overflowTools = remember(selectedTrackType, simpleStudioMode) {
+        StudioDockHierarchy.resolveOverflowClipTools(selectedTrackType, simpleMode = simpleStudioMode)
     }
     val isVisualTrack = selectedTrackType !in setOf(
         TrackType.AUDIO, TrackType.MUSIC, TrackType.VOICEOVER, TrackType.SFX, TrackType.SUBTITLE

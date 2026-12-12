@@ -142,7 +142,9 @@ data class StudioShellState(
     val slipPreviewState: com.kimo.core.timeline.TimelineEngine.SlipPreviewState? = null,
     val slidePreviewState: com.kimo.core.timeline.TimelineEngine.SlidePreviewState? = null,
     val canvasAiOverlayState: CanvasAiOverlayState = CanvasAiOverlayState(),
-    val beatSnapEnabled: Boolean = true
+    val beatSnapEnabled: Boolean = true,
+    val simpleStudioMode: Boolean = false,
+    val studioCoachmarkCompleted: Boolean = true
 )
 
 @Stable
@@ -365,6 +367,8 @@ data class StudioProjectActions(
     val onSaveProjectLink: (ProjectLinkSpec) -> Unit = {},
     val onRemoveProjectLink: (String) -> Unit = {},
     val onToggleProjectLinkPin: (String) -> Unit = {},
+    val onToggleSimpleStudioMode: (Boolean) -> Unit = {},
+    val onCompleteStudioCoachmark: () -> Unit = {},
     val onDismissNotification: () -> Unit
 )
 
@@ -433,6 +437,7 @@ internal class StudioShellUiState {
     var autoReframePacing by mutableStateOf(com.kimo.core.model.AutoReframePacing.SMOOTH_CINEMA)
     var isPrivacyBlurEditMode by mutableStateOf(false)
     var selectedPrivacyBlurRegionId by mutableStateOf<String?>(null)
+    var showStudioCoachmarkOverride by mutableStateOf(false)
 }
 
 @Composable

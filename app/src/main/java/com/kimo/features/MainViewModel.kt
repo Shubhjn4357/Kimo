@@ -6989,6 +6989,21 @@ class MainViewModel(
     fun setAutoSaveExportsToGallery(enabled: Boolean) = viewModelScope.launch { container.settingsRepository.setAutoSaveExportsToGallery(enabled) }
     fun setShowTimelineWaveforms(enabled: Boolean) = viewModelScope.launch { container.settingsRepository.setShowTimelineWaveforms(enabled) }
     fun setPreviewFrameRateCap(fps: Int) = viewModelScope.launch { container.settingsRepository.setPreviewFrameRateCap(fps) }
+    fun setSimpleStudioMode(enabled: Boolean) {
+        viewModelScope.launch { container.settingsRepository.setSimpleStudioMode(enabled) }
+        if (enabled) {
+            _isCompoundMultiSelectMode.value = false
+            _multiSelectedClipIds.value = emptySet()
+            _timelineTrimMode.value = com.kimo.core.model.TimelineTrimMode.NORMAL
+        }
+        showStudioNotification(
+            message = if (enabled) "Simple Mode — focused tools for fast edits" else "Pro Mode — full timeline & grading suite",
+            type = StudioNotificationType.INFO
+        )
+    }
+    fun setStudioCoachmarkCompleted(completed: Boolean) = viewModelScope.launch {
+        container.settingsRepository.setStudioCoachmarkCompleted(completed)
+    }
 
     fun enqueueProxyGenerationForProject(projectId: String) {
         if (!settings.value.optimizeForFasterEditing) return

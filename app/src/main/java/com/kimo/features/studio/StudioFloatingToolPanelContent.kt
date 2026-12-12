@@ -202,6 +202,7 @@ internal fun StudioFloatingToolPanelBody(
     shrutiModelInstalled: Boolean,
     copiedKeyframesCount: Int,
     hapticsEnabled: Boolean,
+    simpleStudioMode: Boolean = false,
     doodleDraftStrokes: List<DoodleStrokeSpec>,
     doodleColorHex: Long,
     doodleStrokeWidthNorm: Float,
@@ -764,7 +765,8 @@ internal fun StudioFloatingToolPanelBody(
                     onToggleCanvasColorTouch = onToggleHslCanvasTouch,
                     hasCopiedAttributes = hasCopiedAttributes,
                     onCopyClipAttributes = onCopyClipAttributes,
-                    onOpenPasteAttributes = onOpenPasteAttributes
+                    onOpenPasteAttributes = onOpenPasteAttributes,
+                    simpleStudioMode = simpleStudioMode
                 )
             }
         }

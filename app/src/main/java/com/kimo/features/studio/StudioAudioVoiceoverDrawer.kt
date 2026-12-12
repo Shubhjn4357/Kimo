@@ -152,6 +152,7 @@ fun StudioAudioVoiceoverDrawer(
     onDiscardRecording: () -> Unit = {},
     onSaveRecordingToTimeline: (autoDuck: Boolean, spec: AudioEnhancementSpec) -> Unit = { _, _ -> },
     onGenerateVoiceover: (String, VoiceoverLanguage, Float, Float, Boolean, VoiceCharacterPreset) -> Unit,
+    simpleStudioMode: Boolean = false,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -279,7 +280,8 @@ fun StudioAudioVoiceoverDrawer(
                         onResetDenoise = onResetDenoise,
                         onToggleAbCompareBypass = onToggleAbCompareBypass,
                         onToggleTrackMute = onToggleTrackMute,
-                        onUpdateTrackVolume = onUpdateTrackVolume
+                        onUpdateTrackVolume = onUpdateTrackVolume,
+                        simpleStudioMode = simpleStudioMode
                     )
                 }
 
@@ -372,10 +374,12 @@ private fun DenoiseStudioTab(
     onResetDenoise: () -> Unit,
     onToggleAbCompareBypass: (Boolean) -> Unit,
     onToggleTrackMute: (String) -> Unit,
-    onUpdateTrackVolume: (String, Float) -> Unit
+    onUpdateTrackVolume: (String, Float) -> Unit,
+    simpleStudioMode: Boolean = false
 ) {
     val context = LocalContext.current
     val deviceTier = remember(context) { DeviceAudioTierDetector.detectTier(context) }
+    var showAdvancedAudio by rememberSaveable(simpleStudioMode) { mutableStateOf(!simpleStudioMode) }
 
     val statusColor by animateColorAsState(
         targetValue = when {
@@ -398,115 +402,7 @@ private fun DenoiseStudioTab(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    EditsCustomSectionContainer {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Voice Cleanup",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = when {
-                                        audioCompareBypass -> "Auditioning original audio"
-                                        audioSpec.noiseCleanEnabled -> "${audioSpec.preset.label} preset active"
-                                        else -> "Enable to isolate voice cleanly"
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(statusColor.copy(alpha = 0.14f))
-                                    .padding(horizontal = 10.dp, vertical = 4.dp)
-                            ) {
-                                Text(
-                                    text = when {
-                                        audioCompareBypass -> "A/B Raw"
-                                        audioSpec.noiseCleanEnabled -> String.format(
-                                            Locale.US,
-                                            "-%.1f dB",
-                                            waveformPreview.estimatedNoiseReductionDb
-                                        )
-                                        else -> "Bypass"
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = statusColor
-                                )
-                            }
-                        }
-
-                        val rawWaveColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.24f)
-                        val cleanWaveColor = if (audioCompareBypass) KimoDesign.colors.warning else KimoDesign.colors.trackAudio
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(MaterialTheme.colorScheme.surfaceContainerLowest)
-                                .padding(horizontal = 8.dp, vertical = 6.dp)
-                        ) {
-                            Canvas(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(42.dp)
-                                    .testTag("audio_waveform_comparison_canvas")
-                            ) {
-                                val count = waveformPreview.rawBars.size.coerceAtLeast(1)
-                                val slotW = size.width / count
-                                val barW = (slotW * 0.54f).coerceAtLeast(3f)
-                                val centerY = size.height / 2f
-
-                                for (i in 0 until count) {
-                                    val x = i * slotW + (slotW - barW) / 2f
-                                    val rawH = (waveformPreview.rawBars[i] * size.height * 0.92f).coerceAtLeast(4f)
-                                    val cleanH = (waveformPreview.cleanedBars[i] * size.height * 0.92f).coerceAtLeast(3f)
-                                    drawRoundRect(
-                                        color = rawWaveColor,
-                                        topLeft = Offset(x, centerY - rawH / 2f),
-                                        size = Size(barW, rawH),
-                                        cornerRadius = CornerRadius(4f, 4f)
-                                    )
-                                    drawRoundRect(
-                                        color = cleanWaveColor,
-                                        topLeft = Offset(x, centerY - cleanH / 2f),
-                                        size = Size(barW, cleanH),
-                                        cornerRadius = CornerRadius(4f, 4f)
-                                    )
-                                }
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            EditsCustomActionPill(
-                                text = if (audioSpec.capturedNoiseFloorRms != null) "Recalibrate" else "Sample Noise",
-                                leadingIcon = EditorIcons.Tune,
-                                selected = audioSpec.capturedNoiseFloorRms != null,
-                                onClick = onCaptureNoiseProfile,
-                                hapticsEnabled = hapticsEnabled,
-                                modifier = Modifier.weight(1f),
-                                testTag = "audio_capture_noise_profile_button"
-                            )
-                            EditsCustomActionPill(
-                                text = "Reset",
-                                leadingIcon = AppIcons.Reset,
-                                onClick = onResetDenoise,
-                                hapticsEnabled = hapticsEnabled,
-                                testTag = "audio_reset_denoise_button"
-                            )
-                        }
-                    }
-
+                    // 3 Core Essential Audio Controls upfront
                     EditsCustomToggleRow(
                         title = "Noise Reduction",
                         subtitle = "Removes background hum, hiss & room noise",
@@ -547,44 +443,175 @@ private fun DenoiseStudioTab(
                         testTag = "audio_drawer_ab_compare_switch"
                     )
 
-                    EditsCustomCategoryRow(
-                        title = "Voice Isolation & Clarity",
-                        valueText = "${audioSpec.preset.label} • ${(audioSpec.suppressionStrength * 100f).roundToInt()}%",
-                        leadingIcon = EditorIcons.Tune,
-                        onClick = { onNavigatePage(VoiceDenoisePage.PRESET_ISOLATION) },
+                    // Collapsible Basic / Advanced Audio Disclosure
+                    EditsCustomActionPill(
+                        text = if (showAdvancedAudio) {
+                            "Hide advanced audio & mixer"
+                        } else {
+                            "Advanced audio, EQ & mixer (${audioSpec.preset.label})"
+                        },
+                        leadingIcon = if (showAdvancedAudio) AppIcons.ExpandLess else AppIcons.ExpandMore,
+                        selected = showAdvancedAudio,
+                        onClick = { showAdvancedAudio = !showAdvancedAudio },
                         hapticsEnabled = hapticsEnabled,
-                        testTag = "audio_open_isolation_row"
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "audio_basic_advanced_toggle"
                     )
 
-                    EditsCustomCategoryRow(
-                        title = "De-Echo & Buffering",
-                        valueText = "${(audioSpec.deReverbStrength * 100f).roundToInt()}%",
-                        leadingIcon = AudioIcons.Waveform,
-                        onClick = { onNavigatePage(VoiceDenoisePage.DE_ECHO_BUFFER) },
-                        hapticsEnabled = hapticsEnabled,
-                        testTag = "audio_open_dereverb_row"
-                    )
+                    androidx.compose.animation.AnimatedVisibility(visible = showAdvancedAudio) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            EditsCustomSectionContainer {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Voice Cleanup Meter",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = when {
+                                                audioCompareBypass -> "Auditioning original audio"
+                                                audioSpec.noiseCleanEnabled -> "${audioSpec.preset.label} preset active"
+                                                else -> "Enable to isolate voice cleanly"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(statusColor.copy(alpha = 0.14f))
+                                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                                    ) {
+                                        Text(
+                                            text = when {
+                                                audioCompareBypass -> "A/B Raw"
+                                                audioSpec.noiseCleanEnabled -> String.format(
+                                                    Locale.US,
+                                                    "-%.1f dB",
+                                                    waveformPreview.estimatedNoiseReductionDb
+                                                )
+                                                else -> "Bypass"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = statusColor
+                                        )
+                                    }
+                                }
 
-                    EditsCustomCategoryRow(
-                        title = "Pro Acoustics & Pitch",
-                        valueText = if (audioSpec.denoiseModeAuto) "Auto" else "Manual",
-                        leadingIcon = AppIcons.Sparkle,
-                        onClick = { onNavigatePage(VoiceDenoisePage.PRO_DSP) },
-                        hapticsEnabled = hapticsEnabled,
-                        showBottomDivider = mixerTracks.isNotEmpty(),
-                        testTag = "audio_toggle_advanced_dsp"
-                    )
+                                val rawWaveColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.24f)
+                                val cleanWaveColor = if (audioCompareBypass) KimoDesign.colors.warning else KimoDesign.colors.trackAudio
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+                                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                                ) {
+                                    Canvas(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(42.dp)
+                                            .testTag("audio_waveform_comparison_canvas")
+                                    ) {
+                                        val count = waveformPreview.rawBars.size.coerceAtLeast(1)
+                                        val slotW = size.width / count
+                                        val barW = (slotW * 0.54f).coerceAtLeast(3f)
+                                        val centerY = size.height / 2f
 
-                    if (mixerTracks.isNotEmpty()) {
-                        EditsCustomCategoryRow(
-                            title = "Track Mixer",
-                            valueText = "${mixerTracks.size} tracks",
-                            leadingIcon = AudioIcons.VolumeOn,
-                            onClick = { onNavigatePage(VoiceDenoisePage.TRACK_MIXER) },
-                            hapticsEnabled = hapticsEnabled,
-                            showBottomDivider = false,
-                            testTag = "audio_open_mixer_row"
-                        )
+                                        for (i in 0 until count) {
+                                            val x = i * slotW + (slotW - barW) / 2f
+                                            val rawH = (waveformPreview.rawBars[i] * size.height * 0.92f).coerceAtLeast(4f)
+                                            val cleanH = (waveformPreview.cleanedBars[i] * size.height * 0.92f).coerceAtLeast(3f)
+                                            drawRoundRect(
+                                                color = rawWaveColor,
+                                                topLeft = Offset(x, centerY - rawH / 2f),
+                                                size = Size(barW, rawH),
+                                                cornerRadius = CornerRadius(4f, 4f)
+                                            )
+                                            drawRoundRect(
+                                                color = cleanWaveColor,
+                                                topLeft = Offset(x, centerY - cleanH / 2f),
+                                                size = Size(barW, cleanH),
+                                                cornerRadius = CornerRadius(4f, 4f)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    EditsCustomActionPill(
+                                        text = if (audioSpec.capturedNoiseFloorRms != null) "Recalibrate" else "Sample Noise",
+                                        leadingIcon = EditorIcons.Tune,
+                                        selected = audioSpec.capturedNoiseFloorRms != null,
+                                        onClick = onCaptureNoiseProfile,
+                                        hapticsEnabled = hapticsEnabled,
+                                        modifier = Modifier.weight(1f),
+                                        testTag = "audio_capture_noise_profile_button"
+                                    )
+                                    EditsCustomActionPill(
+                                        text = "Reset",
+                                        leadingIcon = AppIcons.Reset,
+                                        onClick = onResetDenoise,
+                                        hapticsEnabled = hapticsEnabled,
+                                        testTag = "audio_reset_denoise_button"
+                                    )
+                                }
+                            }
+
+                            EditsCustomCategoryRow(
+                                title = "Voice Isolation & Clarity",
+                                valueText = "${audioSpec.preset.label} • ${(audioSpec.suppressionStrength * 100f).roundToInt()}%",
+                                leadingIcon = EditorIcons.Tune,
+                                onClick = { onNavigatePage(VoiceDenoisePage.PRESET_ISOLATION) },
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "audio_open_isolation_row"
+                            )
+
+                            EditsCustomCategoryRow(
+                                title = "De-Echo & Buffering",
+                                valueText = "${(audioSpec.deReverbStrength * 100f).roundToInt()}%",
+                                leadingIcon = AudioIcons.Waveform,
+                                onClick = { onNavigatePage(VoiceDenoisePage.DE_ECHO_BUFFER) },
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "audio_open_dereverb_row"
+                            )
+
+                            EditsCustomCategoryRow(
+                                title = "Pro Acoustics & Pitch",
+                                valueText = if (audioSpec.denoiseModeAuto) "Auto" else "Manual",
+                                leadingIcon = AppIcons.Sparkle,
+                                onClick = { onNavigatePage(VoiceDenoisePage.PRO_DSP) },
+                                hapticsEnabled = hapticsEnabled,
+                                showBottomDivider = mixerTracks.isNotEmpty(),
+                                testTag = "audio_toggle_advanced_dsp"
+                            )
+
+                            if (mixerTracks.isNotEmpty()) {
+                                EditsCustomCategoryRow(
+                                    title = "Track Mixer",
+                                    valueText = "${mixerTracks.size} tracks",
+                                    leadingIcon = AudioIcons.VolumeOn,
+                                    onClick = { onNavigatePage(VoiceDenoisePage.TRACK_MIXER) },
+                                    hapticsEnabled = hapticsEnabled,
+                                    showBottomDivider = false,
+                                    testTag = "audio_open_mixer_row"
+                                )
+                            }
+                        }
                     }
                 }
             }

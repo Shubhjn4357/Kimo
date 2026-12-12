@@ -106,15 +106,19 @@ fun StudioColorGradingPanel(
     hasCopiedAttributes: Boolean = false,
     onCopyClipAttributes: (() -> Unit)? = null,
     onOpenPasteAttributes: (() -> Unit)? = null,
+    simpleStudioMode: Boolean = false,
     modifier: Modifier = Modifier,
     previewModel: Any? = null
 ) {
     var activeTab by rememberSaveable { mutableStateOf(ColorStudioTab.ESSENTIALS) }
+    var proGradeUnlocked by rememberSaveable(simpleStudioMode) { mutableStateOf(!simpleStudioMode) }
+    var showMoreBasicSliders by rememberSaveable { mutableStateOf(false) }
     var activeProSubTab by rememberSaveable { mutableStateOf(ProGradeSubTab.FINE_ADJUST) }
     var selectedCategory by rememberSaveable { mutableStateOf(ColorGradeCategory.ALL) }
     var showCategoryChips by rememberSaveable { mutableStateOf(false) }
     var selectedAdjustId by rememberSaveable { mutableStateOf("contrast") }
     var presetIntensity by rememberSaveable(colorGrade.presetId) { mutableFloatStateOf(colorGrade.intensity) }
+    val effectiveTab = if (simpleStudioMode && !proGradeUnlocked) ColorStudioTab.ESSENTIALS else activeTab
     var showSaveDialog by remember { mutableStateOf(false) }
     var presetNameInput by rememberSaveable { mutableStateOf("") }
     var showScopes by rememberSaveable { mutableStateOf(false) }
@@ -212,16 +216,18 @@ fun StudioColorGradingPanel(
             )
         }
 
-        EditsUnderlineTabRow(
-            items = ColorStudioTab.entries,
-            selectedItem = activeTab,
-            labelProvider = { it.label },
-            onSelect = { activeTab = it },
-            hapticsEnabled = hapticsEnabled,
-            testTagPrefix = "color_tab"
-        )
+        if (!simpleStudioMode || proGradeUnlocked) {
+            EditsUnderlineTabRow(
+                items = ColorStudioTab.entries,
+                selectedItem = effectiveTab,
+                labelProvider = { it.label },
+                onSelect = { activeTab = it },
+                hapticsEnabled = hapticsEnabled,
+                testTagPrefix = "color_tab"
+            )
+        }
 
-        when (activeTab) {
+        when (effectiveTab) {
             ColorStudioTab.ESSENTIALS -> {
                 // Visual Preset Strip + optional compact category filter
                 Row(
@@ -403,6 +409,83 @@ fun StudioColorGradingPanel(
                         },
                         testTag = "color_saturation_slider"
                     )
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        EditsCustomActionPill(
+                            text = if (showMoreBasicSliders) "Hide fine tone" else "Advanced tone",
+                            leadingIcon = if (showMoreBasicSliders) AppIcons.ExpandLess else AppIcons.ExpandMore,
+                            selected = showMoreBasicSliders,
+                            onClick = { showMoreBasicSliders = !showMoreBasicSliders },
+                            hapticsEnabled = hapticsEnabled,
+                            modifier = Modifier.weight(1f),
+                            testTag = "color_essentials_advanced_toggle"
+                        )
+                        if (simpleStudioMode && !proGradeUnlocked) {
+                            EditsCustomActionPill(
+                                text = "Pro Grade",
+                                leadingIcon = EditorIcons.Tune,
+                                selected = false,
+                                onClick = {
+                                    proGradeUnlocked = true
+                                    activeTab = ColorStudioTab.PRO_GRADE
+                                },
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "color_unlock_pro_grade_button"
+                            )
+                        }
+                    }
+
+                    androidx.compose.animation.AnimatedVisibility(visible = showMoreBasicSliders) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            val expInt = (colorGrade.exposure * 50f).roundToInt()
+                            ColorSliderRow(
+                                label = "Exposure",
+                                valueText = if (expInt > 0) "+$expInt" else "$expInt",
+                                value = colorGrade.exposure,
+                                valueRange = -2f..2f,
+                                onValueChange = {
+                                    onBeginEdit()
+                                    onUpdateColorGrade(colorGrade.copy(enabled = true, exposure = it))
+                                },
+                                testTag = "color_basic_exposure_slider"
+                            )
+                            val tempInt = (colorGrade.temperature * 100f).roundToInt()
+                            ColorSliderRow(
+                                label = "Warmth",
+                                valueText = if (tempInt > 0) "+$tempInt" else "$tempInt",
+                                value = colorGrade.temperature,
+                                valueRange = -1f..1f,
+                                onValueChange = {
+                                    onBeginEdit()
+                                    onUpdateColorGrade(colorGrade.copy(enabled = true, temperature = it))
+                                },
+                                testTag = "color_basic_warmth_slider"
+                            )
+                            val sharpInt = (colorGrade.sharpness * 100f).roundToInt()
+                            ColorSliderRow(
+                                label = "Sharpen",
+                                valueText = "$sharpInt%",
+                                value = colorGrade.sharpness,
+                                valueRange = 0f..1f,
+                                onValueChange = {
+                                    onBeginEdit()
+                                    onUpdateColorGrade(colorGrade.copy(enabled = true, sharpness = it))
+                                },
+                                testTag = "color_basic_sharpen_slider"
+                            )
+                        }
+                    }
                 }
             }
 

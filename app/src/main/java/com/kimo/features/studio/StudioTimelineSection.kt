@@ -365,6 +365,7 @@ fun StudioTimelineSection(
     onToggleBeatSnap: ((Boolean) -> Unit)? = null,
     onToggleBeatMarkerAtPlayhead: ((Long) -> Unit)? = null,
     onMoveBeatMarker: ((String, String, Int, Long) -> Unit)? = null,
+    simpleStudioMode: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
@@ -590,47 +591,49 @@ fun StudioTimelineSection(
                 )
             }
             if (activeDrag == null) {
-                StudioSlimTimelineControlStrip(
-                    selectedClip = selectedClip,
-                    selectedTrackId = selectedTrackId,
-                    isSelectedTrackLocked = selectedTrack?.locked == true,
-                    markerCount = project.markers.size,
-                    trimMode = trimMode,
-                    isFramePrecisionExpanded = isFramePrecisionExpanded,
-                    isLockedFramePrecision = isLockedFramePrecision,
-                    snapEnabled = snapEnabled,
-                    rippleEnabled = rippleEnabled,
-                    isAudioEnvelopeEditMode = isAudioEnvelopeEditMode,
-                    isCompoundMultiSelectMode = isCompoundMultiSelectMode,
-                    selectedMultiCount = selectedMultiClipIds.size,
-                    hapticsEnabled = hapticsEnabled,
-                    onTrimModeChange = onTrimModeChange,
-                    onToggleLockedFramePrecision = {
-                        isLockedFramePrecision = !isLockedFramePrecision
-                    },
-                    onToggleSnap = onToggleSnap,
-                    onToggleRipple = onToggleRipple,
-                    onToggleAudioEnvelopeEditMode = onToggleAudioEnvelopeEditMode,
-                    onAddMarkerAtPlayhead = onAddMarkerAtUs?.let { addFn ->
-                        { addFn(playheadUs) }
-                    },
-                    onToggleCompoundMultiSelectMode = onToggleCompoundMultiSelectMode,
-                    onCreateCompoundFromMultiSelect = onCreateCompoundFromMultiSelect,
-                    onEnterSelectedCompound = if (selectedTrackId != null && selectedClip != null && selectedClip.compoundSpecId != null) {
-                        { onEnterCompoundClip?.invoke(selectedTrackId, selectedClip.id) }
-                    } else null,
-                    onUngroupSelectedCompound = if (selectedTrackId != null && selectedClip != null && selectedClip.compoundSpecId != null) {
-                        { onUngroupCompoundClip?.invoke(selectedTrackId, selectedClip.id) }
-                    } else null,
-                    onClearSelection = onClearSelection,
-                    onDuplicateSelectedClip = onDuplicateSelectedClip,
-                    onReplaceSelectedClip = onReplaceSelectedClip,
-                    onShiftClipLayerOrder = onShiftClipLayerOrder,
-                    onToggleSelectedTrackLock = selectedTrackId?.let { tid ->
-                        { onToggleTrackLock(tid) }
-                    },
-                    onDeleteSelectedClip = onDeleteSelectedClip
-                )
+                if (!simpleStudioMode) {
+                    StudioSlimTimelineControlStrip(
+                        selectedClip = selectedClip,
+                        selectedTrackId = selectedTrackId,
+                        isSelectedTrackLocked = selectedTrack?.locked == true,
+                        markerCount = project.markers.size,
+                        trimMode = trimMode,
+                        isFramePrecisionExpanded = isFramePrecisionExpanded,
+                        isLockedFramePrecision = isLockedFramePrecision,
+                        snapEnabled = snapEnabled,
+                        rippleEnabled = rippleEnabled,
+                        isAudioEnvelopeEditMode = isAudioEnvelopeEditMode,
+                        isCompoundMultiSelectMode = isCompoundMultiSelectMode,
+                        selectedMultiCount = selectedMultiClipIds.size,
+                        hapticsEnabled = hapticsEnabled,
+                        onTrimModeChange = onTrimModeChange,
+                        onToggleLockedFramePrecision = {
+                            isLockedFramePrecision = !isLockedFramePrecision
+                        },
+                        onToggleSnap = onToggleSnap,
+                        onToggleRipple = onToggleRipple,
+                        onToggleAudioEnvelopeEditMode = onToggleAudioEnvelopeEditMode,
+                        onAddMarkerAtPlayhead = onAddMarkerAtUs?.let { addFn ->
+                            { addFn(playheadUs) }
+                        },
+                        onToggleCompoundMultiSelectMode = onToggleCompoundMultiSelectMode,
+                        onCreateCompoundFromMultiSelect = onCreateCompoundFromMultiSelect,
+                        onEnterSelectedCompound = if (selectedTrackId != null && selectedClip != null && selectedClip.compoundSpecId != null) {
+                            { onEnterCompoundClip?.invoke(selectedTrackId, selectedClip.id) }
+                        } else null,
+                        onUngroupSelectedCompound = if (selectedTrackId != null && selectedClip != null && selectedClip.compoundSpecId != null) {
+                            { onUngroupCompoundClip?.invoke(selectedTrackId, selectedClip.id) }
+                        } else null,
+                        onClearSelection = onClearSelection,
+                        onDuplicateSelectedClip = onDuplicateSelectedClip,
+                        onReplaceSelectedClip = onReplaceSelectedClip,
+                        onShiftClipLayerOrder = onShiftClipLayerOrder,
+                        onToggleSelectedTrackLock = selectedTrackId?.let { tid ->
+                            { onToggleTrackLock(tid) }
+                        },
+                        onDeleteSelectedClip = onDeleteSelectedClip
+                    )
+                }
                 val projectBeatEntries = remember(project.tracks) {
                     collectProjectBeatMarkers(project)
                 }

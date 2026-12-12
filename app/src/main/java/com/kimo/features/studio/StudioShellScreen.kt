@@ -262,8 +262,12 @@ private fun StudioShellReadyBody(
         onFlushPendingSave = projectActions.onFlushPendingSave
     )
 
-    val contextualTools = remember(playback.selectedTrackType, ui.forceGlobalTools) {
-        StudioContextualTools.resolveTools(playback.selectedTrackType, ui.forceGlobalTools)
+    val contextualTools = remember(playback.selectedTrackType, ui.forceGlobalTools, state.simpleStudioMode) {
+        StudioContextualTools.resolveTools(
+            selectedTrackType = playback.selectedTrackType,
+            forceGlobalTools = ui.forceGlobalTools,
+            simpleMode = state.simpleStudioMode
+        )
     }
 
     var pendingOpenTool by remember(project.id) { mutableStateOf<StudioToolOption?>(null) }
@@ -343,7 +347,10 @@ private fun StudioShellReadyBody(
                             }.onFailure {
                                 runCatching { relinkFallbackLauncher.launch("*/*") }
                             }
-                        }
+                        },
+                        simpleStudioMode = state.simpleStudioMode,
+                        onToggleSimpleStudioMode = projectActions.onToggleSimpleStudioMode,
+                        onOpenQuickGuide = { ui.showStudioCoachmarkOverride = true }
                     )
                 }
 
@@ -629,10 +636,30 @@ private fun StudioShellReadyBody(
                     beatSnapEnabled = state.beatSnapEnabled,
                     onToggleBeatSnap = timelineActions.onToggleBeatSnap,
                     onToggleBeatMarkerAtPlayhead = timelineActions.onToggleBeatMarkerAtPlayhead,
-                    onMoveBeatMarker = timelineActions.onMoveBeatMarker
+                    onMoveBeatMarker = timelineActions.onMoveBeatMarker,
+                    simpleStudioMode = state.simpleStudioMode
                 )
             }
         }
+
+        StudioFirstEditCoachmarkOverlay(
+            visible = (!state.studioCoachmarkCompleted || ui.showStudioCoachmarkOverride) &&
+                !isDistractionFreeDrag &&
+                !ui.isFullscreenPreview &&
+                ui.activeTool == null,
+            simpleStudioMode = state.simpleStudioMode,
+            hapticsEnabled = state.hapticsEnabled,
+            onSelectSimpleMode = projectActions.onToggleSimpleStudioMode,
+            onDismissComplete = {
+                ui.showStudioCoachmarkOverride = false
+                projectActions.onCompleteStudioCoachmark()
+            },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .zIndex(55f)
+                .navigationBarsPadding()
+                .padding(bottom = 78.dp)
+        )
 
         StudioFloatingToolHost(
             state = state,
@@ -744,6 +771,7 @@ private fun BoxScope.StudioFloatingToolHost(
             shrutiModelInstalled = state.shrutiModelInstalled,
             copiedKeyframesCount = state.copiedKeyframesCount,
             hapticsEnabled = state.hapticsEnabled,
+            simpleStudioMode = state.simpleStudioMode,
             doodleDraftStrokes = ui.doodleDraftStrokes,
             doodleColorHex = ui.doodleColorHex,
             doodleStrokeWidthNorm = ui.doodleStrokeWidthNorm,
@@ -1152,7 +1180,8 @@ private fun BoxScope.StudioBottomDockWrapper(
         },
         onExitFullscreen = { ui.isFullscreenPreview = false },
         aiOverlayState = state.canvasAiOverlayState,
-        onCancelAiOverlay = projectActions.onCancelCanvasAiJob
+        onCancelAiOverlay = projectActions.onCancelCanvasAiJob,
+        simpleStudioMode = state.simpleStudioMode
     )
 }
 
@@ -1208,6 +1237,7 @@ private fun StudioDialogsHostWrapper(
         selectedAsrModelName = state.selectedAsrModelName,
         translationModelInstalled = state.translationModelInstalled,
         hapticsEnabled = state.hapticsEnabled,
+        simpleStudioMode = state.simpleStudioMode,
         showRenameDialog = ui.showRenameDialog,
         renameInput = ui.renameInput,
         showAddTextDialog = ui.showAddTextDialog,

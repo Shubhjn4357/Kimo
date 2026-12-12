@@ -137,7 +137,9 @@ internal fun StudioRouteHost(
             slipPreviewState = slipPreviewState,
             slidePreviewState = slidePreviewState,
             canvasAiOverlayState = canvasAiOverlayState,
-            beatSnapEnabled = beatSnapEnabled
+            beatSnapEnabled = beatSnapEnabled,
+            simpleStudioMode = settings.simpleStudioMode,
+            studioCoachmarkCompleted = settings.studioCoachmarkCompleted
         ),
         timelineActions = timelineActions,
         projectActions = projectActions
@@ -393,5 +395,7 @@ private fun buildStudioProjectActions(
         onSaveProjectLink = viewModel::addOrUpdateProjectLink,
         onRemoveProjectLink = viewModel::removeProjectLink,
         onToggleProjectLinkPin = viewModel::toggleProjectLinkCanvasPin,
+        onToggleSimpleStudioMode = viewModel::setSimpleStudioMode,
+        onCompleteStudioCoachmark = { viewModel.setStudioCoachmarkCompleted(true) },
         onDismissNotification = viewModel::dismissStudioNotification
     )

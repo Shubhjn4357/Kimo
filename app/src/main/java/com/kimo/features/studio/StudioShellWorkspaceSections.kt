@@ -146,7 +146,10 @@ internal fun StudioTopHeaderRow(
     onUpdateAspect: (AspectRatioPreset) -> Unit,
     onOpenExportDrawer: () -> Unit,
     onDismissNotification: () -> Unit,
-    onRelinkAssetClick: (String) -> Unit
+    onRelinkAssetClick: (String) -> Unit,
+    simpleStudioMode: Boolean = false,
+    onToggleSimpleStudioMode: (Boolean) -> Unit = {},
+    onOpenQuickGuide: () -> Unit = {}
 ) {
     Row(
         modifier = Modifier
@@ -234,6 +237,14 @@ internal fun StudioTopHeaderRow(
                             onOpenCoverOptionsSheet()
                         }
                     )
+                    DropdownMenuItem(
+                        text = { Text("Quick guide") },
+                        leadingIcon = { Icon(AppIcons.Sparkle, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                        onClick = {
+                            onShowProjectDropdownChange(false)
+                            onOpenQuickGuide()
+                        }
+                    )
                 }
             }
         }
@@ -242,6 +253,42 @@ internal fun StudioTopHeaderRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
+            Surface(
+                onClick = {
+                    onToggleSimpleStudioMode(!simpleStudioMode)
+                },
+                shape = CircleShape,
+                color = if (simpleStudioMode) {
+                    Color(0xFF34D399).copy(alpha = 0.18f)
+                } else {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                },
+                border = androidx.compose.foundation.BorderStroke(
+                    width = 1.dp,
+                    color = if (simpleStudioMode) {
+                        Color(0xFF34D399).copy(alpha = 0.72f)
+                    } else {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                    }
+                ),
+                modifier = Modifier
+                    .defaultMinSize(minHeight = 32.dp)
+                    .testTag("studio_workspace_mode_toggle")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = if (simpleStudioMode) "Simple" else "Pro",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (simpleStudioMode) Color(0xFF34D399) else MaterialTheme.colorScheme.primary,
+                        maxLines = 1
+                    )
+                }
+            }
             StudioIconButton(
                 icon = AppIcons.Search,
                 contentDescription = "Search timeline",
@@ -664,7 +711,8 @@ internal fun StudioMainWorkspacePane(
     beatSnapEnabled: Boolean = true,
     onToggleBeatSnap: ((Boolean) -> Unit)? = null,
     onToggleBeatMarkerAtPlayhead: ((Long) -> Unit)? = null,
-    onMoveBeatMarker: ((String, String, Int, Long) -> Unit)? = null
+    onMoveBeatMarker: ((String, String, Int, Long) -> Unit)? = null,
+    simpleStudioMode: Boolean = false
 ) {
     val isTimelineHidden = timelineHeightFraction <= 0.01f
     val timelineWeight = timelineHeightFraction.coerceIn(0.14f, TIMELINE_MAX_FRACTION)
@@ -1020,6 +1068,7 @@ internal fun StudioMainWorkspacePane(
                 onToggleBeatSnap = onToggleBeatSnap,
                 onToggleBeatMarkerAtPlayhead = onToggleBeatMarkerAtPlayhead,
                 onMoveBeatMarker = onMoveBeatMarker,
+                simpleStudioMode = simpleStudioMode,
                 modifier = timelineModifier
             )
         }
@@ -1164,7 +1213,8 @@ internal fun BoxScope.StudioBottomDockAndOverlays(
     onOpenRenderExport: () -> Unit,
     onExitFullscreen: () -> Unit,
     aiOverlayState: CanvasAiOverlayState = CanvasAiOverlayState(),
-    onCancelAiOverlay: () -> Unit = {}
+    onCancelAiOverlay: () -> Unit = {},
+    simpleStudioMode: Boolean = false
 ) {
     if (!showVoiceoverRecordBar && !isDistractionFreeDrag) {
         val modifiedTools = remember(
@@ -1253,6 +1303,7 @@ internal fun BoxScope.StudioBottomDockAndOverlays(
             onDuplicateSelectedClip = onDuplicateSelectedClip,
             onToggleSelectedTrackLock = onToggleSelectedTrackLock,
             onShiftClipLayerOrder = onShiftClipLayerOrder,
+            simpleStudioMode = simpleStudioMode,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .widthIn(max = 820.dp)
@@ -1381,6 +1432,7 @@ internal fun StudioDialogsAndDrawersHost(
     selectedAsrModelName: String?,
     translationModelInstalled: Boolean,
     hapticsEnabled: Boolean,
+    simpleStudioMode: Boolean = false,
     showRenameDialog: Boolean,
     renameInput: String,
     showAddTextDialog: Boolean,
@@ -1681,6 +1733,7 @@ internal fun StudioDialogsAndDrawersHost(
                 }
             },
             onShowNotification = onShowStudioNotification,
+            simpleStudioMode = simpleStudioMode,
             onDismiss = onDismissExportDrawer
         )
     }
@@ -1922,6 +1975,7 @@ internal fun StudioDialogsAndDrawersHost(
             onGenerateVoiceover = { script, lang, rate, pitch, autoDuck, voiceProfile ->
                 onGenerateVoiceover(script, lang, rate, pitch, playheadUs, autoDuck, voiceProfile)
             },
+            simpleStudioMode = simpleStudioMode,
             onDismiss = onDismissAudioVoiceoverDrawer
         )
     }
