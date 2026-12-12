@@ -351,6 +351,8 @@ fun StudioInteractiveCanvas(
 
     var showHorizontalGuide by remember { mutableStateOf(false) }
     var showVerticalGuide by remember { mutableStateOf(false) }
+    var snappedGuideX by remember { mutableStateOf<Float?>(null) }
+    var snappedGuideY by remember { mutableStateOf<Float?>(null) }
     var snappedRotationAngle by remember { mutableStateOf<Int?>(null) }
     var snapshotPushed by remember { mutableStateOf(false) }
 
@@ -411,15 +413,44 @@ fun StudioInteractiveCanvas(
         rawTransform = normalizedRaw
         val snapResult = TimelineEngine.snapTransformToCanvasGuides(normalizedRaw)
         val cardinalSnap = snapAngleToCardinal(snapResult.transform.rotationDegrees, thresholdDeg = 3.5f)
-        val finalTransform = snapResult.transform.copy(rotationDegrees = cardinalSnap.first)
-        if ((snapResult.snappedHorizontalCenter && !showHorizontalGuide) ||
-            (snapResult.snappedVerticalCenter && !showVerticalGuide) ||
+
+        // Magnetic Rule-of-Thirds (±0.1667) & Safe-Zone (±0.35) snapping on top of Center (0f)
+        val magneticAnchors = floatArrayOf(0f, -0.1667f, 0.1667f, -0.35f, 0.35f)
+        val snapThreshold = 0.022f
+        var resolvedX = snapResult.transform.translateX
+        var nextGuideX: Float? = if (snapResult.snappedHorizontalCenter) 0f else null
+        if (nextGuideX == null) {
+            val hitX = magneticAnchors.firstOrNull { abs(resolvedX - it) <= snapThreshold }
+            if (hitX != null) {
+                resolvedX = hitX
+                nextGuideX = hitX
+            }
+        }
+        var resolvedY = snapResult.transform.translateY
+        var nextGuideY: Float? = if (snapResult.snappedVerticalCenter) 0f else null
+        if (nextGuideY == null) {
+            val hitY = magneticAnchors.firstOrNull { abs(resolvedY - it) <= snapThreshold }
+            if (hitY != null) {
+                resolvedY = hitY
+                nextGuideY = hitY
+            }
+        }
+
+        val finalTransform = snapResult.transform.copy(
+            translateX = resolvedX,
+            translateY = resolvedY,
+            rotationDegrees = cardinalSnap.first
+        )
+        if ((nextGuideX != null && nextGuideX != snappedGuideX) ||
+            (nextGuideY != null && nextGuideY != snappedGuideY) ||
             (cardinalSnap.second != null && cardinalSnap.second != snappedRotationAngle)
         ) {
             KimoHaptics.performSnapTick(view, hapticsEnabled)
         }
-        showHorizontalGuide = snapResult.snappedHorizontalCenter
-        showVerticalGuide = snapResult.snappedVerticalCenter
+        snappedGuideX = nextGuideX
+        snappedGuideY = nextGuideY
+        showHorizontalGuide = nextGuideX == 0f
+        showVerticalGuide = nextGuideY == 0f
         snappedRotationAngle = cardinalSnap.second
         liveTransform = finalTransform
         if (saveNow) {
@@ -595,6 +626,8 @@ fun StudioInteractiveCanvas(
                                 snapshotPushed = false
                                 showHorizontalGuide = false
                                 showVerticalGuide = false
+                                snappedGuideX = null
+                                snappedGuideY = null
                                 snappedRotationAngle = null
                                 activeTransformClipId = null
                             } else if (!hadMultiTouch && !pastTouchSlop) {
@@ -1865,26 +1898,57 @@ fun StudioInteractiveCanvas(
                     )
                 }
 
-                // 6. Frameless Center Snapping Guide Crosshairs + Transient Transform Readout (only while actively dragging/pinching/rotating)
-                if (showHorizontalGuide) {
-                    Box(
+                // 6. Frameless Center + Rule-of-Thirds + Safe-Zone Magnetic Guides (only while actively dragging/pinching/rotating)
+                if (isTransforming) {
+                    val centerGuideColor = MaterialTheme.colorScheme.primary
+                    val thirdsGuideColor = Color(0xFFF59E0B)
+                    val safeZoneGuideColor = Color(0xFF38BDF8)
+                    androidx.compose.foundation.Canvas(
                         modifier = Modifier
-                            .align(Alignment.Center)
+                            .fillMaxSize()
                             .zIndex(200f)
-                            .width(1.2.dp)
-                            .fillMaxHeight()
-                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.85f))
-                    )
-                }
-                if (showVerticalGuide) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.Center)
-                            .zIndex(200f)
-                            .height(1.2.dp)
-                            .fillMaxWidth()
-                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.85f))
-                    )
+                            .testTag("canvas_magnetic_snap_guides")
+                    ) {
+                        // Subtle Rule-of-Thirds grid while transforming
+                        val subtleGrid = Color.White.copy(alpha = 0.14f)
+                        val thirdW = size.width / 3f
+                        val thirdH = size.height / 3f
+                        drawLine(subtleGrid, Offset(thirdW, 0f), Offset(thirdW, size.height), strokeWidth = 0.8.dp.toPx())
+                        drawLine(subtleGrid, Offset(thirdW * 2f, 0f), Offset(thirdW * 2f, size.height), strokeWidth = 0.8.dp.toPx())
+                        drawLine(subtleGrid, Offset(0f, thirdH), Offset(size.width, thirdH), strokeWidth = 0.8.dp.toPx())
+                        drawLine(subtleGrid, Offset(0f, thirdH * 2f), Offset(size.width, thirdH * 2f), strokeWidth = 0.8.dp.toPx())
+
+                        // Active locked vertical magnetic snap line
+                        snappedGuideX?.let { gx ->
+                            val xPx = (0.5f + gx) * size.width
+                            val lineColor = when {
+                                abs(gx) < 0.01f -> centerGuideColor
+                                abs(abs(gx) - 0.1667f) < 0.02f -> thirdsGuideColor
+                                else -> safeZoneGuideColor
+                            }
+                            drawLine(
+                                color = lineColor.copy(alpha = 0.92f),
+                                start = Offset(xPx, 0f),
+                                end = Offset(xPx, size.height),
+                                strokeWidth = 1.5.dp.toPx()
+                            )
+                        }
+                        // Active locked horizontal magnetic snap line
+                        snappedGuideY?.let { gy ->
+                            val yPx = (0.5f + gy) * size.height
+                            val lineColor = when {
+                                abs(gy) < 0.01f -> centerGuideColor
+                                abs(abs(gy) - 0.1667f) < 0.02f -> thirdsGuideColor
+                                else -> safeZoneGuideColor
+                            }
+                            drawLine(
+                                color = lineColor.copy(alpha = 0.92f),
+                                start = Offset(0f, yPx),
+                                end = Offset(size.width, yPx),
+                                strokeWidth = 1.5.dp.toPx()
+                            )
+                        }
+                    }
                 }
                 if (isTransforming) {
                     Surface(

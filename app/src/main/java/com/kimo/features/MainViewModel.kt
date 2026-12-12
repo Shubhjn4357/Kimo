@@ -6252,6 +6252,200 @@ class MainViewModel(
         }
     }
 
+    fun autoCutSilenceGaps(gaps: List<com.kimo.core.audio.SilenceGapInterval>) {
+        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
+        if (gaps.isEmpty()) {
+            showStudioNotification("No silent pauses detected at this sensitivity.", StudioNotificationType.INFO)
+            return
+        }
+        val trimmed = com.kimo.core.audio.StudioSilenceTrimEngine.removeIntervalsRipple(current, gaps)
+        val synced = SubtitleFormatter.syncSubtitlesToProject(trimmed, trimmed.subtitles)
+        if (synced != current) {
+            commandStack.pushBeforeEdit(current)
+            syncUndoRedoFlags()
+            _activeProjectState.value = ProjectLoadState.Ready(synced)
+            viewModelScope.launch { container.projectRepository.saveProject(synced) }
+            val savedSec = gaps.sumOf { it.durationUs } / 1_000_000f
+            showStudioNotification(
+                String.format(java.util.Locale.US, "Removed %d silent pauses • saved %.1fs", gaps.size, savedSec),
+                StudioNotificationType.SUCCESS
+            )
+        }
+    }
+
+    fun applyAutoEmojiToSubtitles(enable: Boolean) {
+        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
+        val enrichedCues = com.kimo.core.subtitles.SubtitleEmojiEnricher.applyToCues(current.subtitles, enable)
+        val updatedStyle = current.subtitleStyle.copy(autoEmojiEnabled = enable)
+        val updated = SubtitleFormatter.syncSubtitlesToProject(
+            current.copy(subtitleStyle = updatedStyle),
+            enrichedCues
+        )
+        if (updated != current) {
+            commandStack.pushBeforeEdit(current)
+            syncUndoRedoFlags()
+            _activeProjectState.value = ProjectLoadState.Ready(updated)
+            viewModelScope.launch { container.projectRepository.saveProject(updated) }
+            showStudioNotification(
+                if (enable) "Auto-emoji applied to ${enrichedCues.size} captions." else "Auto-emojis removed from captions.",
+                StudioNotificationType.SUCCESS
+            )
+        }
+    }
+
+    /**
+     * Text-Based Video Editing: deleting a transcript sentence splits & ripple-removes that
+     * exact [startUs, endUs] video & audio segment from the timeline and re-syncs all captions.
+     */
+    fun cutVideoSegmentBySubtitleCue(cueId: String) {
+        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
+        val cue = current.subtitles.firstOrNull { it.id == cueId } ?: return
+        val cutInterval = com.kimo.core.audio.SilenceGapInterval(
+            startUs = cue.startUs,
+            endUs = cue.endUs
+        )
+        val trimmed = com.kimo.core.audio.StudioSilenceTrimEngine.removeIntervalsRipple(
+            project = current,
+            rawIntervals = listOf(cutInterval)
+        )
+        val remainingCues = trimmed.subtitles.filterNot { it.id == cueId }
+        val updated = SubtitleFormatter.syncSubtitlesToProject(trimmed, remainingCues)
+        if (updated != current) {
+            commandStack.pushBeforeEdit(current)
+            syncUndoRedoFlags()
+            _activeProjectState.value = ProjectLoadState.Ready(updated)
+            viewModelScope.launch { container.projectRepository.saveProject(updated) }
+            val sec = ((cue.endUs - cue.startUs).coerceAtLeast(0L) / 1_000_000f)
+            showStudioNotification(
+                String.format(java.util.Locale.US, "Cut %.1fs video segment & ripple-closed timeline.", sec),
+                StudioNotificationType.SUCCESS
+            )
+        }
+    }
+
+    /**
+     * Text-Based Video Editing: moving a sentence Up/Down reorders its video clip segment
+     * with the neighboring sentence on the primary video track and updates cue timestamps cleanly.
+     */
+    fun reorderVideoSegmentBySubtitleCue(cueId: String, moveUp: Boolean) {
+        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
+        val sortedCues = current.subtitles.sortedBy { it.startUs }
+        val index = sortedCues.indexOfFirst { it.id == cueId }
+        if (index < 0) return
+        val targetIndex = if (moveUp) index - 1 else index + 1
+        if (targetIndex !in sortedCues.indices) return
+
+        val firstIdx = minOf(index, targetIndex)
+        val secondIdx = maxOf(index, targetIndex)
+        val cueA = sortedCues[firstIdx]
+        val cueB = sortedCues[secondIdx]
+        val durA = (cueA.endUs - cueA.startUs).coerceAtLeast(150_000L)
+        val durB = (cueB.endUs - cueB.startUs).coerceAtLeast(150_000L)
+        val gapBetween = (cueB.startUs - cueA.endUs).coerceAtLeast(0L)
+
+        // Swap the underlying video segments on the primary video track if clips overlap both cues
+        val updatedTracks = current.tracks.map { track ->
+            if (track.type != TrackType.VIDEO || track.clips.isEmpty()) {
+                track
+            } else {
+                val orderedClips = track.clips.sortedBy { it.timelineStartUs }
+                val clipIdxA = orderedClips.indexOfFirst { c ->
+                    val cEnd = c.timelineStartUs + TimelineEngine.clipDurationUs(c)
+                    cEnd > cueA.startUs && c.timelineStartUs < cueA.endUs
+                }
+                val clipIdxB = orderedClips.indexOfFirst { c ->
+                    val cEnd = c.timelineStartUs + TimelineEngine.clipDurationUs(c)
+                    cEnd > cueB.startUs && c.timelineStartUs < cueB.endUs
+                }
+                if (clipIdxA >= 0 && clipIdxB >= 0 && clipIdxA != clipIdxB) {
+                    val mutable = orderedClips.toMutableList()
+                    val temp = mutable[clipIdxA]
+                    mutable[clipIdxA] = mutable[clipIdxB]
+                    mutable[clipIdxB] = temp
+                    var cursorUs = 0L
+                    val tightened = mutable.map { c ->
+                        val d = TimelineEngine.clipDurationUs(c).coerceAtLeast(80_000L)
+                        val shifted = c.copy(timelineStartUs = cursorUs)
+                        cursorUs += d
+                        shifted
+                    }
+                    track.copy(clips = tightened)
+                } else if (clipIdxA >= 0 && clipIdxA == clipIdxB) {
+                    // Both sentences sit inside a single long clip — slice out A & B and swap them!
+                    val base = orderedClips[clipIdxA]
+                    val baseEndUs = base.timelineStartUs + TimelineEngine.clipDurationUs(base)
+                    val speed = base.speed.coerceIn(0.1f, 8.0f)
+                    val pieces = mutableListOf<EditorClip>()
+                    fun sliceRange(segStart: Long, segEnd: Long, suffix: String): EditorClip? {
+                        val d = segEnd - segStart
+                        if (d < 80_000L) return null
+                        val srcOff = ((segStart - base.timelineStartUs) * speed).toLong().coerceAtLeast(0L)
+                        val srcDur = (d * speed).toLong().coerceAtLeast(80_000L)
+                        val tStart = (base.sourceStartUs + srcOff).coerceAtLeast(0L)
+                        val tEnd = (tStart + srcDur).coerceAtMost(base.sourceEndUs.coerceAtLeast(tStart + 80_000L))
+                        return base.copy(
+                            id = "clip_${java.util.UUID.randomUUID().toString().take(8)}_$suffix",
+                            sourceStartUs = tStart,
+                            sourceEndUs = tEnd
+                        )
+                    }
+                    sliceRange(base.timelineStartUs, cueA.startUs, "pre")?.let { pieces += it }
+                    val segA = sliceRange(cueA.startUs, cueA.endUs, "a")
+                    val segMid = sliceRange(cueA.endUs, cueB.startUs, "mid")
+                    val segB = sliceRange(cueB.startUs, cueB.endUs, "b")
+                    val segPost = sliceRange(cueB.endUs, baseEndUs, "post")
+                    if (segB != null) pieces += segB
+                    if (segMid != null) pieces += segMid
+                    if (segA != null) pieces += segA
+                    if (segPost != null) pieces += segPost
+
+                    if (pieces.isNotEmpty()) {
+                        val rebuilt = orderedClips.toMutableList()
+                        rebuilt.removeAt(clipIdxA)
+                        rebuilt.addAll(clipIdxA, pieces)
+                        var cursorUs = 0L
+                        val tightened = rebuilt.map { c ->
+                            val d = TimelineEngine.clipDurationUs(c).coerceAtLeast(80_000L)
+                            val shifted = c.copy(timelineStartUs = cursorUs)
+                            cursorUs += d
+                            shifted
+                        }
+                        track.copy(clips = tightened)
+                    } else {
+                        track
+                    }
+                } else {
+                    track
+                }
+            }
+        }
+
+        val newCueB = cueB.copy(
+            startUs = cueA.startUs,
+            endUs = cueA.startUs + durB
+        )
+        val newCueA = cueA.copy(
+            startUs = newCueB.endUs + gapBetween,
+            endUs = newCueB.endUs + gapBetween + durA
+        )
+        val reorderedCues = sortedCues.toMutableList().apply {
+            this[firstIdx] = newCueB
+            this[secondIdx] = newCueA
+        }
+
+        val updated = SubtitleFormatter.syncSubtitlesToProject(
+            current.copy(tracks = updatedTracks),
+            reorderedCues
+        )
+        if (updated != current) {
+            commandStack.pushBeforeEdit(current)
+            syncUndoRedoFlags()
+            _activeProjectState.value = ProjectLoadState.Ready(updated)
+            viewModelScope.launch { container.projectRepository.saveProject(updated) }
+            showStudioNotification("Reordered video segment by transcript.", StudioNotificationType.SUCCESS)
+        }
+    }
+
     // --- M7 Offline Translation & Bilingual Subtitle Sync ---
 
     fun setTranslationMode(mode: TranslationEngineMode) {

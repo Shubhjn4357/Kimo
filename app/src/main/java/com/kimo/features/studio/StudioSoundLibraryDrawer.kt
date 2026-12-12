@@ -253,14 +253,24 @@ fun StudioSoundLibraryDrawer(
                 ) {
                     items(filteredItems, key = { it.id }) { item ->
                         val isSaved = item.id in prefs.favoriteIds
+                        val isRecent = item.id in prefs.recentIds
+                        val isPlayingItem = previewingSoundId == item.id
+                        val metaLabel = if (isRecent) "${item.category.label} • Recents" else item.category.label
                         EditsMediaPreviewRow(
                             title = item.name,
-                            subtitle = item.category.label,
+                            subtitle = metaLabel,
                             durationLabel = formatSfxDuration(item.durationMs),
                             badgeColor = sfxCategoryBadgeColor(item.category),
                             badgeIcon = AudioIcons.Waveform,
-                            isPlaying = previewingSoundId == item.id,
+                            isPlaying = isPlayingItem,
                             isSaved = isSaved,
+                            leadingFrameless = true,
+                            leadingArtwork = {
+                                SfxUniqueArtworkBadge(
+                                    item = item,
+                                    isPlaying = isPlayingItem
+                                )
+                            },
                             onTogglePreview = { togglePreview(item) },
                             onToggleSave = {
                                 val nextFavs = if (isSaved) prefs.favoriteIds - item.id else prefs.favoriteIds + item.id

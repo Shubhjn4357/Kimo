@@ -20,11 +20,14 @@ import kotlin.math.sin
 @Serializable
 enum class AssetCategory(val label: String) {
     ALL("All"),
-    FRAMES("Frames"),
+    ARROWS("Arrows"),
+    DOODLES("Doodles"),
+    CENSORED("Censored"),
     STICKERS("Stickers"),
     SHAPES("Shapes"),
     CALLOUTS("Callouts"),
     SOCIAL("Social"),
+    FRAMES("Frames"),
     OPEN_LIBRARY("Open Library")
 }
 
@@ -80,6 +83,186 @@ object BuiltInAssetsCatalog {
     )
 
     val items: List<StudioAssetItem> = listOf(
+        // ─── ARROWS (TrackType.STICKER) ─────────────────────────────────────────────
+        StudioAssetItem(
+            id = "arr_crimson_chalk",
+            title = "Crimson Chalk",
+            subtitle = "Textured chalk arrow",
+            category = AssetCategory.ARROWS,
+            trackType = TrackType.STICKER,
+            defaultAccentHex = 0xFFE63946L
+        ),
+        StudioAssetItem(
+            id = "arr_white_chalk",
+            title = "Chalk Pointer",
+            subtitle = "Stippled white arrow",
+            category = AssetCategory.ARROWS,
+            trackType = TrackType.STICKER,
+            defaultAccentHex = 0xFFFFFFFFL
+        ),
+        StudioAssetItem(
+            id = "arr_curved_white",
+            title = "Arc Pointer",
+            subtitle = "Clean curved arrow",
+            category = AssetCategory.ARROWS,
+            trackType = TrackType.STICKER,
+            defaultAccentHex = 0xFFFFFFFFL
+        ),
+        StudioAssetItem(
+            id = "arr_loop_doodle",
+            title = "Loop Arrow",
+            subtitle = "Hand-drawn loop",
+            category = AssetCategory.ARROWS,
+            trackType = TrackType.STICKER,
+            defaultAccentHex = 0xFFFFFFFFL
+        ),
+        StudioAssetItem(
+            id = "arr_fire_glow",
+            title = "Flame Drop",
+            subtitle = "Glowing fire arrow",
+            category = AssetCategory.ARROWS,
+            trackType = TrackType.STICKER,
+            defaultAccentHex = 0xFFFF6B35L
+        ),
+        StudioAssetItem(
+            id = "arr_pixel_loop",
+            title = "8-Bit Pixel",
+            subtitle = "Retro pixel loop",
+            category = AssetCategory.ARROWS,
+            trackType = TrackType.STICKER,
+            defaultAccentHex = 0xFFFFFFFFL
+        ),
+        StudioAssetItem(
+            id = "arr_flame_streak",
+            title = "Blaze Jet",
+            subtitle = "Fiery streak arrow",
+            category = AssetCategory.ARROWS,
+            trackType = TrackType.STICKER,
+            defaultAccentHex = 0xFFFF9F1CL
+        ),
+        StudioAssetItem(
+            id = "arr_neon_red",
+            title = "Neon Up",
+            subtitle = "Vivid neon red arrow",
+            category = AssetCategory.ARROWS,
+            trackType = TrackType.STICKER,
+            defaultAccentHex = 0xFFFF1E56L
+        ),
+        StudioAssetItem(
+            id = "arr_3d_orange",
+            title = "3D Block",
+            subtitle = "Extruded 3D arrow",
+            category = AssetCategory.ARROWS,
+            trackType = TrackType.STICKER,
+            defaultAccentHex = 0xFFE85D04L
+        ),
+        StudioAssetItem(
+            id = "arr_magenta_pop",
+            title = "Pop Sticker",
+            subtitle = "Die-cut outline arrow",
+            category = AssetCategory.ARROWS,
+            trackType = TrackType.STICKER,
+            defaultAccentHex = 0xFFFF007FL
+        ),
+        StudioAssetItem(
+            id = "arr_mint_swoosh",
+            title = "Mint Swoosh",
+            subtitle = "Thick curved ribbon",
+            category = AssetCategory.ARROWS,
+            trackType = TrackType.STICKER,
+            defaultAccentHex = 0xFF6EE7B7L
+        ),
+        StudioAssetItem(
+            id = "arr_sketch_straight",
+            title = "Sketch Line",
+            subtitle = "Editorial pointer",
+            category = AssetCategory.ARROWS,
+            trackType = TrackType.STICKER,
+            defaultAccentHex = 0xFFFFFFFFL
+        ),
+
+        // ─── DOODLES (TrackType.STICKER) ────────────────────────────────────────────
+        StudioAssetItem(
+            id = "dod_neon_pulse",
+            title = "Neon Pulse",
+            subtitle = "Cyan-magenta ECG",
+            category = AssetCategory.DOODLES,
+            trackType = TrackType.STICKER,
+            defaultAccentHex = 0xFF22D3EEL
+        ),
+        StudioAssetItem(
+            id = "dod_zigzag_chalk",
+            title = "Chalk ZigZag",
+            subtitle = "Bold sketch bolt",
+            category = AssetCategory.DOODLES,
+            trackType = TrackType.STICKER,
+            defaultAccentHex = 0xFFFFFFFFL
+        ),
+        StudioAssetItem(
+            id = "dod_green_tornado",
+            title = "Spiral Drop",
+            subtitle = "Neon swirl arrow",
+            category = AssetCategory.DOODLES,
+            trackType = TrackType.STICKER,
+            defaultAccentHex = 0xFF4ADE80L
+        ),
+        StudioAssetItem(
+            id = "dod_squiggle_arrow",
+            title = "Squiggle",
+            subtitle = "Wavy doodle arrow",
+            category = AssetCategory.DOODLES,
+            trackType = TrackType.STICKER,
+            defaultAccentHex = 0xFFFFFFFFL
+        ),
+        StudioAssetItem(
+            id = "dod_spark_arc",
+            title = "Spark Trail",
+            subtitle = "Golden sparkler arc",
+            category = AssetCategory.DOODLES,
+            trackType = TrackType.STICKER,
+            defaultAccentHex = 0xFFFFD166L
+        ),
+        StudioAssetItem(
+            id = "dod_comic_green",
+            title = "Comic Banner",
+            subtitle = "Pop-art lime arrow",
+            category = AssetCategory.DOODLES,
+            trackType = TrackType.STICKER,
+            defaultAccentHex = 0xFF4ADE80L
+        ),
+
+        // ─── CENSORED (TrackType.STICKER) ───────────────────────────────────────────
+        StudioAssetItem(
+            id = "cen_black_bar",
+            title = "Censored Bar",
+            subtitle = "Editorial censor tape",
+            category = AssetCategory.CENSORED,
+            trackType = TrackType.STICKER,
+            widthPx = 680,
+            heightPx = 220,
+            defaultAccentHex = 0xFFE63946L
+        ),
+        StudioAssetItem(
+            id = "cen_pixel_mosaic",
+            title = "Pixel Strip",
+            subtitle = "Retro mosaic bar",
+            category = AssetCategory.CENSORED,
+            trackType = TrackType.STICKER,
+            widthPx = 680,
+            heightPx = 220,
+            defaultAccentHex = 0xFF94A3B8L
+        ),
+        StudioAssetItem(
+            id = "cen_hazard_tape",
+            title = "Caution Strip",
+            subtitle = "Hazard tape overlay",
+            category = AssetCategory.CENSORED,
+            trackType = TrackType.STICKER,
+            widthPx = 680,
+            heightPx = 200,
+            defaultAccentHex = 0xFFFFB703L
+        ),
+
         // ─── FRAMES (TrackType.GRAPHIC) ─────────────────────────────────────────────
         StudioAssetItem(
             id = "frame_polaroid",
@@ -402,6 +585,381 @@ object BuiltInAssetsCatalog {
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
 
         when (item.id) {
+            // ── ARROWS ──────────────────────────────────────────────────────────
+            "arr_crimson_chalk", "arr_white_chalk" -> {
+                val isDiag = item.id == "arr_crimson_chalk"
+                val rng = kotlin.random.Random(item.id.hashCode())
+                paint.style = Paint.Style.FILL
+                val x1 = if (isDiag) w * 0.20f else w * 0.14f
+                val y1 = if (isDiag) h * 0.82f else h * 0.50f
+                val x2 = if (isDiag) w * 0.78f else w * 0.84f
+                val y2 = if (isDiag) h * 0.22f else h * 0.50f
+                // Chalk stipple dots along shaft + arrowhead
+                fun stippleLine(ax: Float, ay: Float, bx: Float, by: Float, spread: Float, count: Int) {
+                    for (i in 0 until count) {
+                        val t = i.toFloat() / count.coerceAtLeast(1)
+                        val px = ax + (bx - ax) * t + (rng.nextFloat() - 0.5f) * spread
+                        val py = ay + (by - ay) * t + (rng.nextFloat() - 0.5f) * spread
+                        paint.color = Color.argb((alphaInt * (0.45f + rng.nextFloat() * 0.55f)).toInt(), Color.red(baseAccent), Color.green(baseAccent), Color.blue(baseAccent))
+                        canvas.drawCircle(px, py, 3f + rng.nextFloat() * 5.5f, paint)
+                    }
+                }
+                stippleLine(x1, y1, x2, y2, w * 0.07f, 240)
+                if (isDiag) {
+                    stippleLine(w * 0.54f, h * 0.22f, x2, y2, w * 0.055f, 90)
+                    stippleLine(w * 0.78f, h * 0.46f, x2, y2, w * 0.055f, 90)
+                } else {
+                    stippleLine(w * 0.62f, h * 0.30f, x2, y2, w * 0.055f, 90)
+                    stippleLine(w * 0.62f, h * 0.70f, x2, y2, w * 0.055f, 90)
+                }
+            }
+            "arr_curved_white" -> {
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = strokeBase * 1.9f
+                paint.strokeCap = Paint.Cap.ROUND
+                paint.strokeJoin = Paint.Join.ROUND
+                paint.color = accentWithAlpha
+                val p = Path().apply {
+                    moveTo(w * 0.20f, h * 0.84f)
+                    quadTo(w * 0.44f, h * 0.44f, w * 0.80f, h * 0.18f)
+                    moveTo(w * 0.58f, h * 0.18f)
+                    lineTo(w * 0.80f, h * 0.18f)
+                    lineTo(w * 0.78f, h * 0.40f)
+                }
+                canvas.drawPath(p, paint)
+            }
+            "arr_loop_doodle" -> {
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = strokeBase * 1.0f
+                paint.strokeCap = Paint.Cap.ROUND
+                paint.strokeJoin = Paint.Join.ROUND
+                paint.color = accentWithAlpha
+                val p = Path().apply {
+                    moveTo(w * 0.24f, h * 0.30f)
+                    cubicTo(w * 0.44f, h * 0.52f, w * 0.34f, h * 0.82f, w * 0.18f, h * 0.68f)
+                    cubicTo(w * 0.08f, h * 0.56f, w * 0.26f, h * 0.48f, w * 0.84f, h * 0.50f)
+                    moveTo(w * 0.68f, h * 0.38f)
+                    lineTo(w * 0.84f, h * 0.50f)
+                    lineTo(w * 0.68f, h * 0.62f)
+                }
+                canvas.drawPath(p, paint)
+            }
+            "arr_fire_glow" -> {
+                val p = Path().apply {
+                    moveTo(w * 0.42f, h * 0.14f)
+                    quadTo(w * 0.38f, h * 0.54f, w * 0.56f, h * 0.72f)
+                    moveTo(w * 0.32f, h * 0.62f)
+                    lineTo(w * 0.56f, h * 0.84f)
+                    lineTo(w * 0.74f, h * 0.58f)
+                }
+                paint.style = Paint.Style.STROKE
+                paint.strokeCap = Paint.Cap.ROUND
+                paint.strokeJoin = Paint.Join.ROUND
+                // Outer fiery glow
+                paint.color = Color.argb((alphaInt * 0.45f).toInt(), 230, 57, 70)
+                paint.strokeWidth = strokeBase * 3.8f
+                canvas.drawPath(p, paint)
+                paint.color = accentWithAlpha
+                paint.strokeWidth = strokeBase * 2.2f
+                canvas.drawPath(p, paint)
+                paint.color = Color.argb(alphaInt, 255, 243, 176)
+                paint.strokeWidth = strokeBase * 0.9f
+                canvas.drawPath(p, paint)
+            }
+            "arr_pixel_loop" -> {
+                paint.style = Paint.Style.FILL
+                paint.color = accentWithAlpha
+                val u = w / 16f
+                val coords = listOf(
+                    2 to 4, 3 to 4, 4 to 4, 5 to 4, 5 to 3, 6 to 2, 7 to 2, 8 to 3, 8 to 4,
+                    7 to 5, 6 to 5, 5 to 5, 6 to 6, 7 to 7, 8 to 8, 9 to 9, 10 to 10, 11 to 11,
+                    12 to 12, 13 to 13, 10 to 13, 11 to 13, 12 to 13, 13 to 10, 13 to 11, 13 to 12
+                )
+                coords.forEach { (gx, gy) ->
+                    canvas.drawRect(gx * u, gy * u, (gx + 1) * u - 1.5f, (gy + 1) * u - 1.5f, paint)
+                }
+            }
+            "arr_flame_streak" -> {
+                paint.style = Paint.Style.FILL
+                paint.shader = LinearGradient(
+                    w * 0.14f, h * 0.5f, w * 0.88f, h * 0.5f,
+                    Color.argb((alphaInt * 0.15f).toInt(), 230, 57, 70),
+                    accentWithAlpha,
+                    Shader.TileMode.CLAMP
+                )
+                val jet = Path().apply {
+                    moveTo(w * 0.12f, h * 0.50f)
+                    quadTo(w * 0.42f, h * 0.34f, w * 0.62f, h * 0.40f)
+                    lineTo(w * 0.60f, h * 0.24f)
+                    lineTo(w * 0.90f, h * 0.50f)
+                    lineTo(w * 0.60f, h * 0.76f)
+                    lineTo(w * 0.62f, h * 0.60f)
+                    quadTo(w * 0.42f, h * 0.66f, w * 0.12f, h * 0.50f)
+                    close()
+                }
+                canvas.drawPath(jet, paint)
+                paint.shader = null
+                paint.color = Color.argb((alphaInt * 0.85f).toInt(), 255, 243, 176)
+                canvas.drawOval(RectF(w * 0.44f, h * 0.44f, w * 0.80f, h * 0.56f), paint)
+            }
+            "arr_neon_red" -> {
+                paint.style = Paint.Style.STROKE
+                paint.strokeCap = Paint.Cap.ROUND
+                paint.strokeJoin = Paint.Join.ROUND
+                val p = Path().apply {
+                    moveTo(w * 0.20f, h * 0.82f)
+                    quadTo(w * 0.48f, h * 0.46f, w * 0.80f, h * 0.18f)
+                    moveTo(w * 0.56f, h * 0.20f)
+                    lineTo(w * 0.80f, h * 0.18f)
+                    lineTo(w * 0.76f, h * 0.42f)
+                }
+                paint.color = Color.argb((alphaInt * 0.36f).toInt(), Color.red(baseAccent), Color.green(baseAccent), Color.blue(baseAccent))
+                paint.strokeWidth = strokeBase * 3.0f
+                canvas.drawPath(p, paint)
+                paint.color = accentWithAlpha
+                paint.strokeWidth = strokeBase * 1.4f
+                canvas.drawPath(p, paint)
+            }
+            "arr_3d_orange" -> {
+                fun buildArrow(dx: Float, dy: Float): Path = Path().apply {
+                    moveTo(w * 0.18f + dx, h * 0.42f + dy)
+                    lineTo(w * 0.54f + dx, h * 0.42f + dy)
+                    lineTo(w * 0.54f + dx, h * 0.22f + dy)
+                    lineTo(w * 0.84f + dx, h * 0.50f + dy)
+                    lineTo(w * 0.54f + dx, h * 0.78f + dy)
+                    lineTo(w * 0.54f + dx, h * 0.58f + dy)
+                    lineTo(w * 0.18f + dx, h * 0.58f + dy)
+                    close()
+                }
+                paint.style = Paint.Style.FILL
+                // 3D depth extrusion shadow
+                paint.color = Color.argb(alphaInt, (Color.red(baseAccent) * 0.52f).toInt(), (Color.green(baseAccent) * 0.42f).toInt(), (Color.blue(baseAccent) * 0.38f).toInt())
+                for (step in 1..6) {
+                    canvas.drawPath(buildArrow(step * 4.2f, step * 4.5f), paint)
+                }
+                // Front lit face
+                paint.shader = LinearGradient(
+                    w * 0.2f, h * 0.2f, w * 0.85f, h * 0.8f,
+                    Color.argb(alphaInt, (Color.red(baseAccent) + 35).coerceAtMost(255), (Color.green(baseAccent) + 45).coerceAtMost(255), Color.blue(baseAccent)),
+                    accentWithAlpha,
+                    Shader.TileMode.CLAMP
+                )
+                canvas.drawPath(buildArrow(0f, 0f), paint)
+                paint.shader = null
+            }
+            "arr_magenta_pop" -> {
+                val p = Path().apply {
+                    moveTo(w * 0.78f, h * 0.24f)
+                    lineTo(w * 0.54f, h * 0.46f)
+                    lineTo(w * 0.66f, h * 0.60f)
+                    lineTo(w * 0.22f, h * 0.74f)
+                    lineTo(w * 0.34f, h * 0.30f)
+                    lineTo(w * 0.46f, h * 0.40f)
+                    lineTo(w * 0.68f, h * 0.18f)
+                    close()
+                }
+                // Thick white die-cut sticker border
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = strokeBase * 2.8f
+                paint.strokeJoin = Paint.Join.ROUND
+                paint.color = Color.argb(alphaInt, 255, 255, 255)
+                canvas.drawPath(p, paint)
+                paint.style = Paint.Style.FILL
+                paint.color = accentWithAlpha
+                canvas.drawPath(p, paint)
+            }
+            "arr_mint_swoosh" -> {
+                paint.style = Paint.Style.FILL
+                paint.color = accentWithAlpha
+                val swoosh = Path().apply {
+                    moveTo(w * 0.14f, h * 0.56f)
+                    quadTo(w * 0.42f, h * 0.26f, w * 0.70f, h * 0.44f)
+                    lineTo(w * 0.74f, h * 0.30f)
+                    lineTo(w * 0.88f, h * 0.56f)
+                    lineTo(w * 0.62f, h * 0.66f)
+                    lineTo(w * 0.66f, h * 0.54f)
+                    quadTo(w * 0.42f, h * 0.44f, w * 0.18f, h * 0.66f)
+                    close()
+                }
+                canvas.drawPath(swoosh, paint)
+            }
+            "arr_sketch_straight" -> {
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = strokeBase * 1.3f
+                paint.strokeCap = Paint.Cap.ROUND
+                paint.strokeJoin = Paint.Join.ROUND
+                paint.color = accentWithAlpha
+                val p = Path().apply {
+                    moveTo(w * 0.14f, h * 0.50f)
+                    lineTo(w * 0.84f, h * 0.50f)
+                    moveTo(w * 0.64f, h * 0.34f)
+                    lineTo(w * 0.84f, h * 0.50f)
+                    lineTo(w * 0.64f, h * 0.66f)
+                }
+                canvas.drawPath(p, paint)
+            }
+
+            // ── DOODLES ─────────────────────────────────────────────────────────
+            "dod_neon_pulse" -> {
+                paint.style = Paint.Style.STROKE
+                paint.strokeCap = Paint.Cap.ROUND
+                paint.strokeJoin = Paint.Join.ROUND
+                val p = Path().apply {
+                    moveTo(w * 0.10f, h * 0.52f)
+                    lineTo(w * 0.30f, h * 0.52f)
+                    lineTo(w * 0.40f, h * 0.24f)
+                    lineTo(w * 0.50f, h * 0.76f)
+                    lineTo(w * 0.60f, h * 0.36f)
+                    lineTo(w * 0.68f, h * 0.52f)
+                    lineTo(w * 0.90f, h * 0.52f)
+                }
+                paint.shader = LinearGradient(
+                    w * 0.1f, h * 0.5f, w * 0.9f, h * 0.5f,
+                    intArrayOf(accentWithAlpha, Color.argb(alphaInt, 236, 72, 153), Color.argb(alphaInt, 139, 92, 246)),
+                    null,
+                    Shader.TileMode.CLAMP
+                )
+                paint.strokeWidth = strokeBase * 2.4f
+                paint.alpha = (alphaInt * 0.38f).toInt()
+                canvas.drawPath(p, paint)
+                paint.alpha = alphaInt
+                paint.strokeWidth = strokeBase * 1.1f
+                canvas.drawPath(p, paint)
+                paint.shader = null
+            }
+            "dod_zigzag_chalk" -> {
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = strokeBase * 2.1f
+                paint.strokeCap = Paint.Cap.ROUND
+                paint.strokeJoin = Paint.Join.MITER
+                paint.color = accentWithAlpha
+                val p = Path().apply {
+                    moveTo(w * 0.14f, h * 0.68f)
+                    lineTo(w * 0.38f, h * 0.28f)
+                    lineTo(w * 0.62f, h * 0.70f)
+                    lineTo(w * 0.86f, h * 0.30f)
+                }
+                canvas.drawPath(p, paint)
+            }
+            "dod_green_tornado" -> {
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = strokeBase * 0.9f
+                paint.strokeCap = Paint.Cap.ROUND
+                paint.color = accentWithAlpha
+                val p = Path().apply {
+                    moveTo(w * 0.16f, h * 0.22f)
+                    cubicTo(w * 0.86f, h * 0.18f, w * 0.82f, h * 0.32f, w * 0.26f, h * 0.34f)
+                    cubicTo(w * 0.72f, h * 0.36f, w * 0.70f, h * 0.48f, w * 0.36f, h * 0.48f)
+                    cubicTo(w * 0.62f, h * 0.52f, w * 0.58f, h * 0.64f, w * 0.48f, h * 0.82f)
+                    moveTo(w * 0.38f, h * 0.70f)
+                    lineTo(w * 0.48f, h * 0.82f)
+                    lineTo(w * 0.60f, h * 0.70f)
+                }
+                canvas.drawPath(p, paint)
+            }
+            "dod_squiggle_arrow" -> {
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = strokeBase * 1.15f
+                paint.strokeCap = Paint.Cap.ROUND
+                paint.strokeJoin = Paint.Join.ROUND
+                paint.color = accentWithAlpha
+                val p = Path().apply {
+                    moveTo(w * 0.12f, h * 0.62f)
+                    cubicTo(w * 0.24f, h * 0.24f, w * 0.36f, h * 0.84f, w * 0.52f, h * 0.46f)
+                    cubicTo(w * 0.64f, h * 0.24f, w * 0.72f, h * 0.64f, w * 0.86f, h * 0.38f)
+                    moveTo(w * 0.70f, h * 0.34f)
+                    lineTo(w * 0.86f, h * 0.38f)
+                    lineTo(w * 0.82f, h * 0.54f)
+                }
+                canvas.drawPath(p, paint)
+            }
+            "dod_spark_arc" -> {
+                val p = Path().apply {
+                    moveTo(w * 0.76f, h * 0.78f)
+                    cubicTo(w * 0.32f, h * 0.90f, w * 0.16f, h * 0.46f, w * 0.46f, h * 0.22f)
+                }
+                paint.style = Paint.Style.STROKE
+                paint.strokeCap = Paint.Cap.ROUND
+                paint.color = Color.argb((alphaInt * 0.4f).toInt(), 255, 183, 3)
+                paint.strokeWidth = strokeBase * 2.2f
+                canvas.drawPath(p, paint)
+                paint.color = accentWithAlpha
+                paint.strokeWidth = strokeBase * 0.85f
+                canvas.drawPath(p, paint)
+                paint.style = Paint.Style.FILL
+                paint.color = Color.argb(alphaInt, 255, 250, 210)
+                drawFourPointSparkle(canvas, w * 0.48f, h * 0.22f, w * 0.16f, paint)
+            }
+            "dod_comic_green" -> {
+                val p = Path().apply {
+                    moveTo(w * 0.22f, h * 0.24f)
+                    lineTo(w * 0.78f, h * 0.26f)
+                    lineTo(w * 0.70f, h * 0.46f)
+                    lineTo(w * 0.84f, h * 0.66f)
+                    lineTo(w * 0.30f, h * 0.76f)
+                    lineTo(w * 0.22f, h * 0.64f)
+                    close()
+                }
+                paint.style = Paint.Style.FILL
+                paint.color = accentWithAlpha
+                canvas.drawPath(p, paint)
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = strokeBase * 0.9f
+                paint.strokeJoin = Paint.Join.ROUND
+                paint.color = Color.argb(alphaInt, 18, 22, 24)
+                canvas.drawPath(p, paint)
+            }
+
+            // ── CENSORED ────────────────────────────────────────────────────────
+            "cen_black_bar" -> {
+                paint.style = Paint.Style.FILL
+                paint.color = Color.argb(alphaInt, 14, 15, 20)
+                canvas.drawRoundRect(RectF(18f, 26f, w - 18f, h - 26f), 16f, 16f, paint)
+                paint.color = accentWithAlpha
+                canvas.drawRect(18f, 26f, w - 18f, 44f, paint)
+                canvas.drawRect(18f, h - 44f, w - 18f, h - 26f, paint)
+                paint.color = Color.argb(alphaInt, 255, 255, 255)
+                paint.textSize = h * 0.38f
+                paint.isFakeBoldText = true
+                paint.textAlign = Paint.Align.CENTER
+                canvas.drawText("CENSORED", w / 2f, h * 0.63f, paint)
+                paint.textAlign = Paint.Align.LEFT
+            }
+            "cen_pixel_mosaic" -> {
+                paint.style = Paint.Style.FILL
+                val cols = 14
+                val rows = 4
+                val cw = (w - 36f) / cols
+                val ch = (h - 36f) / rows
+                val rng = kotlin.random.Random(42)
+                for (r in 0 until rows) {
+                    for (c in 0 until cols) {
+                        val shade = 40 + rng.nextInt(190)
+                        paint.color = Color.argb(alphaInt, shade, shade, (shade + 12).coerceAtMost(255))
+                        canvas.drawRect(18f + c * cw, 18f + r * ch, 18f + (c + 1) * cw, 18f + (r + 1) * ch, paint)
+                    }
+                }
+            }
+            "cen_hazard_tape" -> {
+                paint.style = Paint.Style.FILL
+                paint.color = accentWithAlpha
+                canvas.drawRect(12f, 24f, w - 12f, h - 24f, paint)
+                paint.color = Color.argb(alphaInt, 16, 16, 20)
+                val stripeW = 54f
+                var sx = -h
+                while (sx < w + h) {
+                    val stripe = Path().apply {
+                        moveTo(sx, h - 24f)
+                        lineTo(sx + stripeW, h - 24f)
+                        lineTo(sx + stripeW + 76f, 24f)
+                        lineTo(sx + 76f, 24f)
+                        close()
+                    }
+                    canvas.drawPath(stripe, paint)
+                    sx += stripeW * 2.15f
+                }
+            }
+
             // ── FRAMES ──────────────────────────────────────────────────────────
             "frame_polaroid" -> {
                 val framePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {

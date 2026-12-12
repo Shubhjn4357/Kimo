@@ -91,6 +91,15 @@ internal fun StudioSlimTimelineControlStrip(
     onShiftClipLayerOrder: ((Boolean) -> Unit)? = null,
     onToggleSelectedTrackLock: (() -> Unit)? = null,
     onDeleteSelectedClip: (() -> Unit)? = null,
+    showModesButton: Boolean = true,
+    isStoryboardMode: Boolean = false,
+    onToggleStoryboardMode: (() -> Unit)? = null,
+    beatSnapEnabled: Boolean = true,
+    beatMarkerCount: Int = 0,
+    onToggleBeatSnap: ((Boolean) -> Unit)? = null,
+    onToggleBeatMarkerAtPlayhead: (() -> Unit)? = null,
+    onJumpToPrevBeat: (() -> Unit)? = null,
+    onJumpToNextBeat: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
@@ -100,7 +109,22 @@ internal fun StudioSlimTimelineControlStrip(
         isFramePrecisionExpanded ||
         isAudioEnvelopeEditMode ||
         rippleEnabled ||
-        !snapEnabled
+        !snapEnabled ||
+        isStoryboardMode
+
+    val hasVisibleActiveChips = isCompoundMultiSelectMode ||
+        selectedClip?.compoundSpecId != null ||
+        trimMode != TimelineTrimMode.NORMAL ||
+        isFramePrecisionExpanded ||
+        isAudioEnvelopeEditMode ||
+        markerCount > 0 ||
+        beatMarkerCount > 0
+
+    // When Modes button is integrated into the Transport Bar and no active mode badge needs display,
+    // reclaim 100% of vertical space above the timeline tracks (0dp height).
+    if (!showModesButton && !hasVisibleActiveChips) {
+        return
+    }
 
     Row(
         modifier = modifier
@@ -274,7 +298,37 @@ internal fun StudioSlimTimelineControlStrip(
                 }
             }
 
-            if (selectedClip != null && !isCompoundMultiSelectMode && selectedClip.compoundSpecId == null) {
+            if (beatMarkerCount > 0) {
+                if (onJumpToPrevBeat != null) {
+                    ActiveTimelineModePill(
+                        label = "‹ Beat",
+                        accentColor = Color(0xFFFFD166),
+                        hapticsEnabled = hapticsEnabled,
+                        onClick = onJumpToPrevBeat,
+                        testTag = "timeline_jump_prev_beat_chip"
+                    )
+                }
+                if (onToggleBeatMarkerAtPlayhead != null) {
+                    ActiveTimelineModePill(
+                        label = "+ Beat ($beatMarkerCount)",
+                        accentColor = if (beatSnapEnabled) Color(0xFFFFD166) else Color(0xFFA1ACBF),
+                        hapticsEnabled = hapticsEnabled,
+                        onClick = onToggleBeatMarkerAtPlayhead,
+                        testTag = "timeline_pin_beat_chip"
+                    )
+                }
+                if (onJumpToNextBeat != null) {
+                    ActiveTimelineModePill(
+                        label = "Beat ›",
+                        accentColor = Color(0xFFFFD166),
+                        hapticsEnabled = hapticsEnabled,
+                        onClick = onJumpToNextBeat,
+                        testTag = "timeline_jump_next_beat_chip"
+                    )
+                }
+            }
+
+            if (showModesButton && selectedClip != null && !isCompoundMultiSelectMode && selectedClip.compoundSpecId == null) {
                 Surface(
                     onClick = {
                         KimoHaptics.performSnapTick(view, hapticsEnabled)
@@ -311,92 +365,100 @@ internal fun StudioSlimTimelineControlStrip(
             }
         }
 
-        // Right: Single compact "Modes ▾" on-demand trigger
-        Box {
-            Surface(
-                onClick = {
-                    KimoHaptics.performSnapTick(view, hapticsEnabled)
-                    showModesPopover = !showModesPopover
-                },
-                shape = CircleShape,
-                color = if (showModesPopover || hasNonDefaultProMode) {
-                    MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-                } else {
-                    Color(0xFF161922)
-                },
-                border = BorderStroke(
-                    width = 1.dp,
+        // Right: Optional inline "Modes ▾" trigger (hidden when integrated into Transport Bar)
+        if (showModesButton) {
+            Box {
+                Surface(
+                    onClick = {
+                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                        showModesPopover = !showModesPopover
+                    },
+                    shape = CircleShape,
                     color = if (showModesPopover || hasNonDefaultProMode) {
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.72f)
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
                     } else {
-                        Color.White.copy(alpha = 0.14f)
-                    }
-                ),
-                modifier = Modifier
-                    .defaultMinSize(minHeight = 28.dp)
-                    .testTag("studio_timeline_modes_button")
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        Color(0xFF161922)
+                    },
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (showModesPopover || hasNonDefaultProMode) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.72f)
+                        } else {
+                            Color.White.copy(alpha = 0.14f)
+                        }
+                    ),
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 28.dp)
+                        .testTag("studio_timeline_modes_button")
                 ) {
-                    if (hasNonDefaultProMode) {
-                        Box(
-                            modifier = Modifier
-                                .size(6.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primary)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        if (hasNonDefaultProMode) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primary)
+                            )
+                        }
+                        Icon(
+                            imageVector = EditorIcons.Tune,
+                            contentDescription = "Timeline modes",
+                            tint = if (hasNonDefaultProMode) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.85f),
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = "Modes",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (hasNonDefaultProMode) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.88f)
+                        )
+                        Icon(
+                            imageVector = AppIcons.ExpandMore,
+                            contentDescription = null,
+                            tint = if (hasNonDefaultProMode) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.65f),
+                            modifier = Modifier.size(13.dp)
                         )
                     }
-                    Icon(
-                        imageVector = EditorIcons.Tune,
-                        contentDescription = "Timeline modes",
-                        tint = if (hasNonDefaultProMode) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.85f),
-                        modifier = Modifier.size(13.dp)
-                    )
-                    Text(
-                        text = "Modes",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (hasNonDefaultProMode) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.88f)
-                    )
-                    Icon(
-                        imageVector = AppIcons.ExpandMore,
-                        contentDescription = null,
-                        tint = if (hasNonDefaultProMode) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.65f),
-                        modifier = Modifier.size(13.dp)
-                    )
                 }
-            }
 
-            StudioTimelineModesPopover(
-                expanded = showModesPopover,
-                onDismiss = { showModesPopover = false },
-                selectedClip = selectedClip,
-                selectedTrackId = selectedTrackId,
-                isSelectedTrackLocked = isSelectedTrackLocked,
-                markerCount = markerCount,
-                trimMode = trimMode,
-                isFramePrecisionExpanded = isFramePrecisionExpanded,
-                snapEnabled = snapEnabled,
-                rippleEnabled = rippleEnabled,
-                isAudioEnvelopeEditMode = isAudioEnvelopeEditMode,
-                isCompoundMultiSelectMode = isCompoundMultiSelectMode,
-                hapticsEnabled = hapticsEnabled,
-                onTrimModeChange = onTrimModeChange,
-                onToggleLockedFramePrecision = onToggleLockedFramePrecision,
-                onToggleSnap = onToggleSnap,
-                onToggleRipple = onToggleRipple,
-                onToggleAudioEnvelopeEditMode = onToggleAudioEnvelopeEditMode,
-                onAddMarkerAtPlayhead = onAddMarkerAtPlayhead,
-                onToggleCompoundMultiSelectMode = onToggleCompoundMultiSelectMode,
-                onDuplicateSelectedClip = onDuplicateSelectedClip,
-                onReplaceSelectedClip = onReplaceSelectedClip,
-                onShiftClipLayerOrder = onShiftClipLayerOrder,
-                onToggleSelectedTrackLock = onToggleSelectedTrackLock,
-                onDeleteSelectedClip = onDeleteSelectedClip
-            )
+                StudioTimelineModesPopover(
+                    expanded = showModesPopover,
+                    onDismiss = { showModesPopover = false },
+                    selectedClip = selectedClip,
+                    selectedTrackId = selectedTrackId,
+                    isSelectedTrackLocked = isSelectedTrackLocked,
+                    markerCount = markerCount,
+                    trimMode = trimMode,
+                    isFramePrecisionExpanded = isFramePrecisionExpanded,
+                    snapEnabled = snapEnabled,
+                    rippleEnabled = rippleEnabled,
+                    isAudioEnvelopeEditMode = isAudioEnvelopeEditMode,
+                    isCompoundMultiSelectMode = isCompoundMultiSelectMode,
+                    hapticsEnabled = hapticsEnabled,
+                    onTrimModeChange = onTrimModeChange,
+                    onToggleLockedFramePrecision = onToggleLockedFramePrecision,
+                    onToggleSnap = onToggleSnap,
+                    onToggleRipple = onToggleRipple,
+                    onToggleAudioEnvelopeEditMode = onToggleAudioEnvelopeEditMode,
+                    onAddMarkerAtPlayhead = onAddMarkerAtPlayhead,
+                    onToggleCompoundMultiSelectMode = onToggleCompoundMultiSelectMode,
+                    onDuplicateSelectedClip = onDuplicateSelectedClip,
+                    onReplaceSelectedClip = onReplaceSelectedClip,
+                    onShiftClipLayerOrder = onShiftClipLayerOrder,
+                    onToggleSelectedTrackLock = onToggleSelectedTrackLock,
+                    onDeleteSelectedClip = onDeleteSelectedClip,
+                    isStoryboardMode = isStoryboardMode,
+                    onToggleStoryboardMode = onToggleStoryboardMode,
+                    beatSnapEnabled = beatSnapEnabled,
+                    beatMarkerCount = beatMarkerCount,
+                    onToggleBeatSnap = onToggleBeatSnap,
+                    onToggleBeatMarkerAtPlayhead = onToggleBeatMarkerAtPlayhead
+                )
+            }
         }
     }
 }
@@ -433,7 +495,7 @@ private fun ActiveTimelineModePill(
 }
 
 @Composable
-private fun StudioTimelineModesPopover(
+internal fun StudioTimelineModesPopover(
     expanded: Boolean,
     onDismiss: () -> Unit,
     selectedClip: EditorClip?,
@@ -458,7 +520,13 @@ private fun StudioTimelineModesPopover(
     onReplaceSelectedClip: (() -> Unit)?,
     onShiftClipLayerOrder: ((Boolean) -> Unit)?,
     onToggleSelectedTrackLock: (() -> Unit)?,
-    onDeleteSelectedClip: (() -> Unit)?
+    onDeleteSelectedClip: (() -> Unit)?,
+    isStoryboardMode: Boolean = false,
+    onToggleStoryboardMode: (() -> Unit)? = null,
+    beatSnapEnabled: Boolean = true,
+    beatMarkerCount: Int = 0,
+    onToggleBeatSnap: ((Boolean) -> Unit)? = null,
+    onToggleBeatMarkerAtPlayhead: (() -> Unit)? = null
 ) {
     val view = LocalView.current
     DropdownMenu(
@@ -591,13 +659,60 @@ private fun StudioTimelineModesPopover(
                 }
             }
 
+            if (onToggleStoryboardMode != null || onToggleBeatSnap != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (onToggleStoryboardMode != null) {
+                        TimelinePopoverTogglePill(
+                            title = "Storyboard",
+                            checked = isStoryboardMode,
+                            accentColor = MaterialTheme.colorScheme.primary,
+                            hapticsEnabled = hapticsEnabled,
+                            onToggle = {
+                                onToggleStoryboardMode()
+                                onDismiss()
+                            },
+                            modifier = Modifier.weight(1f),
+                            testTag = "studio_timeline_storyboard_toggle"
+                        )
+                    }
+                    if (onToggleBeatSnap != null) {
+                        TimelinePopoverTogglePill(
+                            title = "Beat Snap",
+                            checked = beatSnapEnabled,
+                            accentColor = Color(0xFFFFD166),
+                            hapticsEnabled = hapticsEnabled,
+                            onToggle = { onToggleBeatSnap(!beatSnapEnabled) },
+                            modifier = Modifier.weight(1f),
+                            testTag = "studio_timeline_beat_snap_pill"
+                        )
+                    }
+                }
+            }
+
             HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
 
-            // 3. Actions (Markers & Compound Grouping)
+            // 3. Actions (Markers, Beat Pin & Compound Grouping)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                if (onToggleBeatMarkerAtPlayhead != null) {
+                    TimelinePopoverActionChip(
+                        label = if (beatMarkerCount > 0) "+ Beat ($beatMarkerCount)" else "+ Beat",
+                        icon = AudioIcons.MusicNote,
+                        accentColor = Color(0xFFFFD166),
+                        hapticsEnabled = hapticsEnabled,
+                        onClick = {
+                            onToggleBeatMarkerAtPlayhead()
+                            onDismiss()
+                        },
+                        modifier = Modifier.weight(1f),
+                        testTag = "studio_timeline_add_beat_pill"
+                    )
+                }
                 if (onAddMarkerAtPlayhead != null) {
                     TimelinePopoverActionChip(
                         label = if (markerCount > 0) "+ Flag ($markerCount)" else "+ Flag",
@@ -612,20 +727,21 @@ private fun StudioTimelineModesPopover(
                         testTag = "studio_timeline_add_marker_pill"
                     )
                 }
-                if (onToggleCompoundMultiSelectMode != null) {
-                    TimelinePopoverActionChip(
-                        label = if (isCompoundMultiSelectMode) "Cancel Group" else "Group Clips",
-                        icon = EditorIcons.Layers,
-                        accentColor = ChromeCompoundTeal,
-                        hapticsEnabled = hapticsEnabled,
-                        onClick = {
-                            onToggleCompoundMultiSelectMode(!isCompoundMultiSelectMode)
-                            onDismiss()
-                        },
-                        modifier = Modifier.weight(1f),
-                        testTag = "timeline_multiselect_toggle"
-                    )
-                }
+            }
+
+            if (onToggleCompoundMultiSelectMode != null) {
+                TimelinePopoverActionChip(
+                    label = if (isCompoundMultiSelectMode) "Cancel Group" else "Group Clips",
+                    icon = EditorIcons.Layers,
+                    accentColor = ChromeCompoundTeal,
+                    hapticsEnabled = hapticsEnabled,
+                    onClick = {
+                        onToggleCompoundMultiSelectMode(!isCompoundMultiSelectMode)
+                        onDismiss()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    testTag = "timeline_multiselect_toggle"
+                )
             }
 
             // 4. On-Demand Selected Clip Quick Actions (replaces the removed floating toolbar above timeline)

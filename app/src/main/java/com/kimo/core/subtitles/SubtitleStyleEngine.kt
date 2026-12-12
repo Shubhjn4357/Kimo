@@ -934,14 +934,20 @@ object SubtitleStyleEngine {
                     (progress * words.size).toInt().coerceIn(0, words.lastIndex)
                 }
                 val easeOut = 1f - (1f - introT) * (1f - introT)
+                val wordPhase = if (words.isEmpty()) 0f else ((progress * words.size) % 1f)
+                val popPulse = if (style.karaokeWordPopEnabled) {
+                    sin(wordPhase * PI).toFloat().coerceAtLeast(0f)
+                } else {
+                    0f
+                }
                 SubtitleRenderFrame(
                     primaryLine = primaryLine,
                     primaryWords = words,
                     activeWordIndex = activeIdx,
                     secondaryLine = secondaryLine,
                     alpha = minOf(easeOut, outroT).coerceIn(0.15f, 1f),
-                    scale = 0.96f + (0.04f * easeOut),
-                    translateYFraction = 0f
+                    scale = (0.96f + (0.04f * easeOut)) + (0.075f * popPulse),
+                    translateYFraction = -0.008f * popPulse
                 )
             }
             SubtitleAnimationStyle.WORD_BOUNCE -> {
@@ -953,6 +959,7 @@ object SubtitleStyleEngine {
                 // Per-word energetic spring pulse synced to the word boundary
                 val wordPhase = if (words.isEmpty()) 0f else ((progress * words.size) % 1f)
                 val bounce = sin(wordPhase * PI).toFloat().coerceAtLeast(0f)
+                val popBoost = if (style.karaokeWordPopEnabled) 1.35f else 0.85f
                 val easeOut = 1f - (1f - introT) * (1f - introT)
                 SubtitleRenderFrame(
                     primaryLine = primaryLine,
@@ -960,8 +967,8 @@ object SubtitleStyleEngine {
                     activeWordIndex = activeIdx,
                     secondaryLine = secondaryLine,
                     alpha = minOf(easeOut, outroT).coerceIn(0.2f, 1f),
-                    scale = 0.98f + 0.06f * bounce,
-                    translateYFraction = -0.012f * bounce
+                    scale = 0.98f + (0.065f * popBoost) * bounce,
+                    translateYFraction = (-0.012f * popBoost) * bounce
                 )
             }
             SubtitleAnimationStyle.TYPEWRITER -> {

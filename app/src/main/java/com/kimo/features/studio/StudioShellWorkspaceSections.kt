@@ -37,7 +37,10 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -88,6 +91,7 @@ import com.kimo.core.model.ExportResolution
 import com.kimo.core.model.KeyframeButtonState
 import com.kimo.core.model.KeyframeProperty
 import com.kimo.core.model.MediaAsset
+import com.kimo.core.model.TimelineTrimMode
 import com.kimo.core.model.NoiseCleanPreset
 import com.kimo.core.model.SubtitleCue
 import com.kimo.core.model.SubtitleStyleSpec
@@ -717,6 +721,22 @@ internal fun StudioMainWorkspacePane(
     val isTimelineHidden = timelineHeightFraction <= 0.01f
     val timelineWeight = timelineHeightFraction.coerceIn(0.14f, TIMELINE_MAX_FRACTION)
     val previewWeight = (1f - timelineWeight).coerceIn(1f - TIMELINE_MAX_FRACTION, 0.86f)
+    var isStoryboardMode by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var isLockedFramePrecision by remember { mutableStateOf(false) }
+    var showTimelineModesPopover by remember { mutableStateOf(false) }
+    val selectedTrack = remember(project.tracks, selectedTrackId) {
+        project.tracks.firstOrNull { it.id == selectedTrackId }
+    }
+    val projectBeatCount = remember(project.tracks) {
+        collectProjectBeatMarkers(project).size
+    }
+    val hasActiveTimelineMode = trimMode != TimelineTrimMode.NORMAL ||
+        isLockedFramePrecision ||
+        isAudioEnvelopeEditMode ||
+        rippleEnabled ||
+        !snapEnabled ||
+        isStoryboardMode ||
+        isCompoundMultiSelectMode
 
     BoxWithConstraints(modifier = modifier) {
         val isWideWorkspace = maxWidth >= 760.dp
@@ -931,6 +951,94 @@ internal fun StudioMainWorkspacePane(
                 onSeekToUs = { targetUs ->
                     onPauseForScrub()
                     onSeekToUs(targetUs, true)
+                },
+                leadingExtraAction = {
+                    Box {
+                        Box {
+                            StudioIconButton(
+                                icon = EditorIcons.Tune,
+                                contentDescription = "Timeline modes, storyboard & beat snap",
+                                onClick = { showTimelineModesPopover = !showTimelineModesPopover },
+                                containerColor = if (showTimelineModesPopover || hasActiveTimelineMode) {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                                } else {
+                                    Color.Transparent
+                                },
+                                tint = if (showTimelineModesPopover || hasActiveTimelineMode) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onBackground.copy(alpha = 0.85f)
+                                },
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "studio_timeline_modes_button"
+                            )
+                            if (hasActiveTimelineMode) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(top = 8.dp, end = 8.dp)
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.primary)
+                                )
+                            }
+                        }
+                        StudioTimelineModesPopover(
+                            expanded = showTimelineModesPopover,
+                            onDismiss = { showTimelineModesPopover = false },
+                            selectedClip = selectedClip,
+                            selectedTrackId = selectedTrackId,
+                            isSelectedTrackLocked = selectedTrack?.locked == true,
+                            markerCount = project.markers.size,
+                            trimMode = trimMode,
+                            isFramePrecisionExpanded = isLockedFramePrecision,
+                            snapEnabled = snapEnabled,
+                            rippleEnabled = rippleEnabled,
+                            isAudioEnvelopeEditMode = isAudioEnvelopeEditMode,
+                            isCompoundMultiSelectMode = isCompoundMultiSelectMode,
+                            hapticsEnabled = hapticsEnabled,
+                            onTrimModeChange = onTrimModeChange,
+                            onToggleLockedFramePrecision = { isLockedFramePrecision = !isLockedFramePrecision },
+                            onToggleSnap = onToggleSnap,
+                            onToggleRipple = onToggleRipple,
+                            onToggleAudioEnvelopeEditMode = onToggleAudioEnvelopeEditMode,
+                            onAddMarkerAtPlayhead = onAddMarkerAtUs?.let { addFn -> { addFn(playheadUs) } },
+                            onToggleCompoundMultiSelectMode = onToggleCompoundMultiSelectMode,
+                            onDuplicateSelectedClip = onDuplicateSelectedClip,
+                            onReplaceSelectedClip = {
+                                val clip = selectedClip ?: return@StudioTimelineModesPopover
+                                val trackType = selectedTrackType ?: return@StudioTimelineModesPopover
+                                onPausePlayback()
+                                if (trackType.isAudioTrack) {
+                                    onOpenSoundLibraryDrawer(clip.id)
+                                } else {
+                                    onOpenMediaLibraryDrawer()
+                                }
+                            },
+                            onShiftClipLayerOrder = onShiftClipLayerOrder,
+                            onToggleSelectedTrackLock = selectedTrackId?.let { tid -> { onToggleTrackLock(tid) } },
+                            onDeleteSelectedClip = {
+                                val clip = selectedClip ?: return@StudioTimelineModesPopover
+                                val trackType = selectedTrackType ?: return@StudioTimelineModesPopover
+                                if (trackType.isAudioTrack) {
+                                    onRequestDeleteClipConfirm()
+                                } else {
+                                    selectedTrackId?.let { tid ->
+                                        onActiveToolChange(null)
+                                        onDeleteClipById(tid, clip.id)
+                                    }
+                                }
+                            },
+                            isStoryboardMode = isStoryboardMode,
+                            onToggleStoryboardMode = { isStoryboardMode = !isStoryboardMode },
+                            beatSnapEnabled = beatSnapEnabled,
+                            beatMarkerCount = projectBeatCount,
+                            onToggleBeatSnap = onToggleBeatSnap,
+                            onToggleBeatMarkerAtPlayhead = onToggleBeatMarkerAtPlayhead?.let { fn ->
+                                { fn(playheadUs) }
+                            }
+                        )
+                    }
                 }
             )
         }
@@ -1069,6 +1177,11 @@ internal fun StudioMainWorkspacePane(
                 onToggleBeatMarkerAtPlayhead = onToggleBeatMarkerAtPlayhead,
                 onMoveBeatMarker = onMoveBeatMarker,
                 simpleStudioMode = simpleStudioMode,
+                isStoryboardMode = isStoryboardMode,
+                onToggleStoryboardMode = { isStoryboardMode = !isStoryboardMode },
+                externalLockedFramePrecision = isLockedFramePrecision,
+                onToggleExternalLockedFramePrecision = { isLockedFramePrecision = !isLockedFramePrecision },
+                showInlineModesButton = false,
                 modifier = timelineModifier
             )
         }
@@ -1522,6 +1635,9 @@ internal fun StudioDialogsAndDrawersHost(
     onClearSubtitleTranslations: () -> Unit,
     onUpdateSubtitleStyle: (SubtitleStyleSpec) -> Unit,
     onApplySubtitlePreset: (SubtitleTemplatePreset) -> Unit,
+    onAutoEmojiSubtitles: (Boolean) -> Unit = {},
+    onCutVideoBySubtitleCue: (String) -> Unit = {},
+    onReorderVideoBySubtitleCue: (String, Boolean) -> Unit = { _, _ -> },
     onOpenAsrModelDownload: () -> Unit,
     onOpenTranslationModelDownload: () -> Unit,
     onImportSubtitleCues: (List<SubtitleCue>) -> Unit,
@@ -1863,6 +1979,9 @@ internal fun StudioDialogsAndDrawersHost(
             onImportSubtitles = onImportSubtitleCues,
             captionConfig = captionConfig,
             onCaptionConfigChange = onCaptionConfigChange,
+            onAutoEmojiSubtitles = onAutoEmojiSubtitles,
+            onCutVideoBySubtitleCue = onCutVideoBySubtitleCue,
+            onReorderVideoBySubtitleCue = onReorderVideoBySubtitleCue,
             onDismiss = onDismissSubtitlesDrawer
         )
     }

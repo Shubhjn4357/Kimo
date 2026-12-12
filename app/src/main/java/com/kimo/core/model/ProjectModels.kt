@@ -259,7 +259,12 @@ data class AudioEnhancementSpec(
     val forceLiveNeuralPreview: Boolean = false,
     // J-Cut (sound starts early before video) & L-Cut (sound carries over after video) overlap in ms
     val jCutLeadMs: Long = 0L,
-    val lCutTrailMs: Long = 0L
+    val lCutTrailMs: Long = 0L,
+    // Direct On-Device Audio Stem Separation (Vocals / Music / Drums)
+    val stemSeparationEnabled: Boolean = false,
+    val stemVocalGain: Float = 1.0f,
+    val stemMusicGain: Float = 1.0f,
+    val stemDrumsGain: Float = 1.0f
 )
 
 @Serializable
@@ -435,7 +440,9 @@ data class SubtitleStyleSpec(
     val strokeColorHex: Long = 0xFF000000,
     val wordHighlightBoxColorHex: Long? = null,
     val glowEnabled: Boolean = false,
-    val glowColorHex: Long = 0xFF002A6B
+    val glowColorHex: Long = 0xFF002A6B,
+    val karaokeWordPopEnabled: Boolean = true,
+    val autoEmojiEnabled: Boolean = false
 )
 
 @Serializable

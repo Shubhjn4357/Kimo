@@ -80,6 +80,9 @@ private val BEZIER_PRESETS = listOf(
     BezierPresetOption("ease_in", "Ease In", 0.42f, 0.00f, 1.00f, 1.00f),
     BezierPresetOption("smooth", "Smooth", 0.42f, 0.00f, 0.58f, 1.00f),
     BezierPresetOption("snappy", "Snappy", 0.20f, 0.90f, 0.20f, 1.00f),
+    BezierPresetOption("whip_pan", "Whip Pan", 0.12f, 0.98f, 0.16f, 1.00f),
+    BezierPresetOption("spring_pop", "Spring Pop", 0.28f, 1.44f, 0.56f, 1.00f),
+    BezierPresetOption("ease_expo", "Ease Expo", 0.87f, 0.00f, 0.13f, 1.00f),
     BezierPresetOption("overshoot", "Overshoot", 0.34f, 1.42f, 0.64f, 1.00f),
     BezierPresetOption("anticipate", "Anticipate", 0.36f, -0.35f, 0.66f, 1.00f)
 )

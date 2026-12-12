@@ -109,6 +109,7 @@ enum class AudioStudioTab(val label: String) {
 
 private enum class VoiceDenoisePage(val title: String) {
     MAIN("Voice & Audio"),
+    AUDIO_STEMS("Audio Stems"),
     PRESET_ISOLATION("Voice Isolation"),
     DE_ECHO_BUFFER("De-Echo & Buffering"),
     PRO_DSP("Pro Acoustics & Pitch"),
@@ -441,6 +442,19 @@ private fun DenoiseStudioTab(
                         onCheckedChange = onToggleAbCompareBypass,
                         hapticsEnabled = hapticsEnabled,
                         testTag = "audio_drawer_ab_compare_switch"
+                    )
+
+                    EditsCustomCategoryRow(
+                        title = "Audio Stems (Vocals • Music • Drums)",
+                        valueText = if (audioSpec.stemSeparationEnabled) {
+                            "V ${(audioSpec.stemVocalGain * 100f).roundToInt()}% • M ${(audioSpec.stemMusicGain * 100f).roundToInt()}%"
+                        } else {
+                            "Off"
+                        },
+                        leadingIcon = AudioIcons.Waveform,
+                        onClick = { onNavigatePage(VoiceDenoisePage.AUDIO_STEMS) },
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "audio_open_stems_row"
                     )
 
                     // Collapsible Basic / Advanced Audio Disclosure
@@ -885,6 +899,173 @@ private fun DenoiseStudioTab(
                                 EditsCustomDivider()
                             }
                         }
+                    }
+                }
+            }
+
+            VoiceDenoisePage.AUDIO_STEMS -> {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    EditsCustomToggleRow(
+                        title = "Enable Stem Separation",
+                        subtitle = "Real-time Vocals, Music & Drums isolation (Preview + Export)",
+                        leadingIcon = AudioIcons.Waveform,
+                        leadingIconTint = KimoDesign.colors.trackAudio,
+                        checked = audioSpec.stemSeparationEnabled,
+                        onCheckedChange = { enabled ->
+                            onUpdateAudioSpec(audioSpec.copy(stemSeparationEnabled = enabled))
+                        },
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "audio_stems_enable_switch"
+                    )
+
+                    EditsCustomSectionContainer {
+                        Text(
+                            text = "Quick Stem Presets",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            EditsCustomActionPill(
+                                text = "Vocals Only",
+                                selected = audioSpec.stemSeparationEnabled &&
+                                    audioSpec.stemVocalGain >= 1.1f &&
+                                    audioSpec.stemMusicGain <= 0.1f,
+                                onClick = {
+                                    onUpdateAudioSpec(
+                                        audioSpec.copy(
+                                            stemSeparationEnabled = true,
+                                            stemVocalGain = 1.25f,
+                                            stemMusicGain = 0.0f,
+                                            stemDrumsGain = 0.05f
+                                        )
+                                    )
+                                },
+                                hapticsEnabled = hapticsEnabled,
+                                modifier = Modifier.weight(1f),
+                                testTag = "audio_stem_preset_vocals"
+                            )
+                            EditsCustomActionPill(
+                                text = "Karaoke",
+                                selected = audioSpec.stemSeparationEnabled &&
+                                    audioSpec.stemVocalGain <= 0.1f &&
+                                    audioSpec.stemMusicGain >= 1.0f,
+                                onClick = {
+                                    onUpdateAudioSpec(
+                                        audioSpec.copy(
+                                            stemSeparationEnabled = true,
+                                            stemVocalGain = 0.0f,
+                                            stemMusicGain = 1.15f,
+                                            stemDrumsGain = 1.05f
+                                        )
+                                    )
+                                },
+                                hapticsEnabled = hapticsEnabled,
+                                modifier = Modifier.weight(1f),
+                                testTag = "audio_stem_preset_karaoke"
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            EditsCustomActionPill(
+                                text = "Podcast Focus",
+                                selected = audioSpec.stemSeparationEnabled &&
+                                    audioSpec.stemVocalGain >= 1.15f &&
+                                    audioSpec.stemMusicGain in 0.15f..0.45f,
+                                onClick = {
+                                    onUpdateAudioSpec(
+                                        audioSpec.copy(
+                                            stemSeparationEnabled = true,
+                                            stemVocalGain = 1.3f,
+                                            stemMusicGain = 0.25f,
+                                            stemDrumsGain = 0.2f
+                                        )
+                                    )
+                                },
+                                hapticsEnabled = hapticsEnabled,
+                                modifier = Modifier.weight(1f),
+                                testTag = "audio_stem_preset_podcast"
+                            )
+                            EditsCustomActionPill(
+                                text = "Punchy Drums",
+                                selected = audioSpec.stemSeparationEnabled &&
+                                    audioSpec.stemDrumsGain >= 1.25f,
+                                onClick = {
+                                    onUpdateAudioSpec(
+                                        audioSpec.copy(
+                                            stemSeparationEnabled = true,
+                                            stemVocalGain = 0.95f,
+                                            stemMusicGain = 0.85f,
+                                            stemDrumsGain = 1.4f
+                                        )
+                                    )
+                                },
+                                hapticsEnabled = hapticsEnabled,
+                                modifier = Modifier.weight(1f),
+                                testTag = "audio_stem_preset_drums"
+                            )
+                            EditsCustomActionPill(
+                                text = "Reset",
+                                onClick = {
+                                    onUpdateAudioSpec(
+                                        audioSpec.copy(
+                                            stemSeparationEnabled = false,
+                                            stemVocalGain = 1.0f,
+                                            stemMusicGain = 1.0f,
+                                            stemDrumsGain = 1.0f
+                                        )
+                                    )
+                                },
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "audio_stem_preset_reset"
+                            )
+                        }
+                    }
+
+                    EditsCustomSectionContainer {
+                        EditsCustomSlider(
+                            label = "Vocals (Speech & Lead)",
+                            value = audioSpec.stemVocalGain,
+                            valueRange = 0f..1.5f,
+                            valueText = "${(audioSpec.stemVocalGain * 100f).roundToInt()}%",
+                            onValueChange = { v ->
+                                onUpdateAudioSpec(audioSpec.copy(stemSeparationEnabled = true, stemVocalGain = v))
+                            },
+                            hapticsEnabled = hapticsEnabled,
+                            testTag = "audio_stem_vocals_slider"
+                        )
+                        EditsCustomDivider()
+                        EditsCustomSlider(
+                            label = "Music & Harmony Bed",
+                            value = audioSpec.stemMusicGain,
+                            valueRange = 0f..1.5f,
+                            valueText = "${(audioSpec.stemMusicGain * 100f).roundToInt()}%",
+                            onValueChange = { v ->
+                                onUpdateAudioSpec(audioSpec.copy(stemSeparationEnabled = true, stemMusicGain = v))
+                            },
+                            hapticsEnabled = hapticsEnabled,
+                            testTag = "audio_stem_music_slider"
+                        )
+                        EditsCustomDivider()
+                        EditsCustomSlider(
+                            label = "Drums & Kick Transients",
+                            value = audioSpec.stemDrumsGain,
+                            valueRange = 0f..1.5f,
+                            valueText = "${(audioSpec.stemDrumsGain * 100f).roundToInt()}%",
+                            onValueChange = { v ->
+                                onUpdateAudioSpec(audioSpec.copy(stemSeparationEnabled = true, stemDrumsGain = v))
+                            },
+                            hapticsEnabled = hapticsEnabled,
+                            testTag = "audio_stem_drums_slider"
+                        )
                     }
                 }
             }

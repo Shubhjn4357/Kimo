@@ -363,7 +363,10 @@ fun EditsMediaPreviewRow(
     hapticsEnabled: Boolean = true,
     modifier: Modifier = Modifier,
     rowTestTag: String = "edits_media_row",
-    addTestTag: String = "edits_media_row_add"
+    addTestTag: String = "edits_media_row_add",
+    leadingFrameless: Boolean = false,
+    showTrendingArrow: Boolean = false,
+    leadingArtwork: (@Composable androidx.compose.foundation.layout.BoxScope.() -> Unit)? = null
 ) {
     val view = LocalView.current
     val interactionSource = remember { MutableInteractionSource() }
@@ -381,35 +384,47 @@ fun EditsMediaPreviewRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // 48dp rounded-square colorful artwork / icon badge with live play/pause overlay
+        // 48dp custom unique artwork (frameless for SFX, rounded album cover for Music) or default gradient badge
         Box(
-            modifier = Modifier
-                .size(48.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(
-                    Brush.linearGradient(
-                        listOf(
-                            badgeColor.copy(alpha = 0.92f),
-                            badgeColor.copy(alpha = 0.52f)
+            modifier = if (leadingArtwork != null) {
+                Modifier
+                    .size(48.dp)
+                    .then(
+                        if (leadingFrameless) Modifier else Modifier.clip(RoundedCornerShape(11.dp))
+                    )
+            } else {
+                Modifier
+                    .size(48.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(
+                        Brush.linearGradient(
+                            listOf(
+                                badgeColor.copy(alpha = 0.92f),
+                                badgeColor.copy(alpha = 0.52f)
+                            )
                         )
                     )
-                ),
+            },
             contentAlignment = Alignment.Center
         ) {
-            Icon(
-                imageVector = if (isPlaying) EditorIcons.Pause else badgeIcon,
-                contentDescription = if (isPlaying) "Pause preview" else "Preview $title",
-                tint = Color.White,
-                modifier = Modifier.size(22.dp)
-            )
-            if (isPlaying) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .height(3.dp)
-                        .background(Color.White.copy(alpha = 0.9f))
+            if (leadingArtwork != null) {
+                leadingArtwork()
+            } else {
+                Icon(
+                    imageVector = if (isPlaying) EditorIcons.Pause else badgeIcon,
+                    contentDescription = if (isPlaying) "Pause preview" else "Preview $title",
+                    tint = Color.White,
+                    modifier = Modifier.size(22.dp)
                 )
+                if (isPlaying) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(3.dp)
+                            .background(Color.White.copy(alpha = 0.9f))
+                    )
+                }
             }
         }
 
@@ -426,8 +441,13 @@ fun EditsMediaPreviewRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            val metaText = if (showTrendingArrow) {
+                "↗ $subtitle  •  $durationLabel"
+            } else {
+                "$subtitle  •  $durationLabel"
+            }
             Text(
-                text = "$subtitle  •  $durationLabel",
+                text = metaText,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,

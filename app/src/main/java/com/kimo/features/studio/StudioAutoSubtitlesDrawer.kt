@@ -111,7 +111,8 @@ private enum class SubtitlesSheetPage(val title: String) {
     LANGUAGE("Spoken language"),
     STYLES("Styles"),
     CONTROLS("Transcription controls"),
-    CUES_TRANSLATE("Cues & translate")
+    CUES_TRANSLATE("Cues & translate"),
+    TEXT_DOC_EDIT("Edit Video by Text")
 }
 
 @Composable
@@ -153,6 +154,9 @@ fun StudioAutoSubtitlesDrawer(
     onImportSubtitles: (List<SubtitleCue>) -> Unit = {},
     captionConfig: CaptionGenerationConfig = CaptionGenerationConfig(),
     onCaptionConfigChange: (CaptionGenerationConfig) -> Unit = {},
+    onAutoEmojiSubtitles: (Boolean) -> Unit = {},
+    onCutVideoBySubtitleCue: (String) -> Unit = {},
+    onReorderVideoBySubtitleCue: (String, Boolean) -> Unit = { _, _ -> },
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -301,6 +305,8 @@ fun StudioAutoSubtitlesDrawer(
                             onOpenStyles = { currentPage = SubtitlesSheetPage.STYLES },
                             onOpenControls = { currentPage = SubtitlesSheetPage.CONTROLS },
                             onOpenCuesAndTranslate = { currentPage = SubtitlesSheetPage.CUES_TRANSLATE },
+                            onOpenTextDocEdit = { currentPage = SubtitlesSheetPage.TEXT_DOC_EDIT },
+                            onAutoEmojiSubtitles = onAutoEmojiSubtitles,
                             onOpenAsrModelDownload = onOpenAsrModelDownload,
                             onGenerateSubtitles = { onGenerateSubtitles(subtitles.isNotEmpty()) }
                         )
@@ -386,6 +392,28 @@ fun StudioAutoSubtitlesDrawer(
                             },
                             onDeleteCue = onDeleteCue
                         )
+                    }
+
+                    SubtitlesSheetPage.TEXT_DOC_EDIT -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState())
+                                .padding(bottom = KimoSpacing.lg)
+                        ) {
+                            StudioTranscriptDocEditor(
+                                cues = subtitles,
+                                playheadUs = playheadUs,
+                                hapticsEnabled = hapticsEnabled,
+                                onSeekToUs = onSeekToUs,
+                                onCutVideoByCue = onCutVideoBySubtitleCue,
+                                onReorderVideoByCue = onReorderVideoBySubtitleCue,
+                                onGenerateCaptions = {
+                                    currentPage = SubtitlesSheetPage.MAIN
+                                    onGenerateSubtitles(subtitles.isNotEmpty())
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -528,6 +556,8 @@ private fun CaptionsMainPage(
     onOpenStyles: () -> Unit,
     onOpenControls: () -> Unit,
     onOpenCuesAndTranslate: () -> Unit,
+    onOpenTextDocEdit: () -> Unit,
+    onAutoEmojiSubtitles: (Boolean) -> Unit,
     onOpenAsrModelDownload: () -> Unit,
     onGenerateSubtitles: () -> Unit
 ) {
@@ -571,6 +601,27 @@ private fun CaptionsMainPage(
                 hapticsEnabled = hapticsEnabled,
                 onClick = onOpenStyles,
                 testTag = "subtitles_open_styles_row"
+            )
+
+            EditsCustomCategoryRow(
+                title = "Edit Video by Text",
+                valueText = if (subtitles.isEmpty()) "Generate first" else "Delete / reorder lines",
+                leadingIcon = EditorIcons.Split,
+                showChevron = true,
+                hapticsEnabled = hapticsEnabled,
+                onClick = onOpenTextDocEdit,
+                testTag = "subtitles_open_text_doc_row"
+            )
+
+            EditsCustomToggleRow(
+                title = "Auto-Emoji Captions",
+                subtitle = "Automatically insert matching emojis into captions",
+                leadingIcon = AppIcons.Sparkle,
+                leadingIconTint = KimoDesign.colors.warning,
+                checked = subtitleStyle.autoEmojiEnabled,
+                onCheckedChange = onAutoEmojiSubtitles,
+                hapticsEnabled = hapticsEnabled,
+                testTag = "subtitles_auto_emoji_switch"
             )
 
             EditsCustomCategoryRow(
@@ -754,6 +805,27 @@ private fun CaptionsStylesPage(
                 },
                 hapticsEnabled = hapticsEnabled,
                 testTagPrefix = "subtitle_pos"
+            )
+            EditsCustomToggleRow(
+                title = "Kinetic Word Pop",
+                subtitle = "Pulse active karaoke word as it is spoken",
+                leadingIcon = AppIcons.Sparkle,
+                leadingIconTint = KimoDesign.colors.info,
+                checked = subtitleStyle.karaokeWordPopEnabled,
+                onCheckedChange = { enabled ->
+                    onUpdateSubtitleStyle(
+                        subtitleStyle.copy(
+                            karaokeWordPopEnabled = enabled,
+                            animationStyle = if (enabled && subtitleStyle.animationStyle == SubtitleAnimationStyle.NONE) {
+                                SubtitleAnimationStyle.KARAOKE_WORD
+                            } else {
+                                subtitleStyle.animationStyle
+                            }
+                        )
+                    )
+                },
+                hapticsEnabled = hapticsEnabled,
+                testTag = "subtitle_karaoke_word_pop_switch"
             )
         }
 

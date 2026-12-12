@@ -300,15 +300,25 @@ fun StudioMusicLibraryDrawer(
                 ) {
                     items(tracks, key = { it.id }) { track ->
                         val isSaved = track.id in prefs.favoriteIds
+                        val isPlayingTrack = previewingId == track.id
+                        val isTrendingStyle = selectedTab == MusicLibraryTab.TRENDING ||
+                            selectedTab == MusicLibraryTab.FOR_YOU
                         EditsMediaPreviewRow(
                             title = track.title,
                             subtitle = track.artist,
                             durationLabel = formatMusicDuration(track.durationMs),
                             badgeColor = Color(track.accentColorHex),
                             badgeIcon = AudioIcons.MusicNote,
-                            isPlaying = previewingId == track.id,
+                            isPlaying = isPlayingTrack,
                             isSaved = isSaved,
                             isLoading = busyAddId == track.id,
+                            showTrendingArrow = isTrendingStyle,
+                            leadingArtwork = {
+                                MusicUniqueCoverArt(
+                                    track = track,
+                                    isPlaying = isPlayingTrack
+                                )
+                            },
                             onTogglePreview = { togglePreview(track) },
                             onToggleSave = {
                                 val nextFavs = if (isSaved) prefs.favoriteIds - track.id else prefs.favoriteIds + track.id

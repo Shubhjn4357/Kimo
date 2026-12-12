@@ -167,12 +167,26 @@ class SpeechNoiseCleanDsp(
     private val reverbRing = FloatArray(delaySamples * safeChannels)
     private var reverbCursor = 0
 
+    // Stage 6: Direct On-Device 3-Stem Spectral + Mid-Side Separator (Vocals / Music / Drums)
+    private val stemLowAlpha: Float
+    private val stemMidHighAlpha: Float
+    private val stemHatAlpha: Float
+    private val stemLowState = FloatArray(safeChannels)
+    private val stemMidHighState = FloatArray(safeChannels)
+    private val stemHatState = FloatArray(safeChannels)
+    private var stemFastDrumEnv = 0f
+    private var stemSlowDrumEnv = 0f
+
     init {
         envAlpha = (1f / (0.012f * safeSampleRate)).coerceIn(0.0005f, 0.05f)
         fastVoiceAlpha = (1f / (0.004f * safeSampleRate)).coerceIn(0.001f, 0.1f)
         lateEchoReleaseAlpha = (1f / (0.110f * safeSampleRate)).coerceIn(0.0001f, 0.01f)
         gateAttackAlpha = (1f / (0.004f * safeSampleRate)).coerceIn(0.002f, 0.15f)
         gateReleaseAlpha = (1f / (0.032f * safeSampleRate)).coerceIn(0.0005f, 0.04f)
+        val dtStem = 1f / safeSampleRate
+        stemLowAlpha = (dtStem / (1f / (2f * PI.toFloat() * 210f) + dtStem)).coerceIn(0.001f, 0.5f)
+        stemMidHighAlpha = (dtStem / (1f / (2f * PI.toFloat() * 3800f) + dtStem)).coerceIn(0.01f, 0.9f)
+        stemHatAlpha = (dtStem / (1f / (2f * PI.toFloat() * 5400f) + dtStem)).coerceIn(0.05f, 0.95f)
         recomputeFilters()
     }
 
@@ -215,6 +229,11 @@ class SpeechNoiseCleanDsp(
         hissPrevOut.fill(0f)
         reverbRing.fill(0f)
         reverbCursor = 0
+        stemLowState.fill(0f)
+        stemMidHighState.fill(0f)
+        stemHatState.fill(0f)
+        stemFastDrumEnv = 0f
+        stemSlowDrumEnv = 0f
         noiseFloorInitialized = spec.capturedNoiseFloorRms != null
         warmupFramesRemaining = 0
         noiseFloorRms = spec.capturedNoiseFloorRms ?: 0.0045f
@@ -349,6 +368,10 @@ class SpeechNoiseCleanDsp(
         val runNormalize = !bypassNoiseClean && spec.normalizeEnabled
         val wetReverb = if (bypassNoiseClean) 0f else spec.reverbWetMix.coerceIn(0f, 0.75f)
         val compAmt = if (bypassNoiseClean) 0f else spec.compressionAmount.coerceIn(0f, 1f)
+        val runStems = !bypassNoiseClean && spec.stemSeparationEnabled
+        val stemVocalGain = spec.stemVocalGain.coerceIn(0f, 1.5f)
+        val stemMusicGain = spec.stemMusicGain.coerceIn(0f, 1.5f)
+        val stemDrumsGain = spec.stemDrumsGain.coerceIn(0f, 1.5f)
 
         if (muted || outputVolume <= 0.0001f) {
             for (i in 0 until count) buffer[i] = 0f
@@ -579,6 +602,61 @@ class SpeechNoiseCleanDsp(
 
                 val limited = tanh((s * outputVolume * frameEnvelopeGain).toDouble()).toFloat()
                 buffer[baseIdx + ch] = sanitize(limited).coerceIn(-0.999f, 0.999f)
+            }
+
+            if (runStems) {
+                if (safeChannels >= 2) {
+                    val lIn = buffer[baseIdx]
+                    val rIn = buffer[baseIdx + 1]
+                    val mid = (lIn + rIn) * 0.5f
+                    val side = (lIn - rIn) * 0.5f
+
+                    // Band-split Mid (center-panned vocals + kick/snare) & Side (stereo music bed)
+                    val lowM = stemLowState[0] + stemLowAlpha * (mid - stemLowState[0])
+                    stemLowState[0] = lowM
+                    val midHighM = stemMidHighState[0] + stemMidHighAlpha * (mid - stemMidHighState[0])
+                    stemMidHighState[0] = midHighM
+                    val vocalBandM = midHighM - lowM
+                    val hatM = mid - (stemHatState[0] + stemHatAlpha * (mid - stemHatState[0])).also {
+                        stemHatState[0] = it
+                    }
+
+                    // Transient drum detector for kick/snare/hi-hat separation
+                    val percEnergy = abs(lowM) + abs(hatM) * 0.65f
+                    stemFastDrumEnv += 0.06f * (percEnergy - stemFastDrumEnv)
+                    stemSlowDrumEnv += 0.003f * (percEnergy - stemSlowDrumEnv)
+                    val transientMask = ((stemFastDrumEnv - stemSlowDrumEnv * 1.15f) / (stemFastDrumEnv + 0.015f)).coerceIn(0f, 1f)
+
+                    val drumMid = lowM * (0.72f + 0.28f * transientMask) + hatM * (0.45f + 0.55f * transientMask)
+                    val vocalMid = vocalBandM * (1f - transientMask * 0.25f)
+                    val musicMid = mid - drumMid - vocalMid
+
+                    val outMid = vocalMid * stemVocalGain + drumMid * stemDrumsGain + musicMid * stemMusicGain
+                    val outSide = side * stemMusicGain + (side * 0.15f * transientMask) * (stemDrumsGain - stemMusicGain)
+
+                    buffer[baseIdx] = sanitize(tanh((outMid + outSide).toDouble()).toFloat()).coerceIn(-0.999f, 0.999f)
+                    buffer[baseIdx + 1] = sanitize(tanh((outMid - outSide).toDouble()).toFloat()).coerceIn(-0.999f, 0.999f)
+                } else {
+                    val x = buffer[baseIdx]
+                    val low = stemLowState[0] + stemLowAlpha * (x - stemLowState[0])
+                    stemLowState[0] = low
+                    val midHigh = stemMidHighState[0] + stemMidHighAlpha * (x - stemMidHighState[0])
+                    stemMidHighState[0] = midHigh
+                    val vocalBand = midHigh - low
+                    val hat = x - (stemHatState[0] + stemHatAlpha * (x - stemHatState[0])).also {
+                        stemHatState[0] = it
+                    }
+                    val percEnergy = abs(low) + abs(hat) * 0.65f
+                    stemFastDrumEnv += 0.06f * (percEnergy - stemFastDrumEnv)
+                    stemSlowDrumEnv += 0.003f * (percEnergy - stemSlowDrumEnv)
+                    val transientMask = ((stemFastDrumEnv - stemSlowDrumEnv * 1.15f) / (stemFastDrumEnv + 0.015f)).coerceIn(0f, 1f)
+
+                    val drums = low * (0.72f + 0.28f * transientMask) + hat * (0.45f + 0.55f * transientMask)
+                    val vocals = vocalBand * (1f - transientMask * 0.25f)
+                    val music = x - drums - vocals
+                    val mixed = vocals * stemVocalGain + drums * stemDrumsGain + music * stemMusicGain
+                    buffer[baseIdx] = sanitize(tanh(mixed.toDouble()).toFloat()).coerceIn(-0.999f, 0.999f)
+                }
             }
 
             if (safeChannels >= 2) {

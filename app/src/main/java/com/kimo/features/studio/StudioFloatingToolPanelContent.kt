@@ -260,6 +260,7 @@ internal fun StudioFloatingToolPanelBody(
     onSplitClipAtNextBeat: (Long) -> Unit,
     onUpdateSelectedClipSpeed: (Float) -> Unit,
     onUpdateSelectedClipSpeedRamp: (String?, List<SpeedRampPoint>, Boolean) -> Unit,
+    onAutoCutSilenceGaps: (List<com.kimo.core.audio.SilenceGapInterval>) -> Unit = {},
     onUpdateColorGrade: (ColorGradeSpec) -> Unit,
     onApplyColorGradeToAllClips: (ColorGradeSpec) -> Unit,
     onResetColorGrade: () -> Unit,
@@ -731,7 +732,10 @@ internal fun StudioFloatingToolPanelBody(
                 onDetectBeatsForSelectedClip = onDetectBeatsForSelectedClip,
                 onSplitClipAtNextBeat = onSplitClipAtNextBeat,
                 onUpdateSelectedClipSpeed = onUpdateSelectedClipSpeed,
-                onUpdateSelectedClipSpeedRamp = onUpdateSelectedClipSpeedRamp
+                onUpdateSelectedClipSpeedRamp = onUpdateSelectedClipSpeedRamp,
+                project = project,
+                waveformsByKey = waveformsByKey,
+                onAutoCutSilenceGaps = onAutoCutSilenceGaps
             )
         }
 

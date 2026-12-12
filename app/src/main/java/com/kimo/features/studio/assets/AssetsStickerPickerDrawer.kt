@@ -3,9 +3,11 @@ package com.kimo.features.studio.assets
 import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -414,6 +416,7 @@ fun AssetsStickerPickerDrawer(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun StickerPreviewGridTile(
     item: StudioAssetItem,
@@ -424,6 +427,7 @@ private fun StickerPreviewGridTile(
     onSelect: () -> Unit
 ) {
     val context = LocalContext.current
+    val view = LocalView.current
     val previewBitmap by produceState<Bitmap?>(
         initialValue = null,
         key1 = item.id,
@@ -432,40 +436,53 @@ private fun StickerPreviewGridTile(
         value = AssetLibraryRepository.loadPreviewBitmap(context, item, customization)
     }
 
-    EditsPreviewTileCard(
-        selected = isFavorite,
-        onClick = onSelect,
-        onLongClick = onToggleFavorite,
-        cornerRadius = 14.dp,
-        hapticsEnabled = hapticsEnabled,
-        testTag = "assets_item_${item.id}",
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = if (isFavorite) {
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
+        } else {
+            Color.Transparent
+        },
+        border = if (isFavorite) {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f))
+        } else null,
         modifier = Modifier
             .fillMaxWidth()
             .aspectRatio(1f)
-    ) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(10.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                previewBitmap?.let { bmp ->
-                    Image(
-                        bitmap = bmp.asImageBitmap(),
-                        contentDescription = item.title,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } ?: run {
-                    Text(
-                        text = item.title,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
+            .clip(RoundedCornerShape(14.dp))
+            .combinedClickable(
+                onClick = {
+                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                    onSelect()
+                },
+                onLongClick = {
+                    KimoHaptics.performPrimaryAction(view, hapticsEnabled)
+                    onToggleFavorite()
                 }
+            )
+            .testTag("assets_item_${item.id}")
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(8.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            previewBitmap?.let { bmp ->
+                Image(
+                    bitmap = bmp.asImageBitmap(),
+                    contentDescription = item.title,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } ?: run {
+                Text(
+                    text = item.title,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
             if (isFavorite) {
                 Icon(
@@ -474,7 +491,6 @@ private fun StickerPreviewGridTile(
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(5.dp)
                         .size(12.dp)
                 )
             }

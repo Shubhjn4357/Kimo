@@ -960,8 +960,9 @@ fun StudioMotionPanel(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         EditsCustomActionPill(
-                            text = if (showAdvancedCurve) "Hide Graph" else "Edit Curve",
+                            text = if (showAdvancedCurve) "Hide Bezier Graph" else "Bezier Graph",
                             leadingIcon = if (showAdvancedCurve) AppIcons.ExpandLess else AppIcons.ExpandMore,
+                            selected = showAdvancedCurve,
                             onClick = { showAdvancedCurve = !showAdvancedCurve },
                             hapticsEnabled = hapticsEnabled,
                             testTag = "motion_toggle_advanced_curve"
@@ -973,7 +974,9 @@ fun StudioMotionPanel(
                             Triple("Smooth", EasingSpec(com.kimo.core.model.EasingType.EASE_IN_OUT, 0.42f, 0f, 0.58f, 1f), "motion_curve_smooth"),
                             Triple("Gentle Start", EasingSpec(com.kimo.core.model.EasingType.EASE_IN, 0.42f, 0f, 1f, 1f), "motion_curve_gentle_start"),
                             Triple("Gentle Stop", EasingSpec(com.kimo.core.model.EasingType.EASE_OUT, 0f, 0f, 0.58f, 1f), "motion_curve_gentle_stop"),
-                            Triple("Punchy Whip", EasingSpec(com.kimo.core.model.EasingType.CUBIC_BEZIER, 0.85f, 0f, 0.15f, 1f), "motion_curve_whip"),
+                            Triple("Whip Pan", EasingSpec(com.kimo.core.model.EasingType.CUBIC_BEZIER, 0.12f, 0.98f, 0.16f, 1f), "motion_curve_whip"),
+                            Triple("Spring Pop", EasingSpec(com.kimo.core.model.EasingType.CUBIC_BEZIER, 0.28f, 1.44f, 0.56f, 1f), "motion_curve_spring_pop"),
+                            Triple("Ease Expo", EasingSpec(com.kimo.core.model.EasingType.CUBIC_BEZIER, 0.87f, 0f, 0.13f, 1f), "motion_curve_ease_expo"),
                             Triple("Bounce", EasingSpec(com.kimo.core.model.EasingType.CUBIC_BEZIER, 0.34f, 1.56f, 0.64f, 1f), "motion_curve_bounce")
                         )
                     }

@@ -88,12 +88,13 @@ object SoundLibraryCatalog {
 
     val builtInSounds: List<SoundLibraryItem> by lazy {
         listOf(
-            builtIn("snd_music_lofi", "Warm Lofi Chords", SoundCategory.MUSIC, 8000L),
-            builtIn("snd_music_pulse", "Creator Tech Groove", SoundCategory.MUSIC, 6500L),
+            builtIn("snd_cine_timer", "Timer Speeding Up", SoundCategory.CINEMATIC, 4200L),
+            builtIn("snd_com_dizzy", "Dizzy (Cartoon)", SoundCategory.UI_SOUNDS, 1800L),
+            builtIn("snd_act_pageflip", "Page Flip", SoundCategory.TRANSITIONS, 900L),
+            builtIn("snd_nat_crickets", "Night Crickets", SoundCategory.NATURE, 3200L),
+            builtIn("snd_game_jump", "Jump (8-bit)", SoundCategory.UI_SOUNDS, 700L),
             builtIn("snd_cine_sub", "Cinematic Sub Braam", SoundCategory.CINEMATIC, 3200L),
             builtIn("snd_cine_tension", "Tension Drone Swell", SoundCategory.CINEMATIC, 4500L),
-            builtIn("snd_amb_pad", "Velvet Horizon Pad", SoundCategory.AMBIENT, 7000L),
-            builtIn("snd_amb_glass", "Glass Shimmer Bed", SoundCategory.AMBIENT, 6000L),
             builtIn("snd_trans_riser", "Upward Tension Riser", SoundCategory.TRANSITIONS, 2200L),
             builtIn("snd_trans_reverse", "Reverse Chime Sweep", SoundCategory.TRANSITIONS, 1600L),
             builtIn("snd_imp_boom", "Deep Studio Thud", SoundCategory.IMPACTS, 1400L),
@@ -108,7 +109,11 @@ object SoundLibraryCatalog {
             builtIn("snd_hum_heartbeat", "Heartbeat Double Pulse", SoundCategory.HUMAN_SOUNDS, 2400L),
             builtIn("snd_hum_clap", "Crowd Clap Burst", SoundCategory.HUMAN_SOUNDS, 1500L),
             builtIn("snd_atm_vinyl", "Warm Vinyl Crackle", SoundCategory.ATMOSPHERE, 6500L),
-            builtIn("snd_atm_neon", "Night City Hum", SoundCategory.ATMOSPHERE, 5000L)
+            builtIn("snd_atm_neon", "Night City Hum", SoundCategory.ATMOSPHERE, 5000L),
+            builtIn("snd_amb_pad", "Velvet Horizon Pad", SoundCategory.AMBIENT, 7000L),
+            builtIn("snd_amb_glass", "Glass Shimmer Bed", SoundCategory.AMBIENT, 6000L),
+            builtIn("snd_music_lofi", "Warm Lofi Chords", SoundCategory.MUSIC, 8000L),
+            builtIn("snd_music_pulse", "Creator Tech Groove", SoundCategory.MUSIC, 6500L)
         )
     }
 
@@ -351,6 +356,35 @@ object SoundLibraryCatalog {
             val baseEnv = attackFade * releaseFade
 
             val sampleNorm: Double = when (presetKey) {
+                "snd_cine_timer" -> {
+                    val rate = 2.0 + progress * 10.0
+                    val phase = (t * rate) % 1.0
+                    val tickEnv = exp(-phase * 38.0)
+                    val pitch = 1150.0 + progress * 550.0
+                    (sin(twoPi * pitch * t) * 0.72 + (rng.nextDouble() * 2.0 - 1.0) * 0.25) * tickEnv * baseEnv
+                }
+                "snd_com_dizzy" -> {
+                    val wobble = 520.0 + 260.0 * sin(twoPi * 6.5 * t)
+                    sin(twoPi * wobble * t) * (1.0 - progress * 0.25) * 0.72 * baseEnv
+                }
+                "snd_act_pageflip" -> {
+                    val burst = sin(PI * progress) * sin(PI * progress)
+                    val flutter = 0.55 + 0.45 * sin(twoPi * 26.0 * t)
+                    val paperNoise = (rng.nextDouble() * 2.0 - 1.0) * 0.68
+                    val tone = sin(twoPi * (420.0 + 360.0 * progress) * t) * 0.16
+                    (paperNoise * flutter + tone) * burst
+                }
+                "snd_nat_crickets" -> {
+                    val chirpCycle = (t * 2.4) % 1.0
+                    val gate = if (chirpCycle < 0.36) sin(PI * (chirpCycle / 0.36)) else 0.0
+                    val pulse = 0.5 + 0.5 * sin(twoPi * 44.0 * t)
+                    sin(twoPi * 4200.0 * t) * gate * pulse * 0.48 * baseEnv
+                }
+                "snd_game_jump" -> {
+                    val freq = 260.0 + progress * progress * 860.0
+                    val sq = if (sin(twoPi * freq * t) >= 0.0) 0.52 else -0.52
+                    sq * (1.0 - progress * 0.35) * baseEnv
+                }
                 "snd_music_lofi" -> {
                     val chordBeat = ((t * 1.25).toInt() % 4)
                     val root = when (chordBeat) { 0 -> 220.0; 1 -> 174.61; 2 -> 196.0; else -> 164.81 }

@@ -445,6 +445,7 @@ fun StudioTransportBar(
     onTimelineHeightFractionChange: ((Float) -> Unit)? = null,
     onCommitTimelineHeightFraction: ((Float) -> Unit)? = null,
     onSeekToUs: ((Long) -> Unit)? = null,
+    leadingExtraAction: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
@@ -612,6 +613,7 @@ fun StudioTransportBar(
                     hapticsEnabled = hapticsEnabled,
                     testTag = "timeline_add_stack_layer"
                 )
+                leadingExtraAction?.invoke()
             }
 
             // CENTER: Clean stacked timecode centered independently so left/right controls never collide
