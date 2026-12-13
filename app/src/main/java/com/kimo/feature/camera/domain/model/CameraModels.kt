@@ -501,7 +501,7 @@ data class CameraFilterPreset(
 object CameraFilterCatalog {
     val NONE = CameraFilterPreset("none", "Original", CameraFilterCategory.NATURAL, previewSwatchHex = 0xFF2B2F38)
 
-    val presets: List<CameraFilterPreset> = listOf(
+    val cameraCorePresets: List<CameraFilterPreset> = listOf(
         NONE,
         CameraFilterPreset("iphone_vibrant", "Vibrant Clean", CameraFilterCategory.NATURAL, exposure = 0.06f, contrast = 1.08f, saturation = 1.18f, warmth = 0.03f, previewSwatchHex = 0xFF3E8E7E),
         CameraFilterPreset("nat_crisp", "Crisp Day", CameraFilterCategory.NATURAL, contrast = 1.06f, saturation = 1.05f, previewSwatchHex = 0xFF4C6E63),
@@ -534,6 +534,47 @@ object CameraFilterCatalog {
         CameraFilterPreset("vint_warm_matte", "Warm Matte", CameraFilterCategory.WARM, exposure = 0.04f, contrast = 0.92f, saturation = 0.90f, warmth = 0.22f, previewSwatchHex = 0xFFA27653),
         CameraFilterPreset("bw_high_key", "High Key", CameraFilterCategory.BLACK_AND_WHITE, exposure = 0.14f, contrast = 1.16f, saturation = 0f, previewSwatchHex = 0xFF8C9099)
     )
+
+    /**
+     * Unified Camera + Studio Editor filter list so every Editor signature grade is also
+     * selectable live inside the Camera viewfinder without duplicating definitions.
+     */
+    val presets: List<CameraFilterPreset> by lazy {
+        val existingNames = cameraCorePresets.map { it.name.lowercase() }.toSet()
+        val bridgedEditorPresets = com.kimo.core.color.ColorGradingEngine.editorCorePresets
+            .filter { it.name.lowercase() !in existingNames }
+            .map { spec ->
+                val g = spec.grade
+                val camCategory = when (spec.category) {
+                    com.kimo.core.color.ColorGradeCategory.CINEMATIC,
+                    com.kimo.core.color.ColorGradeCategory.MOODY -> CameraFilterCategory.CINEMATIC
+                    com.kimo.core.color.ColorGradeCategory.FILM,
+                    com.kimo.core.color.ColorGradeCategory.VINTAGE -> CameraFilterCategory.VINTAGE
+                    com.kimo.core.color.ColorGradeCategory.WARM -> CameraFilterCategory.WARM
+                    com.kimo.core.color.ColorGradeCategory.COOL -> CameraFilterCategory.COOL
+                    com.kimo.core.color.ColorGradeCategory.PORTRAIT -> CameraFilterCategory.PORTRAIT
+                    com.kimo.core.color.ColorGradeCategory.TRAVEL -> CameraFilterCategory.TRAVEL
+                    com.kimo.core.color.ColorGradeCategory.NIGHT -> CameraFilterCategory.NIGHT
+                    com.kimo.core.color.ColorGradeCategory.BLACK_AND_WHITE -> CameraFilterCategory.BLACK_AND_WHITE
+                    com.kimo.core.color.ColorGradeCategory.DOCUMENTARY,
+                    com.kimo.core.color.ColorGradeCategory.PRODUCT -> CameraFilterCategory.PROFESSIONAL
+                    else -> CameraFilterCategory.NATURAL
+                }
+                CameraFilterPreset(
+                    id = spec.id,
+                    name = spec.name,
+                    category = camCategory,
+                    exposure = (g.exposure + g.brightness * 0.5f).coerceIn(-0.45f, 0.45f),
+                    contrast = (1f + g.contrast).coerceIn(0.65f, 1.45f),
+                    saturation = (1f + g.saturation + g.vibrance * 0.45f).coerceIn(0f, 1.55f),
+                    warmth = g.temperature.coerceIn(-0.45f, 0.45f),
+                    tint = g.tint.coerceIn(-0.35f, 0.35f),
+                    vignette = g.vignette.coerceIn(0f, 0.55f),
+                    previewSwatchHex = spec.swatchHexes.firstOrNull() ?: 0xFF3A3F4B
+                )
+            }
+        cameraCorePresets + bridgedEditorPresets
+    }
 
     fun byId(id: String?): CameraFilterPreset = presets.firstOrNull { it.id == id } ?: NONE
 }

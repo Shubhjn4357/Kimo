@@ -772,6 +772,7 @@ private fun BoxScope.StudioFloatingToolHost(
             copiedKeyframesCount = state.copiedKeyframesCount,
             hapticsEnabled = state.hapticsEnabled,
             simpleStudioMode = state.simpleStudioMode,
+            savedCameraLooks = state.savedCameraLooks,
             doodleDraftStrokes = ui.doodleDraftStrokes,
             doodleColorHex = ui.doodleColorHex,
             doodleStrokeWidthNorm = ui.doodleStrokeWidthNorm,

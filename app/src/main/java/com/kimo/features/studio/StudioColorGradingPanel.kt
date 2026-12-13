@@ -107,6 +107,7 @@ fun StudioColorGradingPanel(
     onCopyClipAttributes: (() -> Unit)? = null,
     onOpenPasteAttributes: (() -> Unit)? = null,
     simpleStudioMode: Boolean = false,
+    savedCameraLooks: List<CustomColorPreset> = emptyList(),
     modifier: Modifier = Modifier,
     previewModel: Any? = null
 ) {
@@ -174,10 +175,11 @@ fun StudioColorGradingPanel(
         )
     }
 
-    val activePresetName = remember(colorGrade, customPresets) {
+    val activePresetName = remember(colorGrade, customPresets, savedCameraLooks) {
         if (!colorGrade.enabled) "Original"
         else ColorGradingEngine.builtInPresets.firstOrNull { it.id == colorGrade.presetId }?.name
             ?: customPresets.firstOrNull { it.id == colorGrade.presetId }?.name
+            ?: savedCameraLooks.firstOrNull { it.id == colorGrade.presetId }?.name
             ?: if (colorGrade.presetId == "log_rec709") "Log→709" else "Custom"
     }
 
@@ -275,12 +277,17 @@ fun StudioColorGradingPanel(
                     } else if (selectedCategory == ColorGradeCategory.CUSTOM) {
                         emptyList()
                     } else {
-                        ColorGradingEngine.builtInPresets.filter { it.category == selectedCategory }
+                        ColorGradingEngine.builtInPresets.filter {
+                            ColorGradingEngine.matchesCategory(it, selectedCategory)
+                        }
                     }
                 }
 
                 val showCustom = selectedCategory == ColorGradeCategory.ALL || selectedCategory == ColorGradeCategory.CUSTOM
-                val proItems = remember(filteredBuiltIn, customPresets, showCustom) {
+                val showSavedCameraLooks = selectedCategory == ColorGradeCategory.ALL ||
+                    selectedCategory == ColorGradeCategory.CAMERA ||
+                    selectedCategory == ColorGradeCategory.CUSTOM
+                val proItems = remember(filteredBuiltIn, customPresets, savedCameraLooks, showCustom, showSavedCameraLooks) {
                     buildList {
                         add(
                             com.kimo.design.components.ProFilterItem(
@@ -292,6 +299,19 @@ fun StudioColorGradingPanel(
                                 isNone = true
                             )
                         )
+                        if (showSavedCameraLooks) {
+                            savedCameraLooks.forEach { camLook ->
+                                add(
+                                    com.kimo.design.components.ProFilterItem(
+                                        id = camLook.id,
+                                        name = camLook.name,
+                                        monogram = com.kimo.design.components.buildFilterMonogram(camLook.name),
+                                        gradeSpec = camLook.grade.copy(presetId = camLook.id),
+                                        tintColor = Color(0xFF2A7B88)
+                                    )
+                                )
+                            }
+                        }
                         if (showCustom) {
                             customPresets.forEach { custom ->
                                 add(
@@ -352,6 +372,7 @@ fun StudioColorGradingPanel(
                             val activePreset = ColorGradingEngine.builtInPresets
                                 .firstOrNull { it.id == colorGrade.presetId }?.grade
                                 ?: customPresets.firstOrNull { it.id == colorGrade.presetId }?.grade
+                                ?: savedCameraLooks.firstOrNull { it.id == colorGrade.presetId }?.grade
                             if (activePreset != null) {
                                 onUpdateColorGrade(
                                     ColorGradingEngine.interpolateWithIntensity(

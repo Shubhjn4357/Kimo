@@ -379,7 +379,8 @@ class Phase20AcceptanceSuiteTest {
             ColorGradeCategory.CUSTOM
         )
         val colorCategories = ColorGradingEngine.builtInPresets.map { it.category }.toSet()
-        assertEquals(13, colorCategories.size)
+        assertEquals(expectedPresetCategories.size, colorCategories.size)
+        assertTrue(colorCategories.size >= 14)
         assertEquals(expectedPresetCategories, colorCategories)
 
         val firstPreset = ColorGradingEngine.builtInPresets.first()

@@ -32,7 +32,13 @@ enum class VisualEffectPresetId(val effectType: String, val label: String) {
     COOL_STUDIO("cool_studio", "Cool Studio"),
     VIVID_POP("vivid_pop", "Vivid Pop"),
     SOFT_BLUR("soft_blur", "Soft Focus"),
-    MONO_NOIR("mono_noir", "Mono Noir")
+    MONO_NOIR("mono_noir", "Mono Noir"),
+    FILM_HALATION("film_halation", "Film Halation"),
+    FILM_GRAIN_35MM("film_grain_35mm", "35mm Grain"),
+    CINEMA_VIGNETTE("cinema_vignette", "Cinema Vignette"),
+    SPLIT_TONE("split_tone", "Split Tone"),
+    CINE_MIST("cine_mist", "Cine Mist"),
+    SKIN_RETOUCH("skin_retouch", "Skin Smooth")
 }
 
 object MotionPresetEngine {

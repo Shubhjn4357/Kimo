@@ -405,18 +405,20 @@ class CameraLookRetouchGlEffect(
     private val filter: CameraFilterPreset,
     private val filterIntensity: Float,
     private val retouch: RetouchConfig,
-    private val effect: CameraEffectSpec
+    private val effect: CameraEffectSpec,
+    private val cineMistIntensity: Float = 0f
 ) : GlEffect {
 
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram {
-        return CameraLookRetouchShaderProgram(filter, filterIntensity, retouch, effect, useHdr)
+        return CameraLookRetouchShaderProgram(filter, filterIntensity, retouch, effect, cineMistIntensity, useHdr)
     }
 
     override fun isNoOp(inputWidth: Int, inputHeight: Int): Boolean {
         val noFilter = filter.id == CameraFilterCatalog.NONE.id || filterIntensity <= 0.01f
         val noRetouch = retouch.isDefault
         val noEffect = !effect.enabled || effect.kind == CameraEffectKind.NONE || effect.intensity <= 0.01f
-        return noFilter && noRetouch && noEffect
+        val noMist = cineMistIntensity <= 0.01f
+        return noFilter && noRetouch && noEffect && noMist
     }
 }
 
@@ -426,6 +428,7 @@ private class CameraLookRetouchShaderProgram(
     private val filterIntensity: Float,
     private val retouch: RetouchConfig,
     private val effect: CameraEffectSpec,
+    private val cineMistIntensity: Float,
     useHdr: Boolean
 ) : BaseGlShaderProgram(useHdr, 1) {
 
@@ -456,10 +459,14 @@ private class CameraLookRetouchShaderProgram(
             val contrast = 1f + (filter.contrast - 1f) * fi + if (retouch.enabled) retouch.contrast else 0f
             val saturation = 1f + (filter.saturation - 1f) * fi
             val warmth = filter.warmth * fi + if (retouch.enabled) retouch.colorBalance else 0f
-            val vignette = (filter.vignette * fi + if (effect.enabled && effect.kind == CameraEffectKind.SOFT_VIGNETTE) effect.intensity * 0.55f else 0f)
-                .coerceIn(0f, 0.85f)
+            val vignette = (filter.vignette * fi + if (effect.enabled && effect.kind == CameraEffectKind.SOFT_VIGNETTE) effect.intensity * 0.65f else 0f)
+                .coerceIn(0f, 0.88f)
             val smooth = if (retouch.enabled) retouch.skinSmoothing.coerceIn(0f, 1f) else 0f
             val glow = if (effect.enabled && effect.kind == CameraEffectKind.GLOW_HALATION) effect.intensity.coerceIn(0f, 1f) else 0f
+            val grain = if (effect.enabled && effect.kind == CameraEffectKind.SUBTLE_GRAIN) effect.intensity.coerceIn(0f, 1f) else 0f
+            val splitTone = if (effect.enabled && effect.kind == CameraEffectKind.SPLIT_TONE) effect.intensity.coerceIn(0f, 1f) else 0f
+            val mist = cineMistIntensity.coerceIn(0f, 1f)
+            val timeSeed = ((presentationTimeUs / 33_333L) % 997L).toFloat() * 0.137f
 
             program.use()
             program.setSamplerTexIdUniform("uTexSampler", inputTexId, 0)
@@ -470,6 +477,10 @@ private class CameraLookRetouchShaderProgram(
             program.setFloatUniform("uVignette", vignette)
             program.setFloatUniform("uSkinSmooth", smooth)
             program.setFloatUniform("uGlow", glow)
+            program.setFloatUniform("uGrain", grain)
+            program.setFloatUniform("uSplitTone", splitTone)
+            program.setFloatUniform("uCineMist", mist)
+            program.setFloatUniform("uTimeSeed", timeSeed)
             program.bindAttributesAndUniforms()
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
         } catch (e: Exception) {
@@ -504,7 +515,17 @@ private class CameraLookRetouchShaderProgram(
             uniform float uVignette;
             uniform float uSkinSmooth;
             uniform float uGlow;
+            uniform float uGrain;
+            uniform float uSplitTone;
+            uniform float uCineMist;
+            uniform float uTimeSeed;
             varying vec2 vTexSamplingCoord;
+
+            float hashGrain(vec2 p) {
+                vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+                p3 += dot(p3, p3.yzx + 33.33);
+                return fract((p3.x + p3.y) * p3.z);
+            }
 
             void main() {
                 vec4 base = texture2D(uTexSampler, vTexSamplingCoord);
@@ -537,10 +558,49 @@ private class CameraLookRetouchShaderProgram(
                 col.r += uWarmth * 0.16;
                 col.b -= uWarmth * 0.16;
 
-                // Soft film halation glow
+                // Teal-shadow / golden-highlight split toning
+                if (uSplitTone > 0.01) {
+                    float shadowMask = 1.0 - smoothstep(0.18, 0.62, luma);
+                    float hiMask = smoothstep(0.45, 0.90, luma);
+                    vec3 tealTint = vec3(-0.08, 0.04, 0.11);
+                    vec3 goldTint = vec3(0.12, 0.06, -0.08);
+                    col += (tealTint * shadowMask + goldTint * hiMask) * uSplitTone;
+                }
+
+                // Soft film halation glow (crimson-amber highlight bleed)
                 if (uGlow > 0.01) {
-                    float bright = smoothstep(0.65, 1.0, luma);
-                    col += vec3(1.0, 0.88, 0.76) * bright * uGlow * 0.18;
+                    vec2 hStep = vec2(0.0045, 0.0045);
+                    vec3 hBlur = (
+                        texture2D(uTexSampler, vTexSamplingCoord + vec2(hStep.x, hStep.y)).rgb +
+                        texture2D(uTexSampler, vTexSamplingCoord + vec2(-hStep.x, hStep.y)).rgb +
+                        texture2D(uTexSampler, vTexSamplingCoord + vec2(hStep.x, -hStep.y)).rgb +
+                        texture2D(uTexSampler, vTexSamplingCoord + vec2(-hStep.x, -hStep.y)).rgb
+                    ) * 0.25;
+                    float hLuma = dot(hBlur, vec3(0.2126, 0.7152, 0.0722));
+                    float bright = smoothstep(0.60, 0.98, max(luma, hLuma));
+                    col += vec3(1.0, 0.78, 0.62) * bright * uGlow * 0.22;
+                }
+
+                // Black Pro-Mist optical bloom & lifted shadow haze
+                if (uCineMist > 0.01) {
+                    vec2 mStep = vec2(0.006, 0.006);
+                    vec3 mBlur = (
+                        texture2D(uTexSampler, vTexSamplingCoord + vec2(mStep.x, 0.0)).rgb +
+                        texture2D(uTexSampler, vTexSamplingCoord - vec2(mStep.x, 0.0)).rgb +
+                        texture2D(uTexSampler, vTexSamplingCoord + vec2(0.0, mStep.y)).rgb +
+                        texture2D(uTexSampler, vTexSamplingCoord - vec2(0.0, mStep.y)).rgb
+                    ) * 0.25;
+                    float mBright = smoothstep(0.50, 0.95, dot(mBlur, vec3(0.2126, 0.7152, 0.0722)));
+                    col = mix(col, max(col, mBlur + vec3(0.06, 0.055, 0.05)), mBright * uCineMist * 0.50);
+                    col = col * (1.0 - 0.08 * uCineMist) + vec3(0.03 * uCineMist);
+                }
+
+                // 35mm organic film grain & soft matte roll-off
+                if (uGrain > 0.01) {
+                    float n = hashGrain(vTexSamplingCoord * vec2(420.0, 740.0) + vec2(uTimeSeed, uTimeSeed * 1.7)) - 0.5;
+                    float midMask = 1.0 - abs(luma - 0.5) * 1.4;
+                    col += vec3(n) * (0.14 * uGrain * clamp(midMask, 0.35, 1.0));
+                    col = mix(col, col * 0.94 + vec3(0.035), uGrain * 0.35);
                 }
 
                 // Cinema vignette

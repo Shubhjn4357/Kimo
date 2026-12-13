@@ -144,7 +144,8 @@ data class StudioShellState(
     val canvasAiOverlayState: CanvasAiOverlayState = CanvasAiOverlayState(),
     val beatSnapEnabled: Boolean = true,
     val simpleStudioMode: Boolean = false,
-    val studioCoachmarkCompleted: Boolean = true
+    val studioCoachmarkCompleted: Boolean = true,
+    val savedCameraLooks: List<com.kimo.core.model.CustomColorPreset> = emptyList()
 )
 
 @Stable

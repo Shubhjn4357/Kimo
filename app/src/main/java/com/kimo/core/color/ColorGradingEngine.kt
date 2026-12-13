@@ -22,6 +22,7 @@ import kotlin.math.sin
 
 enum class ColorGradeCategory(val label: String) {
     ALL("All"),
+    CAMERA("Camera"),
     CINEMATIC("Cinematic"),
     FILM("Film"),
     WARM("Warm"),
@@ -44,7 +45,8 @@ data class ColorGradePresetSpec(
     val name: String,
     val description: String,
     val swatchHexes: List<Long>,
-    val grade: ColorGradeSpec
+    val grade: ColorGradeSpec,
+    val secondaryCategory: ColorGradeCategory? = null
 )
 
 data class ImportedCubeLut(
@@ -57,7 +59,7 @@ data class ImportedCubeLut(
 
 object ColorGradingEngine {
 
-    val builtInPresets: List<ColorGradePresetSpec> = listOf(
+    val editorCorePresets: List<ColorGradePresetSpec> = listOf(
         ColorGradePresetSpec(
             id = "cinematic_teal_amber",
             category = ColorGradeCategory.CINEMATIC,
@@ -528,6 +530,93 @@ object ColorGradingEngine {
             )
         )
     )
+
+    /**
+     * All live Camera filter presets bridged 1:1 into ColorGradeSpec so every Camera look
+     * can be re-applied or matched inside the Studio Editor with identical math.
+     */
+    val cameraPresets: List<ColorGradePresetSpec> by lazy {
+        com.kimo.feature.camera.domain.model.CameraFilterCatalog.cameraCorePresets
+            .filter { it.id != com.kimo.feature.camera.domain.model.CameraFilterCatalog.NONE.id }
+            .map { cam ->
+                val semanticCategory = when (cam.category) {
+                    com.kimo.feature.camera.domain.model.CameraFilterCategory.CINEMATIC -> ColorGradeCategory.CINEMATIC
+                    com.kimo.feature.camera.domain.model.CameraFilterCategory.WARM -> ColorGradeCategory.WARM
+                    com.kimo.feature.camera.domain.model.CameraFilterCategory.COOL -> ColorGradeCategory.COOL
+                    com.kimo.feature.camera.domain.model.CameraFilterCategory.VINTAGE -> ColorGradeCategory.VINTAGE
+                    com.kimo.feature.camera.domain.model.CameraFilterCategory.PORTRAIT -> ColorGradeCategory.PORTRAIT
+                    com.kimo.feature.camera.domain.model.CameraFilterCategory.BLACK_AND_WHITE -> ColorGradeCategory.BLACK_AND_WHITE
+                    com.kimo.feature.camera.domain.model.CameraFilterCategory.TRAVEL -> ColorGradeCategory.TRAVEL
+                    com.kimo.feature.camera.domain.model.CameraFilterCategory.NIGHT -> ColorGradeCategory.NIGHT
+                    com.kimo.feature.camera.domain.model.CameraFilterCategory.PROFESSIONAL -> ColorGradeCategory.DOCUMENTARY
+                    com.kimo.feature.camera.domain.model.CameraFilterCategory.NATURAL -> ColorGradeCategory.SOCIAL_MEDIA
+                }
+                ColorGradePresetSpec(
+                    id = cam.id,
+                    category = ColorGradeCategory.CAMERA,
+                    secondaryCategory = semanticCategory,
+                    name = cam.name,
+                    description = "Camera Look • ${cam.category.label}",
+                    swatchHexes = listOf(cam.previewSwatchHex),
+                    grade = ColorGradeSpec(
+                        enabled = true,
+                        presetId = cam.id,
+                        intensity = 1f,
+                        exposure = cam.exposure,
+                        contrast = cam.contrast - 1f,
+                        saturation = cam.saturation - 1f,
+                        temperature = cam.warmth,
+                        tint = cam.tint,
+                        vignette = cam.vignette
+                    )
+                )
+            }
+    }
+
+    /**
+     * Unified built-in catalog containing both Studio Editor grades and all Camera filters.
+     */
+    val builtInPresets: List<ColorGradePresetSpec> by lazy {
+        editorCorePresets + cameraPresets
+    }
+
+    fun matchesCategory(preset: ColorGradePresetSpec, category: ColorGradeCategory): Boolean =
+        category == ColorGradeCategory.ALL ||
+            preset.category == category ||
+            preset.secondaryCategory == category
+
+    /**
+     * Converts a user-saved Camera Pro Preset slot (C1/C2/C3) into a reusable Editor CustomColorPreset
+     * preserving its filter, intensity, Photographic Style tone/color offsets, and cine mist warmth.
+     */
+    fun savedProPresetToColorPreset(
+        saved: com.kimo.feature.camera.domain.model.SavedProPreset
+    ): com.kimo.core.model.CustomColorPreset {
+        val basePreset = com.kimo.feature.camera.domain.model.CameraFilterCatalog.byId(saved.activeFilterId)
+        val k = saved.filterIntensity.coerceIn(0f, 1f)
+        val hasBase = basePreset.id != com.kimo.feature.camera.domain.model.CameraFilterCatalog.NONE.id && k > 0.01f
+        val mist = saved.cineMistStrength.intensity
+        val presetId = "camera_pro_slot_${saved.slot.name.lowercase()}"
+        val displayLabel = saved.label.trim().ifBlank { saved.slot.label }
+        val grade = ColorGradeSpec(
+            enabled = true,
+            presetId = presetId,
+            intensity = 1f,
+            exposure = ((if (hasBase) basePreset.exposure * k else 0f) + saved.styleTone * 0.22f).coerceIn(-1f, 1f),
+            contrast = ((if (hasBase) (basePreset.contrast - 1f) * k else 0f) - saved.styleTone * 0.14f).coerceIn(-0.6f, 0.9f),
+            saturation = ((if (hasBase) (basePreset.saturation - 1f) * k else 0f) + saved.styleColor * 0.45f).coerceIn(-1f, 1f),
+            temperature = ((if (hasBase) basePreset.warmth * k else 0f) + mist * 0.10f).coerceIn(-0.8f, 0.8f),
+            tint = (if (hasBase) basePreset.tint * k else 0f).coerceIn(-0.6f, 0.6f),
+            vignette = (if (hasBase) basePreset.vignette * k else 0f).coerceIn(0f, 0.85f),
+            fade = (mist * 0.18f).coerceIn(0f, 0.5f),
+            brightness = (mist * 0.05f).coerceIn(-0.3f, 0.3f)
+        )
+        return com.kimo.core.model.CustomColorPreset(
+            id = presetId,
+            name = "Cam ${saved.slot.label}: $displayLabel",
+            grade = grade
+        )
+    }
 
     fun interpolateWithIntensity(presetGrade: ColorGradeSpec, intensity: Float): ColorGradeSpec {
         val k = intensity.coerceIn(0f, 1f)

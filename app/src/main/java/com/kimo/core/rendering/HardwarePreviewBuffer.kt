@@ -373,6 +373,92 @@ object HardwarePreviewBuffer {
                     combined.postConcat(mat)
                     hasColorMatrix = true
                 }
+                "film_halation" -> {
+                    val mat = AndroidColorMatrix(
+                        floatArrayOf(
+                            1f + 0.14f * intensity, 0f, 0f, 0f, 12f * intensity,
+                            0f, 1f + 0.04f * intensity, 0f, 0f, 6f * intensity,
+                            0f, 0f, (1f - 0.10f * intensity).coerceAtLeast(0.7f), 0f, 2f * intensity,
+                            0f, 0f, 0f, 1f, 0f
+                        )
+                    )
+                    combined.postConcat(mat)
+                    hasColorMatrix = true
+                    fallbackTint = Color(0xFFFF8A65).copy(alpha = 0.14f * intensity)
+                }
+                "film_grain_35mm" -> {
+                    val sat = AndroidColorMatrix().apply { setSaturation((1f - 0.12f * intensity).coerceAtLeast(0.6f)) }
+                    val c = 1f + 0.10f * intensity
+                    val lift = 10f * intensity
+                    val mat = AndroidColorMatrix(
+                        floatArrayOf(
+                            c, 0f, 0f, 0f, lift,
+                            0f, c, 0f, 0f, lift,
+                            0f, 0f, c, 0f, lift,
+                            0f, 0f, 0f, 1f, 0f
+                        )
+                    )
+                    combined.postConcat(sat)
+                    combined.postConcat(mat)
+                    hasColorMatrix = true
+                }
+                "cinema_vignette" -> {
+                    val c = 1f + 0.14f * intensity
+                    val o = -12f * intensity
+                    val mat = AndroidColorMatrix(
+                        floatArrayOf(
+                            c, 0f, 0f, 0f, o,
+                            0f, c, 0f, 0f, o,
+                            0f, 0f, c, 0f, o,
+                            0f, 0f, 0f, 1f, 0f
+                        )
+                    )
+                    combined.postConcat(mat)
+                    hasColorMatrix = true
+                    fallbackTint = Color(0xFF0A0D14).copy(alpha = 0.14f * intensity)
+                }
+                "split_tone" -> {
+                    val mat = AndroidColorMatrix(
+                        floatArrayOf(
+                            1f + 0.12f * intensity, 0f, 0f, 0f, -6f * intensity,
+                            0f, 1f + 0.04f * intensity, 0f, 0f, 2f * intensity,
+                            0f, 0f, 1f + 0.10f * intensity, 0f, 10f * intensity,
+                            0f, 0f, 0f, 1f, 0f
+                        )
+                    )
+                    combined.postConcat(mat)
+                    hasColorMatrix = true
+                    fallbackTint = Color(0xFF0097A7).copy(alpha = 0.12f * intensity)
+                }
+                "cine_mist" -> {
+                    val c = (1f - 0.10f * intensity).coerceAtLeast(0.75f)
+                    val lift = 14f * intensity
+                    val mat = AndroidColorMatrix(
+                        floatArrayOf(
+                            c * (1f + 0.04f * intensity), 0f, 0f, 0f, lift,
+                            0f, c * (1f + 0.02f * intensity), 0f, 0f, lift,
+                            0f, 0f, c, 0f, lift,
+                            0f, 0f, 0f, 1f, 0f
+                        )
+                    )
+                    combined.postConcat(mat)
+                    totalBlurDp = (totalBlurDp + (0.6f * intensity)).coerceAtMost(14f)
+                    hasColorMatrix = true
+                    fallbackTint = Color(0xFFFFE0B2).copy(alpha = 0.10f * intensity)
+                }
+                "skin_retouch" -> {
+                    val mat = AndroidColorMatrix(
+                        floatArrayOf(
+                            1f + 0.04f * intensity, 0f, 0f, 0f, 5f * intensity,
+                            0f, 1f + 0.02f * intensity, 0f, 0f, 4f * intensity,
+                            0f, 0f, 1f, 0f, 2f * intensity,
+                            0f, 0f, 0f, 1f, 0f
+                        )
+                    )
+                    combined.postConcat(mat)
+                    totalBlurDp = (totalBlurDp + (0.45f * intensity)).coerceAtMost(14f)
+                    hasColorMatrix = true
+                }
             }
         }
 

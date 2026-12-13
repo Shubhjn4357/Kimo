@@ -66,6 +66,7 @@ internal fun StudioRouteHost(
     val slidePreviewState by viewModel.slidePreviewState.collectAsStateWithLifecycle()
     val canvasAiOverlayState by viewModel.canvasAiOverlayState.collectAsStateWithLifecycle()
     val beatSnapEnabled by viewModel.beatSnapEnabled.collectAsStateWithLifecycle()
+    val savedCameraLooks by viewModel.savedCameraLooks.collectAsStateWithLifecycle()
 
     val timelineActions = remember(viewModel) { buildStudioTimelineActions(viewModel) }
     val projectActions = remember(viewModel, projectId, navController, onOpenUploadContext) {
@@ -139,7 +140,8 @@ internal fun StudioRouteHost(
             canvasAiOverlayState = canvasAiOverlayState,
             beatSnapEnabled = beatSnapEnabled,
             simpleStudioMode = settings.simpleStudioMode,
-            studioCoachmarkCompleted = settings.studioCoachmarkCompleted
+            studioCoachmarkCompleted = settings.studioCoachmarkCompleted,
+            savedCameraLooks = savedCameraLooks
         ),
         timelineActions = timelineActions,
         projectActions = projectActions

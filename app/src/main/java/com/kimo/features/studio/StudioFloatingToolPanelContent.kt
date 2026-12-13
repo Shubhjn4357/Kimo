@@ -203,6 +203,7 @@ internal fun StudioFloatingToolPanelBody(
     copiedKeyframesCount: Int,
     hapticsEnabled: Boolean,
     simpleStudioMode: Boolean = false,
+    savedCameraLooks: List<com.kimo.core.model.CustomColorPreset> = emptyList(),
     doodleDraftStrokes: List<DoodleStrokeSpec>,
     doodleColorHex: Long,
     doodleStrokeWidthNorm: Float,
@@ -770,7 +771,8 @@ internal fun StudioFloatingToolPanelBody(
                     hasCopiedAttributes = hasCopiedAttributes,
                     onCopyClipAttributes = onCopyClipAttributes,
                     onOpenPasteAttributes = onOpenPasteAttributes,
-                    simpleStudioMode = simpleStudioMode
+                    simpleStudioMode = simpleStudioMode,
+                    savedCameraLooks = savedCameraLooks
                 )
             }
         }

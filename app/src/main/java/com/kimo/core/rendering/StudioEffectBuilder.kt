@@ -153,6 +153,90 @@ object StudioEffectBuilder {
                     effects.add(RgbFilter.createGrayscaleFilter())
                     effects.add(Contrast(0.22f * intensity))
                 }
+                VisualEffectPresetId.FILM_HALATION.effectType -> {
+                    effects.add(
+                        com.kimo.feature.camera.effects.CameraLookRetouchGlEffect(
+                            filter = com.kimo.feature.camera.domain.model.CameraFilterCatalog.NONE,
+                            filterIntensity = 0f,
+                            retouch = com.kimo.feature.camera.domain.model.RetouchConfig(),
+                            effect = com.kimo.feature.camera.domain.model.CameraEffectSpec(
+                                id = VisualEffectPresetId.FILM_HALATION.effectType,
+                                kind = com.kimo.feature.camera.domain.model.CameraEffectKind.GLOW_HALATION,
+                                enabled = true,
+                                intensity = intensity
+                            )
+                        )
+                    )
+                }
+                VisualEffectPresetId.FILM_GRAIN_35MM.effectType -> {
+                    effects.add(
+                        com.kimo.feature.camera.effects.CameraLookRetouchGlEffect(
+                            filter = com.kimo.feature.camera.domain.model.CameraFilterCatalog.NONE,
+                            filterIntensity = 0f,
+                            retouch = com.kimo.feature.camera.domain.model.RetouchConfig(),
+                            effect = com.kimo.feature.camera.domain.model.CameraEffectSpec(
+                                id = VisualEffectPresetId.FILM_GRAIN_35MM.effectType,
+                                kind = com.kimo.feature.camera.domain.model.CameraEffectKind.SUBTLE_GRAIN,
+                                enabled = true,
+                                intensity = intensity
+                            )
+                        )
+                    )
+                }
+                VisualEffectPresetId.CINEMA_VIGNETTE.effectType -> {
+                    effects.add(
+                        com.kimo.feature.camera.effects.CameraLookRetouchGlEffect(
+                            filter = com.kimo.feature.camera.domain.model.CameraFilterCatalog.NONE,
+                            filterIntensity = 0f,
+                            retouch = com.kimo.feature.camera.domain.model.RetouchConfig(),
+                            effect = com.kimo.feature.camera.domain.model.CameraEffectSpec(
+                                id = VisualEffectPresetId.CINEMA_VIGNETTE.effectType,
+                                kind = com.kimo.feature.camera.domain.model.CameraEffectKind.SOFT_VIGNETTE,
+                                enabled = true,
+                                intensity = intensity
+                            )
+                        )
+                    )
+                }
+                VisualEffectPresetId.SPLIT_TONE.effectType -> {
+                    effects.add(
+                        com.kimo.feature.camera.effects.CameraLookRetouchGlEffect(
+                            filter = com.kimo.feature.camera.domain.model.CameraFilterCatalog.NONE,
+                            filterIntensity = 0f,
+                            retouch = com.kimo.feature.camera.domain.model.RetouchConfig(),
+                            effect = com.kimo.feature.camera.domain.model.CameraEffectSpec(
+                                id = VisualEffectPresetId.SPLIT_TONE.effectType,
+                                kind = com.kimo.feature.camera.domain.model.CameraEffectKind.SPLIT_TONE,
+                                enabled = true,
+                                intensity = intensity
+                            )
+                        )
+                    )
+                }
+                VisualEffectPresetId.CINE_MIST.effectType -> {
+                    effects.add(
+                        com.kimo.feature.camera.effects.CameraLookRetouchGlEffect(
+                            filter = com.kimo.feature.camera.domain.model.CameraFilterCatalog.NONE,
+                            filterIntensity = 0f,
+                            retouch = com.kimo.feature.camera.domain.model.RetouchConfig(),
+                            effect = com.kimo.feature.camera.domain.model.CameraEffectSpec(),
+                            cineMistIntensity = intensity
+                        )
+                    )
+                }
+                VisualEffectPresetId.SKIN_RETOUCH.effectType -> {
+                    effects.add(
+                        com.kimo.feature.camera.effects.CameraLookRetouchGlEffect(
+                            filter = com.kimo.feature.camera.domain.model.CameraFilterCatalog.NONE,
+                            filterIntensity = 0f,
+                            retouch = com.kimo.feature.camera.domain.model.RetouchConfig(
+                                enabled = true,
+                                skinSmoothing = intensity
+                            ),
+                            effect = com.kimo.feature.camera.domain.model.CameraEffectSpec()
+                        )
+                    )
+                }
                 "golden_hour" -> {
                     effects.add(
                         RgbAdjustment.Builder()

@@ -537,6 +537,15 @@ class MainViewModel(
     val cloudProjectBackups: StateFlow<List<com.kimo.core.cloud.CloudProjectBackup>> =
         container.cloudSyncCoordinator.projectBackups
 
+    val savedCameraLooks: StateFlow<List<com.kimo.core.model.CustomColorPreset>> =
+        container.cameraPreferencesDataStore.prefsFlow
+            .map { prefs ->
+                prefs.savedProPresets.values
+                    .sortedBy { it.slot.ordinal }
+                    .map { ColorGradingEngine.savedProPresetToColorPreset(it) }
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
     fun triggerCloudSyncNow() {
         container.cloudSyncCoordinator.syncAllLocalToCloud()
         showStudioNotification("Syncing projects & templates to Kimo Cloud…", StudioNotificationType.INFO)

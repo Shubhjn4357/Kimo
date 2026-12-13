@@ -128,6 +128,7 @@ private enum class MotionBrowserFilter(val label: String) {
 
 private enum class LooksFilterMode(val label: String) {
     ALL("All Looks"),
+    CAMERA_FX("Camera FX"),
     APPLIED_ONLY("Applied Only"),
     COLOR_TONE("Warm & Cool"),
     MONO_AND_BLUR("Noir & Soft Blur")
@@ -1091,9 +1092,25 @@ fun StudioMotionPanel(
                     val isActive = selectedClip.effects.any { it.effectType == preset.effectType && it.enabled }
                     when (looksFilter) {
                         LooksFilterMode.ALL -> true
+                        LooksFilterMode.CAMERA_FX -> preset == VisualEffectPresetId.FILM_HALATION ||
+                            preset == VisualEffectPresetId.FILM_GRAIN_35MM ||
+                            preset == VisualEffectPresetId.CINEMA_VIGNETTE ||
+                            preset == VisualEffectPresetId.SPLIT_TONE ||
+                            preset == VisualEffectPresetId.CINE_MIST ||
+                            preset == VisualEffectPresetId.SKIN_RETOUCH
                         LooksFilterMode.APPLIED_ONLY -> isActive
-                        LooksFilterMode.COLOR_TONE -> preset == VisualEffectPresetId.VIVID_POP || preset == VisualEffectPresetId.WARM_BLOOM || preset == VisualEffectPresetId.COOL_STUDIO
-                        LooksFilterMode.MONO_AND_BLUR -> preset == VisualEffectPresetId.MONO_NOIR || preset == VisualEffectPresetId.CINEMA_CONTRAST || preset == VisualEffectPresetId.SOFT_BLUR
+                        LooksFilterMode.COLOR_TONE -> preset == VisualEffectPresetId.VIVID_POP ||
+                            preset == VisualEffectPresetId.WARM_BLOOM ||
+                            preset == VisualEffectPresetId.COOL_STUDIO ||
+                            preset == VisualEffectPresetId.SPLIT_TONE ||
+                            preset == VisualEffectPresetId.FILM_HALATION
+                        LooksFilterMode.MONO_AND_BLUR -> preset == VisualEffectPresetId.MONO_NOIR ||
+                            preset == VisualEffectPresetId.CINEMA_CONTRAST ||
+                            preset == VisualEffectPresetId.SOFT_BLUR ||
+                            preset == VisualEffectPresetId.CINEMA_VIGNETTE ||
+                            preset == VisualEffectPresetId.FILM_GRAIN_35MM ||
+                            preset == VisualEffectPresetId.CINE_MIST ||
+                            preset == VisualEffectPresetId.SKIN_RETOUCH
                     }
                 }
             }
@@ -1447,7 +1464,17 @@ private fun LiveVisualEffectPreviewTile(
             VisualEffectPresetId.CINEMA_CONTRAST -> ColorGradeSpec(enabled = true, contrast = 0.24f, vignette = 0.25f)
             VisualEffectPresetId.WARM_BLOOM -> ColorGradeSpec(enabled = true, temperature = 0.28f, brightness = 0.05f, fade = 0.12f)
             VisualEffectPresetId.COOL_STUDIO -> ColorGradeSpec(enabled = true, temperature = -0.28f, contrast = 0.08f)
-        VisualEffectPresetId.SOFT_BLUR -> ColorGradeSpec(enabled = true, contrast = -0.08f, fade = 0.22f)
+            VisualEffectPresetId.SOFT_BLUR -> ColorGradeSpec(enabled = true, contrast = -0.08f, fade = 0.22f)
+            VisualEffectPresetId.FILM_HALATION -> ColorGradeSpec(enabled = true, temperature = 0.24f, brightness = 0.06f, fade = 0.16f)
+            VisualEffectPresetId.FILM_GRAIN_35MM -> ColorGradeSpec(enabled = true, contrast = 0.12f, fade = 0.20f, saturation = -0.12f)
+            VisualEffectPresetId.CINEMA_VIGNETTE -> ColorGradeSpec(enabled = true, contrast = 0.14f, vignette = 0.58f)
+            VisualEffectPresetId.SPLIT_TONE -> ColorGradeSpec(
+                enabled = true,
+                shadowsWheel = com.kimo.core.model.ColorWheelOffset(195f, 0.35f),
+                highlightsWheel = com.kimo.core.model.ColorWheelOffset(34f, 0.30f)
+            )
+            VisualEffectPresetId.CINE_MIST -> ColorGradeSpec(enabled = true, contrast = -0.10f, brightness = 0.07f, fade = 0.24f, temperature = 0.08f)
+            VisualEffectPresetId.SKIN_RETOUCH -> ColorGradeSpec(enabled = true, brightness = 0.05f, temperature = 0.06f, contrast = -0.06f)
         }
     }
     KimoLiveFilterTile(
@@ -1457,7 +1484,12 @@ private fun LiveVisualEffectPreviewTile(
         previewModel = previewModel,
         tileWidth = Dp.Unspecified,
         previewHeight = 88.dp,
-        blurRadius = if (preset == VisualEffectPresetId.SOFT_BLUR) 1.5.dp else 0.dp,
+        blurRadius = when (preset) {
+            VisualEffectPresetId.SOFT_BLUR -> 1.5.dp
+            VisualEffectPresetId.CINE_MIST -> 0.8.dp
+            VisualEffectPresetId.SKIN_RETOUCH -> 0.5.dp
+            else -> 0.dp
+        },
         fallbackDrawableRes = resolveOnboardingPreviewDrawable(preset.ordinal),
         onClick = onClick,
         modifier = modifier,
