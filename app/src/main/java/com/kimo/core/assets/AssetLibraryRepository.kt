@@ -140,24 +140,30 @@ object AssetLibraryRepository {
         }
 
         if (category == AssetCategory.ANIMATED) {
+            val giphyStickers = if (GiphyMediaClient.isConfigured()) {
+                GiphyMediaClient.searchStickers(context = context, query = query, limit = 18)
+            } else emptyList()
             val animated = OpenSourceAnimatedStickerClient.searchAnimatedStickers(
                 context = context,
                 query = query
             )
             return@withContext AssetQueryResult(
-                items = animated,
+                items = (giphyStickers + animated).distinctBy { it.id },
                 hasMoreRemote = false,
                 nextRemoteOffset = 0
             )
         }
 
         if (category == AssetCategory.GIFS) {
+            val giphyGifs = if (GiphyMediaClient.isConfigured()) {
+                GiphyMediaClient.searchGifs(context = context, query = query, limit = 20)
+            } else emptyList()
             val gifs = OpenSourceAnimatedStickerClient.searchWikimediaGifs(
                 context = context,
                 query = query
             )
             return@withContext AssetQueryResult(
-                items = gifs,
+                items = (giphyGifs + gifs).distinctBy { it.id },
                 hasMoreRemote = false,
                 nextRemoteOffset = 0
             )

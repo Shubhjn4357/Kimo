@@ -67,6 +67,7 @@ internal fun StudioRouteHost(
     val canvasAiOverlayState by viewModel.canvasAiOverlayState.collectAsStateWithLifecycle()
     val beatSnapEnabled by viewModel.beatSnapEnabled.collectAsStateWithLifecycle()
     val savedCameraLooks by viewModel.savedCameraLooks.collectAsStateWithLifecycle()
+    val lastAutonomousAiReport by viewModel.lastAutonomousAiReport.collectAsStateWithLifecycle()
 
     val timelineActions = remember(viewModel) { buildStudioTimelineActions(viewModel) }
     val projectActions = remember(viewModel, projectId, navController, onOpenUploadContext) {
@@ -100,6 +101,7 @@ internal fun StudioRouteHost(
             deviceCodecProfile = viewModel.deviceCodecProfile,
             aiAnalysisMode = aiAnalysisMode,
             aiAnalysisState = aiAnalysisState,
+            lastAutonomousAiReport = lastAutonomousAiReport,
             asrMode = asrMode,
             asrLanguage = asrLanguage,
             asrState = asrState,
@@ -321,6 +323,7 @@ private fun buildStudioProjectActions(
         onSetAiAnalysisMode = viewModel::setAiAnalysisMode,
         onRunAiAnalysis = viewModel::analyzeSelectedOrFirstAsset,
         onRunCanvasAiEditDirector = viewModel::runCanvasAiEditDirector,
+        onRunAutonomousAiEdit = viewModel::runAutonomousAiEditPipeline,
         onAiStyleDepthTypography = viewModel::aiStyleDepthTypography,
         onAiPolishCaptions = viewModel::aiPolishCaptions,
         onRunAiBeatSync = viewModel::runAiBeatSyncAutoPace,

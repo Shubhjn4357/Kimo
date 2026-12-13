@@ -806,6 +806,189 @@ class KimoGeminiGateway(
         }
     }
 
+    // -------------------------------------------------------------------------
+    // 7. Full Autonomous AI Video Director (Context + Motion + Assets + Audio)
+    // -------------------------------------------------------------------------
+
+    private val autonomousEditBlueprintSchema by lazy {
+        Schema.obj(
+            properties = mapOf(
+                "summary" to Schema.string(description = "One-sentence creator-friendly summary of the full autonomous edit"),
+                "detectedTopic" to Schema.string(description = "2-4 word topic detected from video frames and speech"),
+                "detectedMood" to Schema.string(description = "1-2 word emotional mood of the video"),
+                "colorPresetId" to Schema.string(description = "Exact preset ID from the provided unified ColorGradingEngine catalog"),
+                "colorIntensity" to Schema.double(description = "Color grade intensity from 0.45 to 0.95"),
+                "cameraGpuFx" to Schema.enumeration(
+                    values = listOf("NONE") + VisualEffectPresetId.entries.map { it.name },
+                    description = "Optional shared Camera/Editor GPU visual effect"
+                ),
+                "cameraGpuFxIntensity" to Schema.double(description = "GPU FX intensity from 0.25 to 0.80"),
+                "motionPreset" to Schema.enumeration(
+                    values = MotionPresetId.entries.map { it.name },
+                    description = "Primary camera motion preset tailored to the video motion intensity"
+                ),
+                "transitionType" to Schema.enumeration(
+                    values = listOf("CROSS_DISSOLVE", "WHIP_PAN", "ZOOM_BURST", "FLASH_CUT", "SLIDE_LEFT"),
+                    description = "Cut transition style synced to pacing and beats"
+                ),
+                "speedRampStyle" to Schema.enumeration(
+                    values = listOf("PULSE_DROP", "SMOOTH_SURGE", "HERO_SLOWMO", "NONE"),
+                    description = "Optional speed ramp energy curve"
+                ),
+                "enableVoiceDenoise" to Schema.boolean(description = "Whether to enable Pro Voice Denoise on dialogue clips"),
+                "captionStyleId" to Schema.enumeration(
+                    values = listOf("hormozi", "minimal_cinema", "clean_box", "neon_pop", "editorial_serif"),
+                    description = "Caption visual style matched to vibe"
+                ),
+                "musicMood" to Schema.enumeration(
+                    values = listOf("CINEMATIC", "LOFI", "UPBEAT", "AMBIENT", "ACOUSTIC"),
+                    description = "Background music mood category"
+                ),
+                "musicSearchQuery" to Schema.string(description = "2-4 word search query for matching royalty-free background music"),
+                "musicVolume" to Schema.double(description = "Background music base volume (0.18 to 0.42)"),
+                "applyDepthTypography" to Schema.boolean(description = "Whether to add an opening behind-subject display headline"),
+                "depthTypography" to depthTypographySchema,
+                "punchIns" to Schema.array(
+                    items = Schema.obj(
+                        properties = mapOf(
+                            "timeSec" to Schema.double(description = "Start time in seconds"),
+                            "durationSec" to Schema.double(description = "Duration in seconds (1.0 to 2.6)"),
+                            "zoomScale" to Schema.double(description = "Subtle zoom scale (1.08 to 1.22)")
+                        )
+                    ),
+                    description = "0 to 4 zoom punch-ins placed on static or emphasis beats"
+                ),
+                "brollCues" to Schema.array(
+                    items = Schema.obj(
+                        properties = mapOf(
+                            "timeSec" to Schema.double(description = "Start time in seconds"),
+                            "durationSec" to Schema.double(description = "Duration in seconds (1.5 to 3.2)"),
+                            "searchQuery" to Schema.string(description = "2-3 concrete visual words for free stock B-roll footage"),
+                            "styleMode" to Schema.enumeration(
+                                values = listOf("FULL_CUTAWAY", "PIP_CORNER"),
+                                description = "Full-screen B-roll cutaway or picture-in-picture overlay"
+                            )
+                        )
+                    ),
+                    description = "0 to 3 context-matched B-roll video insertions"
+                ),
+                "gifStickerCues" to Schema.array(
+                    items = Schema.obj(
+                        properties = mapOf(
+                            "timeSec" to Schema.double(description = "Start time in seconds"),
+                            "durationSec" to Schema.double(description = "Duration in seconds (1.2 to 2.4)"),
+                            "searchQuery" to Schema.string(description = "1-2 word reaction or icon query for GIPHY/animated sticker"),
+                            "preferSticker" to Schema.boolean(description = "True for transparent animated sticker, false for reaction GIF"),
+                            "anchorX" to Schema.double(description = "Normalized X position 0.18..0.82 away from subject face"),
+                            "anchorY" to Schema.double(description = "Normalized Y position 0.16..0.78 away from subject face")
+                        )
+                    ),
+                    description = "0 to 3 animated GIF or sticker accents timed to key moments"
+                ),
+                "sfxCues" to Schema.array(
+                    items = Schema.obj(
+                        properties = mapOf(
+                            "timeSec" to Schema.double(description = "Timestamp in seconds"),
+                            "soundQuery" to Schema.string(description = "1-3 word SFX description (e.g. whoosh, pop, bass hit, riser)"),
+                            "category" to Schema.enumeration(
+                                values = listOf("WHOOSHES", "IMPACTS", "TRANSITIONS", "UI_SOUNDS", "CINEMATIC"),
+                                description = "SFX category matching SoundLibraryCatalog"
+                            ),
+                            "volume" to Schema.double(description = "SFX volume 0.35 to 0.85")
+                        )
+                    ),
+                    description = "1 to 5 sound effects aligned with transitions, hook reveals, and pop-ins"
+                ),
+                "textCallouts" to Schema.array(
+                    items = Schema.obj(
+                        properties = mapOf(
+                            "timeSec" to Schema.double(description = "Timestamp in seconds"),
+                            "durationSec" to Schema.double(description = "Duration in seconds (1.4 to 2.8)"),
+                            "text" to Schema.string(description = "Short punchy 2-4 word on-screen callout text"),
+                            "anchorY" to Schema.double(description = "Normalized vertical anchor 0.18..0.82")
+                        )
+                    ),
+                    description = "0 to 3 short editorial on-screen callout titles"
+                )
+            ),
+            optionalProperties = listOf("depthTypography")
+        )
+    }
+
+    suspend fun planAutonomousVideoEdit(
+        projectName: String,
+        options: AiAutoEditOptions,
+        digest: VideoContextDigest,
+        previewFrames: List<Bitmap>,
+        availableColorPresetIds: List<String>,
+        onStatusUpdate: ((String) -> Unit)? = null
+    ): GeminiGatewayOutcome<AutonomousAiEditBlueprint> {
+        val motionSummary = digest.motionSegments.take(8).joinToString("; ") { seg ->
+            "${String.format("%.1fs", seg.startSec)}-${String.format("%.1fs", seg.endSec)}: " +
+                "motion=${String.format("%.2f", seg.motionIntensity)}, luma=${String.format("%.2f", seg.avgLuminance)}" +
+                if (seg.isSceneCut) " [CUT]" else ""
+        }
+        val beatsSummary = digest.beatTimesSec.take(16).joinToString(", ") { String.format("%.2fs", it) }
+        val presetsList = availableColorPresetIds.take(36).joinToString(", ")
+        val maxTime = (digest.durationSec - 0.6).coerceAtLeast(1.5)
+
+        val instruction = buildString {
+            append("You are Kimo Editor's Autonomous Full-Pipeline AI Video Director. ")
+            append("Analyze the attached video frames, motion curve, lighting, audio beats, and transcript to direct a complete, cohesive, publish-ready edit. ")
+            append("Project: \"$projectName\" | Duration: ${String.format("%.1f", digest.durationSec)}s across ${digest.clipCount} clip(s). ")
+            append("Selected Vibe: ${options.vibe.label} (${options.vibe.description}). ")
+            if (options.customPrompt.isNotBlank()) {
+                append("Creator custom instruction: \"${options.customPrompt.take(280)}\". ")
+            }
+            append("\nEnabled layers: ")
+            append("colorAndFx=${options.autoColorAndFx}, motion=${options.autoMotionAndCuts}, ")
+            append("music=${options.autoMusic}, sfx=${options.autoSfx}, broll=${options.autoBroll}, ")
+            append("gifsAndStickers=${options.autoGifsAndStickers}, titles=${options.autoTitles}, captions=${options.autoCaptions}. ")
+            append("\nMotion & lighting telemetry (avgMotion=${String.format("%.2f", digest.avgMotionIntensity)}, avgLuma=${String.format("%.2f", digest.avgLuminance)}): ")
+            append(motionSummary.ifBlank { "steady handheld clip" })
+            append("\nFace/subject-safe overlay anchor: x=${String.format("%.2f", digest.safeOverlayAnchorX)}, y=${String.format("%.2f", digest.safeOverlayAnchorY)}. ")
+            if (beatsSummary.isNotBlank()) {
+                append("\nDetected audio/rhythm beats: [$beatsSummary]. ")
+            }
+            if (digest.transcriptExcerpt.isNotBlank()) {
+                append("\nSpoken transcript / notes:\n${digest.transcriptExcerpt.take(700)}\n")
+            }
+            append("\nAvailable colorPresetId choices (pick one exact ID): $presetsList. ")
+            append("\nRules: Keep all timestamps strictly within 0.2s..${String.format("%.1f", maxTime)}s. ")
+            append("If avgMotion > 0.55, choose smoother motion (KEN_BURNS or NONE) instead of shaky zoom. ")
+            append("Place gifStickerCues near the face-safe anchor so stickers never cover the subject's face. ")
+            append("Use concrete 2-3 word visual queries for brollCues (e.g. 'city night lights', 'coffee pour', 'ocean waves') and 1-2 word queries for gifStickerCues (e.g. 'fire', 'mind blown', 'sparkles'). ")
+            append("Sync sfxCues to cut transitions, hook reveal, and sticker/callout entrances.")
+        }
+
+        val request = content {
+            previewFrames.take(4).forEach { bitmap ->
+                image(bitmap)
+            }
+            text(instruction)
+        }
+
+        val outcome = streamStructuredJson(
+            schema = autonomousEditBlueprintSchema,
+            requestContent = request,
+            maxOutputTokens = 8192,
+            onStatusUpdate = onStatusUpdate
+        )
+
+        return when (outcome) {
+            is GeminiGatewayOutcome.Success -> runCatching {
+                GeminiGatewayOutcome.Success(
+                    data = json.decodeFromString<AutonomousAiEditBlueprint>(outcome.data),
+                    modelUsed = outcome.modelUsed
+                )
+            }.getOrElse {
+                Log.e(TAG, "Failed to parse AutonomousAiEditBlueprint JSON", it)
+                GeminiGatewayOutcome.Unavailable("Could not parse the AI Auto-Edit blueprint. Please try again.")
+            }
+            is GeminiGatewayOutcome.Unavailable -> outcome
+        }
+    }
+
     companion object {
         fun isTransientAiFailure(e: Exception): Boolean {
             if (e is RequestTimeoutException || e is QuotaExceededException) {

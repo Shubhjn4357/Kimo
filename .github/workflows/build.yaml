@@ -203,6 +203,20 @@ jobs:
             echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret."
           fi
 
+      - name: Configure optional GIPHY_API_KEY from GitHub Secrets or Variables
+        shell: bash
+        env:
+          GIPHY_API_KEY: ${{ secrets.GIPHY_API_KEY || vars.GIPHY_API_KEY }}
+        run: |
+          CLEAN_GIPHY=$(printf '%s' "$GIPHY_API_KEY" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'$//")
+          if [ -n "$CLEAN_GIPHY" ] && [ "$CLEAN_GIPHY" != "GIPHY_API_KEY_DEFAULT_VALUE" ]; then
+            echo "::add-mask::${CLEAN_GIPHY}"
+            printf 'GIPHY_API_KEY=%s\n' "$CLEAN_GIPHY" >> .env
+            echo "Configured optional GIPHY_API_KEY for release build."
+          else
+            echo "GIPHY_API_KEY not set; APK will use 100% free open-source GIFs & stickers."
+          fi
+
       - name: Run pure-JVM unit tests
         run: |
           gradle :app:testDebugUnitTest \
@@ -315,7 +329,7 @@ jobs:
             ${{ steps.package.outputs.apk_path }}
             ${{ steps.package.outputs.sha_path }}
 
-      - name: Clean up temporary keystore
+      - name: Clean up temporary secrets
         if: always()
         shell: bash
-        run: rm -f "${RUNNER_TEMP}/my-upload-key.jks"
+        run: rm -f "${RUNNER_TEMP}/my-upload-key.jks" .env

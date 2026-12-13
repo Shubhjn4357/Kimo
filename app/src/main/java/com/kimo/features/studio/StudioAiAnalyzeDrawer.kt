@@ -69,6 +69,9 @@ fun StudioAiAnalyzeDrawer(
     onApplySmartFramingAndMotion: (MediaAnalysisResult) -> Unit,
     onApplySmartCut: (MediaAnalysisResult, SmartClipSuggestion) -> Unit,
     onRunCanvasAiEditDirector: (String) -> Unit = {},
+    onRunAutonomousAiEdit: (com.kimo.core.ai.AiAutoEditOptions) -> Unit = {},
+    lastAutonomousAiReport: com.kimo.core.ai.AutonomousAiEditReport? = null,
+    onUndoAutonomousAiEdit: (() -> Unit)? = null,
     onAiStyleDepthTypography: () -> Unit = {},
     onAiPolishCaptions: () -> Unit = {},
     onRunAiBeatSync: () -> Unit = {},
@@ -77,6 +80,18 @@ fun StudioAiAnalyzeDrawer(
     onDismiss: () -> Unit
 ) {
     var directorPrompt by rememberSaveable { mutableStateOf("") }
+    var selectedVibe by rememberSaveable { mutableStateOf(com.kimo.core.ai.AiAutoEditVibe.VIRAL_REEL) }
+    var optAutoCut by rememberSaveable { mutableStateOf(true) }
+    var optCaptions by rememberSaveable { mutableStateOf(true) }
+    var optColorFx by rememberSaveable { mutableStateOf(true) }
+    var optMotion by rememberSaveable { mutableStateOf(true) }
+    var optMusic by rememberSaveable { mutableStateOf(true) }
+    var optSfx by rememberSaveable { mutableStateOf(true) }
+    var optBroll by rememberSaveable { mutableStateOf(true) }
+    var optGifs by rememberSaveable { mutableStateOf(true) }
+    var optTitles by rememberSaveable { mutableStateOf(true) }
+    val giphyEnabled = com.kimo.core.assets.GiphyMediaClient.isConfigured()
+
     StudioBottomDrawer(onDismiss = onDismiss) {
         Column(
             modifier = Modifier
@@ -124,24 +139,194 @@ fun StudioAiAnalyzeDrawer(
                 }
             }
 
-            // One-Tap Gemini AI Edit Director Card
+            // Full Autonomous AI Video Director Pipeline Card
+            StudioSurfaceCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("ai_autonomous_pipeline_card")
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Autonomous AI Auto-Edit",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = if (giphyEnabled) "GIPHY + Free" else "100% Free Assets",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.testTag("ai_autonomous_gif_source_badge")
+                    )
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Analyzes video frames, motion, speech & beats to auto-cut, grade, animate, caption, and add music, SFX, B-roll & GIFs in one undoable pass.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                AiStyleTemplateStackCarousel(
+                    selectedVibe = selectedVibe,
+                    onSelectVibe = { selectedVibe = it },
+                    hapticsEnabled = hapticsEnabled
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("ai_auto_toggles_row")
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    StudioBorderlessButton(
+                        text = "Auto-Cut",
+                        selected = optAutoCut,
+                        onClick = { optAutoCut = !optAutoCut },
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "ai_auto_toggle_cut"
+                    )
+                    StudioBorderlessButton(
+                        text = "Captions",
+                        selected = optCaptions,
+                        onClick = { optCaptions = !optCaptions },
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "ai_auto_toggle_captions"
+                    )
+                    StudioBorderlessButton(
+                        text = "Color & FX",
+                        selected = optColorFx,
+                        onClick = { optColorFx = !optColorFx },
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "ai_auto_toggle_color"
+                    )
+                    StudioBorderlessButton(
+                        text = "Motion",
+                        selected = optMotion,
+                        onClick = { optMotion = !optMotion },
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "ai_auto_toggle_motion"
+                    )
+                    StudioBorderlessButton(
+                        text = "Music",
+                        selected = optMusic,
+                        onClick = { optMusic = !optMusic },
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "ai_auto_toggle_music"
+                    )
+                    StudioBorderlessButton(
+                        text = "SFX",
+                        selected = optSfx,
+                        onClick = { optSfx = !optSfx },
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "ai_auto_toggle_sfx"
+                    )
+                    StudioBorderlessButton(
+                        text = "B-Roll",
+                        selected = optBroll,
+                        onClick = { optBroll = !optBroll },
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "ai_auto_toggle_broll"
+                    )
+                    StudioBorderlessButton(
+                        text = if (giphyEnabled) "GIPHY" else "GIFs",
+                        selected = optGifs,
+                        onClick = { optGifs = !optGifs },
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "ai_auto_toggle_gifs"
+                    )
+                    StudioBorderlessButton(
+                        text = "Titles",
+                        selected = optTitles,
+                        onClick = { optTitles = !optTitles },
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "ai_auto_toggle_titles"
+                    )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = directorPrompt,
+                    onValueChange = { directorPrompt = it },
+                    placeholder = { Text("Optional direction, e.g. travel vlog with warm film mist & upbeat cuts") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("ai_director_prompt_input")
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                StudioPrimaryPillButton(
+                    text = "Auto-Edit Full Video (${selectedVibe.label})",
+                    leadingIcon = AppIcons.Sparkle,
+                    onClick = {
+                        onDismiss()
+                        onRunAutonomousAiEdit(
+                            com.kimo.core.ai.AiAutoEditOptions(
+                                vibe = selectedVibe,
+                                autoCutSilence = optAutoCut,
+                                autoCaptions = optCaptions,
+                                autoColorAndFx = optColorFx,
+                                autoMotionAndCuts = optMotion,
+                                autoMusic = optMusic,
+                                autoSfx = optSfx,
+                                autoBroll = optBroll,
+                                autoGifsAndStickers = optGifs,
+                                autoTitles = optTitles,
+                                customPrompt = directorPrompt.trim()
+                            )
+                        )
+                    },
+                    hapticsEnabled = hapticsEnabled,
+                    modifier = Modifier.fillMaxWidth(),
+                    testTag = "ai_autonomous_run_button"
+                )
+                if (lastAutonomousAiReport != null) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("ai_autonomous_report_row"),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = lastAutonomousAiReport.toCompactBadgeSummary(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (onUndoAutonomousAiEdit != null) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            StudioBorderlessButton(
+                                text = "Undo",
+                                onClick = {
+                                    onUndoAutonomousAiEdit()
+                                    onDismiss()
+                                },
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "ai_autonomous_undo_button"
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Quick Single-Task Gemini Recipes Card
             StudioSurfaceCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("ai_director_card")
             ) {
                 Text(
-                    text = "One-Tap Gemini AI Director",
+                    text = "Quick AI Recipes",
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface
                 )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "Describe your edit or tap a studio recipe — watch Gemini work directly on the canvas.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(6.dp))
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -211,18 +396,8 @@ fun StudioAiAnalyzeDrawer(
                     )
                 }
                 Spacer(modifier = Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = directorPrompt,
-                    onValueChange = { directorPrompt = it },
-                    placeholder = { Text("e.g. Moody film look + bold behind-subject title") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("ai_director_prompt_input")
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                StudioPrimaryPillButton(
-                    text = "Run Gemini AI Edit",
+                StudioBorderlessButton(
+                    text = "Run Quick Single-Clip Polish",
                     leadingIcon = AppIcons.Sparkle,
                     onClick = {
                         val prompt = directorPrompt.trim().ifBlank {
@@ -232,7 +407,6 @@ fun StudioAiAnalyzeDrawer(
                         onRunCanvasAiEditDirector(prompt)
                     },
                     hapticsEnabled = hapticsEnabled,
-                    modifier = Modifier.fillMaxWidth(),
                     testTag = "ai_director_run_button"
                 )
             }

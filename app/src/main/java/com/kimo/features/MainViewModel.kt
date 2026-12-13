@@ -5163,6 +5163,117 @@ class MainViewModel(
         persistProjectImmediately(updated)
     }
 
+    private val _lastAutonomousAiReport = MutableStateFlow<com.kimo.core.ai.AutonomousAiEditReport?>(null)
+    val lastAutonomousAiReport: StateFlow<com.kimo.core.ai.AutonomousAiEditReport?> = _lastAutonomousAiReport.asStateFlow()
+
+    fun runAutonomousAiEditPipeline(options: com.kimo.core.ai.AiAutoEditOptions) {
+        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
+        activeCanvasAiJob?.cancel()
+        activeCanvasAiJob = viewModelScope.launch {
+            _canvasAiOverlayState.value = com.kimo.features.studio.CanvasAiOverlayState(
+                isWorking = true,
+                title = "Autonomous AI Director",
+                statusHint = "1/5 Analyzing video context, motion & audio…",
+                canCancel = true
+            )
+            try {
+                // Ensure waveforms exist for primary audio/video clips so silence trim & beat detection are accurate
+                val primaryClip = current.tracks
+                    .firstOrNull { it.type.isVisualTrack && it.clips.isNotEmpty() }
+                    ?.clips?.firstOrNull()
+                if (primaryClip != null) {
+                    val asset = current.assets.firstOrNull { it.id == primaryClip.assetId }
+                    val wfKey = primaryClip.waveformCacheKey
+                    if (asset != null && _waveformsByKey.value[wfKey].isNullOrEmpty()) {
+                        val wf = withContext(Dispatchers.IO) {
+                            runCatching {
+                                AudioExtractionManager.ensureWaveformForAsset(container.appContext, asset)
+                            }.getOrNull()
+                        }
+                        if (wf != null && wf.second.isNotEmpty()) {
+                            _waveformsByKey.update { cur ->
+                                val extra = if (!wfKey.isNullOrBlank()) {
+                                    mapOf(wf.first to wf.second, wfKey to wf.second)
+                                } else {
+                                    mapOf(wf.first to wf.second)
+                                }
+                                cur + extra
+                            }
+                        }
+                    }
+                }
+
+                val captionHook: (suspend (EditorProject) -> EditorProject)? = if (options.autoCaptions) {
+                    { proj ->
+                        val resolution = com.kimo.core.asr.MultiSourceCaptionEngine.resolveSources(
+                            project = proj,
+                            selectedTrackId = _selectedTrackId.value,
+                            selectedClipId = _selectedClipId.value,
+                            target = _captionConfig.value.sourceTarget
+                        )
+                        if (resolution is com.kimo.core.asr.CaptionSourceResolution.Resolved) {
+                            val asrMode = AsrEngineMode.GEMINI_ASSIST_WITH_LOCAL_FALLBACK
+                            val result = com.kimo.core.asr.MultiSourceCaptionEngine.generateMultiSourceCaptions(
+                                context = container.appContext,
+                                hybridAsrEngine = container.hybridAsrEngine,
+                                sources = resolution.sources,
+                                mode = asrMode,
+                                language = _asrLanguage.value,
+                                config = _captionConfig.value,
+                                scriptNotes = proj.notes,
+                                shrutiModelInstalled = isSelectedAsrModelInstalled(),
+                                preferredModelId = selectedAsrModelSpec()?.id ?: settings.value.selectedAsrModelId,
+                                forceRefresh = false
+                            )
+                            if (result.cues.isNotEmpty()) {
+                                SubtitleFormatter.syncSubtitlesToProject(proj, result.cues)
+                            } else proj
+                        } else proj
+                    }
+                } else null
+
+                val outcome = container.autonomousAiEditPipeline.executeFullPipeline(
+                    project = current,
+                    options = options,
+                    waveformsByKey = _waveformsByKey.value,
+                    onEnsureCaptions = captionHook,
+                    onStageUpdate = { stage ->
+                        _canvasAiOverlayState.value = _canvasAiOverlayState.value.copy(statusHint = stage)
+                    }
+                )
+
+                when (outcome) {
+                    is com.kimo.core.ai.AutonomousAiPipelineOutcome.Success -> {
+                        val latestBefore = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: current
+                        commandStack.pushBeforeEdit(latestBefore, "AI Auto-Edit (${options.vibe.label})")
+                        syncUndoRedoFlags()
+
+                        val finalProject = outcome.updatedProject
+                        _activeProjectState.value = ProjectLoadState.Ready(finalProject)
+                        _lastAutonomousAiReport.value = outcome.report
+                        persistProjectImmediately(finalProject)
+                        showStudioNotification(
+                            "AI Auto-Edit applied: ${outcome.report.toCompactBadgeSummary()}",
+                            StudioNotificationType.SUCCESS
+                        )
+                    }
+                    is com.kimo.core.ai.AutonomousAiPipelineOutcome.Failure -> {
+                        showStudioNotification(outcome.message, StudioNotificationType.WARNING)
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                showStudioNotification(
+                    e.localizedMessage ?: "Autonomous AI Edit failed.",
+                    StudioNotificationType.WARNING
+                )
+            } finally {
+                _canvasAiOverlayState.value = com.kimo.features.studio.CanvasAiOverlayState()
+            }
+        }
+    }
+
     fun runCanvasAiEditDirector(prompt: String) {
         val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
         val cleanPrompt = prompt.trim().ifBlank {

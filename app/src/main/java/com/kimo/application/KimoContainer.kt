@@ -208,6 +208,14 @@ class KimoContainer(context: Context) {
     val openSourceMusicRepository: com.kimo.core.audio.OpenSourceMusicRepository by lazy {
         com.kimo.core.audio.OpenSourceMusicRepository(appContext)
     }
+    val autonomousAiEditPipeline: com.kimo.core.ai.AutonomousAiEditPipeline by lazy {
+        com.kimo.core.ai.AutonomousAiEditPipeline(
+            context = appContext,
+            geminiGateway = kimoGeminiGateway,
+            localMediaAnalyzer = localMediaAnalyzer,
+            musicRepository = openSourceMusicRepository
+        )
+    }
     val mediaSessionRepository: com.kimo.domain.repository.MediaSessionRepository by lazy {
         com.kimo.data.repositories.MediaSessionRepositoryImpl(
             sessionDao = database.clipSessionDao(),
