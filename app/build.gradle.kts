@@ -198,7 +198,9 @@ dependencies {
   // implementation(libs.moshi.kotlin)
   implementation(libs.okhttp)
   implementation(libs.onnxruntime.android)
-  implementation(libs.mediapipe.tasks.vision)
+  implementation(libs.mediapipe.tasks.vision) {
+    exclude(group = "com.google.auto.value", module = "auto-value")
+  }
   implementation(libs.mlkit.segmentation.selfie)
   implementation(libs.mlkit.face.detection)
   implementation(libs.android.deepfilternet)

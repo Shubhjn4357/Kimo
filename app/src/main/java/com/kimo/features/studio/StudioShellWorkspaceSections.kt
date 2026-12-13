@@ -1519,6 +1519,7 @@ internal fun StudioDialogsAndDrawersHost(
     coverPreviewModel: Any?,
     activeAudioSpec: AudioEnhancementSpec,
     defaultBrandKit: BrandKitSpec,
+    brandProfiles: List<BrandKitSpec> = emptyList(),
     exportState: ExportState,
     batchExportState: com.kimo.core.export.BatchExportState = com.kimo.core.export.BatchExportState.Idle,
     deviceCodecProfile: DeviceCodecProfile,
@@ -1602,7 +1603,9 @@ internal fun StudioDialogsAndDrawersHost(
     onShowStudioNotification: (String, StudioNotificationType) -> Unit,
     onDismissExportDrawer: () -> Unit,
     onImportBrandLogo: (Uri, BrandKitSpec, (BrandKitSpec) -> Unit) -> Unit,
-    onApplyBrandKit: (BrandKitSpec, Boolean, Boolean, Long) -> Unit,
+    onSaveBrandProfile: (BrandKitSpec, Boolean) -> Unit = { _, _ -> },
+    onDeleteBrandProfile: (String) -> Unit = {},
+    onApplyBrandKit: (BrandKitSpec, Boolean, Boolean, Long, Boolean) -> Unit,
     onDismissBrandKitDrawer: () -> Unit,
     onSetAiAnalysisMode: (AiAnalysisMode) -> Unit,
     onRunAiAnalysis: (Boolean) -> Unit,
@@ -1623,6 +1626,7 @@ internal fun StudioDialogsAndDrawersHost(
     onLaunchGalleryCoverPicker: () -> Unit,
     onOpenThumbnailStudio: (Long) -> Unit,
     onSaveCoverMeta: (String, String, Long, Long) -> Unit,
+    onBakeAndSaveStyledCover: (String, String, Long, Long, Boolean, Boolean, Boolean) -> Unit = { _, _, _, _, _, _, _ -> },
     onDismissCoverOptionsSheet: () -> Unit,
     onSetAsrMode: (AsrEngineMode) -> Unit,
     onSetAsrLanguage: (AsrLanguage) -> Unit,
@@ -1862,10 +1866,13 @@ internal fun StudioDialogsAndDrawersHost(
         val activeKit = if (project.brandKit == BrandKitSpec()) defaultBrandKit else project.brandKit
         StudioBrandKitDrawer(
             initialBrandKit = activeKit,
+            savedProfiles = brandProfiles.ifEmpty { listOf(activeKit) },
             hapticsEnabled = hapticsEnabled,
             onImportBrandLogo = onImportBrandLogo,
-            onApplyBrandKit = { kit, saveAsDefault, stampCallout ->
-                onApplyBrandKit(kit, saveAsDefault, stampCallout, playheadUs)
+            onSaveBrandProfile = onSaveBrandProfile,
+            onDeleteBrandProfile = onDeleteBrandProfile,
+            onApplyBrandKit = { kit, saveAsDefault, stampCallout, syncToProjectTextAndSubs ->
+                onApplyBrandKit(kit, saveAsDefault, stampCallout, playheadUs, syncToProjectTextAndSubs)
             },
             onDismiss = onDismissBrandKitDrawer
         )
@@ -1912,9 +1919,21 @@ internal fun StudioDialogsAndDrawersHost(
                 .flatMap { it.clips }
                 .flatMap { clip -> thumbnailsByAssetId[clip.assetId].orEmpty() }
         }
+        val autoCoverAspect = remember(project.aspectRatio, project.width, project.height, project.assets, project.tracks) {
+            com.kimo.core.thumbnail.ThumbnailStudioEngine.resolveVideoAutoAspect(project)
+        }
+        val activeBrand = if (project.brandKit == BrandKitSpec()) defaultBrandKit else project.brandKit
+        val hasCustomCoverPhoto = remember(project.exportThumbnailPath, project.projectThumbnailPath) {
+            val existing = project.exportThumbnailPath?.takeIf { it.isNotBlank() }
+                ?: project.projectThumbnailPath?.takeIf { it.isNotBlank() }
+            existing != null && java.io.File(existing).exists()
+        }
         StudioCoverStudioDrawer(
             coverPreviewModel = coverPreviewModel,
             aspectRatio = project.aspectRatio,
+            autoCoverAspect = autoCoverAspect,
+            brandKit = activeBrand,
+            hasCustomCoverPhoto = hasCustomCoverPhoto,
             totalDurationUs = timelineSnapshot.totalDurationUs,
             currentPlayheadUs = playheadUs,
             initialCoverTitle = project.coverTitle,
@@ -1934,6 +1953,7 @@ internal fun StudioDialogsAndDrawersHost(
                 onOpenThumbnailStudio(playheadUs)
             },
             onSaveCoverMeta = onSaveCoverMeta,
+            onBakeAndSaveStyledCover = onBakeAndSaveStyledCover,
             onDismiss = onDismissCoverOptionsSheet
         )
     }

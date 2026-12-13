@@ -1493,19 +1493,28 @@ fun StudioInteractiveCanvas(
                     }
                 }
 
-                // 3. Brand Kit Logo Watermark (Top-End corner when configured)
-                val logoFile = project.brandKit.logoAssetId?.let { File(it) }?.takeIf { it.exists() }
+                // 3. Brand Kit Logo Watermark (respects enabled, corner position, scale & opacity)
+                val logoFile = if (project.brandKit.watermarkEnabled) {
+                    project.brandKit.logoAssetId?.let { File(it) }?.takeIf { it.exists() }
+                } else null
                 if (logoFile != null) {
+                    val watermarkAlign = when (project.brandKit.watermarkPosition) {
+                        com.kimo.core.model.BrandWatermarkPosition.TOP_LEFT -> Alignment.TopStart
+                        com.kimo.core.model.BrandWatermarkPosition.TOP_RIGHT -> Alignment.TopEnd
+                        com.kimo.core.model.BrandWatermarkPosition.BOTTOM_LEFT -> Alignment.BottomStart
+                        com.kimo.core.model.BrandWatermarkPosition.BOTTOM_RIGHT -> Alignment.BottomEnd
+                    }
+                    val logoSizeDp = (36f * project.brandKit.watermarkScale.coerceIn(0.6f, 1.8f)).dp
                     AsyncImage(
                         model = logoFile,
                         contentDescription = "Brand logo watermark",
                         contentScale = ContentScale.Crop,
                         alpha = project.brandKit.watermarkOpacity.coerceIn(0.1f, 1f),
                         modifier = Modifier
-                            .align(Alignment.TopEnd)
+                            .align(watermarkAlign)
                             .zIndex(140f)
                             .padding(KimoSpacing.xs)
-                            .size(36.dp)
+                            .size(logoSizeDp)
                             .clip(MaterialTheme.shapes.small)
                     )
                 }

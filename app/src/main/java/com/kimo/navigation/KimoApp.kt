@@ -972,6 +972,7 @@ fun KimoApp(viewModel: MainViewModel) {
                     composable<ThumbnailStudioRoute> { backStackEntry ->
                         val route = backStackEntry.toRoute<ThumbnailStudioRoute>()
                         val activeProjectState by viewModel.activeProjectState.collectAsStateWithLifecycle()
+                        val defaultBrandKit by viewModel.defaultBrandKit.collectAsStateWithLifecycle()
                         val loadedProject = (activeProjectState as? com.kimo.features.ProjectLoadState.Ready)?.project
                             ?.takeIf { it.id == route.projectId }
                         androidx.compose.runtime.LaunchedEffect(route.projectId, loadedProject == null) {
@@ -982,9 +983,11 @@ fun KimoApp(viewModel: MainViewModel) {
                         com.kimo.features.thumbnail.ThumbnailStudioScreen(
                             project = loadedProject,
                             initialPlayheadUs = route.playheadUs,
+                            defaultBrandKit = defaultBrandKit,
                             hapticsEnabled = settings.hapticsEnabled,
                             onCaptureTimelineFrame = viewModel::captureTimelineFrameForThumbnail,
                             onSaveThumbnailResult = viewModel::saveThumbnailForProject,
+                            onSuggestCoverHooks = viewModel::suggestCoverHooksForProject,
                             onBack = { navController.popBackStack() }
                         )
                     }

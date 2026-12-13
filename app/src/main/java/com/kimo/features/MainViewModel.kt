@@ -483,6 +483,7 @@ class MainViewModel(
     val deviceCodecProfile: DeviceCodecProfile
         get() = container.basicMediaExporter.deviceCapabilities
     val defaultBrandKit: StateFlow<BrandKitSpec> = container.brandKitRepository.defaultBrandKit
+    val brandProfiles: StateFlow<List<BrandKitSpec>> = container.brandKitRepository.brandProfiles
 
     // M5 Model Downloader & Hybrid AI Analysis State
     val modelDownloads: StateFlow<Map<String, ModelDownloadProgress>> = container.modelDownloadManager.downloads
@@ -3965,28 +3966,84 @@ class MainViewModel(
         }
     }
 
+    fun saveBrandProfile(brandKit: BrandKitSpec, createNew: Boolean) {
+        viewModelScope.launch {
+            val saved = container.brandKitRepository.saveBrandProfile(brandKit, createNew = createNew)
+            showStudioNotification(
+                if (createNew) "Saved new Brand Kit \"${saved.brandName}\"." else "Updated Brand Kit \"${saved.brandName}\".",
+                StudioNotificationType.SUCCESS
+            )
+        }
+    }
+
+    fun deleteBrandProfile(profileId: String) {
+        viewModelScope.launch {
+            container.brandKitRepository.deleteBrandProfile(profileId)
+            showStudioNotification("Brand Kit profile removed.", StudioNotificationType.INFO)
+        }
+    }
+
     fun applyBrandKit(
         brandKit: BrandKitSpec,
         saveAsDefault: Boolean,
         stampBrandCallout: Boolean,
-        playheadUs: Long
+        playheadUs: Long,
+        syncToProjectTextAndSubs: Boolean = true
     ) {
         val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        commandStack.pushBeforeEdit(current)
+        commandStack.pushBeforeEdit(current, "Apply Brand Kit")
         syncUndoRedoFlags()
 
         var nextProject = current.copy(brandKit = brandKit)
+
+        // Sync Brand Font & Primary/Secondary accents across subtitles and existing text overlays
+        if (syncToProjectTextAndSubs) {
+            val syncedSubStyle = nextProject.subtitleStyle.copy(
+                fontKey = brandKit.fontKey,
+                accentColorHex = brandKit.primaryColorHex,
+                glowColorHex = brandKit.secondaryColorHex
+            )
+            val syncedTracks = nextProject.tracks.map { track ->
+                if (track.type != TrackType.TEXT) {
+                    track
+                } else {
+                    track.copy(
+                        clips = track.clips.map { clip ->
+                            val existingStyle = clip.textStyle ?: TextOverlayStyleSpec()
+                            clip.copy(
+                                textStyle = existingStyle.copy(
+                                    fontKey = brandKit.fontKey,
+                                    accentColorHex = brandKit.primaryColorHex,
+                                    activeColorHex = brandKit.secondaryColorHex
+                                )
+                            )
+                        }
+                    )
+                }
+            }
+            nextProject = nextProject.copy(
+                subtitleStyle = syncedSubStyle,
+                tracks = syncedTracks
+            )
+        }
+
         if (stampBrandCallout && brandKit.brandName.isNotBlank()) {
             val brandTextStyle = TextOverlayStyleSpec(
+                fontKey = brandKit.fontKey,
                 textColorHex = 0xFFFFFFFFL,
                 accentColorHex = brandKit.primaryColorHex,
                 activeColorHex = brandKit.secondaryColorHex,
                 backgroundColorHex = 0xFF0B0E14L,
                 backgroundAlpha = 0.78f
             )
+            val calloutLabel = if (brandKit.tagline.isNotBlank()) {
+                "${brandKit.brandName.trim()} • ${brandKit.tagline.trim()}"
+            } else {
+                brandKit.brandName.trim()
+            }
             val (withCallout, newClipId) = TimelineEngine.addTextOverlayClip(
                 project = nextProject,
-                text = brandKit.brandName.trim(),
+                text = calloutLabel,
                 startUs = playheadUs,
                 style = brandTextStyle
             )
@@ -4004,7 +4061,12 @@ class MainViewModel(
             }
             container.projectRepository.saveProject(nextProject)
         }
-        showStudioNotification("Brand Kit applied to project.", StudioNotificationType.SUCCESS)
+        val msg = if (syncToProjectTextAndSubs) {
+            "Brand Kit applied & synced to titles and subtitles."
+        } else {
+            "Brand Kit applied to project."
+        }
+        showStudioNotification(msg, StudioNotificationType.SUCCESS)
     }
 
     fun importBrandLogo(uri: Uri, currentKit: BrandKitSpec, onImported: (BrandKitSpec) -> Unit) {
@@ -4460,6 +4522,104 @@ class MainViewModel(
         viewModelScope.launch {
             container.projectRepository.saveProject(updated)
         }
+    }
+
+    fun bakeAndSaveStyledCover(
+        title: String,
+        styleId: String,
+        accentColorHex: Long,
+        frameUs: Long,
+        useScrubbedVideoFrame: Boolean,
+        includeBrandLogo: Boolean,
+        alsoSaveToGallery: Boolean
+    ) {
+        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
+        val activeBrand = if (current.brandKit == BrandKitSpec()) {
+            container.brandKitRepository.defaultBrandKit.value
+        } else {
+            current.brandKit
+        }
+        val autoAspect = com.kimo.core.thumbnail.ThumbnailStudioEngine.resolveVideoAutoAspect(current)
+
+        viewModelScope.launch {
+            // Preserve custom gallery photo unless user explicitly scrubbed/tapped a video frame
+            val existingCover = listOfNotNull(current.exportThumbnailPath, current.projectThumbnailPath)
+                .firstOrNull { path -> path.isNotBlank() && File(path).exists() }
+
+            val baseSourcePath = if (!useScrubbedVideoFrame && existingCover != null) {
+                existingCover
+            } else {
+                withContext(Dispatchers.IO) {
+                    com.kimo.core.thumbnail.ThumbnailStudioEngine.captureTimelineFrameToFile(
+                        context = container.appContext,
+                        project = current,
+                        playheadUs = frameUs.coerceAtLeast(0L)
+                    )
+                } ?: existingCover
+            }
+
+            if (baseSourcePath.isNullOrBlank()) {
+                showStudioNotification("Could not prepare a cover frame for this project.", StudioNotificationType.WARNING)
+                return@launch
+            }
+
+            val trimmedTitle = title.trim()
+            val normalizedStyle = styleId.ifBlank { "minimal" }
+            val bakedPath = com.kimo.core.thumbnail.ThumbnailStudioEngine.renderStyledCoverFromSource(
+                context = container.appContext,
+                projectId = current.id,
+                sourceImagePath = baseSourcePath,
+                width = autoAspect.width,
+                height = autoAspect.height,
+                title = trimmedTitle,
+                styleId = normalizedStyle,
+                accentColorHex = accentColorHex,
+                fontKey = activeBrand.fontKey,
+                brandKit = activeBrand,
+                includeBrandLogo = includeBrandLogo,
+                alsoSaveToGallery = alsoSaveToGallery
+            ) ?: baseSourcePath
+
+            container.projectRepository.updateProjectThumbnail(current.id, bakedPath, isExportThumbnail = true)
+            container.projectRepository.updateProjectThumbnail(current.id, bakedPath, isExportThumbnail = false)
+            val latest = (_activeProjectState.value as? ProjectLoadState.Ready)?.project
+            if (latest != null && latest.id == current.id) {
+                val updated = latest.copy(
+                    exportThumbnailPath = bakedPath,
+                    projectThumbnailPath = bakedPath,
+                    coverTitle = trimmedTitle,
+                    coverStyleId = normalizedStyle,
+                    coverAccentColorHex = accentColorHex,
+                    coverFrameUs = frameUs.coerceAtLeast(0L),
+                    updatedAt = System.currentTimeMillis()
+                )
+                _activeProjectState.value = ProjectLoadState.Ready(updated)
+                container.projectRepository.saveProject(updated)
+            }
+            val msg = if (alsoSaveToGallery) {
+                "Cover saved (${autoAspect.aspectLabel}) & exported to Gallery!"
+            } else {
+                "Styled cover saved (${autoAspect.aspectLabel})!"
+            }
+            showStudioNotification(msg, StudioNotificationType.SUCCESS)
+        }
+    }
+
+    suspend fun suggestCoverHooksForProject(project: EditorProject): List<String> {
+        val transcript = project.subtitles
+            .take(12)
+            .joinToString(" ") { it.originalText.trim() }
+            .ifBlank { project.notes.trim() }
+        val activeBrand = if (project.brandKit == BrandKitSpec()) {
+            container.brandKitRepository.defaultBrandKit.value
+        } else {
+            project.brandKit
+        }
+        return container.kimoGeminiGateway.suggestCoverHeadlines(
+            projectName = project.name,
+            transcriptExcerpt = transcript,
+            brandName = activeBrand.brandName
+        )
     }
 
     fun addOrUpdateDoodleClip(

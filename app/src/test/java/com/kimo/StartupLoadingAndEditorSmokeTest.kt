@@ -238,7 +238,7 @@ class StartupLoadingAndEditorSmokeTest {
             onOpenBulkUploadStack = {},
             onRelinkAsset = { _, _ -> },
             onRenameProject = { _, _ -> },
-            onApplyBrandKit = { _, _, _, _ -> },
+            onApplyBrandKit = { _, _, _, _, _ -> },
             onImportBrandLogo = { _, _, _ -> },
             onSetAiAnalysisMode = {},
             onRunAiAnalysis = {},

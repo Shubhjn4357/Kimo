@@ -53,3 +53,9 @@
 -dontwarn org.codehaus.mojo.animal_sniffer.**
 -keep class coil.decode.** { *; }
 
+# Compile-time annotation processor guards (e.g., transitive AutoValue from MediaPipe)
+-dontwarn javax.lang.model.**
+-dontwarn com.google.auto.value.processor.**
+-dontwarn autovalue.shaded.**
+
+

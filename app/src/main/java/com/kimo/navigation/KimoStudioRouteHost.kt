@@ -41,6 +41,7 @@ internal fun StudioRouteHost(
     val exportState by viewModel.exportState.collectAsStateWithLifecycle()
     val batchExportState by viewModel.batchExportState.collectAsStateWithLifecycle()
     val defaultBrandKit by viewModel.defaultBrandKit.collectAsStateWithLifecycle()
+    val brandProfiles by viewModel.brandProfiles.collectAsStateWithLifecycle()
     val aiAnalysisMode by viewModel.aiAnalysisMode.collectAsStateWithLifecycle()
     val aiAnalysisState by viewModel.aiAnalysisState.collectAsStateWithLifecycle()
     val asrMode by viewModel.asrMode.collectAsStateWithLifecycle()
@@ -114,6 +115,7 @@ internal fun StudioRouteHost(
             defaultNoiseCleanEnabled = settings.defaultNoiseCleanEnabled,
             defaultNoiseCleanPreset = settings.defaultNoiseCleanPreset,
             defaultBrandKit = defaultBrandKit,
+            brandProfiles = brandProfiles,
             hapticsEnabled = settings.hapticsEnabled,
             fillerRemovalUiState = fillerRemovalUiState,
             copiedKeyframesCount = copiedKeyframes.size,
@@ -320,6 +322,8 @@ private fun buildStudioProjectActions(
         onUndoAllFillerCuts = viewModel::undoAllFillerCuts,
         onApplyBrandKit = viewModel::applyBrandKit,
         onImportBrandLogo = viewModel::importBrandLogo,
+        onSaveBrandProfile = viewModel::saveBrandProfile,
+        onDeleteBrandProfile = viewModel::deleteBrandProfile,
         onSetAiAnalysisMode = viewModel::setAiAnalysisMode,
         onRunAiAnalysis = viewModel::analyzeSelectedOrFirstAsset,
         onRunCanvasAiEditDirector = viewModel::runCanvasAiEditDirector,
@@ -374,6 +378,7 @@ private fun buildStudioProjectActions(
         onGenerateAiCutoutCover = viewModel::generateAiCutoutCover,
         onImportGalleryCover = viewModel::importGalleryImageAsProjectCover,
         onSaveCoverMeta = viewModel::updateProjectCoverMetadata,
+        onBakeAndSaveStyledCover = viewModel::bakeAndSaveStyledCover,
         onImportUrisToLibrary = viewModel::importPickedUrisToProjectLibrary,
         onAddDownloadedBrollToTimeline = viewModel::importLocalFileToProjectAndTimeline,
         onToggleMediaAssetSelection = viewModel::toggleMediaAssetSelection,

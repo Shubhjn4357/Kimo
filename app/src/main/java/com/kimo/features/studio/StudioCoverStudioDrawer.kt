@@ -41,15 +41,21 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.kimo.core.fonts.FontCatalogRepository
 import com.kimo.core.model.AspectRatioPreset
+import com.kimo.core.model.BrandKitSpec
+import com.kimo.core.model.BrandWatermarkPosition
+import com.kimo.core.thumbnail.ResolvedCoverAspect
 import com.kimo.core.ui.icons.AppIcons
 import com.kimo.core.ui.icons.EditorIcons
 import com.kimo.core.ui.icons.MediaIcons
@@ -58,6 +64,7 @@ import com.kimo.design.components.EditsUnderlineTabRow
 import com.kimo.design.components.KimoColorPaletteRow
 import com.kimo.design.components.StudioBorderlessButton
 import com.kimo.design.components.StudioBottomDrawer
+import com.kimo.design.components.StudioExpressiveSwitch
 import com.kimo.design.components.StudioPrimaryPillButton
 import com.kimo.design.components.StudioSlider
 import com.kimo.design.tokens.KimoHaptics
@@ -68,7 +75,7 @@ import java.util.Locale
 private enum class CoverStudioTab(val label: String) {
     FRAME("Frame"),
     TITLE("Title"),
-    GRID("Grid Crop")
+    GRID("Grid & Export")
 }
 
 private data class CoverTitleStyleOption(
@@ -80,7 +87,9 @@ private val COVER_TITLE_STYLES = listOf(
     CoverTitleStyleOption("minimal", "Minimal"),
     CoverTitleStyleOption("editorial", "Editorial"),
     CoverTitleStyleOption("pill", "Pill Tag"),
-    CoverTitleStyleOption("lower_third", "Lower Third")
+    CoverTitleStyleOption("lower_third", "Lower Third"),
+    CoverTitleStyleOption("bold_hook", "Bold Hook"),
+    CoverTitleStyleOption("cinema_bar", "Cinema Bar")
 )
 
 private val COVER_ACCENT_SWATCHES = listOf(
@@ -95,15 +104,19 @@ private val COVER_ACCENT_SWATCHES = listOf(
 )
 
 /**
- * Reimagined sleek Cover Studio drawer:
- * - Frame tab: visual filmstrip frame scrubber across the timeline + Photo Picker + Pro Cover Designer
- * - Title tab: clean optional cover headline with 4 editorial presets + reusable KimoColorPaletteRow
- * - Grid Crop tab: live 9:16 vs 4:5 profile grid safe-area preview
+ * Pro Cover Studio drawer:
+ * - Auto-matches the cover preview & saved export aspect ratio to the actual video dimensions.
+ * - Preserves custom gallery cover photos without overwriting them when editing titles/styles.
+ * - Bakes headline typography (using Brand Kit / Catalog font), scrim, and optional Brand Logo
+ *   directly into the saved cover image (plus optional Save to Device Gallery).
  */
 @Composable
 fun StudioCoverStudioDrawer(
     coverPreviewModel: Any?,
     aspectRatio: AspectRatioPreset,
+    autoCoverAspect: ResolvedCoverAspect? = null,
+    brandKit: BrandKitSpec = BrandKitSpec(),
+    hasCustomCoverPhoto: Boolean = false,
     totalDurationUs: Long,
     currentPlayheadUs: Long,
     initialCoverTitle: String,
@@ -117,8 +130,21 @@ fun StudioCoverStudioDrawer(
     onOpenCoverDesigner: () -> Unit,
     onGenerateAiCutoutCover: (customHeadline: String?, saveToGallery: Boolean) -> Unit = { _, _ -> },
     onSaveCoverMeta: (title: String, styleId: String, accentColorHex: Long, frameUs: Long) -> Unit,
+    onBakeAndSaveStyledCover: (
+        title: String,
+        styleId: String,
+        accentColorHex: Long,
+        frameUs: Long,
+        useScrubbedVideoFrame: Boolean,
+        includeBrandLogo: Boolean,
+        alsoSaveToGallery: Boolean
+    ) -> Unit = { title, styleId, accent, frameUs, useFrame, _, _ ->
+        onSaveCoverMeta(title, styleId, accent, frameUs)
+        if (useFrame) onCaptureFrameAtUs(frameUs)
+    },
     onDismiss: () -> Unit
 ) {
+    val context = LocalContext.current
     val view = LocalView.current
     var activeTab by rememberSaveable { mutableStateOf(CoverStudioTab.FRAME) }
     var coverTitle by rememberSaveable(initialCoverTitle) { mutableStateOf(initialCoverTitle) }
@@ -127,6 +153,10 @@ fun StudioCoverStudioDrawer(
     var selectedFrameUs by rememberSaveable(currentPlayheadUs, initialCoverFrameUs) {
         mutableLongStateOf(if (initialCoverFrameUs > 0L) initialCoverFrameUs else currentPlayheadUs)
     }
+    // Preserve custom gallery photo unless user explicitly scrubs or taps a video frame
+    var useScrubbedVideoFrame by rememberSaveable(hasCustomCoverPhoto) { mutableStateOf(!hasCustomCoverPhoto) }
+    var includeBrandLogo by rememberSaveable { mutableStateOf(brandKit.watermarkEnabled && !brandKit.logoAssetId.isNullOrBlank()) }
+    var alsoSaveToGallery by rememberSaveable { mutableStateOf(false) }
     var showProfileGridCrop by rememberSaveable { mutableStateOf(false) }
 
     val validThumbs = remember(filmstripThumbPaths) {
@@ -134,13 +164,42 @@ fun StudioCoverStudioDrawer(
     }
     val safeDurationUs = totalDurationUs.coerceAtLeast(1_000_000L)
     val scrubFraction = (selectedFrameUs.toFloat() / safeDurationUs.toFloat()).coerceIn(0f, 1f)
-    val activeFramePreview: Any? = remember(validThumbs, scrubFraction, coverPreviewModel) {
-        if (validThumbs.isNotEmpty()) {
+    val activeFramePreview: Any? = remember(validThumbs, scrubFraction, coverPreviewModel, useScrubbedVideoFrame) {
+        if (useScrubbedVideoFrame && validThumbs.isNotEmpty()) {
             val idx = (scrubFraction * validThumbs.lastIndex).toInt().coerceIn(0, validThumbs.lastIndex)
             validThumbs[idx]
         } else {
-            coverPreviewModel
+            coverPreviewModel ?: validThumbs.firstOrNull()
         }
+    }
+
+    val resolvedAspect = autoCoverAspect?.aspectRatioFloat
+        ?: (aspectRatio.width.toFloat() / aspectRatio.height.toFloat().coerceAtLeast(1f)).coerceIn(0.50f, 1.85f)
+    val aspectBadgeText = if (autoCoverAspect != null) {
+        "Auto ${autoCoverAspect.aspectLabel} • ${autoCoverAspect.width}×${autoCoverAspect.height}"
+    } else {
+        "Auto ${aspectRatio.label}"
+    }
+    val resolvedFontFamily = remember(context, brandKit.fontKey) {
+        FontCatalogRepository.resolveComposeFontFamily(context, brandKit.fontKey)
+    }
+    val swatchesWithBrand = remember(brandKit.primaryColorHex, brandKit.secondaryColorHex) {
+        (listOf(brandKit.primaryColorHex, brandKit.secondaryColorHex) + COVER_ACCENT_SWATCHES)
+            .distinctBy { it and 0x00FFFFFFL }
+    }
+
+    fun commitAndSaveCover(forceGallery: Boolean = false) {
+        KimoHaptics.performPrimaryAction(view, hapticsEnabled)
+        onBakeAndSaveStyledCover(
+            coverTitle.trim(),
+            coverStyleId,
+            accentColorHex,
+            selectedFrameUs,
+            useScrubbedVideoFrame,
+            includeBrandLogo,
+            alsoSaveToGallery || forceGallery
+        )
+        onDismiss()
     }
 
     StudioBottomDrawer(onDismiss = onDismiss) {
@@ -155,31 +214,24 @@ fun StudioCoverStudioDrawer(
         ) {
             EditsSheetHeader(
                 title = "Cover Studio",
-                subtitle = "Pick frame, headline, or crop",
-                leadingActionLabel = "Cancel",
-                onLeadingAction = onDismiss,
+                subtitle = aspectBadgeText,
                 confirmIcon = AppIcons.Check,
                 confirmContentDescription = "Save cover",
-                onConfirmOrDismiss = {
-                    KimoHaptics.performPrimaryAction(view, hapticsEnabled)
-                    onSaveCoverMeta(coverTitle.trim(), coverStyleId, accentColorHex, selectedFrameUs)
-                    onCaptureFrameAtUs(selectedFrameUs)
-                    onDismiss()
-                },
+                onConfirmOrDismiss = { commitAndSaveCover(false) },
                 hapticsEnabled = hapticsEnabled,
                 confirmTestTag = "cover_studio_done_btn"
             )
 
-            // Live Cover Preview Stage (9:16 or project aspect, optional 4:5 Profile Grid overlay)
-            val previewAspect = (aspectRatio.width.toFloat() / aspectRatio.height.toFloat().coerceAtLeast(1f))
-                .coerceIn(0.56f, 1.4f)
+            // Live Cover Preview Stage (auto-matched to exact video aspect ratio)
+            val previewHeight = if (resolvedAspect >= 1.25f) 156.dp else 198.dp
             Box(
                 modifier = Modifier
-                    .height(192.dp)
-                    .aspectRatio(previewAspect)
+                    .height(previewHeight)
+                    .aspectRatio(resolvedAspect)
                     .clip(RoundedCornerShape(18.dp))
                     .background(Color(0xFF14171F))
-                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(18.dp)),
+                    .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(18.dp))
+                    .testTag("cover_studio_live_preview"),
                 contentAlignment = Alignment.Center
             ) {
                 if (activeFramePreview != null) {
@@ -206,8 +258,8 @@ fun StudioCoverStudioDrawer(
                             .background(
                                 Brush.verticalGradient(
                                     0.0f to Color.Transparent,
-                                    0.55f to Color.Black.copy(alpha = 0.18f),
-                                    1.0f to Color.Black.copy(alpha = 0.62f)
+                                    0.52f to Color.Black.copy(alpha = 0.18f),
+                                    1.0f to Color.Black.copy(alpha = 0.66f)
                                 )
                             )
                     )
@@ -215,7 +267,32 @@ fun StudioCoverStudioDrawer(
                         title = coverTitle,
                         styleId = coverStyleId,
                         accentColor = Color(accentColorHex),
+                        fontFamily = resolvedFontFamily,
                         modifier = Modifier.fillMaxSize()
+                    )
+                }
+
+                // Optional live Brand Kit watermark preview on cover
+                val logoFile = if (includeBrandLogo && brandKit.watermarkEnabled) {
+                    brandKit.logoAssetId?.let { File(it) }?.takeIf { it.exists() }
+                } else null
+                if (logoFile != null) {
+                    val align = when (brandKit.watermarkPosition) {
+                        BrandWatermarkPosition.TOP_LEFT -> Alignment.TopStart
+                        BrandWatermarkPosition.TOP_RIGHT -> Alignment.TopEnd
+                        BrandWatermarkPosition.BOTTOM_LEFT -> Alignment.BottomStart
+                        BrandWatermarkPosition.BOTTOM_RIGHT -> Alignment.BottomEnd
+                    }
+                    AsyncImage(
+                        model = logoFile,
+                        contentDescription = "Brand logo on cover",
+                        contentScale = ContentScale.Crop,
+                        alpha = brandKit.watermarkOpacity.coerceIn(0.15f, 1f),
+                        modifier = Modifier
+                            .align(align)
+                            .padding(8.dp)
+                            .size((24f * brandKit.watermarkScale.coerceIn(0.6f, 1.8f)).dp)
+                            .clip(RoundedCornerShape(6.dp))
                     )
                 }
 
@@ -274,6 +351,22 @@ fun StudioCoverStudioDrawer(
 
             when (activeTab) {
                 CoverStudioTab.FRAME -> {
+                    if (hasCustomCoverPhoto && !useScrubbedVideoFrame) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color(0xFF1A2232),
+                            border = BorderStroke(0.8.dp, Color(0xFF38BDF8).copy(alpha = 0.35f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Using your custom gallery photo (locked until you scrub or tap Use Frame).",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFFE0F2FE),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                            )
+                        }
+                    }
+
                     // Filmstrip Frame Scrubber Strip
                     if (validThumbs.isNotEmpty()) {
                         Row(
@@ -289,13 +382,15 @@ fun StudioCoverStudioDrawer(
                                     .toInt()
                                     .coerceIn(0, validThumbs.lastIndex)
                                 val slotFrac = i.toFloat() / (slots - 1).coerceAtLeast(1)
-                                val isClosest = kotlin.math.abs(slotFrac - scrubFraction) < (0.55f / slots.coerceAtLeast(1))
+                                val isClosest = useScrubbedVideoFrame &&
+                                    kotlin.math.abs(slotFrac - scrubFraction) < (0.55f / slots.coerceAtLeast(1))
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
                                         .fillMaxHeight()
                                         .clickable {
                                             KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                            useScrubbedVideoFrame = true
                                             selectedFrameUs = (slotFrac * safeDurationUs).toLong()
                                         }
                                         .then(
@@ -319,6 +414,7 @@ fun StudioCoverStudioDrawer(
                         valueText = String.format(Locale.US, "%.1fs", selectedFrameUs / 1_000_000f),
                         value = scrubFraction,
                         onValueChange = { frac ->
+                            useScrubbedVideoFrame = true
                             selectedFrameUs = (frac.coerceIn(0f, 1f) * safeDurationUs).toLong()
                         },
                         valueRange = 0f..1f,
@@ -333,8 +429,8 @@ fun StudioCoverStudioDrawer(
                     ) {
                         Surface(
                             onClick = {
-                                KimoHaptics.performPrimaryAction(view, hapticsEnabled)
-                                onCaptureFrameAtUs(selectedFrameUs)
+                                useScrubbedVideoFrame = true
+                                commitAndSaveCover(false)
                             },
                             shape = RoundedCornerShape(12.dp),
                             color = Color.White,
@@ -429,7 +525,7 @@ fun StudioCoverStudioDrawer(
                                 )
                             }
                             Text(
-                                text = "Auto-picks the sharpest expressive frame and composites your behind-subject title + foreground cutout.",
+                                text = "Auto-picks the sharpest expressive frame and composites behind-subject title + ML Kit subject cutout in your video's aspect ratio.",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Color.White.copy(alpha = 0.72f)
                             )
@@ -487,7 +583,7 @@ fun StudioCoverStudioDrawer(
                     }
 
                     StudioBorderlessButton(
-                        text = "Open Pro Thumbnail Designer",
+                        text = "Open Pro Thumbnail Studio",
                         leadingIcon = AppIcons.Sparkle,
                         onClick = onOpenCoverDesigner,
                         hapticsEnabled = hapticsEnabled,
@@ -499,7 +595,7 @@ fun StudioCoverStudioDrawer(
                     OutlinedTextField(
                         value = coverTitle,
                         onValueChange = { if (it.length <= 42) coverTitle = it },
-                        placeholder = { Text("Add cover headline (optional)") },
+                        placeholder = { Text("Add cover headline (baked onto saved cover)") },
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp),
                         colors = OutlinedTextFieldDefaults.colors(
@@ -512,6 +608,28 @@ fun StudioCoverStudioDrawer(
                             .fillMaxWidth()
                             .testTag("cover_title_input")
                     )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Headline Style",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White.copy(alpha = 0.78f)
+                        )
+                        StudioBorderlessButton(
+                            text = "Use Brand Kit",
+                            leadingIcon = EditorIcons.ColorPalette,
+                            onClick = {
+                                accentColorHex = brandKit.primaryColorHex
+                                if (!brandKit.logoAssetId.isNullOrBlank()) includeBrandLogo = true
+                            },
+                            hapticsEnabled = hapticsEnabled,
+                            testTag = "cover_use_brand_kit_btn"
+                        )
+                    }
 
                     Row(
                         modifier = Modifier
@@ -548,13 +666,31 @@ fun StudioCoverStudioDrawer(
                     }
 
                     KimoColorPaletteRow(
-                        label = "Accent Color",
-                        swatches = COVER_ACCENT_SWATCHES,
+                        label = "Accent Color (Brand + Studio)",
+                        swatches = swatchesWithBrand,
                         selectedHex = accentColorHex,
                         onSelectHex = { accentColorHex = it },
                         hapticsEnabled = hapticsEnabled,
                         testTagPrefix = "cover_accent_color"
                     )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Include Brand Logo on Cover",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = Color.White
+                        )
+                        StudioExpressiveSwitch(
+                            checked = includeBrandLogo,
+                            onCheckedChange = { includeBrandLogo = it },
+                            hapticsEnabled = hapticsEnabled,
+                            testTag = "cover_include_brand_logo_switch"
+                        )
+                    }
                 }
 
                 CoverStudioTab.GRID -> {
@@ -576,10 +712,12 @@ fun StudioCoverStudioDrawer(
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Text(
-                                    text = "9:16 Full Reel",
+                                    text = "Full Video (${autoCoverAspect?.aspectLabel ?: aspectRatio.label})",
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = if (!showProfileGridCrop) Color(0xFF0A0B0E) else Color.White
+                                    color = if (!showProfileGridCrop) Color(0xFF0A0B0E) else Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -606,13 +744,27 @@ fun StudioCoverStudioDrawer(
                         }
                     }
 
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Also Save HD Cover to Gallery",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = Color.White
+                        )
+                        StudioExpressiveSwitch(
+                            checked = alsoSaveToGallery,
+                            onCheckedChange = { alsoSaveToGallery = it },
+                            hapticsEnabled = hapticsEnabled,
+                            testTag = "cover_save_gallery_switch"
+                        )
+                    }
+
                     StudioPrimaryPillButton(
-                        text = "Save Cover",
-                        onClick = {
-                            onSaveCoverMeta(coverTitle.trim(), coverStyleId, accentColorHex, selectedFrameUs)
-                            onCaptureFrameAtUs(selectedFrameUs)
-                            onDismiss()
-                        },
+                        text = if (alsoSaveToGallery) "Save Styled Cover + Gallery" else "Save Styled Cover",
+                        onClick = { commitAndSaveCover(false) },
                         hapticsEnabled = hapticsEnabled,
                         modifier = Modifier.fillMaxWidth(),
                         testTag = "cover_grid_save_btn"
@@ -628,6 +780,7 @@ private fun CoverTitleOverlayPreview(
     title: String,
     styleId: String,
     accentColor: Color,
+    fontFamily: FontFamily,
     modifier: Modifier = Modifier
 ) {
     Box(
@@ -642,7 +795,7 @@ private fun CoverTitleOverlayPreview(
                 ) {
                     Text(
                         text = title.uppercase(),
-                        style = MaterialTheme.typography.labelMedium,
+                        style = MaterialTheme.typography.labelMedium.copy(fontFamily = fontFamily),
                         fontWeight = FontWeight.ExtraBold,
                         color = if (accentColor == Color.White || accentColor == Color(0xFFFFD60A)) {
                             Color(0xFF0A0B0E)
@@ -671,7 +824,7 @@ private fun CoverTitleOverlayPreview(
                     )
                     Text(
                         text = title,
-                        style = MaterialTheme.typography.labelLarge,
+                        style = MaterialTheme.typography.labelLarge.copy(fontFamily = fontFamily),
                         fontWeight = FontWeight.Bold,
                         color = Color.White,
                         maxLines = 2,
@@ -679,10 +832,53 @@ private fun CoverTitleOverlayPreview(
                     )
                 }
             }
+            "bold_hook" -> {
+                Text(
+                    text = title.uppercase(),
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontFamily = fontFamily,
+                        fontWeight = FontWeight.Black,
+                        letterSpacing = 0.8.sp
+                    ),
+                    color = accentColor,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 10.dp)
+                )
+            }
+            "cinema_bar" -> {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(Color(0xD905070B))
+                        .padding(vertical = 4.dp, horizontal = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = title.uppercase(),
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontFamily = fontFamily,
+                            letterSpacing = 2.sp,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = accentColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
             "editorial" -> {
                 Text(
                     text = title.uppercase(),
-                    style = MaterialTheme.typography.titleSmall.copy(letterSpacing = 2.sp),
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontFamily = fontFamily,
+                        letterSpacing = 2.sp
+                    ),
                     fontWeight = FontWeight.ExtraBold,
                     color = accentColor,
                     textAlign = TextAlign.Center,
@@ -694,7 +890,7 @@ private fun CoverTitleOverlayPreview(
             else -> {
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.titleSmall,
+                    style = MaterialTheme.typography.titleSmall.copy(fontFamily = fontFamily),
                     fontWeight = FontWeight.Bold,
                     color = accentColor,
                     textAlign = TextAlign.Center,

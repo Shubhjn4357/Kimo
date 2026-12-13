@@ -459,14 +459,26 @@ data class SubtitleCue(
 )
 
 @Serializable
+enum class BrandWatermarkPosition(val label: String) {
+    TOP_LEFT("Top Left"),
+    TOP_RIGHT("Top Right"),
+    BOTTOM_LEFT("Bottom Left"),
+    BOTTOM_RIGHT("Bottom Right")
+}
+
+@Serializable
 data class BrandKitSpec(
     val id: String = "default_brand",
     val brandName: String = "Kimo Creator",
+    val tagline: String = "",
     val primaryColorHex: Long = 0xFFBCE3FA,
     val secondaryColorHex: Long = 0xFFA8F0D8,
     val fontKey: String = "space_grotesk",
     val logoAssetId: String? = null,
-    val watermarkOpacity: Float = 0.85f
+    val watermarkOpacity: Float = 0.85f,
+    val watermarkPosition: BrandWatermarkPosition = BrandWatermarkPosition.TOP_RIGHT,
+    val watermarkScale: Float = 1.0f,
+    val watermarkEnabled: Boolean = true
 )
 
 @Serializable

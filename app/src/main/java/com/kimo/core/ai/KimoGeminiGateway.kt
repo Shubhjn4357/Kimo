@@ -171,6 +171,11 @@ data class BrollPunchInPlan(
     val items: List<PunchInBrollSuggestion> = emptyList()
 )
 
+@Serializable
+data class CoverHookSuggestionsPayload(
+    val hooks: List<String> = emptyList()
+)
+
 /**
  * Unified Firebase AI Logic gateway for Kimo Editor.
  * - Primary model: `gemini-4-hydrogen` with `ThinkingLevel.LOW`
@@ -986,6 +991,50 @@ class KimoGeminiGateway(
                 GeminiGatewayOutcome.Unavailable("Could not parse the AI Auto-Edit blueprint. Please try again.")
             }
             is GeminiGatewayOutcome.Unavailable -> outcome
+        }
+    }
+
+    suspend fun suggestCoverHeadlines(
+        projectName: String,
+        transcriptExcerpt: String,
+        brandName: String
+    ): List<String> {
+        val schema = Schema.obj(
+            properties = mapOf(
+                "hooks" to Schema.array(
+                    items = Schema.string(description = "Short punchy 2-5 word cover headline"),
+                    description = "Exactly 4 distinct high-CTR thumbnail / cover headline options"
+                )
+            )
+        )
+        val prompt = buildString {
+            append("You are an elite YouTube & Reels thumbnail copywriter. ")
+            append("Write 4 short, punchy, scroll-stopping cover headlines (2 to 5 words each, no quotes, no hashtags, no emojis). ")
+            append("Project title: \"${projectName.take(120)}\". ")
+            if (brandName.isNotBlank()) {
+                append("Creator / Brand: \"${brandName.take(60)}\". ")
+            }
+            if (transcriptExcerpt.isNotBlank()) {
+                append("Spoken transcript / notes: \"${transcriptExcerpt.take(500)}\". ")
+            }
+            append("Make them varied: one curiosity hook, one bold editorial title, one concise guide/listicle hook, and one high-energy punchline.")
+        }
+        val outcome = streamStructuredJson(
+            schema = schema,
+            requestContent = content { text(prompt) },
+            maxOutputTokens = 512,
+            temperature = 0.8f
+        )
+        return when (outcome) {
+            is GeminiGatewayOutcome.Success -> runCatching {
+                json.decodeFromString<CoverHookSuggestionsPayload>(outcome.data)
+                    .hooks
+                    .map { it.trim().trim('"', '\'') }
+                    .filter { it.isNotBlank() }
+                    .distinct()
+                    .take(4)
+            }.getOrDefault(emptyList())
+            is GeminiGatewayOutcome.Unavailable -> emptyList()
         }
     }
 

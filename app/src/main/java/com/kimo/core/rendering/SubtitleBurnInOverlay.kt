@@ -73,7 +73,8 @@ class SubtitleBurnInOverlay(
     }
 
     private val logoBitmap: Bitmap? by lazy {
-        project.brandKit.logoAssetId
+        if (!project.brandKit.watermarkEnabled) null
+        else project.brandKit.logoAssetId
             ?.let { File(it) }
             ?.takeIf { it.exists() }
             ?.let { file -> runCatching { BitmapFactory.decodeFile(file.absolutePath) }.getOrNull() }
@@ -230,16 +231,38 @@ class SubtitleBurnInOverlay(
     }
 
     private fun drawBrandWatermark() {
+        if (!project.brandKit.watermarkEnabled) return
         val logo = logoBitmap ?: return
         val minEdge = minOf(targetWidth, targetHeight).toFloat()
-        val sizePx = (minEdge * 0.085f).coerceIn(48f, 140f)
+        val scale = project.brandKit.watermarkScale.coerceIn(0.6f, 1.8f)
+        val sizePx = (minEdge * 0.085f * scale).coerceIn(36f, 240f)
         val margin = (minEdge * 0.03f).coerceIn(16f, 48f)
-        val dst = RectF(
-            targetWidth - margin - sizePx,
-            margin,
-            targetWidth - margin,
-            margin + sizePx
-        )
+        val dst = when (project.brandKit.watermarkPosition) {
+            com.kimo.core.model.BrandWatermarkPosition.TOP_LEFT -> RectF(
+                margin,
+                margin,
+                margin + sizePx,
+                margin + sizePx
+            )
+            com.kimo.core.model.BrandWatermarkPosition.TOP_RIGHT -> RectF(
+                targetWidth - margin - sizePx,
+                margin,
+                targetWidth - margin,
+                margin + sizePx
+            )
+            com.kimo.core.model.BrandWatermarkPosition.BOTTOM_LEFT -> RectF(
+                margin,
+                targetHeight - margin - sizePx,
+                margin + sizePx,
+                targetHeight - margin
+            )
+            com.kimo.core.model.BrandWatermarkPosition.BOTTOM_RIGHT -> RectF(
+                targetWidth - margin - sizePx,
+                targetHeight - margin - sizePx,
+                targetWidth - margin,
+                targetHeight - margin
+            )
+        }
         logoPaint.alpha = (project.brandKit.watermarkOpacity.coerceIn(0.1f, 1f) * 255f).roundToInt()
         canvas.drawBitmap(logo, Rect(0, 0, logo.width, logo.height), dst, logoPaint)
     }
@@ -637,7 +660,8 @@ class SubtitleBurnInOverlay(
                     AnimatedOverlayRenderer.isAnimatedStickerAsset(assetMap[c.assetId])
                 }
             }
-            val hasLogo = project.brandKit.logoAssetId?.let { File(it).exists() } == true
+            val hasLogo = project.brandKit.watermarkEnabled &&
+                project.brandKit.logoAssetId?.let { File(it).exists() } == true
             val hasActiveFrame = project.activeFrame?.isActive == true
             if (!hasSubtitles && !hasTextClips && !hasDoodles && !hasMotionRecipes && !hasAnimatedStickers && !hasLogo && !hasActiveFrame) return null
 
