@@ -9,17 +9,22 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -36,6 +41,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.kimo.core.cloud.CloudProjectBackup
 import com.kimo.core.cloud.CloudSyncStatus
 import com.kimo.core.cloud.KimoGoogleSignInButton
 import com.kimo.core.cloud.onGoogleSignInClicked
@@ -52,11 +58,17 @@ fun CloudSyncAccountCard(
     onSignedIn: () -> Unit,
     onSyncNow: () -> Unit,
     onSignOut: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    cloudProjectBackups: List<CloudProjectBackup> = emptyList(),
+    onRestoreProjectBackup: (CloudProjectBackup) -> Unit = {},
+    onDeleteCloudAccount: (onComplete: (String?) -> Unit) -> Unit = { it(null) }
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var authBusy by remember { mutableStateOf(false) }
+    var deleteBusy by remember { mutableStateOf(false) }
+    var showRestoreDialog by remember { mutableStateOf(false) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
     var inlineError by remember { mutableStateOf<String?>(null) }
 
     Surface(
@@ -134,7 +146,7 @@ fun CloudSyncAccountCard(
                         text = if (status.signedIn) {
                             status.email ?: "Connected with Google"
                         } else {
-                            "Back up custom templates, brand kit, notes & project summaries"
+                            "Back up custom templates, brand kit, notes & project timelines"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -155,8 +167,8 @@ fun CloudSyncAccountCard(
                         modifier = Modifier.weight(1f)
                     )
                     CloudMetricPill(
-                        label = "Projects",
-                        value = status.syncedProjectCount.toString(),
+                        label = "Backups",
+                        value = maxOf(status.backedUpProjectCount, status.syncedProjectCount).toString(),
                         modifier = Modifier.weight(1f)
                     )
                     CloudMetricPill(
@@ -187,8 +199,8 @@ fun CloudSyncAccountCard(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Surface(
-                        onClick = { if (!status.syncing) onSyncNow() },
-                        enabled = !status.syncing,
+                        onClick = { if (!status.syncing && !deleteBusy) onSyncNow() },
+                        enabled = !status.syncing && !deleteBusy,
                         shape = RoundedCornerShape(12.dp),
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier
@@ -218,7 +230,8 @@ fun CloudSyncAccountCard(
                         }
                     }
                     Surface(
-                        onClick = onSignOut,
+                        onClick = { if (!deleteBusy) onSignOut() },
+                        enabled = !deleteBusy,
                         shape = RoundedCornerShape(12.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         modifier = Modifier
@@ -235,6 +248,62 @@ fun CloudSyncAccountCard(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                         }
+                    }
+                }
+
+                if (cloudProjectBackups.isNotEmpty()) {
+                    Surface(
+                        onClick = { showRestoreDialog = true },
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("cloud_restore_projects_button")
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                        ) {
+                            Text(
+                                text = "Restore Cloud Projects (${cloudProjectBackups.size})",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        }
+                    }
+                }
+
+                Surface(
+                    onClick = { if (!deleteBusy) showDeleteConfirm = true },
+                    enabled = !deleteBusy,
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("cloud_delete_account_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (deleteBusy) {
+                            CircularProgressIndicator(
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                        }
+                        Text(
+                            text = if (deleteBusy) "Deleting Cloud Data…" else "Delete Cloud Account & Data",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.error
+                        )
                     }
                 }
             } else {
@@ -270,6 +339,126 @@ fun CloudSyncAccountCard(
                 )
             }
         }
+    }
+
+    if (showRestoreDialog) {
+        AlertDialog(
+            onDismissRequest = { showRestoreDialog = false },
+            title = {
+                Text(
+                    text = "Restore Cloud Projects",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Restores your saved timeline edits, subtitles, and typography. On a new phone, Kimo lets you relink any local video files directly inside Studio.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 280.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(cloudProjectBackups, key = { it.id }) { backup ->
+                            val secs = (backup.durationMs / 1000L).coerceAtLeast(0L)
+                            Surface(
+                                onClick = {
+                                    showRestoreDialog = false
+                                    onRestoreProjectBackup(backup)
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = 52.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = backup.name.ifBlank { "Untitled Edit" },
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${backup.clipCount} clips • ${secs}s • ${backup.aspectRatio.replace('_', ' ')}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Text(
+                                        text = "Restore",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showRestoreDialog = false }) {
+                    Text("Close")
+                }
+            }
+        )
+    }
+
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = {
+                Text(
+                    text = "Delete Cloud Account & Data?",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = "This permanently removes your synced templates, brand kits, creator notes, and cloud project backups from Kimo Cloud and deletes your linked Firebase account. Projects stored locally on this phone will stay untouched.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    onClick = {
+                        showDeleteConfirm = false
+                        deleteBusy = true
+                        inlineError = null
+                        onDeleteCloudAccount { errMsg ->
+                            deleteBusy = false
+                            if (!errMsg.isNullOrBlank()) {
+                                inlineError = errMsg
+                            }
+                        }
+                    }
+                ) {
+                    Text("Delete Permanently", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }
 

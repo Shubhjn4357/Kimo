@@ -148,8 +148,11 @@ fun SettingsScreen(
     onExportSettingsBackup: (Uri) -> Unit = {},
     onImportSettingsBackup: (Uri) -> Unit = {},
     cloudSyncStatus: com.kimo.core.cloud.CloudSyncStatus = com.kimo.core.cloud.CloudSyncStatus(),
+    cloudProjectBackups: List<com.kimo.core.cloud.CloudProjectBackup> = emptyList(),
     onCloudSyncNow: () -> Unit = {},
     onCloudSignOut: () -> Unit = {},
+    onRestoreCloudProjectBackup: (com.kimo.core.cloud.CloudProjectBackup) -> Unit = {},
+    onDeleteCloudAccount: (onComplete: (String?) -> Unit) -> Unit = { it(null) },
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -346,7 +349,10 @@ fun SettingsScreen(
                                     status = cloudSyncStatus,
                                     onSignedIn = onCloudSyncNow,
                                     onSyncNow = onCloudSyncNow,
-                                    onSignOut = onCloudSignOut
+                                    onSignOut = onCloudSignOut,
+                                    cloudProjectBackups = cloudProjectBackups,
+                                    onRestoreProjectBackup = onRestoreCloudProjectBackup,
+                                    onDeleteCloudAccount = onDeleteCloudAccount
                                 )
                                 CreatorWorkflowProfilesSection(
                                     settings = settings,
@@ -569,7 +575,10 @@ fun SettingsScreen(
                                     status = cloudSyncStatus,
                                     onSignedIn = onCloudSyncNow,
                                     onSyncNow = onCloudSyncNow,
-                                    onSignOut = onCloudSignOut
+                                    onSignOut = onCloudSignOut,
+                                    cloudProjectBackups = cloudProjectBackups,
+                                    onRestoreProjectBackup = onRestoreCloudProjectBackup,
+                                    onDeleteCloudAccount = onDeleteCloudAccount
                                 )
                                 BackupRestoreOptionPage(
                                     hapticsEnabled = settings.hapticsEnabled,

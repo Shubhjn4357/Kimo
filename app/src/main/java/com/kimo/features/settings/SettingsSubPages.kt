@@ -249,14 +249,17 @@ fun ThirdPartyNoticesScreen(
 ) {
     LegalDocumentPage(
         title = stringResource(R.string.legal_third_party_title),
-        subtitle = "Open-source packages and shader attributions",
+        subtitle = "Open-source packages, shader & media attributions",
         sections = listOf(
-            "AndroidX, Jetpack Compose & Material 3" to "Licensed under the Apache License, Version 2.0. Provides UI composition, lifecycle state, Credential/Activity contracts, and window size class support.",
-            "AndroidX Media3 (ExoPlayer & Transformer)" to "Licensed under the Apache License, Version 2.0. Powers timeline playback, web template streaming previews, and fast 540p editing proxy generation.",
-            "AndroidX CameraX & Coil" to "Licensed under the Apache License, Version 2.0. Powers camera lens control, image decoding, and async thumbnail loading.",
-            "Kotlinx Serialization & Coroutines" to "Licensed under the Apache License, Version 2.0. Used for structured project storage and type-safe navigation routes.",
+            "AndroidX, Jetpack Compose & Material 3" to "Licensed under the Apache License, Version 2.0. Provides UI composition, lifecycle state, Credential Manager, and window size class support.",
+            "AndroidX Media3 (ExoPlayer & Transformer)" to "Licensed under the Apache License, Version 2.0. Powers timeline playback, streaming previews, 540p editing proxies, and hardware MP4 rendering.",
+            "AndroidX CameraX, Coil & Coil GIF" to "Licensed under the Apache License, Version 2.0. Powers camera lens control, image decoding, animated GIF/WebP sticker rendering, and async thumbnail loading.",
+            "Kotlinx Serialization, OkHttp & Coroutines" to "Licensed under the Apache License, Version 2.0. Used for structured project storage, type-safe navigation, and open-source media lookups.",
+            "DeepFilterNet Android" to "Dual-licensed under MIT / Apache License 2.0. Powers local studio voice denoising and de-reverb cleanup.",
+            "Google Noto Animated Emoji" to "Licensed under Creative Commons Attribution 4.0 International (CC BY 4.0). Provides animated reaction stickers inside the studio sticker picker.",
+            "Openverse, Wikimedia Commons & Internet Archive" to "Provides CC0 / Public Domain / open-licensed sound effects, background music, and stock B-roll video clips queried on demand inside the studio.",
             "Hardware GPU Camera Filters" to "Unified single-pass AGSL RuntimeShader color grading, portrait studio relighting, and vignette processing for low-latency live preview.",
-            "Optional Offline AI Runtimes (ONNX Runtime / MediaPipe)" to "Used solely when you download optional offline packs for speech recognition, vision masks, or audio denoising."
+            "Optional Offline AI Runtimes (ONNX Runtime / MediaPipe / ML Kit)" to "Used for on-device speech recognition, face tracking, and subject segmentation cutouts."
         ),
         hapticsEnabled = hapticsEnabled,
         onBack = onBack,
@@ -274,12 +277,14 @@ fun PrivacyPolicyScreen(
 ) {
     LegalDocumentPage(
         title = stringResource(R.string.legal_privacy_title),
-        subtitle = "Zero unnecessary permissions • Private on-device workflow",
+        subtitle = "Transparent permissions • Local-first editing with optional cloud sync & AI",
         sections = listOf(
-            "1. Media Access Without Broad Storage Permissions" to "Kimo Editor uses Android's zero-permission Photo Picker for Google Photos & Gallery imports and Storage Access Framework (SAF) pickers for Google Drive, Downloads, SD cards, and USB drives. You stay in control of every single file and folder you grant.",
-            "2. Local Project & Proxy Storage" to "Imported media copies, 540p faster-editing proxies, thumbnails, voiceovers, and project files are stored inside your device's private app storage and never uploaded by Kimo Editor.",
-            "3. Camera & Microphone" to "Camera and Record Audio permissions are requested only when you capture video, portraits, or studio voiceovers.",
-            "4. Optional Network Features" to "Streaming preview clips inside Inspiration Video Templates and downloading optional AI packs use network connectivity solely to fetch the assets you request."
+            "1. Media Access Without Broad Storage Permissions" to "Kimo Editor uses Android's zero-permission Photo Picker for Google Photos & Gallery imports and Storage Access Framework (SAF) pickers for Google Drive, Downloads, SD cards, and USB drives. You stay in control of every file you grant.",
+            "2. On-Device Project & Proxy Storage" to "Imported media copies, 540p editing proxies, thumbnails, voiceovers, and extracted audio files are stored inside your device's private app storage.",
+            "3. Optional Google Sign-In & Kimo Cloud Sync" to "If you sign in with Google, your custom templates, brand kits, creator sticky notes, project summaries, and serialized project backups are synced to your private Firebase Firestore space. You can permanently delete all cloud data and remove your linked account anytime via Settings › Kimo Cloud Sync › Delete Cloud Account & Data.",
+            "4. Optional Cloud AI (Firebase AI Logic / Gemini)" to "Standard timeline editing, cuts, filters, audio cleanup, and exports run locally on your phone. When you explicitly invoke AI features (AI Edit Director, Smart Clip highlights, Caption Polish, Script Generation, or AI Cover styling), the relevant prompt, transcript, or preview frame is processed via Firebase AI Logic with App Check protection.",
+            "5. Camera, Microphone & Optional Location" to "Camera and Microphone permissions are requested only when recording video or studio voiceovers. Location permission is optional and accessed solely when you enable GPS or altitude overlay stamps inside Camera Settings.",
+            "6. Open-Source Asset Browsers & Network Requests" to "Browsing Stock B-Roll, Animated Stickers, Sound FX, or Inspiration Templates uses network connectivity solely to query and cache the specific assets you select from Wikimedia Commons, Internet Archive, Openverse, and Noto Emoji."
         ),
         hapticsEnabled = hapticsEnabled,
         onBack = onBack,

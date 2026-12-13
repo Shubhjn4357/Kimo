@@ -192,6 +192,7 @@ private fun KimoOnDemandModelPromptHost(
 fun KimoApp(viewModel: MainViewModel) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val cloudSyncStatus by viewModel.cloudSyncStatus.collectAsStateWithLifecycle()
+    val cloudProjectBackups by viewModel.cloudProjectBackups.collectAsStateWithLifecycle()
     val appHostContext = androidx.compose.ui.platform.LocalContext.current
 
     androidx.compose.runtime.LaunchedEffect(Unit) {
@@ -899,8 +900,19 @@ fun KimoApp(viewModel: MainViewModel) {
                             onExportSettingsBackup = viewModel::exportSettingsAndPresetsToUri,
                             onImportSettingsBackup = viewModel::importSettingsAndPresetsFromUri,
                             cloudSyncStatus = cloudSyncStatus,
+                            cloudProjectBackups = cloudProjectBackups,
                             onCloudSyncNow = viewModel::triggerCloudSyncNow,
                             onCloudSignOut = { viewModel.signOutCloudSync(appHostContext) },
+                            onRestoreCloudProjectBackup = { backup ->
+                                viewModel.restoreCloudProjectBackup(backup) { restoredId ->
+                                    navController.navigate(StudioRoute(restoredId)) {
+                                        launchSingleTop = true
+                                    }
+                                }
+                            },
+                            onDeleteCloudAccount = { onDone ->
+                                viewModel.deleteCloudAccountAndData(appHostContext, onDone)
+                            },
                             modifier = Modifier.statusBarsPadding()
                         )
                     }

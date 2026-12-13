@@ -112,6 +112,26 @@ class BasicMediaExporter(private val context: Context) {
             requested = profile,
             capabilities = deviceCapabilities
         )
+        val diskCheck = checkDiskSpaceForProfile(
+            project = project,
+            profile = effectiveProfile,
+            clipCountMultiplier = 1
+        )
+        if (!diskCheck.hasEnoughSpace) {
+            _exportState.value = ExportState.Failed(
+                message = diskCheck.failureMessage(),
+                canRetryWithSafeFallback = false
+            )
+            return
+        }
+
+        KimoExportForegroundService.onCancelRequested = { cancelExport() }
+        KimoExportForegroundService.startOrUpdate(
+            context = context,
+            progressPercent = 0,
+            stageLabel = "Preparing your video…",
+            indeterminate = true
+        )
         runExportAttempt(
             project = project,
             missingAssetIds = missingAssetIds,
@@ -255,6 +275,7 @@ class BasicMediaExporter(private val context: Context) {
                                 appliedProfile = effectiveProfile,
                                 savedToGallery = savedToGallery
                             )
+                            KimoExportForegroundService.stop(context)
                         } else {
                             runCatching { if (outputFile.exists()) outputFile.delete() }
                             handleFailureOrAutoRetry(
@@ -361,6 +382,12 @@ class BasicMediaExporter(private val context: Context) {
                     stageLabel = stage,
                     fallbackNotice = fallbackNotice
                 )
+                KimoExportForegroundService.startOrUpdate(
+                    context = context,
+                    progressPercent = pct,
+                    stageLabel = stage,
+                    indeterminate = false
+                )
                 delay(150L)
             }
         }
@@ -425,6 +452,7 @@ class BasicMediaExporter(private val context: Context) {
             message = reason,
             canRetryWithSafeFallback = true
         )
+        KimoExportForegroundService.stop(context)
     }
 
     private fun findUnreadableAssets(
@@ -465,7 +493,40 @@ class BasicMediaExporter(private val context: Context) {
         progressJob?.cancel()
         runCatching { activeTransformer?.cancel() }
         activeTransformer = null
+        KimoExportForegroundService.stop(context)
         _exportState.value = ExportState.Cancelled
+    }
+
+    fun checkDiskSpaceForProfile(
+        project: EditorProject,
+        profile: ExportRenderProfile,
+        clipCountMultiplier: Int = 1
+    ): ExportDiskCheckResult {
+        val (effectiveProfile, _) = DeviceCodecProber.resolveSafeProfile(
+            requested = profile,
+            capabilities = deviceCapabilities
+        )
+        val previewDims = resolveExportDimensions(
+            project = project,
+            overrideResolution = effectiveProfile.resolution,
+            overrideAspectRatio = effectiveProfile.aspectRatioOverride
+        )
+        val estBitrate = DeviceCodecProber.computeTargetBitrateBps(
+            width = previewDims.first,
+            height = previewDims.second,
+            fps = effectiveProfile.fps,
+            codec = effectiveProfile.codec,
+            tier = effectiveProfile.bitrateTier,
+            customBitrateMbps = effectiveProfile.customVideoBitrateMbps,
+            hdrEnabled = effectiveProfile.hdrEnabled
+        )
+        return ExportDiskSpaceChecker.checkAvailableSpace(
+            targetDir = exportsDir,
+            durationMs = (project.durationUs / 1000L).coerceAtLeast(1000L),
+            videoBitrateBps = estBitrate,
+            autoSaveToGallery = effectiveProfile.autoSaveToGallery,
+            clipCountMultiplier = clipCountMultiplier
+        )
     }
 
     fun resetState() {

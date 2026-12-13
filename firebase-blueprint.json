@@ -131,6 +131,34 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "CloudProjectBackup": {
+      "title": "CloudProjectBackup",
+      "description": "Serialized timeline project JSON backup for cross-device restore and media relinking.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "name": { "type": "string", "description": "Project title." },
+        "aspectRatio": {
+          "type": "string",
+          "enum": ["PORTRAIT_9_16", "SOCIAL_4_5", "SQUARE_1_1", "LANDSCAPE_16_9"]
+        },
+        "durationMs": { "type": "integer", "description": "Total project duration in milliseconds." },
+        "clipCount": { "type": "integer", "description": "Number of timeline clips." },
+        "projectJson": { "type": "string", "description": "Compact serialized EditorProject JSON." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "name",
+        "aspectRatio",
+        "durationMs",
+        "clipCount",
+        "projectJson",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -149,6 +177,10 @@
     "/users/{userId}/projectSummaries/{projectId}": {
       "schema": { "$ref": "#/entities/CloudProjectSummary" },
       "description": "User's synced project summaries and behind-subject typography presets."
+    },
+    "/users/{userId}/projectBackups/{projectId}": {
+      "schema": { "$ref": "#/entities/CloudProjectBackup" },
+      "description": "User's serialized full project timeline backups for cross-device restore."
     }
   }
 }

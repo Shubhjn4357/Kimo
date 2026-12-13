@@ -329,6 +329,15 @@ fun StudioMediaLibraryDrawer(
                         testTag = "media_start_stock_broll_tile"
                     )
                     MediaStartQuickTile(
+                        label = "Stock B-Roll",
+                        icon = MediaIcons.FilmStrip,
+                        onClick = {
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            selectedKindTab = MediaKindTab.STOCK_BROLL
+                        },
+                        testTag = "media_start_stock_broll_tile"
+                    )
+                    MediaStartQuickTile(
                         label = "Assets",
                         icon = MediaIcons.Sticker,
                         onClick = {

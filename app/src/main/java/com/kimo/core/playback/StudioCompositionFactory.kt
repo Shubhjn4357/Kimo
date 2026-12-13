@@ -242,7 +242,7 @@ object StudioCompositionFactory {
                     asset != null &&
                         asset.id !in missingAssetIds &&
                         asset.mediaType != MediaType.AUDIO &&
-                        (skipVideoEffects || !com.kimo.core.rendering.AnimatedOverlayRenderer.isAnimatedGifAsset(asset))
+                        (skipVideoEffects || !com.kimo.core.rendering.AnimatedOverlayRenderer.isAnimatedStickerAsset(asset))
                 }
                 .sortedBy { it.timelineStartUs }
             if (clips.isNotEmpty()) {

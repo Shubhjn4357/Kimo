@@ -41,3 +41,15 @@
 -dontwarn org.bouncycastle.**
 -dontwarn org.conscrypt.**
 -dontwarn org.openjsse.**
+
+# Firebase Firestore @Keep Models & Cloud Sync
+-keep @androidx.annotation.Keep class com.kimo.core.cloud.** { *; }
+-keepclassmembers class com.kimo.core.cloud.** { *; }
+
+# OkHttp / Okio / Coil GIF (R8 safe guards)
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn javax.annotation.**
+-dontwarn org.codehaus.mojo.animal_sniffer.**
+-keep class coil.decode.** { *; }
+

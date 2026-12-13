@@ -60,7 +60,7 @@ class SubtitleBurnInOverlay(
     private val animatedStickerClips = project.tracks
         .filter { it.type.isOverlayVisualTrack && it.visible }
         .flatMap { it.clips }
-        .filter { clip -> AnimatedOverlayRenderer.isAnimatedGifAsset(assetById[clip.assetId]) }
+        .filter { clip -> AnimatedOverlayRenderer.isAnimatedStickerAsset(assetById[clip.assetId]) }
 
     private val animatedOverlayRenderer by lazy { AnimatedOverlayRenderer() }
 
@@ -634,7 +634,7 @@ class SubtitleBurnInOverlay(
             val assetMap = project.assets.associateBy { it.id }
             val hasAnimatedStickers = project.tracks.any { track ->
                 track.type.isOverlayVisualTrack && track.visible && track.clips.any { c ->
-                    AnimatedOverlayRenderer.isAnimatedGifAsset(assetMap[c.assetId])
+                    AnimatedOverlayRenderer.isAnimatedStickerAsset(assetMap[c.assetId])
                 }
             }
             val hasLogo = project.brandKit.logoAssetId?.let { File(it).exists() } == true

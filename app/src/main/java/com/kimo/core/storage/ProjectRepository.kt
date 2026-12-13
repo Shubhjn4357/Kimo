@@ -331,7 +331,15 @@ class ProjectRepository(
         encodeProjectJson(project)
     }
 
+    private val compactJson = Json {
+        prettyPrint = false
+        ignoreUnknownKeys = true
+        encodeDefaults = false
+    }
+
     fun encodeProjectJson(project: EditorProject): String = json.encodeToString(project)
+
+    fun encodeCompactProjectJson(project: EditorProject): String = compactJson.encodeToString(project)
 
     suspend fun importProjectBackupJson(rawJson: String): EditorProject? = withContext(Dispatchers.IO) {
         val parsed = decodeAndMigrateProjectJson(rawJson) ?: return@withContext null

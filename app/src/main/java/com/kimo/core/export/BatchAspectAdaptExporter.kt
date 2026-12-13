@@ -62,6 +62,18 @@ class BatchAspectAdaptExporter(
     ) {
         val uniqueRatios = ratios.distinct()
         if (uniqueRatios.isEmpty()) return
+        val batchDiskCheck = basicMediaExporter.checkDiskSpaceForProfile(
+            project = project,
+            profile = baseProfile,
+            clipCountMultiplier = uniqueRatios.size
+        )
+        if (!batchDiskCheck.hasEnoughSpace) {
+            _state.value = BatchExportState.Failed(
+                message = batchDiskCheck.failureMessage(),
+                completedItems = emptyList()
+            )
+            return
+        }
         batchJob?.cancel()
         batchJob = scope.launch {
             val completed = mutableListOf<BatchExportOutputItem>()

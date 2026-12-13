@@ -95,6 +95,17 @@ service cloud.firestore {
         && data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
+    function isValidProjectBackup(data) {
+      return data.userId is string && data.userId == request.auth.uid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+        && isValidAspectRatio(data.aspectRatio)
+        && data.durationMs is number && data.durationMs >= 0
+        && data.clipCount is number && data.clipCount >= 0 && data.clipCount <= 1000
+        && data.projectJson is string && data.projectJson.size() >= 2 && data.projectJson.size() <= 750000
+        && data.createdAt is timestamp && data.createdAt <= request.time
+        && data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
     match /users/{userId} {
       // User-owned Custom Templates
       match /customTemplates/{templateId} {
@@ -207,6 +218,32 @@ service cloud.firestore {
             'name', 'aspectRatio', 'durationMs', 'clipCount',
             'subtitleCount', 'coverHeadline', 'depthHeadline', 'depthFontId',
             'updatedAt'
+          ]);
+        allow delete: if isOwner(userId);
+      }
+
+      // User-owned Full Project Backups
+      match /projectBackups/{projectId} {
+        allow get: if isOwner(userId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId)
+          && isValidId(projectId)
+          && incoming().keys().hasAll([
+            'userId', 'name', 'aspectRatio', 'durationMs', 'clipCount',
+            'projectJson', 'createdAt', 'updatedAt'
+          ])
+          && incoming().keys().hasOnly([
+            'userId', 'name', 'aspectRatio', 'durationMs', 'clipCount',
+            'projectJson', 'createdAt', 'updatedAt'
+          ])
+          && isValidProjectBackup(incoming());
+        allow update: if isOwner(userId)
+          && isValidProjectBackup(incoming())
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'aspectRatio', 'durationMs', 'clipCount',
+            'projectJson', 'updatedAt'
           ]);
         allow delete: if isOwner(userId);
       }

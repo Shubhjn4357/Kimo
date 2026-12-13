@@ -534,9 +534,52 @@ class MainViewModel(
     val cloudSyncStatus: StateFlow<com.kimo.core.cloud.CloudSyncStatus> =
         container.cloudSyncCoordinator.status
 
+    val cloudProjectBackups: StateFlow<List<com.kimo.core.cloud.CloudProjectBackup>> =
+        container.cloudSyncCoordinator.projectBackups
+
     fun triggerCloudSyncNow() {
         container.cloudSyncCoordinator.syncAllLocalToCloud()
         showStudioNotification("Syncing projects & templates to Kimo Cloud…", StudioNotificationType.INFO)
+    }
+
+    fun restoreCloudProjectBackup(
+        backup: com.kimo.core.cloud.CloudProjectBackup,
+        onRestoredProject: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            val result = container.cloudSyncCoordinator.restoreCloudProject(backup)
+            if (result == null) {
+                showStudioNotification("Could not decode cloud backup for ${backup.name}.", StudioNotificationType.WARNING)
+            } else {
+                val relinkNote = if (result.missingAssetCount > 0) {
+                    " Relink ${result.missingAssetCount} missing clip(s) on this device."
+                } else {
+                    ""
+                }
+                showStudioNotification(
+                    "Restored \"${result.project.name}\" from Cloud.$relinkNote",
+                    if (result.missingAssetCount > 0) StudioNotificationType.INFO else StudioNotificationType.SUCCESS
+                )
+                onRestoredProject(result.project.id)
+            }
+        }
+    }
+
+    fun deleteCloudAccountAndData(
+        context: android.content.Context,
+        onFinished: (String?) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val res = container.cloudSyncCoordinator.deleteAccountAndCloudData(context)
+            res.onSuccess {
+                showStudioNotification("Cloud account & synced data deleted.", StudioNotificationType.SUCCESS)
+                onFinished(null)
+            }.onFailure { err ->
+                val msg = err.localizedMessage ?: "Could not delete cloud account."
+                showStudioNotification(msg, StudioNotificationType.WARNING)
+                onFinished(msg)
+            }
+        }
     }
 
     fun signOutCloudSync(context: android.content.Context) {

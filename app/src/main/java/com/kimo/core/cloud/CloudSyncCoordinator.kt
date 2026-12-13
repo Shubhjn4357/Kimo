@@ -26,6 +26,12 @@ import kotlinx.coroutines.launch
 
 private const val SYNC_TAG = "KimoCloudSync"
 
+data class RestoredCloudProjectResult(
+    val project: EditorProject,
+    val missingAssetCount: Int,
+    val missingAssetNames: List<String>
+)
+
 /**
  * Coordinates auth-gated bidirectional Firestore sync for Kimo Editor.
  * Guarantees zero Firestore listeners or queries when no Google user is signed in,
@@ -37,10 +43,16 @@ class CloudSyncCoordinator(
     private val brandKitRepository: BrandKitRepository,
     private val projectRepository: ProjectRepository,
     private val creatorIdeaDao: CreatorIdeaDao,
-    private val auth: FirebaseAuth = Firebase.auth
+    private val authProvider: () -> FirebaseAuth? = { runCatching { Firebase.auth }.getOrNull() }
 ) {
+    private val auth: FirebaseAuth?
+        get() = authProvider()
+
     private val _status = MutableStateFlow(CloudSyncStatus())
     val status: StateFlow<CloudSyncStatus> = _status.asStateFlow()
+
+    private val _projectBackups = MutableStateFlow<List<CloudProjectBackup>>(emptyList())
+    val projectBackups: StateFlow<List<CloudProjectBackup>> = _projectBackups.asStateFlow()
 
     private var authJob: Job? = null
     private var observerJobs: List<Job> = emptyList()
@@ -50,8 +62,9 @@ class CloudSyncCoordinator(
     fun startObservingAuthState(scope: CoroutineScope) {
         if (authJob != null) return
         boundScope = scope
+        val firebaseAuth = auth ?: return
         authJob = scope.launch {
-            auth.authStateFlow().collect { user ->
+            firebaseAuth.authStateFlow().collect { user ->
                 handleAuthChange(scope, user)
             }
         }
@@ -61,6 +74,7 @@ class CloudSyncCoordinator(
         if (user == null) {
             stopObservers()
             activeUserId = null
+            _projectBackups.value = emptyList()
             _status.value = CloudSyncStatus(signedIn = false)
             return
         }
@@ -180,11 +194,29 @@ class CloudSyncCoordinator(
             }
         }
 
-        observerJobs = listOf(templatesJob, brandJob, notesJob, projectsJob)
+        val backupsJob = scope.launch(Dispatchers.IO) {
+            try {
+                cloudRepo.observeProjectBackups(uid).collect { remoteBackups ->
+                    _projectBackups.value = remoteBackups
+                    _status.update {
+                        it.copy(
+                            backedUpProjectCount = remoteBackups.size,
+                            lastSyncedAtMs = System.currentTimeMillis()
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(SYNC_TAG, "Project backup listener stopped: ${e.localizedMessage}")
+            }
+        }
+
+        observerJobs = listOf(templatesJob, brandJob, notesJob, projectsJob, backupsJob)
     }
 
     fun syncAllLocalToCloud() {
-        val uid = auth.currentUser?.uid ?: return
+        val uid = auth?.currentUser?.uid ?: return
         val scope = boundScope ?: return
         scope.launch(Dispatchers.IO) {
             syncAllLocalToCloudInternal(uid)
@@ -212,11 +244,17 @@ class CloudSyncCoordinator(
             }
 
             val projects = projectRepository.observeProjects().first().take(30)
-            projects.forEach { entity ->
+            projects.forEachIndexed { idx, entity ->
                 val loaded = projectRepository.loadProject(entity.id)
                 if (loaded != null) {
                     cloudRepo.upsertProjectSummary(CloudProjectSummary.fromProject(loaded, uid))
                         .onFailure { if (firstError == null) firstError = it.localizedMessage }
+                    if (idx < 20) {
+                        val compactJson = projectRepository.encodeCompactProjectJson(loaded)
+                        CloudProjectBackup.fromProject(loaded, compactJson, uid)?.let { backup ->
+                            cloudRepo.upsertProjectBackup(backup)
+                        }
+                    }
                 }
             }
         } catch (e: CancellationException) {
@@ -235,36 +273,71 @@ class CloudSyncCoordinator(
     }
 
     fun pushCustomTemplate(saved: SavedCustomTemplate) {
-        val uid = auth.currentUser?.uid ?: return
+        val uid = auth?.currentUser?.uid ?: return
         boundScope?.launch(Dispatchers.IO) {
             cloudRepo.upsertCustomTemplate(CloudCustomTemplate.fromLocal(saved, uid))
         }
     }
 
     fun deleteCloudCustomTemplate(presetId: String) {
-        if (auth.currentUser == null) return
+        if (auth?.currentUser == null) return
         boundScope?.launch(Dispatchers.IO) {
             cloudRepo.deleteCustomTemplate(presetId)
         }
     }
 
     fun pushBrandKit(spec: BrandKitSpec) {
-        val uid = auth.currentUser?.uid ?: return
+        val uid = auth?.currentUser?.uid ?: return
         boundScope?.launch(Dispatchers.IO) {
             cloudRepo.upsertBrandKit(CloudBrandKit.fromLocal(spec, uid))
         }
     }
 
     fun pushProjectSummary(project: EditorProject) {
-        val uid = auth.currentUser?.uid ?: return
+        val uid = auth?.currentUser?.uid ?: return
         boundScope?.launch(Dispatchers.IO) {
             cloudRepo.upsertProjectSummary(CloudProjectSummary.fromProject(project, uid))
+            val compactJson = projectRepository.encodeCompactProjectJson(project)
+            CloudProjectBackup.fromProject(project, compactJson, uid)?.let { backup ->
+                cloudRepo.upsertProjectBackup(backup)
+            }
         }
+    }
+
+    suspend fun restoreCloudProject(backup: CloudProjectBackup): RestoredCloudProjectResult? {
+        val imported = projectRepository.importProjectBackupJson(backup.projectJson) ?: return null
+        val audit = projectRepository.auditProjectMedia(imported)
+        return RestoredCloudProjectResult(
+            project = imported,
+            missingAssetCount = audit.missingAssetIds.size,
+            missingAssetNames = audit.missingAssetNames
+        )
+    }
+
+    suspend fun deleteAccountAndCloudData(context: Context): Result<Unit> {
+        stopObservers()
+        val result = cloudRepo.deleteAllUserDataAndAccount(context)
+        if (result.isSuccess) {
+            activeUserId = null
+            _projectBackups.value = emptyList()
+            _status.value = CloudSyncStatus(signedIn = false)
+        } else {
+            val user = auth?.currentUser
+            if (user != null) {
+                boundScope?.let { startObserversForUser(it, user.uid) }
+            } else {
+                activeUserId = null
+                _projectBackups.value = emptyList()
+                _status.value = CloudSyncStatus(signedIn = false)
+            }
+        }
+        return result
     }
 
     suspend fun signOut(context: Context) {
         stopObservers()
         activeUserId = null
+        _projectBackups.value = emptyList()
         _status.value = CloudSyncStatus(signedIn = false)
         signOutGoogleAndFirebase(context)
     }

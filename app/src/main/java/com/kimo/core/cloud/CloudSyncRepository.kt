@@ -25,19 +25,25 @@ data class CloudSyncStatus(
     val syncing: Boolean = false,
     val syncedTemplateCount: Int = 0,
     val syncedProjectCount: Int = 0,
+    val backedUpProjectCount: Int = 0,
     val syncedNoteCount: Int = 0,
     val lastSyncedAtMs: Long? = null,
     val lastError: String? = null
 )
 
 class CloudSyncRepository(
-    private val db: FirebaseFirestore,
-    private val auth: FirebaseAuth = Firebase.auth
+    private val dbProvider: () -> FirebaseFirestore,
+    private val authProvider: () -> FirebaseAuth = { Firebase.auth }
 ) {
+    private val db: FirebaseFirestore by lazy { dbProvider() }
+    private val auth: FirebaseAuth by lazy { authProvider() }
+
     constructor(context: Context) : this(
-        FirebaseFirestore.getInstance(
-            context.applicationContext.getString(R.string.firestore_database_id)
-        )
+        dbProvider = {
+            FirebaseFirestore.getInstance(
+                context.applicationContext.getString(R.string.firestore_database_id)
+            )
+        }
     )
 
     private fun requireUserId(): String =
@@ -250,6 +256,110 @@ class CloudSyncRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    fun observeProjectBackups(userId: String): Flow<List<CloudProjectBackup>> {
+        val path = "users/$userId/projectBackups"
+        return db.collection("users").document(userId).collection("projectBackups")
+            .snapshots()
+            .map { snapshot ->
+                snapshot.toObjects(
+                    CloudProjectBackup::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ).sortedByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
+            }
+            .catch { error ->
+                val firestoreError = unwrapFirestoreException(error)
+                if (firestoreError == null && error is CancellationException) throw error
+                handleFirestoreError(firestoreError ?: error, OperationType.LIST, path)
+                throw (firestoreError ?: error)
+            }
+    }
+
+    suspend fun upsertProjectBackup(backup: CloudProjectBackup): Result<Unit> {
+        val uid = runCatching { requireUserId() }.getOrElse { return Result.failure(it) }
+        if (backup.projectJson.length !in 2..CloudProjectBackup.MAX_PROJECT_BACKUP_JSON_LEN) {
+            return Result.failure(IllegalArgumentException("Project timeline exceeds 750 KB cloud sync cap."))
+        }
+        val docId = sanitizeFirestoreDocId(backup.id, fallbackPrefix = "proj")
+        val path = "users/$uid/projectBackups/$docId"
+        return try {
+            val docRef = db.collection("users").document(uid)
+                .collection("projectBackups").document(docId)
+            val snap = docRef.get().await()
+            if (snap.exists()) {
+                docRef.update(backup.toUpdateMap()).await()
+            } else {
+                docRef.set(backup.toCreateMap(uid)).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteProjectBackup(projectId: String): Result<Unit> {
+        val uid = runCatching { requireUserId() }.getOrElse { return Result.failure(it) }
+        val docId = sanitizeFirestoreDocId(projectId, fallbackPrefix = "proj")
+        val path = "users/$uid/projectBackups/$docId"
+        return try {
+            db.collection("users").document(uid)
+                .collection("projectBackups").document(docId)
+                .delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Deletes every user-owned Firestore document across all cloud collections and removes
+     * the Firebase Auth user account (Google Play Account Deletion policy compliance).
+     */
+    suspend fun deleteAllUserDataAndAccount(context: Context): Result<Unit> {
+        val user = auth.currentUser
+            ?: return Result.failure(IllegalStateException("Sign in with Google first to delete cloud account data."))
+        val uid = user.uid
+        val subcollections = listOf(
+            "customTemplates",
+            "brandKits",
+            "creatorNotes",
+            "projectSummaries",
+            "projectBackups"
+        )
+        return try {
+            val userDoc = db.collection("users").document(uid)
+            for (sub in subcollections) {
+                val snap = userDoc.collection(sub).get().await()
+                val chunks = snap.documents.chunked(350)
+                for (chunk in chunks) {
+                    val batch = db.batch()
+                    chunk.forEach { docSnap -> batch.delete(docSnap.reference) }
+                    batch.commit().await()
+                }
+            }
+            user.delete().await()
+            signOutGoogleAndFirebase(context)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: com.google.firebase.auth.FirebaseAuthRecentLoginRequiredException) {
+            signOutGoogleAndFirebase(context)
+            Result.failure(
+                IllegalStateException(
+                    "Cloud data cleared. Please sign in with Google once more and tap Delete Account to remove your Google auth profile."
+                )
+            )
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, "users/$uid")
             Result.failure(e)
         }
     }

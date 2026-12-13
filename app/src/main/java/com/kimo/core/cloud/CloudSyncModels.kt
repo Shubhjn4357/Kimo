@@ -316,6 +316,63 @@ data class CloudProjectSummary(
     }
 }
 
+@Keep
+@IgnoreExtraProperties
+data class CloudProjectBackup(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val name: String = "Untitled Edit",
+    val aspectRatio: String = AspectRatioPreset.PORTRAIT_9_16.name,
+    val durationMs: Long = 0L,
+    val clipCount: Long = 0L,
+    val projectJson: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun toCreateMap(ownerUid: String): Map<String, Any> = mapOf(
+        "userId" to ownerUid,
+        "name" to name.trim().ifBlank { "Untitled Edit" }.take(160),
+        "aspectRatio" to safeAspectEnumName(aspectRatio),
+        "durationMs" to durationMs.coerceAtLeast(0L),
+        "clipCount" to clipCount.coerceIn(0L, 1000L),
+        "projectJson" to projectJson,
+        "createdAt" to FieldValue.serverTimestamp(),
+        "updatedAt" to FieldValue.serverTimestamp()
+    )
+
+    fun toUpdateMap(): Map<String, Any> = mapOf(
+        "name" to name.trim().ifBlank { "Untitled Edit" }.take(160),
+        "aspectRatio" to safeAspectEnumName(aspectRatio),
+        "durationMs" to durationMs.coerceAtLeast(0L),
+        "clipCount" to clipCount.coerceIn(0L, 1000L),
+        "projectJson" to projectJson,
+        "updatedAt" to FieldValue.serverTimestamp()
+    )
+
+    companion object {
+        const val MAX_PROJECT_BACKUP_JSON_LEN = 750_000
+
+        fun fromProject(
+            project: EditorProject,
+            compactJson: String,
+            ownerUid: String
+        ): CloudProjectBackup? {
+            if (compactJson.length < 2 || compactJson.length > MAX_PROJECT_BACKUP_JSON_LEN) {
+                return null
+            }
+            return CloudProjectBackup(
+                id = sanitizeFirestoreDocId(project.id, fallbackPrefix = "proj"),
+                userId = ownerUid,
+                name = project.name.ifBlank { "Untitled Edit" }.take(160),
+                aspectRatio = project.aspectRatio.name,
+                durationMs = (project.durationUs / 1000L).coerceAtLeast(0L),
+                clipCount = project.tracks.sumOf { it.clips.size }.toLong().coerceIn(0L, 1000L),
+                projectJson = compactJson
+            )
+        }
+    }
+}
+
 fun sanitizeFirestoreDocId(raw: String, fallbackPrefix: String = "doc"): String {
     val cleaned = raw.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(120)
     return if (cleaned.isNotBlank()) cleaned else "${fallbackPrefix}_${System.currentTimeMillis()}"
