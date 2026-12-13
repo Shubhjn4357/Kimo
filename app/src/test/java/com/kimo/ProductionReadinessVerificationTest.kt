@@ -248,4 +248,14 @@ class ProductionReadinessVerificationTest {
             .performScrollTo()
             .assertIsDisplayed()
     }
+
+    @Test
+    fun `resolveDefaultWebClientId loads generated oauth web client id dynamically`() {
+        val context: Context = ApplicationProvider.getApplicationContext()
+        val clientId = com.kimo.core.cloud.resolveDefaultWebClientId(context)
+        assertTrue(
+            "Expected Google Services generated default_web_client_id to resolve cleanly",
+            clientId.endsWith(".apps.googleusercontent.com")
+        )
+    }
 }

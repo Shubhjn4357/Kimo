@@ -41,7 +41,6 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
-import com.kimo.R
 import com.kimo.core.ui.icons.AppIcons
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
@@ -57,6 +56,25 @@ tailrec fun Context?.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
     else -> null
+}
+
+/**
+ * Resolves the Google Services generated `default_web_client_id` resource safely at runtime.
+ * Using dynamic resource lookup avoids compile-time `R.string.default_web_client_id` failures
+ * on CI runners where `app/google-services.json` is omitted or lacks a type-3 web OAuth client,
+ * while `res/raw/keep.xml` ensures R8 resource shrinking preserves it in release builds.
+ */
+internal fun resolveDefaultWebClientId(context: Context): String {
+    val resources = context.resources
+    val candidatePackages = listOf(context.packageName, "com.kimo").distinct()
+    for (pkg in candidatePackages) {
+        val resId = resources.getIdentifier("default_web_client_id", "string", pkg)
+        if (resId != 0) {
+            val value = runCatching { context.getString(resId) }.getOrDefault("").trim()
+            if (value.isNotEmpty()) return value
+        }
+    }
+    return ""
 }
 
 fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
@@ -75,7 +93,10 @@ suspend fun attemptAutoSignIn(
     onAuthenticated: (FirebaseUser) -> Unit = {},
     onCompleted: () -> Unit = {}
 ) {
-    val auth = Firebase.auth
+    val auth = runCatching { Firebase.auth }.getOrNull() ?: run {
+        onCompleted()
+        return
+    }
     val existing = auth.currentUser
     if (existing != null) {
         onAuthenticated(existing)
@@ -86,7 +107,7 @@ suspend fun attemptAutoSignIn(
         onCompleted()
         return
     }
-    val webClientId = context.getString(R.string.default_web_client_id)
+    val webClientId = resolveDefaultWebClientId(context)
     if (webClientId.isBlank()) {
         onCompleted()
         return
@@ -140,7 +161,7 @@ suspend fun onGoogleSignInClicked(
         onError("Unable to start Google Sign-In from this screen.")
         return
     }
-    val webClientId = context.getString(R.string.default_web_client_id)
+    val webClientId = resolveDefaultWebClientId(context)
     if (webClientId.isBlank()) {
         onError("Google Sign-In client ID is not configured.")
         return

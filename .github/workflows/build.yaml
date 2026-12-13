@@ -193,6 +193,16 @@ jobs:
           echo "sha256_fingerprint=$SHA256_FP" >> "$GITHUB_OUTPUT"
           echo "Verified persistent signing key (alias: upload, type: $([ "$IS_PKCS12" = "yes" ] && echo PKCS12 || echo JKS), SHA-256: $SHA256_FP)"
 
+      - name: Restore optional google-services.json from GitHub Secret
+        shell: bash
+        env:
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+        run: |
+          if [ ! -f "app/google-services.json" ] && [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '\n\r\t ' | base64 --decode > app/google-services.json
+            echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret."
+          fi
+
       - name: Run pure-JVM unit tests
         run: |
           gradle :app:testDebugUnitTest \
