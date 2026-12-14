@@ -65,6 +65,10 @@ import com.kimo.core.model.ModelInstallStatus
 import com.kimo.core.model.MotionTemplatePreset
 import com.kimo.core.model.NoiseCleanPreset
 import com.kimo.core.model.ProjectLinkSpec
+import com.kimo.core.model.ScreenDemoSpec
+import com.kimo.core.model.ScreenDemoTapEvent
+import com.kimo.core.model.ScreenDemoWallpaperPreset
+import com.kimo.core.model.ScreenDemoZoomRegion
 import com.kimo.core.model.SubtitleCue
 import com.kimo.core.model.SubtitleStyleSpec
 import com.kimo.core.model.TextOverlayMotion
@@ -72,6 +76,7 @@ import com.kimo.core.model.TextOverlayStyleSpec
 import com.kimo.core.model.TrackType
 import com.kimo.core.model.TransformSpec
 import com.kimo.core.model.VoiceCharacterPreset
+import com.kimo.core.screendemo.ScreenDemoEngine
 import com.kimo.core.motion.MotionCurveEvaluator
 import com.kimo.core.motion.MotionPresetEngine
 import com.kimo.core.motion.MotionPresetId
@@ -8717,6 +8722,285 @@ class MainViewModel(
         _slidePreviewState.value = null
         if (baselineRoot != null) {
             _activeProjectState.value = ProjectLoadState.Ready(baselineRoot)
+        }
+    }
+
+    fun resetSelectedClipMotion() {
+        val rootBefore = currentRootProject() ?: return
+        val current = currentScopedProject() ?: return
+        val (trackId, clipId) = resolveTargetVisualClip(current) ?: return
+        val updated = current.copy(
+            tracks = current.tracks.map { track ->
+                if (track.id != trackId) track
+                else track.copy(
+                    clips = track.clips.map { clip ->
+                        if (clip.id != clipId) clip
+                        else clip.copy(
+                            keyframes = emptyList(),
+                            motionRecipeId = null,
+                            kenBurnsPreset = KenBurnsPreset.NONE,
+                            inTransition = ClipTransitionSpec(),
+                            outTransition = ClipTransitionSpec()
+                        )
+                    }
+                )
+            }
+        )
+        if (updated != current) {
+            commitScopedMutation(
+                rootBefore = rootBefore,
+                updatedScoped = updated,
+                undoLabel = "Reset Motion",
+                immediateSave = true
+            )
+            showStudioNotification("Animation & keyframes cleared on layer.", StudioNotificationType.INFO)
+        }
+    }
+
+    fun updateProjectScreenDemo(spec: ScreenDemoSpec, commitUndo: Boolean = true) {
+        val rootBefore = currentRootProject() ?: return
+        val current = currentScopedProject() ?: return
+        val updated = current.copy(screenDemo = spec)
+        if (updated != current) {
+            commitScopedMutation(
+                rootBefore = rootBefore,
+                updatedScoped = updated,
+                undoLabel = "Screen Demo",
+                continuousUndo = !commitUndo,
+                immediateSave = commitUndo
+            )
+        }
+    }
+
+    fun autoGenerateScreenDemoZooms() {
+        val rootBefore = currentRootProject() ?: return
+        val current = currentScopedProject() ?: return
+        val (regions, taps) = ScreenDemoEngine.generateAutoZoomRegions(
+            durationUs = current.durationUs.coerceAtLeast(3_000_000L),
+            existingTaps = current.screenDemo.tapEvents
+        )
+        val nextSpec = current.screenDemo.copy(
+            enabled = true,
+            wallpaperPreset = if (current.screenDemo.wallpaperPreset == ScreenDemoWallpaperPreset.NONE) {
+                ScreenDemoWallpaperPreset.AURORA_MIST
+            } else {
+                current.screenDemo.wallpaperPreset
+            },
+            zoomRegions = regions,
+            tapEvents = taps
+        )
+        commitScopedMutation(
+            rootBefore = rootBefore,
+            updatedScoped = current.copy(screenDemo = nextSpec),
+            undoLabel = "Auto-Zooms",
+            immediateSave = true
+        )
+        showStudioNotification("Generated ${regions.size} smooth auto-zoom region(s).", StudioNotificationType.SUCCESS)
+    }
+
+    fun addScreenDemoZoomAtPlayhead(
+        playheadUs: Long,
+        focusX: Float = 0.5f,
+        focusY: Float = 0.5f
+    ) {
+        val rootBefore = currentRootProject() ?: return
+        val current = currentScopedProject() ?: return
+        val durUs = current.durationUs.coerceAtLeast(2_500_000L)
+        val startUs = (playheadUs - 350_000L).coerceIn(0L, (durUs - 1_200_000L).coerceAtLeast(0L))
+        val endUs = (startUs + 2_200_000L).coerceAtMost(durUs)
+        val newRegion = ScreenDemoZoomRegion(
+            id = "zoom_${UUID.randomUUID().toString().take(8)}",
+            startUs = startUs,
+            endUs = endUs,
+            scale = 1.85f,
+            focusX = focusX.coerceIn(0.08f, 0.92f),
+            focusY = focusY.coerceIn(0.08f, 0.92f),
+            label = "Zoom ${current.screenDemo.zoomRegions.size + 1}"
+        )
+        val nextRegions = (current.screenDemo.zoomRegions + newRegion).sortedBy { it.startUs }
+        val nextSpec = current.screenDemo.copy(
+            enabled = true,
+            wallpaperPreset = if (current.screenDemo.wallpaperPreset == ScreenDemoWallpaperPreset.NONE) {
+                ScreenDemoWallpaperPreset.AURORA_MIST
+            } else {
+                current.screenDemo.wallpaperPreset
+            },
+            zoomRegions = nextRegions
+        )
+        commitScopedMutation(
+            rootBefore = rootBefore,
+            updatedScoped = current.copy(screenDemo = nextSpec),
+            undoLabel = "Add Zoom Region",
+            immediateSave = true
+        )
+        showStudioNotification("Zoom region added at playhead.", StudioNotificationType.SUCCESS)
+    }
+
+    fun addScreenDemoTapAtPlayhead(
+        playheadUs: Long,
+        x: Float = 0.5f,
+        y: Float = 0.5f
+    ) {
+        val rootBefore = currentRootProject() ?: return
+        val current = currentScopedProject() ?: return
+        val newTap = ScreenDemoTapEvent(
+            id = "tap_${UUID.randomUUID().toString().take(8)}",
+            timeUs = playheadUs.coerceAtLeast(0L),
+            x = x.coerceIn(0.04f, 0.96f),
+            y = y.coerceIn(0.04f, 0.96f)
+        )
+        val nextTaps = (current.screenDemo.tapEvents + newTap).sortedBy { it.timeUs }
+        val nextSpec = current.screenDemo.copy(
+            enabled = true,
+            cursorEnabled = true,
+            tapEvents = nextTaps
+        )
+        commitScopedMutation(
+            rootBefore = rootBefore,
+            updatedScoped = current.copy(screenDemo = nextSpec),
+            undoLabel = "Add Tap Highlight",
+            immediateSave = true
+        )
+        showStudioNotification("Tap highlight placed at playhead.", StudioNotificationType.INFO)
+    }
+
+    fun pickScreenDemoFocusAtPlayhead(
+        playheadUs: Long,
+        focusX: Float,
+        focusY: Float
+    ) {
+        val rootBefore = currentRootProject() ?: return
+        val current = currentScopedProject() ?: return
+        val clampedX = focusX.coerceIn(0.06f, 0.94f)
+        val clampedY = focusY.coerceIn(0.06f, 0.94f)
+        val existingIdx = current.screenDemo.zoomRegions.indexOfFirst {
+            playheadUs in it.startUs..it.endUs
+        }
+        val nextZooms = if (existingIdx >= 0) {
+            current.screenDemo.zoomRegions.mapIndexed { idx, r ->
+                if (idx == existingIdx) r.copy(focusX = clampedX, focusY = clampedY) else r
+            }
+        } else {
+            val durUs = current.durationUs.coerceAtLeast(2_500_000L)
+            val startUs = (playheadUs - 350_000L).coerceIn(0L, (durUs - 1_200_000L).coerceAtLeast(0L))
+            val endUs = (startUs + 2_200_000L).coerceAtMost(durUs)
+            (current.screenDemo.zoomRegions + ScreenDemoZoomRegion(
+                id = "zoom_${UUID.randomUUID().toString().take(8)}",
+                startUs = startUs,
+                endUs = endUs,
+                scale = 1.9f,
+                focusX = clampedX,
+                focusY = clampedY,
+                label = "Focus ${current.screenDemo.zoomRegions.size + 1}"
+            )).sortedBy { it.startUs }
+        }
+        val tap = ScreenDemoTapEvent(
+            id = "tap_${UUID.randomUUID().toString().take(8)}",
+            timeUs = playheadUs.coerceAtLeast(0L),
+            x = clampedX,
+            y = clampedY
+        )
+        val nextSpec = current.screenDemo.copy(
+            enabled = true,
+            cursorEnabled = true,
+            zoomRegions = nextZooms,
+            tapEvents = (current.screenDemo.tapEvents + tap).sortedBy { it.timeUs }
+        )
+        commitScopedMutation(
+            rootBefore = rootBefore,
+            updatedScoped = current.copy(screenDemo = nextSpec),
+            undoLabel = "Aim Demo Focus",
+            immediateSave = true
+        )
+        showStudioNotification("Zoom focus & tap ripple aimed.", StudioNotificationType.SUCCESS)
+    }
+
+    fun importRecordedScreenDemo(
+        filePath: String,
+        width: Int,
+        height: Int,
+        durationMs: Long,
+        applyDemoFraming: Boolean,
+        onOpened: (String) -> Unit
+    ) {
+        val recordingFile = File(filePath)
+        if (!recordingFile.exists() || recordingFile.length() <= 0L) {
+            showStudioNotification("Screen recording file could not be loaded.", StudioNotificationType.WARNING)
+            return
+        }
+        viewModelScope.launch {
+            _isImportingMedia.value = true
+            try {
+                val currentSettings = settings.value
+                val stagedUri = Uri.fromFile(recordingFile)
+                val importedAsset = withContext(container.dispatchers.io) {
+                    val staged = container.mediaImportEngine.inspectUriForStaging(stagedUri)
+                        ?: return@withContext null
+                    container.mediaImportEngine.materializeAsset(staged)?.copy(
+                        displayName = "Screen Demo ${java.text.SimpleDateFormat("HH:mm", java.util.Locale.US).format(java.util.Date())}"
+                    )
+                }
+                if (importedAsset == null) {
+                    showStudioNotification("Failed to prepare screen recording.", StudioNotificationType.WARNING)
+                    return@launch
+                }
+                val aspect = when {
+                    applyDemoFraming -> AspectRatioPreset.LANDSCAPE_16_9
+                    width > height -> AspectRatioPreset.LANDSCAPE_16_9
+                    else -> AspectRatioPreset.PORTRAIT_9_16
+                }
+                val created = container.projectRepository.createProject(
+                    name = "Screen Demo",
+                    notes = "",
+                    creationMode = CreationMode.VIDEO_EDIT,
+                    aspectRatio = aspect,
+                    resolution = ExportResolution.FHD_1080P,
+                    noiseCleanEnabled = currentSettings.defaultNoiseCleanEnabled,
+                    noiseCleanPreset = currentSettings.defaultNoiseCleanPreset,
+                    presetId = null
+                )
+                val populated = MediaImportEngine.applyImportedAssetsToProject(
+                    project = created,
+                    newAssets = listOf(importedAsset),
+                    autoEditMode = false,
+                    noiseCleanPreset = currentSettings.defaultNoiseCleanPreset
+                )
+                val effectiveDurUs = populated.durationUs.coerceAtLeast(durationMs * 1000L).coerceAtLeast(3_000_000L)
+                val (autoZooms, autoTaps) = if (applyDemoFraming) {
+                    ScreenDemoEngine.generateAutoZoomRegions(effectiveDurUs)
+                } else {
+                    emptyList<ScreenDemoZoomRegion>() to emptyList()
+                }
+                val finalProject = populated.copy(
+                    screenDemo = if (applyDemoFraming) {
+                        ScreenDemoSpec(
+                            enabled = true,
+                            wallpaperPreset = ScreenDemoWallpaperPreset.AURORA_MIST,
+                            paddingFraction = 0.09f,
+                            cornerRadiusDp = 22f,
+                            shadowElevation = 0.58f,
+                            showDeviceBezel = true,
+                            motionBlurStrength = 0.65f,
+                            cursorEnabled = true,
+                            zoomRegions = autoZooms,
+                            tapEvents = autoTaps
+                        )
+                    } else {
+                        ScreenDemoSpec()
+                    }
+                )
+                container.projectRepository.saveProject(finalProject)
+                resetEditorSession(finalProject)
+                refreshAssetsAndThumbnails(finalProject)
+                scheduleAudioExtractionAndWaveforms(finalProject.id)
+                enqueueProxyGenerationForProject(finalProject.id)
+                onOpened(finalProject.id)
+            } catch (err: Throwable) {
+                if (err is CancellationException) throw err
+                showStudioNotification(err.localizedMessage ?: "Failed to open screen recording.", StudioNotificationType.WARNING)
+            } finally {
+                _isImportingMedia.value = false
+            }
         }
     }
 

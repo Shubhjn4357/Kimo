@@ -79,6 +79,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
@@ -159,6 +160,7 @@ fun StudioInteractiveCanvas(
     onFloatingPositionLayer: () -> Unit = {},
     colorCompareBefore: Boolean = false,
     isPlaying: Boolean = false,
+    isScrubbing: Boolean = false,
     isDoodleDrawMode: Boolean = false,
     draftDoodleSpec: com.kimo.core.model.DoodleLayerSpec? = null,
     activeDraftStroke: com.kimo.core.model.DoodleStrokeSpec? = null,
@@ -219,6 +221,8 @@ fun StudioInteractiveCanvas(
     onCancelAiOverlay: () -> Unit = {},
     isDepthTitleEditMode: Boolean = false,
     onUpdateDepthTypography: ((com.kimo.core.model.DepthTypographySpec) -> Unit)? = null,
+    isScreenDemoFocusPickMode: Boolean = false,
+    onScreenDemoCanvasTap: ((Float, Float) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
@@ -320,16 +324,18 @@ fun StudioInteractiveCanvas(
         latestOnAssetDragActiveChanged(isTransforming)
     }
 
+    val selectedHasKeyframes = selectedLayer?.clip?.keyframes?.isNotEmpty() == true
+    val transformEvalPlayheadUs = if (selectedHasKeyframes) playheadUs else 0L
     LaunchedEffect(
         selectedLayer?.clip?.id,
         selectedLayer?.clip?.transform,
         selectedLayer?.clip?.keyframes,
-        playheadUs,
+        transformEvalPlayheadUs,
         isTransforming
     ) {
         if (!isTransforming) {
             if (selectedLayer != null) {
-                val localUs = (playheadUs - selectedLayer.clip.timelineStartUs).coerceAtLeast(0L)
+                val localUs = (transformEvalPlayheadUs - selectedLayer.clip.timelineStartUs).coerceAtLeast(0L)
                 val evaluated = MotionCurveEvaluator.evaluateTransformAt(selectedLayer.clip, localUs)
                 rawTransform = evaluated
                 liveTransform = evaluated
@@ -524,8 +530,8 @@ fun StudioInteractiveCanvas(
                     // Unified frameless screen-space gesture handler:
                     // 1-finger tap selects topmost hit layer, 1-finger drag moves it smoothly,
                     // 2-finger pinch zooms & twists to rotate anywhere on canvas with zero selection frame.
-                    .pointerInput(isDoodleDrawMode, isMaskEditMode, isChromaEyedropperActive) {
-                        if (isDoodleDrawMode || isMaskEditMode || isChromaEyedropperActive) return@pointerInput
+                    .pointerInput(isDoodleDrawMode, isMaskEditMode, isChromaEyedropperActive, isScreenDemoFocusPickMode) {
+                        if (isDoodleDrawMode || isMaskEditMode || isChromaEyedropperActive || isScreenDemoFocusPickMode) return@pointerInput
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
                             val wPx = size.width.toFloat().coerceAtLeast(1f)
@@ -650,9 +656,13 @@ fun StudioInteractiveCanvas(
                 val canvasWidthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
                 val canvasHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
 
-                // Active Global Adjustment Layers at current playhead (grade all visual tracks below)
-                val activeAdjustmentClips = remember(effectiveProject.tracks, playheadUs) {
-                    TimelineEngine.resolveActiveAdjustmentClips(effectiveProject, playheadUs)
+                // Active Global Adjustment Layers at current playhead (O(1) skip when no adjustment tracks exist)
+                val hasAdjustmentTracks = remember(effectiveProject.tracks) {
+                    effectiveProject.tracks.any { it.type == TrackType.ADJUSTMENT && it.visible && it.clips.isNotEmpty() }
+                }
+                val activeAdjustmentClips = remember(effectiveProject.tracks, hasAdjustmentTracks, if (hasAdjustmentTracks) playheadUs else 0L) {
+                    if (!hasAdjustmentTracks) emptyList()
+                    else TimelineEngine.resolveActiveAdjustmentClips(effectiveProject, playheadUs)
                 }
 
                 // 1. Base Video / Primary Media Layer with LIVE 60fps graphicsLayer transform + transitions + GPU cached filters
@@ -720,11 +730,16 @@ fun StudioInteractiveCanvas(
                 }
 
                 val baseClip = baseVideoLayer?.clip
-                val baseEvaluatedMask = baseClip?.let { MotionCurveEvaluator.evaluateMaskAt(it, baseLocalUs) }
-                    ?: com.kimo.core.model.VideoMaskSpec()
+                val baseEvaluatedMask = if (baseClip != null && baseClip.videoMask.isActive) {
+                    MotionCurveEvaluator.evaluateMaskAt(baseClip, baseLocalUs)
+                } else {
+                    com.kimo.core.model.VideoMaskSpec()
+                }
                 val baseChromaKey = baseClip?.chromaKey ?: com.kimo.core.model.ChromaKeySpec()
-                val basePrivacyBlurs = remember(baseClip, baseLocalUs) {
-                    baseClip?.let { MotionCurveEvaluator.evaluatePrivacyBlurRegionsAt(it, baseLocalUs) }.orEmpty()
+                val hasBasePrivacyBlurs = baseClip?.privacyBlurRegions?.isNotEmpty() == true
+                val basePrivacyBlurs = remember(baseClip, hasBasePrivacyBlurs, if (hasBasePrivacyBlurs) baseLocalUs else 0L) {
+                    if (!hasBasePrivacyBlurs) emptyList()
+                    else baseClip?.let { MotionCurveEvaluator.evaluatePrivacyBlurRegionsAt(it, baseLocalUs) }.orEmpty()
                 }
                 val baseHasHslBands = baseColorGrade != null &&
                     com.kimo.core.color.HslSecondaryShaderEngine.hasActiveHslBands(baseColorGrade)
@@ -758,10 +773,61 @@ fun StudioInteractiveCanvas(
                     else -> RoundedCornerShape(0.dp)
                 }
 
-                // 0. Canvas Background Fill backdrop (Solid / Dual-Stop Angled Gradient / 3-Level Blurred Video Frame)
+                // 0. Canvas Background Fill backdrop OR OpenScreen Demo 3-Stop Studio Wallpaper
+                val screenDemo = project.screenDemo
+                val screenDemoFrame = remember(screenDemo, if (screenDemo.enabled) playheadUs else 0L) {
+                    com.kimo.core.screendemo.ScreenDemoEngine.evaluateAt(screenDemo, playheadUs)
+                }
                 val canvasBg = project.canvasBackground
-                if (canvasBg.mode != com.kimo.core.model.CanvasBackgroundMode.BLACK) {
-                    val backdropModel = remember(baseVideoLayer?.clip?.assetId, baseVideoLayer?.asset?.localPath, thumbnailsByAssetId, playheadUs) {
+                if (screenDemo.enabled) {
+                    val (wPrimary, wSecondary, wAccent) = remember(
+                        screenDemo.wallpaperPreset,
+                        screenDemo.customPrimaryHex,
+                        screenDemo.customSecondaryHex,
+                        screenDemo.customAccentHex
+                    ) {
+                        com.kimo.core.screendemo.ScreenDemoEngine.resolveWallpaperColors(screenDemo)
+                    }
+                    val (gx, gy) = remember(screenDemo.gradientAngleDeg) {
+                        com.kimo.core.screendemo.ScreenDemoEngine.gradientDirection(screenDemo.gradientAngleDeg)
+                    }
+                    androidx.compose.foundation.Canvas(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .zIndex(0.25f)
+                            .testTag("canvas_screen_demo_wallpaper")
+                    ) {
+                        val cx = size.width * 0.5f
+                        val cy = size.height * 0.5f
+                        val halfDiag = hypot(size.width.toDouble(), size.height.toDouble()).toFloat() * 0.55f
+                        drawRect(
+                            brush = androidx.compose.ui.graphics.Brush.linearGradient(
+                                colors = listOf(Color(wPrimary), Color(wSecondary), Color(wAccent)),
+                                start = Offset(cx - gx * halfDiag, cy - gy * halfDiag),
+                                end = Offset(cx + gx * halfDiag, cy + gy * halfDiag)
+                            )
+                        )
+                        // Subtle top-left studio ambient glow matching ScreenDemoGlEffect
+                        drawRect(
+                            brush = androidx.compose.ui.graphics.Brush.radialGradient(
+                                colors = listOf(Color(wAccent).copy(alpha = 0.16f), Color.Transparent),
+                                center = Offset(size.width * 0.28f, size.height * 0.22f),
+                                radius = size.maxDimension * 0.65f
+                            )
+                        )
+                    }
+                } else if (canvasBg.mode != com.kimo.core.model.CanvasBackgroundMode.BLACK) {
+                    val needsVideoBackdrop = canvasBg.mode == com.kimo.core.model.CanvasBackgroundMode.BLUR_LIGHT ||
+                        canvasBg.mode == com.kimo.core.model.CanvasBackgroundMode.BLUR_MEDIUM ||
+                        canvasBg.mode == com.kimo.core.model.CanvasBackgroundMode.BLUR_STRONG
+                    val backdropModel = remember(
+                        needsVideoBackdrop,
+                        baseVideoLayer?.clip?.assetId,
+                        baseVideoLayer?.asset?.localPath,
+                        thumbnailsByAssetId,
+                        if (needsVideoBackdrop) playheadUs / 120_000L else 0L
+                    ) {
+                        if (!needsVideoBackdrop) return@remember null
                         resolveOverlayVisualModel(
                             asset = baseVideoLayer?.asset,
                             clip = baseVideoLayer?.clip ?: return@remember null,
@@ -778,16 +844,61 @@ fun StudioInteractiveCanvas(
                     )
                 }
 
+                val demoPadH = if (screenDemo.enabled) {
+                    with(density) { (canvasWidthPx * screenDemo.paddingFraction.coerceIn(0f, 0.28f)).toDp() }
+                } else 0.dp
+                val demoPadV = if (screenDemo.enabled) {
+                    with(density) { (canvasHeightPx * screenDemo.paddingFraction.coerceIn(0f, 0.28f)).toDp() }
+                } else 0.dp
+                val demoShape = RoundedCornerShape(
+                    if (screenDemo.enabled) screenDemo.cornerRadiusDp.coerceIn(0f, 44f).dp else 0.dp
+                )
+                val demoInnerW = (canvasWidthPx * (1f - 2f * if (screenDemo.enabled) screenDemo.paddingFraction.coerceIn(0f, 0.28f) else 0f))
+                    .coerceAtLeast(1f)
+                val demoInnerH = (canvasHeightPx * (1f - 2f * if (screenDemo.enabled) screenDemo.paddingFraction.coerceIn(0f, 0.28f) else 0f))
+                    .coerceAtLeast(1f)
+                val demoMotionBlurMod = if (screenDemo.enabled && screenDemoFrame.motionBlurDp > 0.35f) {
+                    Modifier.blur(screenDemoFrame.motionBlurDp.coerceAtMost(12f).dp)
+                } else Modifier
+
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .zIndex(1f)
+                        .padding(horizontal = demoPadH, vertical = demoPadV)
+                        .then(
+                            if (screenDemo.enabled) {
+                                Modifier
+                                    .graphicsLayer {
+                                        shadowElevation = with(density) { (26f * screenDemo.shadowElevation.coerceIn(0f, 1f)).dp.toPx() }
+                                        shape = demoShape
+                                        clip = true
+                                    }
+                                    .then(
+                                        if (screenDemo.showDeviceBezel) {
+                                            Modifier.border(
+                                                width = 1.25.dp,
+                                                color = Color.White.copy(alpha = 0.28f),
+                                                shape = demoShape
+                                            )
+                                        } else Modifier
+                                    )
+                            } else Modifier
+                        )
+                ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(demoMotionBlurMod)
                         .graphicsLayer {
                             transformOrigin = TransformOrigin(baseTransform.anchorX, baseTransform.anchorY)
-                            translationX = (baseTransform.translateX + baseTransition.translateXFraction + baseRecipe.translateXFraction) * canvasWidthPx
-                            translationY = (baseTransform.translateY + baseTransition.translateYFraction + baseRecipe.translateYFraction) * canvasHeightPx
-                            scaleX = baseTransform.scaleX * baseTransition.scaleX * baseRecipe.scaleX * if (baseTransform.flipHorizontal) -1f else 1f
-                            scaleY = baseTransform.scaleY * baseTransition.scaleY * baseRecipe.scaleY * if (baseTransform.flipVertical) -1f else 1f
+                            val demoScale = if (screenDemo.enabled) screenDemoFrame.scale else 1f
+                            val demoTxPx = if (screenDemo.enabled) screenDemoFrame.translateXFraction * demoInnerW else 0f
+                            val demoTyPx = if (screenDemo.enabled) screenDemoFrame.translateYFraction * demoInnerH else 0f
+                            translationX = (baseTransform.translateX + baseTransition.translateXFraction + baseRecipe.translateXFraction) * demoInnerW + demoTxPx
+                            translationY = (baseTransform.translateY + baseTransition.translateYFraction + baseRecipe.translateYFraction) * demoInnerH + demoTyPx
+                            scaleX = baseTransform.scaleX * baseTransition.scaleX * baseRecipe.scaleX * demoScale * if (baseTransform.flipHorizontal) -1f else 1f
+                            scaleY = baseTransform.scaleY * baseTransition.scaleY * baseRecipe.scaleY * demoScale * if (baseTransform.flipVertical) -1f else 1f
                             rotationZ = baseTransform.rotationDegrees + baseTransition.rotationDegrees + baseRecipe.rotationDegrees
                             alpha = (baseTransform.opacity * baseTransition.alpha * baseRecipe.alpha).coerceIn(0f, 1f)
                             if (baseCompositingRenderEffect != null && (baseChromaKey.enabled || baseEvaluatedMask.isActive || baseHasHslBands || basePrivacyBlurs.isNotEmpty())) {
@@ -859,13 +970,14 @@ fun StudioInteractiveCanvas(
                                 ?.takeIf { it.exists() && it.length() > 0L }
                         }
                     }
-                    // On-demand fast first-frame Bitmap fallback for VIDEO clips if thumbnail strip isn't ready yet
+                    // On-demand fast first-frame Bitmap fallback for VIDEO clips if thumbnail strip isn't ready yet.
+                    // Paused during active scrubbing so MediaMetadataRetriever never competes with ExoPlayer's MediaCodec!
                     val context = androidx.compose.ui.platform.LocalContext.current
                     var liveVideoPosterBitmap by remember(baseAsset?.id, baseVideoLayer?.clip?.sourceStartUs) {
                         mutableStateOf<android.graphics.Bitmap?>(null)
                     }
-                    LaunchedEffect(baseAsset?.id, baseAsset?.localPath, baseAsset?.uri, fallbackThumb, baseIsImage) {
-                        if (!baseIsImage && baseAsset != null && fallbackThumb == null) {
+                    LaunchedEffect(baseAsset?.id, baseAsset?.localPath, baseAsset?.uri, fallbackThumb, baseIsImage, isScrubbing) {
+                        if (!isScrubbing && !baseIsImage && baseAsset != null && fallbackThumb == null) {
                             liveVideoPosterBitmap = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                                 val frameUs = (baseVideoLayer.clip.sourceStartUs).coerceAtLeast(0L)
                                 decodeScaledVideoFrame(context, baseAsset, frameUs, maxEdgePx = 720)
@@ -873,14 +985,35 @@ fun StudioInteractiveCanvas(
                         }
                     }
 
-                    // Track when ExoPlayer actually renders a real video frame — keyed on player (NOT baseAsset.id)
-                    // so scrubbing or playing seamlessly across clip boundaries never flashes a stale poster thumbnail!
+                    // Track when ExoPlayer actually renders a real video frame AND which playlist item is currently decoded,
+                    // so same-clip scrubbing stays pure 60fps TextureView while rapid cross-clip jumps can bridge
+                    // with the incoming clip's cached filmstrip frame during MediaCodec reconfiguration.
                     var hasRenderedVideoFrame by remember(player) {
                         mutableStateOf(
                             player != null &&
                                 player.videoSize.width > 0 &&
                                 player.playbackState == Player.STATE_READY
                         )
+                    }
+                    var playerReadyMediaIndex by remember(player) {
+                        mutableStateOf(
+                            if (player != null && player.playbackState == Player.STATE_READY) {
+                                player.currentMediaItemIndex
+                            } else {
+                                -1
+                            }
+                        )
+                    }
+                    val orderedVideoClipIds = remember(effectiveProject.tracks, assetMap) {
+                        effectiveProject.tracks
+                            .filter { it.type == TrackType.VIDEO && it.visible }
+                            .flatMap { it.clips }
+                            .filter { clip -> assetMap[clip.assetId]?.mediaType == MediaType.VIDEO }
+                            .sortedBy { it.timelineStartUs }
+                            .map { it.id }
+                    }
+                    val targetVideoSliceIdx = remember(orderedVideoClipIds, baseVideoLayer?.clip?.id) {
+                        baseVideoLayer?.clip?.id?.let { orderedVideoClipIds.indexOf(it) } ?: -1
                     }
                     val assetNaturalAspectRatio = remember(baseAsset?.id, baseAsset?.width, baseAsset?.height, baseAsset?.rotation) {
                         baseAsset?.let { asset ->
@@ -902,10 +1035,12 @@ fun StudioInteractiveCanvas(
                         val listener = object : Player.Listener {
                             override fun onRenderedFirstFrame() {
                                 hasRenderedVideoFrame = true
+                                playerReadyMediaIndex = player?.currentMediaItemIndex ?: -1
                             }
                             override fun onPlaybackStateChanged(playbackState: Int) {
                                 if (playbackState == Player.STATE_READY && (player?.videoSize?.width ?: 0) > 0) {
                                     hasRenderedVideoFrame = true
+                                    playerReadyMediaIndex = player?.currentMediaItemIndex ?: -1
                                 }
                             }
                             override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
@@ -914,6 +1049,7 @@ fun StudioInteractiveCanvas(
                                         videoSize.height.toFloat()
                                     if (player?.playbackState == Player.STATE_READY) {
                                         hasRenderedVideoFrame = true
+                                        playerReadyMediaIndex = player?.currentMediaItemIndex ?: -1
                                     }
                                 }
                             }
@@ -924,7 +1060,7 @@ fun StudioInteractiveCanvas(
                         }
                     }
 
-                    // 1a. Always paint poster/thumbnail beneath TextureView until first video frame renders (and for image clips / fallback)
+                    // 1a. Paint poster/thumbnail beneath TextureView until first video frame renders (and for image clips / fallback)
                     if (baseVideoLayer != null && (baseIsImage || !hasPlayableComposition || player == null || !hasRenderedVideoFrame)) {
                         val model: Any? = if (baseIsImage) {
                             baseAsset.localPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
@@ -990,6 +1126,43 @@ fun StudioInteractiveCanvas(
                         }
                     }
 
+                    // 1c. Cross-clip scrub bridge: ONLY when rapidly scrubbing across a clip cut while ExoPlayer
+                    // reconfigures MediaCodec for the incoming clip, immediately display the incoming clip's cached
+                    // timestamp-matched filmstrip frame so the canvas never freezes on the outgoing clip!
+                    val isCrossClipDecodePending = isScrubbing &&
+                        hasPlayableComposition &&
+                        player != null &&
+                        !baseIsImage &&
+                        baseVideoLayer != null &&
+                        targetVideoSliceIdx >= 0 &&
+                        playerReadyMediaIndex >= 0 &&
+                        playerReadyMediaIndex != targetVideoSliceIdx
+                    if (isCrossClipDecodePending && baseVideoLayer != null) {
+                        val bridgeModel = remember(
+                            baseVideoLayer.clip.id,
+                            thumbnailsByAssetId,
+                            playheadUs / 120_000L
+                        ) {
+                            resolveOverlayVisualModel(
+                                asset = baseAsset,
+                                clip = baseVideoLayer.clip,
+                                playheadUs = playheadUs,
+                                thumbnailsByAssetId = thumbnailsByAssetId
+                            ) ?: fallbackThumb
+                        }
+                        if (bridgeModel != null) {
+                            AsyncImage(
+                                model = bridgeModel,
+                                contentDescription = null,
+                                contentScale = ContentScale.Fit,
+                                colorFilter = baseVisualLook.composeColorFilter,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .then(blurModifier)
+                            )
+                        }
+                    }
+
                     if (baseClip?.blendTintHex != null) {
                         Box(
                             modifier = Modifier
@@ -1038,6 +1211,70 @@ fun StudioInteractiveCanvas(
                                     label = baseClip?.label.orEmpty()
                                 )
                             }
+                        }
+                    }
+                }
+                }
+
+                // 1d. OpenScreen Demo Virtual Cursor & Tap Highlight Ripples Overlay
+                if (screenDemo.enabled && screenDemo.cursorEnabled &&
+                    (screenDemoFrame.cursorVisible || screenDemoFrame.activeRipples.isNotEmpty())
+                ) {
+                    androidx.compose.foundation.Canvas(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .zIndex(145f)
+                            .testTag("canvas_screen_demo_cursor_overlay")
+                    ) {
+                        drawIntoCanvas { composeCanvas ->
+                            com.kimo.core.screendemo.ScreenDemoEngine.drawCursorAndRipplesOnCanvas(
+                                canvas = composeCanvas.nativeCanvas,
+                                width = size.width.roundToInt().coerceAtLeast(1),
+                                height = size.height.roundToInt().coerceAtLeast(1),
+                                spec = screenDemo,
+                                frameState = screenDemoFrame
+                            )
+                        }
+                    }
+                }
+
+                // 1e. Tap-on-Canvas Focus Aiming Reticle for Screen Demo Zoom Regions & Tap Highlights
+                if (isScreenDemoFocusPickMode && onScreenDemoCanvasTap != null) {
+                    val latestDemoTap by rememberUpdatedState(onScreenDemoCanvasTap)
+                    val latestDemoPad by rememberUpdatedState(if (screenDemo.enabled) screenDemo.paddingFraction else 0f)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .zIndex(199f)
+                            .pointerInput(Unit) {
+                                detectTapGestures { offset ->
+                                    val pad = latestDemoPad.coerceIn(0f, 0.28f)
+                                    val wPx = size.width.toFloat().coerceAtLeast(1f)
+                                    val hPx = size.height.toFloat().coerceAtLeast(1f)
+                                    val nx = ((offset.x / wPx - pad) / (1f - 2f * pad).coerceAtLeast(0.1f))
+                                        .coerceIn(0.05f, 0.95f)
+                                    val ny = ((offset.y / hPx - pad) / (1f - 2f * pad).coerceAtLeast(0.1f))
+                                        .coerceIn(0.05f, 0.95f)
+                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                    latestDemoTap(nx, ny)
+                                }
+                            }
+                            .testTag("canvas_screen_demo_focus_picker")
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = Color(0xD90D1117),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(top = 10.dp)
+                        ) {
+                            Text(
+                                text = "Tap anywhere on screen to aim zoom & tap highlight",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                            )
                         }
                     }
                 }

@@ -56,6 +56,7 @@ import com.kimo.core.model.KenBurnsPreset
 import com.kimo.core.model.KeyframeProperty
 import com.kimo.core.model.NoiseCleanPreset
 import com.kimo.core.model.ProjectLinkSpec
+import com.kimo.core.model.ScreenDemoSpec
 import com.kimo.core.model.SpeedRampPoint
 import com.kimo.core.model.SubtitleCue
 import com.kimo.core.model.SubtitleStyleSpec
@@ -287,7 +288,13 @@ data class StudioTimelineActions(
     val onClearSlipPreview: () -> Unit = {},
     val onPreviewSlideClipBetweenNeighbors: (String, String, Long) -> Unit = { _, _, _ -> },
     val onCommitSlideClipBetweenNeighbors: (String, String, Long) -> Unit = { _, _, _ -> },
-    val onClearSlidePreview: () -> Unit = {}
+    val onClearSlidePreview: () -> Unit = {},
+    val onResetSelectedClipMotion: () -> Unit = {},
+    val onUpdateScreenDemo: (ScreenDemoSpec, Boolean) -> Unit = { _, _ -> },
+    val onAutoGenerateScreenDemoZooms: () -> Unit = {},
+    val onAddScreenDemoZoomAtPlayhead: (Long, Float, Float) -> Unit = { _, _, _ -> },
+    val onAddScreenDemoTapAtPlayhead: (Long, Float, Float) -> Unit = { _, _, _ -> },
+    val onPickScreenDemoFocusAtPlayhead: (Long, Float, Float) -> Unit = { _, _, _ -> }
 )
 
 @Stable
@@ -450,6 +457,8 @@ internal class StudioShellUiState {
     var isPrivacyBlurEditMode by mutableStateOf(false)
     var selectedPrivacyBlurRegionId by mutableStateOf<String?>(null)
     var showStudioCoachmarkOverride by mutableStateOf(false)
+    var isScreenDemoFocusPickMode by mutableStateOf(false)
+    var showScreenRecorderDialog by mutableStateOf(false)
 }
 
 @Composable

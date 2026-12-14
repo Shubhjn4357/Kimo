@@ -73,6 +73,7 @@ internal class StudioPlaybackController(
     val hardwarePlayerActive: Boolean,
     val playheadUs: Long,
     val isPlaying: Boolean,
+    val isScrubbing: Boolean,
     val notesDraft: String,
     val noiseCleanEnabled: Boolean,
     val noisePreset: NoiseCleanPreset,
@@ -185,15 +186,7 @@ internal fun rememberStudioPlaybackController(
     var playheadUs by remember(project.id) { mutableLongStateOf(0L) }
     var isPlaying by remember(project.id) { mutableStateOf(false) }
     var isScrubbing by remember(project.id) { mutableStateOf(false) }
-    val scrubTracker = remember(project.id) {
-        object {
-            var lastSliceIdx: Int = -1
-            var lastOffsetMs: Long = -1L
-            var lastWallMs: Long = 0L
-            var lastTargetUs: Long = 0L
-            var fastToleranceActive: Boolean = false
-        }
-    }
+    val scrubbingEngine = remember(project.id) { StudioScrubbingEngine() }
 
     DisposableEffect(project.id) {
         onDispose {
@@ -232,7 +225,15 @@ internal fun rememberStudioPlaybackController(
         var lastSyncAtMs = 0L
         snapshotFlow { playheadUs }.collect { currentUs ->
             val now = System.currentTimeMillis()
-            if ((!isPlaying && !isScrubbing) || (now - lastSyncAtMs) >= 90L) {
+            if (isScrubbing) {
+                // During active scrubbing, only update lightweight timeline UI state on a throttled cadence;
+                // NEVER call onPlayheadChanged mid-scrub so MainViewModel won't spawn MediaMetadataRetriever
+                // thumbnail jobs that contend with ExoPlayer's hardware MediaCodec decoder!
+                if ((now - lastSyncAtMs) >= 120L) {
+                    lastSyncAtMs = now
+                    timelineViewModel.updatePlaybackPosition(currentUs, project.subtitles)
+                }
+            } else if (!isPlaying || (now - lastSyncAtMs) >= 90L) {
                 lastSyncAtMs = now
                 onPlayheadChanged(currentUs)
                 timelineViewModel.updatePlaybackPosition(currentUs, project.subtitles)
@@ -448,9 +449,9 @@ internal fun rememberStudioPlaybackController(
                 }.setEnableDecoderFallback(true)
             }
             ExoPlayer.Builder(context, renderersFactory)
-                .setLoadControl(DeviceAudioTierDetector.recommendedLoadControl(deviceAudioTier))
+                .setLoadControl(DeviceAudioTierDetector.recommendedVideoPreviewLoadControl(deviceAudioTier))
                 .setSeekParameters(SeekParameters.EXACT)
-                .setScrubbingModeParameters(ScrubbingModeParameters.DEFAULT)
+                .setScrubbingModeParameters(StudioScrubbingEngine.buildScrubbingModeParameters(null))
                 .build()
                 .apply {
                     videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
@@ -748,14 +749,15 @@ internal fun rememberStudioPlaybackController(
     val activeVideoClipMuted = activePlayheadClip?.audioEnhancement?.muted == true
 
     val isLiveVoiceRecording = voiceoverRecordingState.status == VoiceoverRecordStatus.RECORDING
+    val nonScrubPlayheadUs = if (isScrubbing) -1L else playheadUs
     LaunchedEffect(
         player,
         useStockPlayerFallback,
         baseVideoMuted,
         activeVideoMutedForLinkedAudio,
         activeVideoClipMuted,
-        activePlayheadClip,
-        playheadUs,
+        activePlayheadClip?.id,
+        nonScrubPlayheadUs,
         audioCompareBypass,
         isLiveVoiceRecording,
         isScrubbing
@@ -882,27 +884,29 @@ internal fun rememberStudioPlaybackController(
             (clip?.speed ?: 1.0f).coerceIn(0.25f, 4.0f)
         }
     }
-    val activeSecondaryAudioClip = remember(playbackProject.tracks, playheadUs) {
-        playbackProject.tracks
+    val activeSecondaryAudioClip = remember(playbackProject.tracks, nonScrubPlayheadUs) {
+        if (nonScrubPlayheadUs < 0L) null
+        else playbackProject.tracks
             .filter { (it.type == TrackType.AUDIO || it.type == TrackType.MUSIC || it.type == TrackType.SFX) && !it.muted }
             .flatMap { it.clips }
             .firstOrNull { c ->
                 val endUs = c.timelineStartUs + StudioCompositionFactory.clipDurationUs(c)
-                playheadUs in c.timelineStartUs..endUs
+                nonScrubPlayheadUs in c.timelineStartUs..endUs
             }
     }
-    val activeVoiceoverClip = remember(playbackProject.tracks, playheadUs) {
-        playbackProject.tracks
+    val activeVoiceoverClip = remember(playbackProject.tracks, nonScrubPlayheadUs) {
+        if (nonScrubPlayheadUs < 0L) null
+        else playbackProject.tracks
             .filter { it.type == TrackType.VOICEOVER && !it.muted }
             .flatMap { it.clips }
             .firstOrNull { c ->
                 val endUs = c.timelineStartUs + StudioCompositionFactory.clipDurationUs(c)
-                playheadUs in c.timelineStartUs..endUs
+                nonScrubPlayheadUs in c.timelineStartUs..endUs
             }
     }
-    val voiceoverActiveNow = remember(secondaryVoiceoverSlices, playheadUs) {
-        secondaryVoiceoverSlices.any { s ->
-            playheadUs >= s.timelineStartUs && playheadUs < s.timelineStartUs + s.durationUs
+    val voiceoverActiveNow = remember(secondaryVoiceoverSlices, nonScrubPlayheadUs) {
+        nonScrubPlayheadUs >= 0L && secondaryVoiceoverSlices.any { s ->
+            nonScrubPlayheadUs >= s.timelineStartUs && nonScrubPlayheadUs < s.timelineStartUs + s.durationUs
         }
     }
     val shouldDuckSecondaryNow = voiceoverActiveNow && (activeSecondaryAudioClip?.audioEnhancement?.autoDuckEnabled ?: true)
@@ -914,6 +918,7 @@ internal fun rememberStudioPlaybackController(
     val voiceoverVoicePitch = voiceoverLiveSpec.pitchFactor.coerceIn(0.65f, 1.45f)
 
     LaunchedEffect(
+        isScrubbing,
         primarySpeechProcessor,
         secondarySpeechProcessor,
         voiceoverSpeechProcessor,
@@ -930,6 +935,7 @@ internal fun rememberStudioPlaybackController(
         shouldDuckSecondaryNow,
         audioCompareBypass
     ) {
+        if (isScrubbing) return@LaunchedEffect
         primarySpeechProcessor.updateConfig(
             spec = primaryLiveSpec,
             duckingGain = 1.0f,
@@ -964,6 +970,7 @@ internal fun rememberStudioPlaybackController(
     }
 
     LaunchedEffect(
+        isScrubbing,
         player,
         secondaryAudioPlayer,
         voiceoverAudioPlayer,
@@ -974,6 +981,7 @@ internal fun rememberStudioPlaybackController(
         activeVoiceoverClip?.speed,
         voiceoverVoicePitch
     ) {
+        if (isScrubbing) return@LaunchedEffect
         runCatching {
             player?.playbackParameters = PlaybackParameters(liveClipSpeed, liveVoicePitch)
             secondaryAudioPlayer?.playbackParameters = PlaybackParameters(
@@ -993,10 +1001,10 @@ internal fun rememberStudioPlaybackController(
         voiceoverAudioPlayer,
         voiceoverAudioUseStockFallback,
         playbackProject.tracks,
-        activeSecondaryAudioClip,
-        activeVoiceoverClip,
+        activeSecondaryAudioClip?.id,
+        activeVoiceoverClip?.id,
         shouldDuckSecondaryNow,
-        playheadUs,
+        nonScrubPlayheadUs,
         isPlaying,
         isScrubbing
     ) {
@@ -1178,22 +1186,37 @@ internal fun rememberStudioPlaybackController(
         }
     }
 
+    // While the user holds their finger still mid-scrub, sharpen any coalesced frame to exact precision.
+    LaunchedEffect(isScrubbing, player, playerErrorOccurred) {
+        if (!isScrubbing || player == null || playerErrorOccurred) return@LaunchedEffect
+        while (isScrubbing) {
+            delay(36L)
+            val flushDecision = scrubbingEngine.flushPendingIfIdle() ?: continue
+            runCatching {
+                if (flushDecision.tierChanged) {
+                    player.scrubbingModeParameters = StudioScrubbingEngine.buildScrubbingModeParameters(
+                        flushDecision.fractionalTolerance
+                    )
+                }
+                if (!player.isScrubbingModeEnabled) {
+                    player.isScrubbingModeEnabled = true
+                }
+                player.seekTo(flushDecision.targetSliceIdx, flushDecision.targetOffsetMs)
+            }
+        }
+    }
+
     /**
-     * Activates Media3 native Scrubbing Mode so ExoPlayer coalesces rapid seeks,
-     * boosts hardware MediaCodec operating rate, skips redundant flushes/keyframe resets
-     * within the GOP, and renders every intermediate frame cleanly without freezing!
+     * Activates Media3 native Scrubbing Mode with audio/text/metadata tracks disabled,
+     * boosted codec operating rate, GOP skip optimizations, and velocity-adaptive tolerance.
      */
     fun beginScrubbing() {
         pausePlaybackForScrub()
         isScrubbing = true
-        scrubTracker.lastSliceIdx = -1
-        scrubTracker.lastOffsetMs = -1L
-        scrubTracker.lastWallMs = System.currentTimeMillis()
-        scrubTracker.lastTargetUs = playheadUs
-        scrubTracker.fastToleranceActive = false
+        scrubbingEngine.begin(playheadUs)
         if (player != null && !playerErrorOccurred) {
             runCatching {
-                player.scrubbingModeParameters = ScrubbingModeParameters.DEFAULT
+                player.scrubbingModeParameters = StudioScrubbingEngine.buildScrubbingModeParameters(null)
                 if (!player.isScrubbingModeEnabled) {
                     player.isScrubbingModeEnabled = true
                 }
@@ -1202,9 +1225,9 @@ internal fun rememberStudioPlaybackController(
     }
 
     /**
-     * Live frame-by-frame inline scrub seek while the user drags the timeline, playhead, or trim edge.
-     * Relies on Media3 Scrubbing Mode seek coalescing so MediaCodec finishes and paints each video frame
-     * before advancing to the latest finger position — zero frozen canvas, zero jump-to-end!
+     * Live frame-paced, velocity- and direction-adaptive scrub seek while the user drags
+     * the timeline, playhead, or trim edge. Keeps slow forward drags frame-exact while giving
+     * backward drags and fast flings tight sync-point tolerance so MediaCodec never stalls or freezes.
      */
     fun scrubToUs(targetUs: Long) {
         if (!isScrubbing) {
@@ -1231,79 +1254,67 @@ internal fun rememberStudioPlaybackController(
         val offsetMs = ((clamped - slice.timelineStartUs) / 1000L)
             .coerceIn(0L, (slice.durationUs / 1000L).coerceAtLeast(0L))
 
-        // Skip redundant sub-frame seeks (<10ms on the same slice) while guaranteeing every single 60fps/30fps frame renders
-        if (targetIdx == scrubTracker.lastSliceIdx && abs(offsetMs - scrubTracker.lastOffsetMs) < 10L) {
-            return
-        }
-
-        // Velocity-adaptive seek tolerance: exact frame-by-frame during normal drags;
-        // tiny fractional tolerance ONLY during ultra-fast flicks on long (>45s) clips to keep 60fps fluid.
-        val nowMs = System.currentTimeMillis()
-        val dtMs = (nowMs - scrubTracker.lastWallMs).coerceAtLeast(1L)
-        val speedRatio = abs(clamped - scrubTracker.lastTargetUs).toDouble() / (dtMs.toDouble() * 1000.0)
-        val wantsFastTolerance = slice.durationUs > 45_000_000L && speedRatio > 8.0
-        if (wantsFastTolerance != scrubTracker.fastToleranceActive) {
-            scrubTracker.fastToleranceActive = wantsFastTolerance
-            runCatching {
-                player.scrubbingModeParameters = if (wantsFastTolerance) {
-                    ScrubbingModeParameters.DEFAULT.buildUpon()
-                        .setFractionalSeekTolerance(0.003, 0.003)
-                        .build()
-                } else {
-                    ScrubbingModeParameters.DEFAULT
-                }
-            }
-        }
-
-        scrubTracker.lastSliceIdx = targetIdx
-        scrubTracker.lastOffsetMs = offsetMs
-        scrubTracker.lastWallMs = nowMs
-        scrubTracker.lastTargetUs = clamped
+        val decision = scrubbingEngine.evaluateScrub(
+            targetUs = clamped,
+            sliceIdx = targetIdx,
+            offsetMs = offsetMs,
+            sliceDurationUs = slice.durationUs
+        )
+        if (!decision.shouldDispatch) return
 
         runCatching {
+            if (decision.tierChanged) {
+                player.scrubbingModeParameters = StudioScrubbingEngine.buildScrubbingModeParameters(
+                    decision.fractionalTolerance
+                )
+            }
             if (!player.isScrubbingModeEnabled) {
                 player.isScrubbingModeEnabled = true
             }
-            player.seekTo(targetIdx, offsetMs)
+            player.seekTo(decision.targetSliceIdx, decision.targetOffsetMs)
         }
     }
 
     /**
-     * Exits Scrubbing Mode BEFORE the final exact seek so the settled frame is 100% frame-exact,
-     * audio tracks are cleanly re-enabled, and auxiliary tracks sync once at the final resting position.
+     * Exits Scrubbing Mode and performs ONE exact settle seek only when needed,
+     * eliminating finger-lift frame jumps while guaranteeing a frame-accurate resting preview.
      */
     fun endScrubbing(finalUs: Long) {
         val clamped = finalUs.coerceIn(0L, timelineSnapshot.totalDurationUs.coerceAtLeast(0L))
         playheadUs = clamped
-        scrubTracker.lastSliceIdx = -1
-        scrubTracker.lastOffsetMs = -1L
-        scrubTracker.fastToleranceActive = false
+        val targetIdx = if (previewSlices.isNotEmpty()) {
+            val activeIdx = previewSlices.indexOfFirst { s ->
+                clamped >= s.timelineStartUs && clamped < s.timelineStartUs + s.durationUs
+            }
+            if (activeIdx >= 0) {
+                activeIdx
+            } else if (isVisualTimelinePureVideo) {
+                previewSlices.indexOfLast { it.timelineStartUs <= clamped }.coerceAtLeast(0)
+            } else {
+                -1
+            }
+        } else {
+            -1
+        }
+        val offsetMs = if (targetIdx >= 0) {
+            val slice = previewSlices[targetIdx]
+            ((clamped - slice.timelineStartUs) / 1000L)
+                .coerceIn(0L, (slice.durationUs / 1000L).coerceAtLeast(0L))
+        } else {
+            -1L
+        }
+        val needsFinalExactSeek = scrubbingEngine.endAndNeedsFinalExactSeek(targetIdx, offsetMs)
         if (player != null && !playerErrorOccurred) {
             runCatching {
-                player.scrubbingModeParameters = ScrubbingModeParameters.DEFAULT
+                player.scrubbingModeParameters = StudioScrubbingEngine.buildScrubbingModeParameters(null)
                 if (player.isScrubbingModeEnabled) {
                     player.isScrubbingModeEnabled = false
                 }
                 player.playWhenReady = false
                 player.pause()
             }
-            if (previewSlices.isNotEmpty()) {
-                val activeIdx = previewSlices.indexOfFirst { s ->
-                    clamped >= s.timelineStartUs && clamped < s.timelineStartUs + s.durationUs
-                }
-                val targetIdx = if (activeIdx >= 0) {
-                    activeIdx
-                } else if (isVisualTimelinePureVideo) {
-                    previewSlices.indexOfLast { it.timelineStartUs <= clamped }.coerceAtLeast(0)
-                } else {
-                    -1
-                }
-                if (targetIdx >= 0) {
-                    val slice = previewSlices[targetIdx]
-                    val offsetMs = ((clamped - slice.timelineStartUs) / 1000L)
-                        .coerceIn(0L, (slice.durationUs / 1000L).coerceAtLeast(0L))
-                    runCatching { player.seekTo(targetIdx, offsetMs) }
-                }
+            if (needsFinalExactSeek && targetIdx >= 0 && offsetMs >= 0L) {
+                runCatching { player.seekTo(targetIdx, offsetMs) }
             }
         }
         isScrubbing = false
@@ -1319,8 +1330,9 @@ internal fun rememberStudioPlaybackController(
         }
         if (isScrubbing) {
             isScrubbing = false
+            scrubbingEngine.reset()
             runCatching {
-                player?.scrubbingModeParameters = ScrubbingModeParameters.DEFAULT
+                player?.scrubbingModeParameters = StudioScrubbingEngine.buildScrubbingModeParameters(null)
                 player?.isScrubbingModeEnabled = false
             }
         }
@@ -1361,8 +1373,9 @@ internal fun rememberStudioPlaybackController(
         KimoHaptics.performPrimaryAction(view, hapticsEnabled)
         if (isScrubbing) {
             isScrubbing = false
+            scrubbingEngine.reset()
             runCatching {
-                player?.scrubbingModeParameters = ScrubbingModeParameters.DEFAULT
+                player?.scrubbingModeParameters = StudioScrubbingEngine.buildScrubbingModeParameters(null)
                 player?.isScrubbingModeEnabled = false
             }
         }
@@ -1483,6 +1496,7 @@ internal fun rememberStudioPlaybackController(
         hardwarePlayerActive = hardwarePlayerActive,
         playheadUs = playheadUs,
         isPlaying = isPlaying,
+        isScrubbing = isScrubbing,
         notesDraft = notesDraft,
         noiseCleanEnabled = noiseCleanEnabled,
         noisePreset = noisePreset,

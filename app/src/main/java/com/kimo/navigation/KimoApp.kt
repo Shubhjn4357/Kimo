@@ -201,8 +201,10 @@ fun KimoApp(viewModel: MainViewModel) {
 
     var showBulkUploadSheet by remember { mutableStateOf(false) }
     var showPromptCreationDrawer by remember { mutableStateOf(false) }
+    var showScreenRecorderDialog by remember { mutableStateOf(false) }
     var uploadTargetContext by remember { mutableStateOf<UploadTargetContext>(UploadTargetContext.HomeNewProject) }
     var pendingHomeDraft by remember { mutableStateOf(PendingHomeDraft()) }
+    val screenRecordState by com.kimo.core.screendemo.KimoScreenRecordService.state.collectAsStateWithLifecycle()
 
     val cameraViewModel: CameraViewModel = androidx.lifecycle.viewmodel.compose.viewModel(
         factory = CameraViewModel.factory(viewModel.kimoContainer)
@@ -647,6 +649,9 @@ fun KimoApp(viewModel: MainViewModel) {
                             },
                             onOpenTemplates = {
                                 navController.navigate(TemplatesRoute) { launchSingleTop = true }
+                            },
+                            onLaunchScreenRecorder = {
+                                showScreenRecorderDialog = true
                             },
                             onOpenTakeInEditor = { take ->
                                 cameraViewModel.openSavedTakeInEditor(take) { project ->
@@ -1101,6 +1106,46 @@ fun KimoApp(viewModel: MainViewModel) {
                         navController.navigate(StudioRoute(createdId))
                     }
                 }
+            )
+        }
+
+        val activeRec = screenRecordState
+        if (activeRec is com.kimo.core.screendemo.ScreenRecordState.Recording) {
+            com.kimo.features.screendemo.ScreenRecordingActiveBanner(
+                recording = activeRec,
+                onStopClick = {
+                    com.kimo.core.screendemo.KimoScreenRecordService.stopRecording(appHostContext)
+                },
+                modifier = Modifier.align(Alignment.TopCenter)
+            )
+        }
+
+        androidx.compose.runtime.LaunchedEffect(screenRecordState) {
+            when (val rec = screenRecordState) {
+                is com.kimo.core.screendemo.ScreenRecordState.Completed -> {
+                    com.kimo.core.screendemo.KimoScreenRecordService.consumeCompletedOrError()
+                    viewModel.importRecordedScreenDemo(
+                        filePath = rec.outputPath,
+                        width = rec.width,
+                        height = rec.height,
+                        durationMs = rec.durationMs,
+                        applyDemoFraming = rec.applyDemoFraming
+                    ) { createdId ->
+                        navController.navigate(StudioRoute(createdId))
+                    }
+                }
+                is com.kimo.core.screendemo.ScreenRecordState.Error -> {
+                    com.kimo.core.screendemo.KimoScreenRecordService.consumeCompletedOrError()
+                    android.widget.Toast.makeText(appHostContext, rec.message, android.widget.Toast.LENGTH_SHORT).show()
+                }
+                else -> Unit
+            }
+        }
+
+        if (showScreenRecorderDialog) {
+            com.kimo.features.screendemo.ScreenRecorderDialog(
+                hapticsEnabled = settings.hapticsEnabled,
+                onDismiss = { showScreenRecorderDialog = false }
             )
         }
 

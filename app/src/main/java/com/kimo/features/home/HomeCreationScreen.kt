@@ -132,6 +132,7 @@ fun HomeCreationScreen(
     onLaunchTeleprompter: () -> Unit = {},
     onSendToTeleprompter: (String) -> Unit = {},
     onOpenTemplates: () -> Unit = {},
+    onLaunchScreenRecorder: () -> Unit = {},
     onOpenTakeInEditor: (RecordedTake) -> Unit = {},
     onDeleteProjects: (Set<String>) -> Unit = {},
     onDuplicateProjects: (Set<String>) -> Unit = {},
@@ -329,7 +330,7 @@ fun HomeCreationScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("home_creator_shortcuts_row"),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     CompactToolButton(
                         label = "Teleprompter",
@@ -348,6 +349,16 @@ fun HomeCreationScreen(
                         onClick = {
                             KimoHaptics.performSnapTick(view, settings.hapticsEnabled)
                             onOpenTemplates()
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                    CompactToolButton(
+                        label = "Screen Demo",
+                        icon = MediaIcons.Monitor,
+                        testTag = "home_shortcut_screen_record",
+                        onClick = {
+                            KimoHaptics.performSnapTick(view, settings.hapticsEnabled)
+                            onLaunchScreenRecorder()
                         },
                         modifier = Modifier.weight(1f)
                     )

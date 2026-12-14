@@ -12,12 +12,14 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.Presentation
 import androidx.media3.transformer.Composition
+import androidx.media3.transformer.DefaultEncoderFactory
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.EditedMediaItemSequence
 import androidx.media3.transformer.Effects
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.Transformer
+import androidx.media3.transformer.VideoEncoderSettings
 import com.kimo.core.model.MediaAsset
 import com.kimo.core.model.MediaType
 import java.io.File
@@ -163,8 +165,20 @@ class ProxyMediaManager(private val context: Context) {
                     .build()
                 val composition = Composition.Builder(listOf(sequence)).build()
 
+                // Short-GOP (0.5s keyframe interval) 540p H.264 proxy so both forward and backward
+                // timeline scrubbing hit nearby I-frames instantly without decoder stalls.
+                val proxyEncoderFactory = DefaultEncoderFactory.Builder(context)
+                    .setEnableFallback(true)
+                    .setRequestedVideoEncoderSettings(
+                        VideoEncoderSettings.Builder()
+                            .setBitrate(2_400_000)
+                            .setiFrameIntervalSeconds(0.5f)
+                            .build()
+                    )
+                    .build()
                 val builder = Transformer.Builder(context)
                     .setVideoMimeType(MimeTypes.VIDEO_H264)
+                    .setEncoderFactory(proxyEncoderFactory)
                     .addListener(object : Transformer.Listener {
                         override fun onCompleted(composition: Composition, exportResult: ExportResult) {
                             finish(true)

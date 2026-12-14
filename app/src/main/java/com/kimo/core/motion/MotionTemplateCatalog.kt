@@ -546,6 +546,100 @@ object MotionTemplateCatalog {
                 Triple("Home Baker Sourdough", "CRUST & CRUMB", "Warm artisanal grain with editorial lower-thirds."),
                 Triple("Thrift Flip Before/After", "THRIFT FLIP", "Fun creator bounce captions with crisp flash transitions.")
             )
+        ),
+        // 15. YouTube, Screen Demo & Widescreen 16:9 (12)
+        CategoryBlueprint(
+            category = "YouTube & Demo 16:9",
+            defaultAspect = AspectRatioPreset.LANDSCAPE_16_9,
+            defaultDurationSec = 14,
+            colorIds = listOf("product_crisp_commercial", "cinematic_teal_amber", "moody_obsidian", "portrait_luminous"),
+            motionIds = listOf("ZOOM_IN_FOCUS", "KEN_BURNS", "PAN_LEFT", "ZOOM_OUT_REVEAL"),
+            subtitleIds = listOf("editorial_serif", "cinema_sub", "hormozi", "brand_kit"),
+            transitions = listOf("dissolve", "zoom_in", "slide_left", "flash_white"),
+            palettes = listOf(0xFF38BDF8L to 0xFF0E1B3AL, 0xFF34D399L to 0xFF06211BL, 0xFFF59E0BL to 0xFF1F160EL, 0xFF818CF8L to 0xFF121028L),
+            tagsPool = listOf("16:9", "Widescreen", "Screen Demo", "YouTube"),
+            items = listOf(
+                Triple("SaaS Product Walkthrough", "PRODUCT DEMO", "Smooth screen demo zoom regions over aurora studio gradient."),
+                Triple("Feature Launch Keynote", "INTRODUCING 2.0", "Crisp widescreen headline reveal with floating glass UI framing."),
+                Triple("YouTube Tech Breakdown", "FULL REVIEW", "Balanced commercial color with clean lower-third callout cards."),
+                Triple("Changelog Release Highlight", "WHAT'S NEW", "Snappy feature focus zooms with animated cursor click ripples."),
+                Triple("Podcast Studio Wide", "EPISODE 48", "Studio vocal clarity EQ with widescreen bilingual caption bar."),
+                Triple("Widescreen Cinema Essay", "ACT ONE", "Anamorphic 24fps film drift with subtle letterbox serif captions."),
+                Triple("Dev Live Coding Recap", "BUILD LOG", "Dark obsidian slate gradient framing with sharp crisp contrast."),
+                Triple("Gaming Highlight 60fps", "CLUTCH PLAY", "Punchy contrast push-in with electric cyan callout banner."),
+                Triple("App Onboarding Tour", "GET STARTED", "Rounded floating card frame with smooth click spotlight focus."),
+                Triple("Travel Widescreen Film", "HORIZONS", "Teal & amber coastal color grade with sweeping horizontal pan."),
+                Triple("Quarterly Deck Video", "Q4 RESULTS", "Clean emerald studio gradient with structured metric headlines."),
+                Triple("Documentary Wide Interview", "IN THE FIELD", "Max crowd suppression with warm documentary title placement.")
+            )
+        ),
+        // 16. Square Social 1:1 (10)
+        CategoryBlueprint(
+            category = "Square Feed 1:1",
+            defaultAspect = AspectRatioPreset.SQUARE_1_1,
+            defaultDurationSec = 10,
+            colorIds = listOf("social_viral_punch", "product_luxury_dark", "warm_terracotta", "neon_cyber_teal"),
+            motionIds = listOf("SPRING_POP", "ZOOM_IN_FOCUS", "PULSE_SPOTLIGHT", "KEN_BURNS"),
+            subtitleIds = listOf("hormozi", "glass_pill", "gold_luxe", "neon_cyan"),
+            transitions = listOf("whip_left", "zoom_in", "flash_white", "dissolve"),
+            palettes = listOf(0xFF60A5FAL to 0xFF0E131FL, 0xFFFFD166L to 0xFF1A150DL, 0xFF2DD4BFL to 0xFF091B1EL, 0xFFF472B6L to 0xFF220E1AL),
+            tagsPool = listOf("1:1", "Square", "Carousel", "Feed"),
+            items = listOf(
+                Triple("Square Carousel Hook", "STOP SCROLLING", "Bold centered square framing built for LinkedIn & IG feeds."),
+                Triple("Product Drop 1:1", "NEW ARRIVAL", "Luxury obsidian backdrop with spring-pop badge and spotlight."),
+                Triple("Founder Quote Card", "BUILD IN PUBLIC", "Editorial square framing with clean glass-pill caption bar."),
+                Triple("App Feature Square Demo", "TAP TO TRY", "Centered screen recording over ocean glass 1:1 backdrop."),
+                Triple("Podcast Audiogram Square", "LISTEN NOW", "Crisp vocal isolation with energetic word-by-word captions."),
+                Triple("Tutorial Step-by-Step 1:1", "3 QUICK STEPS", "Clean instructional spacing leaving room for UI headers."),
+                Triple("Sale Promo Banner", "LIMITED OFFER", "High-impact flash transition with kinetic price callout."),
+                Triple("Minimal Brand Loop", "STUDIO DROP", "Smooth scale pullback over charcoal canvas gradient."),
+                Triple("Album Track Teaser", "OUT FRIDAY", "Beat-synced pulse spotlight with bold neon typography."),
+                Triple("Comparison Split 1:1", "BEFORE VS AFTER", "Balanced square staging with snappy horizontal whip swap.")
+            )
+        ),
+        // 17. Classic Editorial 4:3 (8)
+        CategoryBlueprint(
+            category = "Editorial 4:3",
+            defaultAspect = AspectRatioPreset.LANDSCAPE_4_3,
+            defaultDurationSec = 12,
+            colorIds = listOf("film_fuji_pastel", "retro_kodak_portra", "bw_silver_gelatin", "cinematic_teal_amber"),
+            motionIds = listOf("KEN_BURNS", "TILT_FLOAT", "ZOOM_OUT_REVEAL", "PAN_RIGHT"),
+            subtitleIds = listOf("editorial_serif", "cinema_sub", "minimal_studio", "warm_amber"),
+            transitions = listOf("dissolve", "slide_right", "zoom_in", "dissolve"),
+            palettes = listOf(0xFFE6C79CL to 0xFF2B2118L, 0xFF94A3B8L to 0xFF0F172AL, 0xFFFCA5A5L to 0xFF271316L, 0xFF6EE7B7L to 0xFF0A2018L),
+            tagsPool = listOf("4:3", "Editorial", "Archive", "Slideshow"),
+            items = listOf(
+                Triple("Academy Classic 4:3", "ARCHIVE 04", "Timeless 4:3 aspect ratio with soft serif title card."),
+                Triple("iPad Screen Showcase", "TABLET DEMO", "Clean 4:3 screen demo framing over warm sand studio gradient."),
+                Triple("Super 8 Family Tape", "HOME MOVIES", "Kodak Portra warmth paired with gentle organic drift."),
+                Triple("Photo Exhibition Reel", "CURATED", "Balanced 4:3 gallery framing with airy minimal captions."),
+                Triple("Retro Broadcast Cut", "ON AIR", "Classic monochrome gelatin grain with sharp title lower-third."),
+                Triple("Design Portfolio Deck", "CASE STUDY", "Tactile 4:3 slide pacing with smooth horizontal transitions."),
+                Triple("Coffee Table Lookbook", "ISSUE 09", "Warm sunlit film shadows with poised editorial typography."),
+                Triple("Classic Studio Portrait", "ATELIER", "Luminous midtones framed for medium-format 4:3 clips.")
+            )
+        ),
+        // 18. Portrait Feed 3:4 (8)
+        CategoryBlueprint(
+            category = "Portrait 3:4",
+            defaultAspect = AspectRatioPreset.PORTRAIT_3_4,
+            defaultDurationSec = 10,
+            colorIds = listOf("portrait_luminous", "warm_terracotta", "social_viral_punch", "moody_obsidian"),
+            motionIds = listOf("ZOOM_IN_FOCUS", "SPRING_POP", "KEN_BURNS", "TILT_FLOAT"),
+            subtitleIds = listOf("lavender_soft", "glass_pill", "gold_luxe", "outline_bold"),
+            transitions = listOf("dissolve", "slide_up", "zoom_in", "flash_white"),
+            palettes = listOf(0xFFC4B5FDL to 0xFF1E172DL, 0xFFE2955AL to 0xFF24160EL, 0xFF38BDF8L to 0xFF0C1E33L, 0xFF2EE6A6L to 0xFF0E201BL),
+            tagsPool = listOf("3:4", "Portrait", "Instagram", "Fashion"),
+            items = listOf(
+                Triple("IG Feed Portrait 3:4", "NEW POST", "Taller 3:4 feed ratio maximizing vertical screen real estate."),
+                Triple("Outfit Check 3:4", "FIT CHECK", "Luminous portrait tones with floating lavender caption pill."),
+                Triple("Mobile App Feature 3:4", "CLEAN UI", "Framed portrait screen demo with crisp rounded corners."),
+                Triple("Cafe Morning Aesthetic", "MORNING RITUAL", "Soft warm terracotta grade with calm slow push-in."),
+                Triple("Skincare Texture Macro", "GLOW ROUTINE", "Commercial clarity zoom-in with understated cream titles."),
+                Triple("Gallery Poster Frame", "EXHIBITION", "Sleek editorial margin framing with gentle tilt-float motion."),
+                Triple("Weekend Vlog Mini", "48 HOURS", "Fast cut portrait story with subtle flash frame beats."),
+                Triple("Creator Spotlight 3:4", "BEHIND THE SHOT", "Rich contrast grade with punchy outline subtitle accent.")
+            )
         )
     )
 
@@ -555,7 +649,7 @@ object MotionTemplateCatalog {
     val allCategories: List<String> = listOf("All") + categoryBlueprints.map { it.category }
 
     val allTemplates: List<MotionTemplatePreset> by lazy {
-        val out = ArrayList<MotionTemplatePreset>(224)
+        val out = ArrayList<MotionTemplatePreset>(272)
         out.addAll(legacyFeaturedTemplates)
 
         categoryBlueprints.forEachIndexed { catIdx, bp ->
@@ -596,17 +690,23 @@ object MotionTemplateCatalog {
         out
     }
 
-    fun filterTemplates(category: String, query: String): List<MotionTemplatePreset> {
+    fun filterTemplates(
+        category: String,
+        query: String,
+        aspectRatio: AspectRatioPreset? = null
+    ): List<MotionTemplatePreset> {
         val q = query.trim().lowercase()
         return allTemplates.filter { preset ->
             val catMatch = category == "All" || preset.category.equals(category, ignoreCase = true)
+            val aspectMatch = aspectRatio == null || preset.defaultAspect == aspectRatio
             val queryMatch = q.isEmpty() ||
                 preset.name.lowercase().contains(q) ||
                 preset.category.lowercase().contains(q) ||
                 preset.description.lowercase().contains(q) ||
                 preset.headlineSample.lowercase().contains(q) ||
+                preset.defaultAspect.label.lowercase().contains(q) ||
                 preset.tags.any { it.lowercase().contains(q) }
-            catMatch && queryMatch
+            catMatch && aspectMatch && queryMatch
         }
     }
 }

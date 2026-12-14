@@ -63,6 +63,29 @@ object DeviceAudioTierDetector {
             .setBufferDurationsMs(minBufMs, 50_000, playbackMs, rebufferMs)
             .build()
     }
+
+    /**
+     * Studio local video preview LoadControl tuned for instant scrubbing & zero-stall backward seeks:
+     * retains a generous back-buffer from keyframes in RAM and uses snappy local-file playback thresholds.
+     */
+    @OptIn(UnstableApi::class)
+    fun recommendedVideoPreviewLoadControl(tier: AudioDeviceTier): DefaultLoadControl {
+        val minBufMs = if (tier == AudioDeviceTier.BUDGET_LOW_RAM) 8_000 else 10_000
+        val maxBufMs = if (tier == AudioDeviceTier.BUDGET_LOW_RAM) 30_000 else 45_000
+        val backBufMs = if (tier == AudioDeviceTier.BUDGET_LOW_RAM) 12_000 else 25_000
+        return DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                minBufMs,
+                maxBufMs,
+                /* bufferForPlaybackMs= */ 250,
+                /* bufferForPlaybackAfterRebufferMs= */ 500
+            )
+            .setBackBuffer(
+                /* backBufferDurationMs= */ backBufMs,
+                /* retainBackBufferFromKeyframe= */ true
+            )
+            .build()
+    }
 }
 
 /**

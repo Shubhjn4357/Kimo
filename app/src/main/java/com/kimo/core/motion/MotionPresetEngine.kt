@@ -4,6 +4,7 @@ import com.kimo.core.model.EasingSpec
 import com.kimo.core.model.EasingType
 import com.kimo.core.model.EditorClip
 import com.kimo.core.model.EditorProject
+import com.kimo.core.model.EditorTrack
 import com.kimo.core.model.EffectSpec
 import com.kimo.core.model.Keyframe
 import com.kimo.core.model.KeyframeProperty
@@ -587,10 +588,65 @@ object MotionPresetEngine {
             )
         )
 
-        val updatedTracks = project.tracks.map { track ->
+        val seededSubtitles = if (project.subtitles.isNotEmpty()) {
+            project.subtitles
+        } else {
+            val totalSubDur = project.durationUs.coerceAtLeast(durUs).coerceAtLeast(4_000_000L)
+            val cue1End = (totalSubDur / 2L).coerceIn(1_800_000L, 4_200_000L)
+            val line1 = preset.captionSample.ifBlank { preset.name }
+            val line2 = preset.headlineSample.ifBlank { "Tap to edit captions" }
+            buildList {
+                add(
+                    com.kimo.core.model.SubtitleCue(
+                        id = "sub_${UUID.randomUUID().toString().take(8)}",
+                        startUs = 200_000L,
+                        endUs = cue1End,
+                        originalText = line1,
+                        sourceLanguage = "en",
+                        templateId = resolvedSubtitlePreset.id
+                    )
+                )
+                if (totalSubDur > cue1End + 900_000L && !line2.equals(line1, ignoreCase = true)) {
+                    add(
+                        com.kimo.core.model.SubtitleCue(
+                            id = "sub_${UUID.randomUUID().toString().take(8)}",
+                            startUs = cue1End + 150_000L,
+                            endUs = (cue1End + 2_600_000L).coerceAtMost(totalSubDur),
+                            originalText = line2,
+                            sourceLanguage = "en",
+                            templateId = resolvedSubtitlePreset.id
+                        )
+                    )
+                }
+            }
+        }
+
+        val subtitleClips = seededSubtitles.map { cue ->
+            EditorClip(
+                id = "subclip_${cue.id}",
+                assetId = "sub_${cue.id}",
+                label = cue.originalText,
+                timelineStartUs = cue.startUs,
+                sourceStartUs = 0L,
+                sourceEndUs = (cue.endUs - cue.startUs).coerceAtLeast(TimelineEngine.MIN_CLIP_DURATION_US)
+            )
+        }
+
+        val unlockedMappedTracks = project.tracks.map { track ->
             when (track.type) {
-                TrackType.TEXT -> track.copy(clips = listOf(textClip))
+                TrackType.TEXT -> track.copy(
+                    visible = true,
+                    locked = false,
+                    clips = if (track.clips.isEmpty()) listOf(textClip) else track.clips
+                )
+                TrackType.SUBTITLE -> track.copy(
+                    visible = true,
+                    locked = false,
+                    clips = if (track.clips.isEmpty()) subtitleClips else track.clips
+                )
                 TrackType.VIDEO, TrackType.IMAGE -> track.copy(
+                    visible = true,
+                    locked = false,
                     clips = track.clips.mapIndexed { idx, clip ->
                         val noisePreset = if (preset.category == "Documentary") {
                             NoiseCleanPreset.MAX_CROWD_CUT
@@ -610,16 +666,63 @@ object MotionPresetEngine {
                         )
                     }
                 )
-                else -> track
+                else -> track.copy(visible = true, locked = false)
             }
+        }.toMutableList()
+
+        if (unlockedMappedTracks.none { it.type == TrackType.TEXT }) {
+            unlockedMappedTracks += EditorTrack(
+                id = "track_text_${UUID.randomUUID().toString().take(6)}",
+                name = "Text",
+                type = TrackType.TEXT,
+                clips = listOf(textClip),
+                visible = true,
+                locked = false
+            )
+        }
+        if (unlockedMappedTracks.none { it.type == TrackType.SUBTITLE }) {
+            unlockedMappedTracks += EditorTrack(
+                id = "track_sub_${UUID.randomUUID().toString().take(6)}",
+                name = "Subtitles",
+                type = TrackType.SUBTITLE,
+                clips = subtitleClips,
+                visible = true,
+                locked = false
+            )
         }
 
+        val resolvedCanvasBg = if (project.canvasBackground.mode == com.kimo.core.model.CanvasBackgroundMode.BLACK) {
+            val stop1 = if ((preset.secondaryHex ushr 24) == 0L) (preset.secondaryHex or 0xFF000000L) else preset.secondaryHex
+            val stop2 = blendArgbDark(preset.accentHex, 0.35f)
+            com.kimo.core.model.CanvasBackgroundSpec(
+                mode = com.kimo.core.model.CanvasBackgroundMode.GRADIENT,
+                primaryColorHex = stop1,
+                secondaryColorHex = stop2,
+                gradientAngleDeg = 135f
+            )
+        } else {
+            project.canvasBackground
+        }
+
+        val resolvedAspect = preset.defaultAspect
         val next = project.copy(
-            tracks = updatedTracks,
+            aspectRatio = resolvedAspect,
+            width = resolvedAspect.width,
+            height = resolvedAspect.height,
+            tracks = unlockedMappedTracks,
+            subtitles = seededSubtitles,
             subtitleStyle = resolvedSubtitleStyle,
+            canvasBackground = resolvedCanvasBg,
             appliedPresetId = preset.id
         )
         return next.copy(durationUs = TimelineEngine.computeProjectDurationUs(next).coerceAtLeast(durUs))
+    }
+
+    private fun blendArgbDark(argb: Long, factor: Float): Long {
+        val r = ((((argb ushr 16) and 0xFFL).toFloat()) * factor).toLong().coerceIn(8L, 255L)
+        val g = ((((argb ushr 8) and 0xFFL).toFloat()) * factor).toLong().coerceIn(8L, 255L)
+        val b = (((argb and 0xFFL).toFloat()) * factor).toLong().coerceIn(10L, 255L)
+        return (0xFFL shl 24) or (r shl 16) or (g shl 8) or b
     }
 
     fun generateKeyframesForKenBurns(

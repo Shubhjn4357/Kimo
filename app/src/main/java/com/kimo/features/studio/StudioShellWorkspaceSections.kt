@@ -564,6 +564,7 @@ internal fun StudioMainWorkspacePane(
     timelineZoom: Float,
     timelineHeightFraction: Float,
     isPlaying: Boolean,
+    isScrubbing: Boolean = false,
     canUndo: Boolean,
     canRedo: Boolean,
     isFullscreenPreview: Boolean,
@@ -716,7 +717,9 @@ internal fun StudioMainWorkspacePane(
     onToggleBeatSnap: ((Boolean) -> Unit)? = null,
     onToggleBeatMarkerAtPlayhead: ((Long) -> Unit)? = null,
     onMoveBeatMarker: ((String, String, Int, Long) -> Unit)? = null,
-    simpleStudioMode: Boolean = false
+    simpleStudioMode: Boolean = false,
+    isScreenDemoFocusPickMode: Boolean = false,
+    onScreenDemoCanvasTap: ((Float, Float) -> Unit)? = null
 ) {
     val isTimelineHidden = timelineHeightFraction <= 0.01f
     val timelineWeight = timelineHeightFraction.coerceIn(0.14f, TIMELINE_MAX_FRACTION)
@@ -791,6 +794,7 @@ internal fun StudioMainWorkspacePane(
                 onFloatingPositionLayer = { onActiveToolChange(StudioToolOption.TRANSFORM) },
                 colorCompareBefore = colorCompareBefore,
                 isPlaying = isPlaying,
+                isScrubbing = isScrubbing,
                 isDoodleDrawMode = activeTool == StudioToolOption.DOODLES,
                 draftDoodleSpec = if (activeTool == StudioToolOption.DOODLES && doodleDraftStrokes.isNotEmpty()) {
                     DoodleLayerSpec(
@@ -864,6 +868,8 @@ internal fun StudioMainWorkspacePane(
                 onCancelAiOverlay = onCancelAiOverlay,
                 isDepthTitleEditMode = activeTool == StudioToolOption.CUTOUTS && project.depthTypography.enabled,
                 onUpdateDepthTypography = onUpdateProjectDepthTypography,
+                isScreenDemoFocusPickMode = isScreenDemoFocusPickMode && activeTool == StudioToolOption.SCREEN_DEMO,
+                onScreenDemoCanvasTap = onScreenDemoCanvasTap,
                 modifier = canvasModifier
             )
         }

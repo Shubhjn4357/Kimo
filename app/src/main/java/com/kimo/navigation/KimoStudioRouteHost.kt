@@ -293,7 +293,13 @@ private fun buildStudioTimelineActions(viewModel: MainViewModel): StudioTimeline
         onClearSlipPreview = viewModel::clearSlipPreview,
         onPreviewSlideClipBetweenNeighbors = viewModel::previewSlideClipBetweenNeighbors,
         onCommitSlideClipBetweenNeighbors = viewModel::commitSlideClipBetweenNeighbors,
-        onClearSlidePreview = viewModel::clearSlidePreview
+        onClearSlidePreview = viewModel::clearSlidePreview,
+        onResetSelectedClipMotion = viewModel::resetSelectedClipMotion,
+        onUpdateScreenDemo = viewModel::updateProjectScreenDemo,
+        onAutoGenerateScreenDemoZooms = viewModel::autoGenerateScreenDemoZooms,
+        onAddScreenDemoZoomAtPlayhead = viewModel::addScreenDemoZoomAtPlayhead,
+        onAddScreenDemoTapAtPlayhead = viewModel::addScreenDemoTapAtPlayhead,
+        onPickScreenDemoFocusAtPlayhead = viewModel::pickScreenDemoFocusAtPlayhead
     )
 
 private fun buildStudioProjectActions(

@@ -285,23 +285,37 @@ fun TemplatesScreen(
         listOf("All") + presets.map { it.category }.distinct()
     }
     var selectedCategory by rememberSaveable { mutableStateOf("All") }
+    var selectedAspectFilter by rememberSaveable { mutableStateOf<com.kimo.core.model.AspectRatioPreset?>(null) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var inspectedPreset by remember { mutableStateOf<MotionTemplatePreset?>(null) }
     var isRefreshing by remember { mutableStateOf(false) }
     var ctxPreset by remember { mutableStateOf<MotionTemplatePreset?>(null) }
     var ctxColorId by remember { mutableStateOf<String?>(null) }
 
-    val visiblePresets = remember(presets, selectedCategory, searchQuery) {
+    val aspectFilterOptions = remember {
+        listOf(
+            null,
+            com.kimo.core.model.AspectRatioPreset.PORTRAIT_9_16,
+            com.kimo.core.model.AspectRatioPreset.LANDSCAPE_16_9,
+            com.kimo.core.model.AspectRatioPreset.SQUARE_1_1,
+            com.kimo.core.model.AspectRatioPreset.LANDSCAPE_4_3,
+            com.kimo.core.model.AspectRatioPreset.PORTRAIT_3_4
+        )
+    }
+
+    val visiblePresets = remember(presets, selectedCategory, selectedAspectFilter, searchQuery) {
         val q = searchQuery.trim().lowercase()
         presets.filter { preset ->
             val catMatch = selectedCategory == "All" || preset.category == selectedCategory
+            val aspectMatch = selectedAspectFilter == null || preset.defaultAspect == selectedAspectFilter
             val queryMatch = q.isEmpty() ||
                 preset.name.lowercase().contains(q) ||
                 preset.category.lowercase().contains(q) ||
                 preset.description.lowercase().contains(q) ||
                 preset.headlineSample.lowercase().contains(q) ||
+                preset.defaultAspect.label.lowercase().contains(q) ||
                 preset.tags.any { it.lowercase().contains(q) }
-            catMatch && queryMatch
+            catMatch && aspectMatch && queryMatch
         }
     }
 
@@ -667,6 +681,17 @@ fun TemplatesScreen(
                         )
                     }
 
+                    Spacer(modifier = Modifier.height(6.dp))
+                    StudioExpressiveButtonGroup(
+                        items = aspectFilterOptions,
+                        selectedItem = selectedAspectFilter,
+                        labelFor = { ratio -> ratio?.label ?: "All Ratios" },
+                        onSelect = { selectedAspectFilter = it },
+                        scrollable = true,
+                        hapticsEnabled = hapticsEnabled,
+                        testTagPrefix = "template_aspect"
+                    )
+
                     if (!useStackedCarousel) {
                         Spacer(modifier = Modifier.height(KimoSpacing.xs))
                         androidx.compose.material3.OutlinedTextField(
@@ -798,7 +823,7 @@ fun TemplatesScreen(
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                             Text(
-                                                text = preset.category,
+                                                text = "${preset.defaultAspect.label} • ${preset.category}",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 maxLines = 1,

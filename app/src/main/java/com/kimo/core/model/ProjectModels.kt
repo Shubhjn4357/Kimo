@@ -377,6 +377,71 @@ data class CanvasBackgroundSpec(
 )
 
 @Serializable
+enum class ScreenDemoWallpaperPreset(val label: String) {
+    NONE("None"),
+    AURORA_MIST("Aurora"),
+    SUNSET_MESH("Sunset"),
+    MIDNIGHT_CARBON("Obsidian"),
+    OCEAN_GLASS("Ocean"),
+    EMERALD_STUDIO("Emerald"),
+    WARM_SAND("Editorial"),
+    NEON_CYBER("Cyber"),
+    CUSTOM_GRADIENT("Custom")
+}
+
+@Serializable
+enum class CursorHighlightStyle(val label: String) {
+    RIPPLE_RING("Ripple"),
+    SPOTLIGHT_GLOW("Spotlight"),
+    DOT_CURSOR("Cursor"),
+    RING_AND_CURSOR("Cursor + Ripple")
+}
+
+@Serializable
+data class ScreenDemoZoomRegion(
+    val id: String,
+    val startUs: Long,
+    val endUs: Long,
+    val scale: Float = 1.85f,
+    val focusX: Float = 0.5f,
+    val focusY: Float = 0.5f,
+    val easeInMs: Long = 380L,
+    val easeOutMs: Long = 420L,
+    val label: String = "Auto Zoom"
+)
+
+@Serializable
+data class ScreenDemoTapEvent(
+    val id: String,
+    val timeUs: Long,
+    val x: Float = 0.5f,
+    val y: Float = 0.5f,
+    val durationMs: Long = 540L,
+    val style: CursorHighlightStyle = CursorHighlightStyle.RING_AND_CURSOR
+)
+
+@Serializable
+data class ScreenDemoSpec(
+    val enabled: Boolean = false,
+    val wallpaperPreset: ScreenDemoWallpaperPreset = ScreenDemoWallpaperPreset.AURORA_MIST,
+    val customPrimaryHex: Long = 0xFF121C36L,
+    val customSecondaryHex: Long = 0xFF284B7AL,
+    val customAccentHex: Long = 0xFF5CE1E6L,
+    val gradientAngleDeg: Float = 135f,
+    val paddingFraction: Float = 0.085f,
+    val cornerRadiusDp: Float = 22f,
+    val shadowElevation: Float = 0.65f,
+    val showDeviceBezel: Boolean = true,
+    val motionBlurStrength: Float = 0.55f,
+    val cursorEnabled: Boolean = true,
+    val cursorStyle: CursorHighlightStyle = CursorHighlightStyle.RING_AND_CURSOR,
+    val cursorSizeDp: Float = 26f,
+    val cursorColorHex: Long = 0xFF38BDF8L,
+    val zoomRegions: List<ScreenDemoZoomRegion> = emptyList(),
+    val tapEvents: List<ScreenDemoTapEvent> = emptyList()
+)
+
+@Serializable
 enum class ClipAttributeCategory(val label: String) {
     COLOR("Color & LUT"),
     HSL("8-Band HSL"),
@@ -1002,6 +1067,7 @@ data class EditorProject(
     val activeFrame: CameraFrameCustomization? = null,
     val splitCollage: MultiPanelState? = null,
     val canvasBackground: CanvasBackgroundSpec = CanvasBackgroundSpec(),
+    val screenDemo: ScreenDemoSpec = ScreenDemoSpec(),
     val depthTypography: DepthTypographySpec = DepthTypographySpec(),
     val markers: List<TimelineMarker> = emptyList(),
     val compoundClips: List<CompoundClipSpec> = emptyList(),

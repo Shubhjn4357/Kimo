@@ -106,6 +106,7 @@ enum class StudioToolOption(
     RESTYLE("Style FX", AppIcons.Sparkle, "dock_tool_restyle"),
     LAYERS("Layers", EditorIcons.Layers, "dock_tool_layers"),
     FORMAT("Canvas", EditorIcons.AspectRatio, "dock_tool_format"),
+    SCREEN_DEMO("Demo Studio", MediaIcons.Monitor, "dock_tool_screen_demo"),
     DELETE("Delete", AppIcons.Delete, "dock_tool_delete", isDestructive = true)
 }
 
@@ -133,6 +134,7 @@ object StudioContextualTools {
                 StudioToolOption.COLOR,
                 StudioToolOption.LOOKS,
                 StudioToolOption.FRAMES,
+                StudioToolOption.SCREEN_DEMO,
                 StudioToolOption.MOTION,
                 StudioToolOption.VOICEOVER,
                 StudioToolOption.MUSIC,
@@ -151,13 +153,17 @@ object StudioContextualTools {
                 TrackType.VIDEO -> listOf(
                     StudioToolOption.CUT,
                     StudioToolOption.TRANSFORM,
+                    StudioToolOption.EDIT_TEXT,
+                    StudioToolOption.SUBTITLES,
+                    StudioToolOption.FORMAT,
+                    StudioToolOption.MOTION,
+                    StudioToolOption.SCREEN_DEMO,
                     StudioToolOption.COMPOSITE,
                     StudioToolOption.COLOR,
                     StudioToolOption.LOOKS,
                     StudioToolOption.FRAMES,
                     StudioToolOption.AUDIO,
                     StudioToolOption.EXTRACT_AUDIO,
-                    StudioToolOption.MOTION,
                     StudioToolOption.CUTOUTS,
                     StudioToolOption.RESTYLE,
                     StudioToolOption.TRANSITIONS,
@@ -166,10 +172,14 @@ object StudioContextualTools {
                 )
                 TrackType.IMAGE, TrackType.OVERLAY, TrackType.STICKER, TrackType.GRAPHIC, TrackType.EFFECT, TrackType.ADJUSTMENT -> listOf(
                     StudioToolOption.TRANSFORM,
+                    StudioToolOption.EDIT_TEXT,
+                    StudioToolOption.SUBTITLES,
+                    StudioToolOption.FORMAT,
+                    StudioToolOption.MOTION,
+                    StudioToolOption.SCREEN_DEMO,
                     StudioToolOption.COMPOSITE,
                     StudioToolOption.CUTOUTS,
                     StudioToolOption.RESTYLE,
-                    StudioToolOption.MOTION,
                     StudioToolOption.COLOR,
                     StudioToolOption.LOOKS,
                     StudioToolOption.FRAMES,
@@ -181,11 +191,15 @@ object StudioContextualTools {
                     StudioToolOption.EDIT_TEXT,
                     StudioToolOption.MOTION,
                     StudioToolOption.TRANSFORM,
+                    StudioToolOption.SUBTITLES,
+                    StudioToolOption.FORMAT,
                     StudioToolOption.CUT,
                     StudioToolOption.DELETE
                 )
                 TrackType.SUBTITLE -> listOf(
                     StudioToolOption.SUBTITLES,
+                    StudioToolOption.EDIT_TEXT,
+                    StudioToolOption.FORMAT,
                     StudioToolOption.CUT,
                     StudioToolOption.DELETE
                 )
@@ -194,6 +208,7 @@ object StudioContextualTools {
                     StudioToolOption.CUT,
                     StudioToolOption.MUSIC,
                     StudioToolOption.SFX,
+                    StudioToolOption.FORMAT,
                     StudioToolOption.DELETE
                 )
             }

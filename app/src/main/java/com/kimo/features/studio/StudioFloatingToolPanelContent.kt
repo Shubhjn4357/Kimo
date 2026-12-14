@@ -57,12 +57,14 @@ import com.kimo.core.assets.StudioAssetItem
 import com.kimo.core.assets.AssetStyleCustomization
 import com.kimo.core.model.AspectRatioPreset
 import com.kimo.core.model.AudioEnhancementSpec
+import com.kimo.core.model.CanvasBackgroundMode
 import com.kimo.core.model.CanvasBackgroundSpec
 import com.kimo.core.model.ChromaKeySpec
 import com.kimo.core.model.ClipBlendMode
 import com.kimo.core.model.ClipCutoutSpec
 import com.kimo.core.model.ClipTransitionSpec
 import com.kimo.core.model.ColorGradeSpec
+import com.kimo.core.model.DepthRevealAnimation
 import com.kimo.core.model.HslColorBand
 import com.kimo.core.model.VideoMaskSpec
 import com.kimo.core.model.DoodleAnimationType
@@ -79,6 +81,7 @@ import com.kimo.core.model.MediaAsset
 import com.kimo.core.model.MediaType
 import com.kimo.core.model.NoiseCleanPreset
 import com.kimo.core.model.ProjectLinkSpec
+import com.kimo.core.model.ScreenDemoSpec
 import com.kimo.core.model.SpeedRampPoint
 import com.kimo.core.model.SubtitleCue
 import com.kimo.core.model.SubtitleStyleSpec
@@ -352,7 +355,17 @@ internal fun StudioFloatingToolPanelBody(
     onRemovePrivacyRegion: (String) -> Unit = {},
     onUpdateProjectDepthTypography: (com.kimo.core.model.DepthTypographySpec) -> Unit = {},
     onAiStyleDepthTypography: () -> Unit = {},
-    onSaveAsCustomTemplate: (String) -> Unit = {}
+    onSaveAsCustomTemplate: (String) -> Unit = {},
+    isScreenDemoFocusPickMode: Boolean = false,
+    onToggleScreenDemoFocusPickMode: (Boolean) -> Unit = {},
+    onUpdateScreenDemo: (ScreenDemoSpec, Boolean) -> Unit = { _, _ -> },
+    onAutoGenerateScreenDemoZooms: () -> Unit = {},
+    onAddScreenDemoZoomAtPlayhead: () -> Unit = {},
+    onAddScreenDemoTapAtPlayhead: () -> Unit = {},
+    onResetClipMotion: () -> Unit = {},
+    onUpdateSubtitleCue: (String, String, Long, Long) -> Unit = { _, _, _, _ -> },
+    onOpenScreenRecorder: () -> Unit = {},
+    onSwitchTool: (StudioToolOption) -> Unit = {}
 ) {
     val view = LocalView.current
     when (activeFloatingTool) {
@@ -610,97 +623,282 @@ internal fun StudioFloatingToolPanelBody(
         }
 
         StudioToolOption.EDIT_TEXT -> {
+            val textClipEntries = remember(project.tracks) {
+                project.tracks
+                    .filter { it.type == TrackType.TEXT }
+                    .flatMap { tr -> tr.clips.map { cl -> tr.id to cl } }
+            }
+            val firstTextEntry = textClipEntries.firstOrNull()
             val isTextSelected = selectedTrackType == TrackType.TEXT && selectedClip != null
-            if (isTextSelected) {
-                StudioTextStylePanel(
-                    clip = selectedClip,
-                    hapticsEnabled = hapticsEnabled,
-                    onUpdateLabel = onUpdateSelectedClipLabel,
-                    onUpdateStyle = onUpdateSelectedClipTextStyle,
-                    onAddNewText = onOpenAddTextDialog
-                )
-            } else {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    EditsCustomPrimaryCta(
-                        text = stringResource(R.string.studio_add_text),
-                        leadingIcon = EditorIcons.Text,
-                        onClick = onOpenAddTextDialog,
+
+            // Auto-select the first template text clip when entering Edit Text without one selected
+            LaunchedEffect(activeFloatingTool, firstTextEntry?.second?.id, selectedTrackType) {
+                if (activeFloatingTool == StudioToolOption.EDIT_TEXT && !isTextSelected && firstTextEntry != null) {
+                    onSelectClip(firstTextEntry.first, firstTextEntry.second.id)
+                }
+            }
+
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (project.depthTypography.enabled) {
+                    EditsCustomSectionContainer(modifier = Modifier.fillMaxWidth()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Hero / Depth Headline",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                EditsCustomActionPill(
+                                    text = "Turn Off",
+                                    leadingIcon = AppIcons.Close,
+                                    onClick = {
+                                        onUpdateProjectDepthTypography(
+                                            project.depthTypography.copy(enabled = false)
+                                        )
+                                    },
+                                    hapticsEnabled = hapticsEnabled,
+                                    testTag = "template_depth_title_turn_off"
+                                )
+                            }
+                            OutlinedTextField(
+                                value = project.depthTypography.headline,
+                                onValueChange = { nextHeadline ->
+                                    onUpdateProjectDepthTypography(
+                                        project.depthTypography.copy(headline = nextHeadline)
+                                    )
+                                },
+                                label = { Text("Hero Title Text") },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("template_depth_headline_input")
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                DepthRevealAnimation.entries.forEach { anim ->
+                                    EditsCustomActionPill(
+                                        text = anim.label,
+                                        selected = project.depthTypography.revealAnimation == anim,
+                                        onClick = {
+                                            onUpdateProjectDepthTypography(
+                                                project.depthTypography.copy(revealAnimation = anim)
+                                            )
+                                        },
+                                        hapticsEnabled = hapticsEnabled
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (textClipEntries.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        textClipEntries.forEachIndexed { idx, (trId, textClip) ->
+                            val selected = selectedClip?.id == textClip.id
+                            EditsCustomActionPill(
+                                text = textClip.label.ifBlank { "Text ${idx + 1}" }.take(18),
+                                selected = selected,
+                                onClick = {
+                                    onSelectClip(trId, textClip.id)
+                                    onSeekToUs(textClip.timelineStartUs)
+                                },
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "template_text_chip_$idx"
+                            )
+                        }
+                    }
+                }
+
+                if (isTextSelected && selectedClip != null) {
+                    StudioTextStylePanel(
+                        clip = selectedClip,
                         hapticsEnabled = hapticsEnabled,
-                        modifier = Modifier.weight(1f),
-                        testTag = "studio_action_add_text"
+                        onUpdateLabel = onUpdateSelectedClipLabel,
+                        onUpdateStyle = onUpdateSelectedClipTextStyle,
+                        onAddNewText = onOpenAddTextDialog
                     )
+                } else {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        EditsCustomPrimaryCta(
+                            text = stringResource(R.string.studio_add_text),
+                            leadingIcon = EditorIcons.Text,
+                            onClick = onOpenAddTextDialog,
+                            hapticsEnabled = hapticsEnabled,
+                            modifier = Modifier.weight(1f),
+                            testTag = "studio_action_add_text"
+                        )
+                    }
                 }
             }
         }
 
         StudioToolOption.MOTION -> {
-            StudioMotionPanel(
-                selectedClip = effectiveVisualClip,
-                playheadUs = playheadUs,
-                hapticsEnabled = hapticsEnabled,
-                onApplyMotionPreset = onApplyMotionPreset,
-                onApplyMotionRecipe = onApplyMotionRecipe,
-                onUpdateMotionRecipeParams = onUpdateMotionRecipeParams,
-                onPreviewMotionRecipeParams = onPreviewMotionRecipeParams,
-                onAddKeyframeAtPlayhead = { prop, value, easing ->
-                    onAddKeyframeAtPlayhead(playheadUs, prop, value, easing)
-                },
-                onRemoveKeyframesNearPlayhead = {
-                    onRemoveKeyframesNearPlayhead(playheadUs)
-                },
-                onSelectEasingCurve = onUpdateSelectedClipEasing,
-                onToggleEffect = onToggleVisualEffect,
-                onUpdateEffectIntensity = onUpdateVisualEffectIntensity,
-                onPreviewEffectIntensity = onPreviewVisualEffectIntensity,
-                previewModel = selectedClipPreviewModel,
-                showMotionSection = true,
-                showEffectsSection = false,
-                onSeekToUs = { targetUs ->
-                    onPausePlayback()
-                    onSeekToUs(targetUs)
-                },
-                onToggleKeyframeAtPlayhead = { onToggleKeyframeAtPlayhead(playheadUs) },
-                onCopyKeyframesAtPlayhead = { onCopyKeyframesAtPlayhead(playheadUs) },
-                onPasteKeyframesAtPlayhead = { onPasteKeyframesAtPlayhead(playheadUs) },
-                onDeleteKeyframeById = onDeleteKeyframeById,
-                onResetKeyframeProperty = onResetKeyframeProperty,
-                onUpdateClipTransitions = onUpdateSelectedClipTransitions,
-                copiedKeyframesCount = copiedKeyframesCount,
-                animateLiveTiles = !isPlaying,
-                onPreviewMotionClip = onStartPreviewClipPlayback,
-                trackingContent = {
+            val layerSwitchEntries = remember(project.tracks) {
+                project.tracks
+                    .filter { it.type == TrackType.VIDEO || it.type == TrackType.TEXT || it.type == TrackType.OVERLAY || it.type == TrackType.IMAGE }
+                    .flatMap { tr -> tr.clips.map { cl -> Triple(tr.id, tr.type, cl) } }
+            }
+            val hasAnyMotionOnClip = effectiveVisualClip != null && (
+                effectiveVisualClip.keyframes.isNotEmpty() ||
+                    effectiveVisualClip.motionRecipeId != null ||
+                    effectiveVisualClip.kenBurnsPreset != KenBurnsPreset.NONE ||
+                    effectiveVisualClip.inTransition.type != "none" ||
+                    effectiveVisualClip.outTransition.type != "none"
+                )
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (layerSwitchEntries.size > 1 || hasAnyMotionOnClip) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        EditsCustomActionPill(
-                            text = stringResource(R.string.studio_ai_analyze_title),
-                            leadingIcon = AppIcons.Sparkle,
-                            selected = true,
-                            onClick = {
-                                onPausePlayback()
-                                onDismissTool()
-                                onOpenAiAnalyzeDrawer()
-                            },
+                        layerSwitchEntries.take(6).forEachIndexed { idx, (trId, trType, cl) ->
+                            val isSel = selectedClip?.id == cl.id
+                            val prefix = when (trType) {
+                                TrackType.TEXT -> "T"
+                                TrackType.VIDEO -> "V"
+                                else -> "L"
+                            }
+                            EditsCustomActionPill(
+                                text = "$prefix${idx + 1}: ${cl.label.ifBlank { trType.name }.take(14)}",
+                                selected = isSel,
+                                onClick = {
+                                    onSelectClip(trId, cl.id)
+                                },
+                                hapticsEnabled = hapticsEnabled
+                            )
+                        }
+                        if (hasAnyMotionOnClip) {
+                            EditsCustomActionPill(
+                                text = "Reset Motion",
+                                leadingIcon = AppIcons.Reset,
+                                onClick = onResetClipMotion,
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "studio_motion_reset_all"
+                            )
+                        }
+                    }
+                }
+
+                if (project.depthTypography.enabled) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Depth:",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        DepthRevealAnimation.entries.forEach { anim ->
+                            EditsCustomActionPill(
+                                text = anim.label,
+                                selected = project.depthTypography.revealAnimation == anim,
+                                onClick = {
+                                    onUpdateProjectDepthTypography(
+                                        project.depthTypography.copy(revealAnimation = anim)
+                                    )
+                                },
+                                hapticsEnabled = hapticsEnabled
+                            )
+                        }
+                    }
+                }
+
+                StudioMotionPanel(
+                    selectedClip = effectiveVisualClip,
+                    playheadUs = playheadUs,
+                    hapticsEnabled = hapticsEnabled,
+                    onApplyMotionPreset = onApplyMotionPreset,
+                    onApplyMotionRecipe = onApplyMotionRecipe,
+                    onUpdateMotionRecipeParams = onUpdateMotionRecipeParams,
+                    onPreviewMotionRecipeParams = onPreviewMotionRecipeParams,
+                    onAddKeyframeAtPlayhead = { prop, value, easing ->
+                        onAddKeyframeAtPlayhead(playheadUs, prop, value, easing)
+                    },
+                    onRemoveKeyframesNearPlayhead = {
+                        onRemoveKeyframesNearPlayhead(playheadUs)
+                    },
+                    onSelectEasingCurve = onUpdateSelectedClipEasing,
+                    onToggleEffect = onToggleVisualEffect,
+                    onUpdateEffectIntensity = onUpdateVisualEffectIntensity,
+                    onPreviewEffectIntensity = onPreviewVisualEffectIntensity,
+                    previewModel = selectedClipPreviewModel,
+                    showMotionSection = true,
+                    showEffectsSection = false,
+                    onSeekToUs = { targetUs ->
+                        onPausePlayback()
+                        onSeekToUs(targetUs)
+                    },
+                    onToggleKeyframeAtPlayhead = { onToggleKeyframeAtPlayhead(playheadUs) },
+                    onCopyKeyframesAtPlayhead = { onCopyKeyframesAtPlayhead(playheadUs) },
+                    onPasteKeyframesAtPlayhead = { onPasteKeyframesAtPlayhead(playheadUs) },
+                    onDeleteKeyframeById = onDeleteKeyframeById,
+                    onResetKeyframeProperty = onResetKeyframeProperty,
+                    onUpdateClipTransitions = onUpdateSelectedClipTransitions,
+                    copiedKeyframesCount = copiedKeyframesCount,
+                    animateLiveTiles = !isPlaying,
+                    onPreviewMotionClip = onStartPreviewClipPlayback,
+                    trackingContent = {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            EditsCustomActionPill(
+                                text = stringResource(R.string.studio_ai_analyze_title),
+                                leadingIcon = AppIcons.Sparkle,
+                                selected = true,
+                                onClick = {
+                                    onPausePlayback()
+                                    onDismissTool()
+                                    onOpenAiAnalyzeDrawer()
+                                },
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "motion_open_ai_analyze_button"
+                            )
+                        }
+                        StudioMotionTrackingCard(
+                            selectedClip = effectiveVisualClip,
+                            selectedTrackType = selectedTrackType,
+                            isTrackingReticleOpen = isMotionTrackMode,
+                            trackingProgress = effectiveVisualClip?.let { trackingProgressByClipId[it.id] },
                             hapticsEnabled = hapticsEnabled,
-                            testTag = "motion_open_ai_analyze_button"
+                            onToggleReticle = onToggleMotionTrackReticle,
+                            onUpdateTrackSmoothness = onUpdateMotionTrackSmoothness,
+                            onClearTrack = onClearClipMotionTrack
                         )
                     }
-                    StudioMotionTrackingCard(
-                        selectedClip = effectiveVisualClip,
-                        selectedTrackType = selectedTrackType,
-                        isTrackingReticleOpen = isMotionTrackMode,
-                        trackingProgress = effectiveVisualClip?.let { trackingProgressByClipId[it.id] },
-                        hapticsEnabled = hapticsEnabled,
-                        onToggleReticle = onToggleMotionTrackReticle,
-                        onUpdateTrackSmoothness = onUpdateMotionTrackSmoothness,
-                        onClearTrack = onClearClipMotionTrack
-                    )
-                }
-            )
+                )
+            }
         }
 
         StudioToolOption.CUT -> {
@@ -1209,6 +1407,33 @@ internal fun StudioFloatingToolPanelBody(
                 onUpdateBackground = onUpdateCanvasBackground,
                 onMatchDominantFrameColor = onMatchCanvasBackgroundToFrame
             )
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (project.canvasBackground.mode != CanvasBackgroundMode.BLACK) {
+                    EditsCustomActionPill(
+                        text = "Reset BG",
+                        leadingIcon = AppIcons.Reset,
+                        onClick = {
+                            onUpdateCanvasBackground(CanvasBackgroundSpec(mode = CanvasBackgroundMode.BLACK))
+                        },
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "format_reset_canvas_bg"
+                    )
+                }
+                EditsCustomActionPill(
+                    text = if (project.screenDemo.enabled) "Edit Demo Frame" else "Screen Demo Frame",
+                    leadingIcon = MediaIcons.Monitor,
+                    selected = project.screenDemo.enabled,
+                    onClick = { onSwitchTool(StudioToolOption.SCREEN_DEMO) },
+                    hapticsEnabled = hapticsEnabled,
+                    testTag = "format_open_screen_demo"
+                )
+            }
             Spacer(modifier = Modifier.height(8.dp))
             OutlinedTextField(
                 value = notesDraft,
@@ -1257,6 +1482,52 @@ internal fun StudioFloatingToolPanelBody(
                         testTag = "quick_subtitles_open_drawer"
                     )
                 }
+            }
+            if (project.subtitles.isNotEmpty()) {
+                val editableCue = activeSubtitleCue ?: project.subtitles.first()
+                var cueDraft by remember(editableCue.id, editableCue.originalText) {
+                    mutableStateOf(editableCue.originalText)
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    project.subtitles.take(8).forEachIndexed { idx, cue ->
+                        EditsCustomActionPill(
+                            text = "${idx + 1}. ${cue.originalText.take(14)}",
+                            selected = cue.id == editableCue.id,
+                            onClick = {
+                                onPausePlayback()
+                                onSeekToUs(cue.startUs)
+                            },
+                            hapticsEnabled = hapticsEnabled,
+                            testTag = "quick_subtitle_cue_chip_$idx"
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = cueDraft,
+                    onValueChange = { nextText ->
+                        cueDraft = nextText
+                        if (nextText.isNotBlank()) {
+                            onUpdateSubtitleCue(
+                                editableCue.id,
+                                nextText,
+                                editableCue.startUs,
+                                editableCue.endUs
+                            )
+                        }
+                    },
+                    label = { Text("Edit Caption Text") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("quick_subtitle_text_input")
+                )
             }
             Spacer(modifier = Modifier.height(6.dp))
             AnimatedSubtitleTemplateCarousel(
@@ -1434,6 +1705,28 @@ internal fun StudioFloatingToolPanelBody(
                 hapticsEnabled = hapticsEnabled,
                 onUpdateFrame = onUpdateProjectFrame,
                 onUpdateSplitCollage = onUpdateProjectSplitCollage
+            )
+        }
+
+        StudioToolOption.SCREEN_DEMO -> {
+            StudioScreenDemoPanel(
+                spec = project.screenDemo,
+                playheadUs = playheadUs,
+                isFocusPickMode = isScreenDemoFocusPickMode,
+                hapticsEnabled = hapticsEnabled,
+                onToggleFocusPickMode = onToggleScreenDemoFocusPickMode,
+                onUpdateSpec = onUpdateScreenDemo,
+                onAutoGenerateZooms = onAutoGenerateScreenDemoZooms,
+                onAddZoomAtPlayhead = onAddScreenDemoZoomAtPlayhead,
+                onAddTapAtPlayhead = onAddScreenDemoTapAtPlayhead,
+                onSeekToUs = { targetUs ->
+                    onPausePlayback()
+                    onSeekToUs(targetUs)
+                },
+                onOpenScreenRecorder = {
+                    onPausePlayback()
+                    onOpenScreenRecorder()
+                }
             )
         }
 

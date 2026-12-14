@@ -149,6 +149,38 @@ internal fun scrollPxToPlayheadUs(
         .coerceIn(0L, totalDurationUs.coerceAtLeast(0L))
 }
 
+/**
+ * Pure decision rule controlling whether the timeline's horizontal scroll position should be
+ * programmatically locked to [anchorPlayheadUs]. Prevents fighting active user drags/flings
+ * and avoids ±1–3px rounding snap-backs right after the user lifts their finger.
+ */
+internal fun shouldProgrammaticallyLockTimelineScroll(
+    hasActiveClipDrag: Boolean,
+    isClipTrimming: Boolean,
+    isFilmstripScrolling: Boolean,
+    isScrollInProgress: Boolean,
+    isPlaying: Boolean,
+    isPlayheadScrubbing: Boolean,
+    isHoldPrecisionExpanded: Boolean,
+    isFramePrecisionExpanded: Boolean,
+    isExpandingOrCollapsing: Boolean,
+    anchorPlayheadUs: Long,
+    lastFilmstripEmittedUs: Long
+): Boolean {
+    if (hasActiveClipDrag || isClipTrimming) return false
+    if (isHoldPrecisionExpanded || isExpandingOrCollapsing) return true
+    if (isPlayheadScrubbing && isFramePrecisionExpanded) return true
+    if (isPlayheadScrubbing) return false
+    if (isPlaying) return true
+    if (isFilmstripScrolling || isScrollInProgress) return false
+    // Do not echo a scrollTo back onto the ScrollState for a playhead value that originated
+    // from the user's own filmstrip scroll — prevents rounding snap-backs and frame jumps on finger lift.
+    if (lastFilmstripEmittedUs != Long.MIN_VALUE && anchorPlayheadUs == lastFilmstripEmittedUs) {
+        return false
+    }
+    return true
+}
+
 internal fun computeVerticalCenterPadDp(
     viewportHeightDp: Float,
     contentHeightDp: Float
@@ -443,7 +475,8 @@ fun StudioTimelineSection(
     var gestureOwner by remember { mutableStateOf(TimelineGestureOwner.NONE) }
     var isPlayheadScrubbing by remember { mutableStateOf(false) }
     var scrubbingPlayheadUs by remember { mutableLongStateOf(playheadUs) }
-    var isProgrammaticScroll by remember { mutableStateOf(false) }
+    var programmaticScrollDepth by remember { mutableIntStateOf(0) }
+    var lastFilmstripEmittedUs by remember { mutableLongStateOf(Long.MIN_VALUE) }
 
     val assetMap = remember(project.assets) { project.assets.associateBy { it.id } }
 
@@ -511,8 +544,13 @@ fun StudioTimelineSection(
 
     // Keep the sliding filmstrip symmetrically locked to the centered white playhead during playback,
     // external seeks, long-press precision stepping, AND smooth open/close spread spring transitions.
+    // Strictly never fights active user filmstrip scrolling/flinging or echoes rounding snap-backs on finger lift.
     val anchorPlayheadUs = if (isPlayheadScrubbing || isHoldPrecisionExpanded) scrubbingPlayheadUs else playheadUs
     val isExpandingOrCollapsing = precisionExpandFraction > 0.001f && precisionExpandFraction < 0.999f
+    LaunchedEffect(pxPerSecPx) {
+        // Zooming or precision-expanding changes pixel scale, so allow re-centering around current playhead.
+        lastFilmstripEmittedUs = Long.MIN_VALUE
+    }
     LaunchedEffect(
         anchorPlayheadUs,
         pxPerSecPx,
@@ -520,37 +558,49 @@ fun StudioTimelineSection(
         isPlayheadScrubbing,
         isHoldPrecisionExpanded,
         isExpandingOrCollapsing,
+        isFilmstripScrolling,
         isClipTrimming,
         activeDrag
     ) {
-        val shouldLockToPlayhead = activeDrag == null && !isClipTrimming && (
-            isHoldPrecisionExpanded ||
-                (isPlayheadScrubbing && isFramePrecisionExpanded) ||
-                isExpandingOrCollapsing ||
-                (!isPlayheadScrubbing && (isPlaying || !timelineScrollState.isScrollInProgress))
-            )
+        val shouldLockToPlayhead = shouldProgrammaticallyLockTimelineScroll(
+            hasActiveClipDrag = activeDrag != null,
+            isClipTrimming = isClipTrimming,
+            isFilmstripScrolling = isFilmstripScrolling,
+            isScrollInProgress = timelineScrollState.isScrollInProgress,
+            isPlaying = isPlaying,
+            isPlayheadScrubbing = isPlayheadScrubbing,
+            isHoldPrecisionExpanded = isHoldPrecisionExpanded,
+            isFramePrecisionExpanded = isFramePrecisionExpanded,
+            isExpandingOrCollapsing = isExpandingOrCollapsing,
+            anchorPlayheadUs = anchorPlayheadUs,
+            lastFilmstripEmittedUs = lastFilmstripEmittedUs
+        )
         if (shouldLockToPlayhead) {
+            if (lastFilmstripEmittedUs != Long.MIN_VALUE && anchorPlayheadUs != lastFilmstripEmittedUs) {
+                lastFilmstripEmittedUs = Long.MIN_VALUE
+            }
             val maxScroll = timelineScrollState.maxValue.coerceAtLeast(0)
             val targetScroll = playheadUsToScrollPx(anchorPlayheadUs, pxPerSecPx).coerceIn(0, maxScroll)
             if (abs(timelineScrollState.value - targetScroll) >= 1) {
-                isProgrammaticScroll = true
+                programmaticScrollDepth += 1
                 try {
                     timelineScrollState.scrollTo(targetScroll)
                 } finally {
-                    isProgrammaticScroll = false
+                    programmaticScrollDepth = (programmaticScrollDepth - 1).coerceAtLeast(0)
                 }
             }
         }
     }
 
-    // iPhone-grade live frame-by-frame scrubbing: activates Media3 Scrubbing Mode on scroll start,
-    // streams every frame smoothly as user drags the video filmstrip, and lands frame-exact on stop.
+    // Live frame-paced scrubbing: activates Media3 Scrubbing Mode on scroll start,
+    // streams frames smoothly as user drags/flings the filmstrip, and settles cleanly with zero snap-back jump.
     LaunchedEffect(timelineScrollState, frameRate) {
         var wasUserScrolling = false
         var lastSteppedFrameUs = Long.MIN_VALUE
         snapshotFlow { timelineScrollState.value to timelineScrollState.isScrollInProgress }
             .collect { (scrollPx, inProgress) ->
-                if (inProgress && !isProgrammaticScroll && !isPlayheadScrubbing && !latestIsHoldPrecisionExpanded && activeDrag == null) {
+                val isProgrammaticNow = programmaticScrollDepth > 0
+                if (inProgress && !isProgrammaticNow && !isPlayheadScrubbing && !latestIsHoldPrecisionExpanded && activeDrag == null) {
                     if (!wasUserScrolling) {
                         wasUserScrolling = true
                         isFilmstripScrolling = true
@@ -562,25 +612,28 @@ fun StudioTimelineSection(
                         val snappedUs = snapUsToFrame(rawTargetUs, frameRate, latestTotalDurationUs)
                         if (snappedUs != lastSteppedFrameUs) {
                             lastSteppedFrameUs = snappedUs
+                            lastFilmstripEmittedUs = snappedUs
                             KimoHaptics.performSnapTick(view, hapticsEnabled)
                             latestOnScrubToUs(snappedUs)
                         }
                     } else {
+                        lastFilmstripEmittedUs = rawTargetUs
                         latestOnScrubToUs(rawTargetUs)
                     }
                 } else if (!inProgress && wasUserScrolling) {
                     wasUserScrolling = false
-                    isFilmstripScrolling = false
                     lastSteppedFrameUs = Long.MIN_VALUE
-                    if (!isProgrammaticScroll && !isPlayheadScrubbing && !latestIsHoldPrecisionExpanded && activeDrag == null) {
+                    if (!isProgrammaticNow && !isPlayheadScrubbing && !latestIsHoldPrecisionExpanded && activeDrag == null) {
                         val rawFinalUs = scrollPxToPlayheadUs(scrollPx, latestPxPerSecPx, latestTotalDurationUs)
                         val finalUs = if (latestIsLockedFramePrecision) {
                             snapUsToFrame(rawFinalUs, frameRate, latestTotalDurationUs)
                         } else {
                             rawFinalUs
                         }
+                        lastFilmstripEmittedUs = finalUs
                         latestOnScrubEnd(finalUs)
                     }
+                    isFilmstripScrolling = false
                 }
             }
     }
@@ -836,11 +889,12 @@ fun StudioTimelineSection(
                                                         nextPxPerSec
                                                     ).coerceIn(0, timelineScrollState.maxValue.coerceAtLeast(0))
                                                     coroutineScope.launch {
-                                                        isProgrammaticScroll = true
+                                                        lastFilmstripEmittedUs = Long.MIN_VALUE
+                                                        programmaticScrollDepth += 1
                                                         try {
                                                             timelineScrollState.scrollTo(anchoredScroll)
                                                         } finally {
-                                                            isProgrammaticScroll = false
+                                                            programmaticScrollDepth = (programmaticScrollDepth - 1).coerceAtLeast(0)
                                                         }
                                                     }
                                                 }
@@ -1636,13 +1690,14 @@ fun StudioTimelineSection(
                                                             latestOnScrubToUs(resolvedUs)
                                                             val targetScroll = playheadUsToScrollPx(resolvedUs, latestPxPerSecPx)
                                                             coroutineScope.launch {
-                                                                isProgrammaticScroll = true
+                                                                lastFilmstripEmittedUs = Long.MIN_VALUE
+                                                                programmaticScrollDepth += 1
                                                                 try {
                                                                     timelineScrollState.scrollTo(
                                                                         targetScroll.coerceIn(0, timelineScrollState.maxValue.coerceAtLeast(0))
                                                                     )
                                                                 } finally {
-                                                                    isProgrammaticScroll = false
+                                                                    programmaticScrollDepth = (programmaticScrollDepth - 1).coerceAtLeast(0)
                                                                 }
                                                             }
                                                         }

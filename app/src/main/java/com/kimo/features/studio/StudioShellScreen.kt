@@ -377,6 +377,7 @@ private fun StudioShellReadyBody(
                     timelineZoom = state.timelineZoom,
                     timelineHeightFraction = timelineHeightFraction,
                     isPlaying = playback.isPlaying,
+                    isScrubbing = playback.isScrubbing,
                     canUndo = state.canUndo,
                     canRedo = state.canRedo,
                     isFullscreenPreview = ui.isFullscreenPreview,
@@ -637,7 +638,13 @@ private fun StudioShellReadyBody(
                     onToggleBeatSnap = timelineActions.onToggleBeatSnap,
                     onToggleBeatMarkerAtPlayhead = timelineActions.onToggleBeatMarkerAtPlayhead,
                     onMoveBeatMarker = timelineActions.onMoveBeatMarker,
-                    simpleStudioMode = state.simpleStudioMode
+                    simpleStudioMode = state.simpleStudioMode,
+                    isScreenDemoFocusPickMode = ui.isScreenDemoFocusPickMode,
+                    onScreenDemoCanvasTap = { nx, ny ->
+                        playback.onPausePlayback()
+                        timelineActions.onPickScreenDemoFocusAtPlayhead(playback.playheadUs, nx, ny)
+                        ui.isScreenDemoFocusPickMode = false
+                    }
                 )
             }
         }
@@ -712,6 +719,13 @@ private fun StudioShellReadyBody(
                 ui.showPasteAttributesDialog = false
             },
             onDismiss = { ui.showPasteAttributesDialog = false }
+        )
+    }
+
+    if (ui.showScreenRecorderDialog) {
+        com.kimo.features.screendemo.ScreenRecorderDialog(
+            hapticsEnabled = state.hapticsEnabled,
+            onDismiss = { ui.showScreenRecorderDialog = false }
         )
     }
 }
@@ -990,7 +1004,29 @@ private fun BoxScope.StudioFloatingToolHost(
             },
             onUpdateProjectDepthTypography = timelineActions.onUpdateProjectDepthTypography,
             onAiStyleDepthTypography = projectActions.onAiStyleDepthTypography,
-            onSaveAsCustomTemplate = projectActions.onSaveAsCustomTemplate
+            onSaveAsCustomTemplate = projectActions.onSaveAsCustomTemplate,
+            isScreenDemoFocusPickMode = ui.isScreenDemoFocusPickMode,
+            onToggleScreenDemoFocusPickMode = { enabled ->
+                if (enabled) playback.onPausePlayback()
+                ui.isScreenDemoFocusPickMode = enabled
+            },
+            onUpdateScreenDemo = timelineActions.onUpdateScreenDemo,
+            onAutoGenerateScreenDemoZooms = timelineActions.onAutoGenerateScreenDemoZooms,
+            onAddScreenDemoZoomAtPlayhead = {
+                playback.onPausePlayback()
+                timelineActions.onAddScreenDemoZoomAtPlayhead(playback.playheadUs, 0.5f, 0.5f)
+            },
+            onAddScreenDemoTapAtPlayhead = {
+                playback.onPausePlayback()
+                timelineActions.onAddScreenDemoTapAtPlayhead(playback.playheadUs, 0.5f, 0.5f)
+            },
+            onResetClipMotion = timelineActions.onResetSelectedClipMotion,
+            onUpdateSubtitleCue = projectActions.onUpdateSubtitleCue,
+            onOpenScreenRecorder = {
+                playback.onPausePlayback()
+                ui.showScreenRecorderDialog = true
+            },
+            onSwitchTool = { nextTool -> ui.activeTool = nextTool }
         )
     }
 }

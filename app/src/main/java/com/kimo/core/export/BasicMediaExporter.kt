@@ -644,12 +644,21 @@ class BasicMediaExporter(private val context: Context) {
         } else null
         val hasSplitCollage = project.splitCollage != null
         val hasActiveFrame = project.activeFrame?.isActive == true
+        val hasScreenDemo = project.screenDemo.enabled
+        val screenDemoCursorOverlay = if (hasScreenDemo) {
+            com.kimo.core.screendemo.ScreenDemoCursorOverlay.createOverlayEffect(
+                spec = project.screenDemo,
+                targetWidth = targetW,
+                targetHeight = targetH
+            )
+        } else null
         val singleClipIsPlainVideo = singleVideoAsset != null &&
             singleVideoAsset.mediaType == com.kimo.core.model.MediaType.VIDEO &&
             depthOverlay == null &&
             burnIn == null &&
             !hasSplitCollage &&
             !hasActiveFrame &&
+            !hasScreenDemo &&
             visualClips.first().effects.none { it.enabled } &&
             !visualClips.first().colorGrade.enabled &&
             visualClips.first().keyframes.none { it.enabled } &&
@@ -672,6 +681,18 @@ class BasicMediaExporter(private val context: Context) {
             compositionVideoEffects.add(
                 com.kimo.feature.camera.effects.MultiPanelVideoGlEffect(splitCollage)
             )
+        }
+        if (hasScreenDemo) {
+            compositionVideoEffects.add(
+                com.kimo.core.screendemo.ScreenDemoGlEffect(
+                    spec = project.screenDemo,
+                    targetWidth = targetW,
+                    targetHeight = targetH
+                )
+            )
+        }
+        if (screenDemoCursorOverlay != null) {
+            compositionVideoEffects.add(screenDemoCursorOverlay)
         }
         if (depthOverlay != null) {
             compositionVideoEffects.add(depthOverlay)
